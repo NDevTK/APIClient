@@ -27,17 +27,23 @@ mod wayland;
 #[cfg(target_os = "linux")]
 mod wayland_rim;
 #[cfg(windows)]
+mod windows_drags;
+#[cfg(windows)]
 mod windows_drops;
 #[cfg(windows)]
 mod windows_frame;
 #[cfg(windows)]
 mod windows_keys;
 #[cfg(target_os = "linux")]
+mod x11_drags;
+#[cfg(target_os = "linux")]
 mod x11_drops;
 #[cfg(target_os = "linux")]
 mod x11_frame;
 #[cfg(target_os = "linux")]
 mod x11_key_code;
+#[cfg(target_os = "linux")]
+mod xdnd;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -183,6 +189,9 @@ pub enum Input {
     Left,
     /// The person has this over the window, dragged out of another program, or nothing any more. The pointer moves meanwhile as ever.
     Carries(Option<Box<Carried>>),
+    /// What `Waker::drags` said is over another program now, which would do this with it, of `effect` or 0 where that is not known, or over none any
+    /// more. Behind the last of these the button goes up, once that program has it.
+    Outside(Option<u32>),
     /// They let go of it where the pointer is.
     Falls,
     /// The person leaves the machine, whose screen locks or which goes to sleep.
@@ -336,6 +345,7 @@ enum Told {
     Stands(Rect),
     Frames(Frames),
     Named(String),
+    Drags(Option<Box<Carried>>),
     Close,
 }
 
@@ -411,6 +421,11 @@ impl Waker {
     /// Gives it a title, by which the system's list of windows has it.
     pub fn names(&self, title: &str) -> bool {
         (self.tell)(Told::Named(title.to_owned()))
+    }
+
+    /// The person drags this out of the shell from here on, with the button that is down, or nothing any more: other programs may have it.
+    pub fn drags(&self, of: Option<Carried>) -> bool {
+        (self.tell)(Told::Drags(of.map(Box::new)))
     }
 
     /// Closes the window; the shell's `closed` is not called, since the person did not close it. The loop ends with the last of them, and its

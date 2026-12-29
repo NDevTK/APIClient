@@ -1,5 +1,5 @@
 # A window whose program has all this dragged from it, and a pointer that takes it to the point of the screen that it is given and lets go there.
-# Says what became of it.
+# Says that its window is shown, and what became of it.
 param([int]$x, [int]$y)
 Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @'
 using System;
@@ -32,6 +32,7 @@ public class Source : Form {
     }
 
     protected override void OnShown(EventArgs e) {
+        Console.WriteLine("shown");
         Point from = new Point(Left + 50, Top + 50);
         Thread hand = new Thread(() => {
             Thread.Sleep(500);
@@ -67,6 +68,8 @@ public class Source : Form {
 
     public static void Drags(int x, int y) {
         SetProcessDPIAware();
+        // An error ends the program and is no box that waits for somebody.
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         Application.Run(new Source(new Point(x, y)));
     }
 }

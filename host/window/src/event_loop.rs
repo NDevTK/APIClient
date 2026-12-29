@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::rc::Rc;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use winit::application::ApplicationHandler;
@@ -22,6 +22,8 @@ use winit::platform::macos::ActiveEventLoopExtMacOS;
 use winit::platform::wayland::WindowAttributesExtWayland;
 use winit::window::{CustomCursor, Fullscreen, Window, WindowId};
 
+#[cfg(not(target_os = "macos"))]
+use crate::Carried;
 use crate::drag_over::{self, DragOver};
 #[cfg(target_os = "macos")]
 use crate::drag_over::{Carried, Does, effect};
@@ -169,6 +171,8 @@ struct Open<S> {
     writes: Option<Writes>,
     has_keys: bool,
     over: DragOver,
+    #[cfg(not(target_os = "macos"))]
+    out: Out,
     /// X11 has the window, whose keys are said before a method sees them.
     is_x11: bool,
     /// How large it was before it had the whole screen.
@@ -180,11 +184,52 @@ struct Open<S> {
 /// How long a system gets that has the window as large as it likes, or leaves it as it is, and says neither.
 const FILLS: Duration = Duration::from_secs(1);
 
+/// What of the shell's own the person drags, as far as other programs may have it. On X11 the shell has the pointer all the while. Elsewhere the system
+/// has it from where it first leaves the window on, and says of this window what it says of any that something is dragged over.
+#[cfg(not(target_os = "macos"))]
+#[derive(Default)]
+struct Out {
+    /// For the system, until that has it.
+    carried: Option<(Box<Carried>, drag_over::Tells)>,
+    system: Has,
+    #[cfg(target_os = "linux")]
+    is_there: bool,
+    #[cfg(target_os = "linux")]
+    is_outside: bool,
+    /// The button went up over another program, which the shell hears once that has it.
+    #[cfg(target_os = "linux")]
+    let_go: Option<Input>,
+}
+
+/// Whether the system has what the shell has dragged, and with it the pointer.
+#[cfg(not(target_os = "macos"))]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Has {
+    #[default]
+    Nothing,
+    /// It is over another program, or over nothing.
+    Outside,
+    /// It is back over the window that it is of.
+    Back,
+}
+
 struct App<S> {
+    #[cfg(not(target_os = "macos"))]
+    tells: drag_over::Tells,
     windows: BTreeMap<Number, Open<S>>,
     /// Those that were asked for before the system let the program have any.
     early: Vec<(Number, Spec, S)>,
     is_up: bool,
+}
+
+/// The button that drags goes up, which the system had.
+#[cfg(not(target_os = "macos"))]
+fn let_go(modifiers: crate::Modifiers) -> Input {
+    Input::PointerButton {
+        button: Button::Primary,
+        pressed: false,
+        modifiers,
+    }
 }
 
 /// What the desktop knows this program's windows by.
@@ -310,6 +355,8 @@ impl<S: Shell> Open<S> {
             writes: None,
             has_keys: false,
             over: DragOver::default(),
+            #[cfg(not(target_os = "macos"))]
+            out: Out::default(),
             is_x11: is_x11(el),
             before: None,
             fills: None,
@@ -492,6 +539,12 @@ impl<S: Shell> Open<S> {
                 self.window.show_window_menu(PhysicalPosition::new(x, y));
             }
             Told::Named(title) => self.window.set_title(&title),
+            #[cfg(not(target_os = "macos"))]
+            Told::Drags(_) => unreachable!("who has the windows hands it over"),
+            // Residual. Not covered: a drag to another program on macOS. The next diff builds: `beginDraggingSessionWithItems` of the view. Absence shows
+            // as: a link of a page that cannot be dropped on the desktop there.
+            #[cfg(target_os = "macos")]
+            Told::Drags(_) => {}
             Told::Close => unreachable!("who has the windows closes them"),
         }
     }
@@ -608,8 +661,22 @@ impl<S: Shell> Open<S> {
 
     /// The system says something of what is dragged over the window.
     #[cfg(not(target_os = "macos"))]
-    fn is_over(&mut self, does: drag_over::Does) {
+    fn is_over(&mut self, el: &ActiveEventLoop, does: drag_over::Does) {
         use drag_over::Does;
+
+        match does {
+            #[cfg(target_os = "linux")]
+            Does::Outside(of) => {
+                let is_out = self.out.is_there || self.out.system == Has::Outside;
+                if is_out {
+                    self.out.is_outside = self.out.is_there && of.is_some();
+                    self.does(el, Input::Outside(of));
+                }
+                return;
+            }
+            Does::Took(effect) => return self.has_taken(el, effect),
+            _ => {}
+        }
 
         let [left, top] = self.shells().map_or([0.0; 2], |of| of.0.map(f64::from));
         // Wayland has it in logical pixels.
@@ -636,7 +703,71 @@ impl<S: Shell> Open<S> {
             return;
         }
         for input in inputs {
+            #[cfg(not(target_os = "macos"))]
+            let input = self.is_own(input);
             self.does(el, input);
+        }
+    }
+
+    /// What the system says of a drag over the window that it is of, as the shell has it of the pointer while it has that.
+    #[cfg(not(target_os = "macos"))]
+    fn is_own(&mut self, input: Input) -> Input {
+        if self.out.system == Has::Nothing {
+            return input;
+        }
+        let (system, input) = match input {
+            Input::Carries(Some(_)) => (Has::Back, Input::Outside(None)),
+            Input::Carries(None) => (Has::Outside, Input::Outside(Some(0))),
+            Input::Falls => (Has::Nothing, let_go(self.keys.modifiers())),
+            input => return input,
+        };
+        self.out.system = system;
+        input
+    }
+
+    /// What the shell had dragged is over: another program did this with it, if the window that it is of has it not.
+    #[cfg(not(target_os = "macos"))]
+    fn has_taken(&mut self, el: &ActiveEventLoop, effect: u32) {
+        self.carries(el, Instant::now());
+        let release = match std::mem::take(&mut self.out.system) {
+            #[cfg(target_os = "linux")]
+            Has::Nothing => {
+                self.out.is_outside = false;
+                self.out.let_go.take()
+            }
+            #[cfg(windows)]
+            Has::Nothing => None,
+            Has::Outside | Has::Back => Some(let_go(self.keys.modifiers())),
+        };
+        if let Some(release) = release {
+            self.does(el, Input::Outside(Some(effect)));
+            self.does(el, release);
+        }
+    }
+
+    /// The pointer went out of the window with what the shell has dragged: the system has both from here on, where it takes them.
+    #[cfg(not(target_os = "macos"))]
+    fn goes_out(&mut self, el: &ActiveEventLoop, (x, y): (f64, f64)) {
+        let size = self.window.inner_size();
+        let is_in = |at: f64, size: u32| (0.0..f64::from(size)).contains(&at);
+        if is_in(x, size.width) && is_in(y, size.height) {
+            return;
+        }
+        let Some((carried, tells)) = self.out.carried.take() else {
+            return;
+        };
+        let window = window_number(&self.window);
+        #[cfg(target_os = "linux")]
+        let has = {
+            // Its link tells the same loop.
+            drop(tells);
+            crate::clipboard::wayland_link().is_some_and(|link| link.drags(window, &carried))
+        };
+        #[cfg(windows)]
+        let has = crate::windows_drags::begins(window, *carried, tells);
+        if has {
+            self.out.system = Has::Outside;
+            self.does(el, Input::Outside(Some(0)));
         }
     }
 
@@ -815,7 +946,47 @@ impl<S: Shell> Open<S> {
             WindowEvent::DroppedFile(_) => return self.over.hears(Does::Falls),
             _ => return,
         };
+        #[cfg(not(target_os = "macos"))]
+        if self.keeps(&input) {
+            return;
+        }
+        #[cfg(not(target_os = "macos"))]
+        let place = match input {
+            Input::PointerMoved { x, y, .. } => Some((x, y)),
+            _ => None,
+        };
         self.does(el, input);
+        #[cfg(not(target_os = "macos"))]
+        if let Some(at) = place {
+            self.goes_out(el, at);
+        }
+    }
+
+    /// Whether the shell does not hear that now, since the system has the pointer, or another program is to have what is dragged.
+    #[cfg(not(target_os = "macos"))]
+    fn keeps(&mut self, input: &Input) -> bool {
+        let is_pointers = matches!(
+            input,
+            Input::PointerMoved { .. } | Input::PointerLeft { .. } | Input::PointerButton { .. }
+        );
+        #[cfg(target_os = "linux")]
+        {
+            let is_up = matches!(
+                input,
+                Input::PointerButton {
+                    button: Button::Primary,
+                    pressed: false,
+                    ..
+                }
+            );
+            if is_up && self.out.is_outside && crate::x11_drags::lets_go() {
+                self.out.let_go = Some(input.clone());
+            }
+            if self.out.let_go.is_some() {
+                return is_pointers;
+            }
+        }
+        self.out.system != Has::Nothing && is_pointers
     }
 }
 
@@ -849,6 +1020,25 @@ impl<S: Shell + 'static> ApplicationHandler<Wake<S>> for App<S> {
                     el.exit();
                 }
             }
+            #[cfg(not(target_os = "macos"))]
+            Wake::Tells(number, Told::Drags(of)) => {
+                let Some(open) = self.windows.get_mut(&number) else {
+                    return;
+                };
+                #[cfg(target_os = "linux")]
+                if open.is_x11 {
+                    open.out.is_there = of.is_some();
+                    match of {
+                        Some(of) => {
+                            let window = window_number(&open.window) as u32;
+                            crate::x11_drags::begins(window, *of, self.tells.clone());
+                        }
+                        None => crate::x11_drags::gives_up(),
+                    }
+                    return;
+                }
+                open.out.carried = of.map(|of| (of, self.tells.clone()));
+            }
             Wake::Tells(number, told) => {
                 if let Some(open) = self.windows.get_mut(&number) {
                     open.told(el, told);
@@ -856,9 +1046,13 @@ impl<S: Shell + 'static> ApplicationHandler<Wake<S>> for App<S> {
             }
             #[cfg(not(target_os = "macos"))]
             Wake::Over(said) => {
-                let is_its = |of: &&mut Open<S>| window_number(&of.window) == said.window;
-                if let Some(open) = self.windows.values_mut().find(is_its) {
-                    open.is_over(said.does);
+                let is_its = |of: &Open<S>| window_number(&of.window) == said.window;
+                // What one window has dragged is nothing to another: see x11_drags.rs.
+                let mut all = self.windows.values();
+                let is_anothers = all.any(|of| of.out.system != Has::Nothing && !is_its(of));
+                let mut its = self.windows.values_mut().filter(|of| is_its(of));
+                if let Some(open) = its.next().filter(|_| !is_anothers) {
+                    open.is_over(el, said.does);
                 }
             }
         }
@@ -917,12 +1111,14 @@ pub fn run<S: Shell + Send + 'static>(begin: impl FnOnce(Windows<S>)) {
     #[cfg(not(target_os = "macos"))]
     let over: drag_over::Tells = {
         let proxy = Mutex::new(el.create_proxy());
-        Box::new(move |said| {
+        Arc::new(move |said| {
             let proxy = proxy.lock().unwrap_or_else(PoisonError::into_inner);
             // Where the loop is over nobody has anything over it.
             let _ = proxy.send_event(Wake::Over(said));
         })
     };
+    #[cfg(not(target_os = "macos"))]
+    let tells = over.clone();
     #[cfg(windows)]
     crate::windows_drops::follow(over);
     #[cfg(target_os = "linux")]
@@ -939,6 +1135,8 @@ pub fn run<S: Shell + Send + 'static>(begin: impl FnOnce(Windows<S>)) {
         proxy.send_event(wake).is_ok()
     }));
     let mut app = App {
+        #[cfg(not(target_os = "macos"))]
+        tells,
         windows: BTreeMap::new(),
         early: Vec::new(),
         is_up: false,

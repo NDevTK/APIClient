@@ -171,4 +171,4 @@ mod system;
 mod system;
 
 #[cfg(windows)]
-pub(crate) use system::{Blocks, contents, units};
+pub(crate) use system::{Blocks, block, contents, forms, units};

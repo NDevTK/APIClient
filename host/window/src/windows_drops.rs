@@ -159,7 +159,7 @@ fn tells(window: usize, does: Does) {
 }
 
 /// OLE's names of the effects.
-const EFFECTS: [(DROPEFFECT, u32); 3] = [
+pub const EFFECTS: [(DROPEFFECT, u32); 3] = [
     (DROPEFFECT_COPY, effect::COPY),
     (DROPEFFECT_LINK, effect::LINK),
     (DROPEFFECT_MOVE, effect::MOVE),
@@ -301,9 +301,10 @@ unsafe extern "system" fn falls(
 ) -> HRESULT {
     // SAFETY: as for `enters`.
     unsafe {
+        // What it does now: the shell is through with it once it hears of the fall.
+        *does = answer(*does);
         tells((*of).window, place((*of).window, at));
         tells((*of).window, Does::Falls);
-        *does = answer(*does);
     }
     S_OK
 }
