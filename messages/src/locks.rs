@@ -9,7 +9,7 @@ use crate::{List, Str};
 const LOCKS: usize = 1 << 20;
 
 choice! {
-    /// §2.6.1 Lock Requests: how a request comes to its lock.
+    /// §2.5 Lock Requests: how a request comes to its lock.
     pub enum How {
         /// Behind those that wait.
         Waits = 1,

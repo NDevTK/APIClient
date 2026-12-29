@@ -11,7 +11,7 @@ choice! {
         Workers { does: service_workers::Does, } = 2,
         Databases { does: databases::Does, } = 3,
         Locks { does: locks::Does, } = 4,
-        /// Storage §7 estimate(): the answer is a `Weighs`.
+        /// Storage §8 API, estimate(): the answer is a `Weighs`.
         Weighs = 5,
     }
 }

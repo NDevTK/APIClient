@@ -4,7 +4,7 @@
 /// The name of a lock.
 pub type Units = Vec<u16>;
 
-/// §2.6.1 Lock Requests: how a request comes to its lock.
+/// §2.5 Lock Requests: how a request comes to its lock.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[repr(u32)]
 pub enum How {

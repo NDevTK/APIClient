@@ -1,4 +1,4 @@
-//! Storage §7 The StorageManager interface: estimate(), and what `webkitTemporaryStorage` says of the same. Who runs the page has what its storage key keeps.
+//! Storage §8 API: estimate(), and what `webkitTemporaryStorage` says of the same. Who runs the page has what its storage key keeps.
 
 use crate::browser::{calls_with, object};
 use crate::request::{self, Request, Use};

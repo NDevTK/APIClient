@@ -63,7 +63,7 @@ impl<P: Copy, O> Queue<P, O> {
             .is_none_or(|of| !of.is_exclusive && !is_exclusive)
     }
 
-    /// §2.6.2 "process the lock request queue".
+    /// §4.4 "process the lock request queue".
     fn goes_on(&mut self, acts: &mut Acts<P, O>) {
         while let Some(first) = self.waiting.first_entry() {
             let is_exclusive = first.get().is_exclusive;

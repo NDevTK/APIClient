@@ -34,7 +34,7 @@ record! {
 }
 
 record! {
-    /// §2.6.1 Lock Requests, and the lock that one has.
+    /// §2.5 Lock Requests, and the lock that one has.
     pub struct Request = 183 {
         /// A `state`.
         state: u16,
@@ -124,7 +124,7 @@ fn grants(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, is_
     });
 }
 
-/// §2.6.2 "process the lock request queue" of each name: those whose turn it is have their lock.
+/// §4.4 "process the lock request queue" of each name: those whose turn it is have their lock.
 fn process(interpreter: &mut Interpreter<'_>, mem: &mut Mem, queue: Ref<Queue>) {
     // Of the requests of a name so far, whether one is exclusive.
     let mut before: HashMap<Vec<u16>, bool> = HashMap::new();
@@ -158,7 +158,7 @@ fn breaks(interpreter: &mut Interpreter<'_>, mem: &mut Mem, queue: Ref<Queue>, r
     });
 }
 
-/// §3.2.1 "request a lock", where the page has the queues itself.
+/// §4.1 "request a lock", where the page has the queues itself.
 fn comes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, queue: Ref<Queue>, r: Ref<Request>) {
     let how = mem.get(r).how;
     let name = name_of(interpreter, mem, r);
@@ -212,7 +212,7 @@ fn is_over(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     asks(interpreter, mem, ENDS, number);
 }
 
-/// §2.6.4 "signal to abort the request": who has a lock keeps it, and lets it go before its callback runs. Its promise.
+/// §4.3 "signal to abort the request": who has a lock keeps it, and lets it go before its callback runs. Its promise.
 ///
 /// Chrome 159 has those behind one that waited wait until another lock is free, where "abort the request" lets them go on.
 pub fn withdraws(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Value {
@@ -445,7 +445,7 @@ pub const MANAGER: &[Built] = &[
 /// What the snapshot of a path calls its documents. Chrome has 32 random digits for each.
 const CLIENT: &str = "A3F1C2D4E5B60718293A4B5C6D7E8F90";
 
-/// §3.2.2 "snapshot the lock state", where the page has the queues itself.
+/// §4.5 "snapshot the lock state", where the page has the queues itself.
 fn own_lists(interpreter: &Interpreter<'_>, mem: &Mem, queue: Ref<Queue>) -> [Vec<Info>; 2] {
     let of_state = |is_held| {
         let all = all(mem, queue).into_iter();
