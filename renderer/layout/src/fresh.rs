@@ -18,7 +18,7 @@ use renderer_css::style::Style;
 use renderer_css::transform::{self, Flat};
 use renderer_dom::Node;
 use renderer_heap::Ref;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, Hash};
 use std::sync::Arc;
 
@@ -85,6 +85,8 @@ pub enum Sees {
 #[derive(Default)]
 pub struct Before {
     all: HashMap<(ShownId, u32), Known, Seeded>,
+    /// Those that were wholly transparent then.
+    clear: HashSet<(ShownId, u32), Seeded>,
     /// How many there were behind the last look that knew of none.
     whole: usize,
     names: Seeded,
@@ -103,6 +105,8 @@ struct Open {
     carrier: Option<Ref<Node>>,
     sticks: bool,
     is_fixed: bool,
+    /// What it is in was not there at the last look, so what was known of it is of long ago.
+    is_new: bool,
 }
 
 impl Known {
@@ -132,7 +136,7 @@ fn moved(at: Point, by: Point) -> Point {
 
 impl Before {
     /// Those that are another than at the last look, which was for the same, each behind the one around it, and those of them and around them that
-    /// carry. That a box was scrolled is not found where nothing else of it is another.
+    /// carry. For places one that is wholly transparent from now on is among them, and nothing that is in it. That a box was scrolled is not found where nothing else of it is another.
     pub fn fresh(&mut self, laid: Laid<'_>, sees: Sees) -> (Vec<Fresh>, Vec<Carrier>) {
         let alike = match sees {
             Sees::Places(alike) => Some(alike),
@@ -154,9 +158,25 @@ impl Before {
                 let opacity = style.named("opacity").number();
                 opacity.is_some_and(|of| of.0 == 0.0)
             };
+            let key = (next.shown, next.column);
+            let is_own = shown.style.is_some() && next.shown.part == 0;
             if !matches!(sees, Sees::All) && shown.style.as_ref().is_some_and(is_clear) {
+                // It stands nowhere from now on, nor does what is in it.
+                self.all.remove(&key);
+                if self.clear.insert(key) && alike.is_some() && is_own && next.column == 0 {
+                    found.push(Fresh {
+                        of: shown.of,
+                        around: next.around,
+                        carrier: next.carrier,
+                        at: next.at,
+                        sticks: next.sticks,
+                        is_fixed: next.is_fixed,
+                        is_alike: false,
+                    });
+                }
                 continue;
             }
+            self.clear.remove(&key);
             let fragment = laid.layouter.get(next.fragment);
             let known = Known {
                 stamp: laid.boxes.stamp(shown.of),
@@ -165,13 +185,12 @@ impl Before {
                 by: next.by,
                 made: laid.boxes.made(shown.of),
             };
-            let key = (next.shown, next.column);
             let is_as_before = |was: &Known| {
                 was.stamp == known.stamp
                     && Arc::ptr_eq(&was.fragment, &known.fragment)
                     && (was.at, was.by) == (known.at, known.by)
             };
-            let was = self.all.get(&key);
+            let was = self.all.get(&key).filter(|_| !next.is_new);
             if was.is_some_and(is_as_before) {
                 continue;
             }
@@ -188,10 +207,10 @@ impl Before {
                     .zip(alike)
                     .is_some_and(|(was, alike)| known.stands_as(was, alike))
                 && laid.turned(shown.of, style, fragment).is_none();
+            let is_new = was.is_none();
             self.all.insert(key, known);
             let is_stuck = style.position == Position::Sticky;
             let sticks = next.sticks || is_stuck;
-            let is_own = shown.style.is_some() && next.shown.part == 0;
             let is_first_of = is_own && !numbers.contains_key(&shown.of);
             let around = match is_own && (!is_alike || cfg!(debug_assertions)) {
                 true => Some(*numbers.entry(shown.of).or_insert_with(|| {
@@ -245,6 +264,7 @@ impl Before {
                 around,
                 sticks,
                 by,
+                is_new,
                 ..next
             };
             let from = open.len();
@@ -280,6 +300,7 @@ impl Before {
             carrier: None,
             sticks: false,
             is_fixed: away.is_fixed,
+            is_new: false,
         });
         open.extend(away);
         open.push(Open {
@@ -293,6 +314,7 @@ impl Before {
             carrier: None,
             sticks: false,
             is_fixed: false,
+            is_new: false,
         });
     }
 }
@@ -385,6 +407,7 @@ pub fn joined(laid: Laid<'_>, element: Ref<Node>, own: &Own<'_>) -> Extent {
         carrier: None,
         sticks: false,
         is_fixed: false,
+        is_new: false,
     };
     let mut open = Vec::new();
     goes_in(laid, &first, own.fragment, &mut open);

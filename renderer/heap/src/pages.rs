@@ -8,7 +8,8 @@
 //! What a free block says of the next one is coded with a number of its thread, and a block that is no block of its page ends the process, so
 //! what was written over leads nowhere of somebody's choice, and so does one that is given back twice in a row, or to a page with none in use. A
 //! build with asserts knows which blocks are in use, and ends at any that is given back twice or as another size, at a write behind the end of a
-//! block, and at one into a free block.
+//! block, and at one into a free block. A release does not see one that is given back twice with others of its page between the two, which nothing
+//! but `unsafe` code could do.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

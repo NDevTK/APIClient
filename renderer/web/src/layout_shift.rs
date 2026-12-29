@@ -80,6 +80,8 @@ struct Looked {
     own: Option<Place>,
     texts: Vec<(Ref<Node>, Option<Place>)>,
     placed: Vec<Ref<Node>>,
+    /// It is wholly transparent, so it stands nowhere, nor does what is in it.
+    is_gone: bool,
 }
 
 /// What a frame finds of an element: see `Fresh`.
@@ -470,7 +472,12 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
                 for of in own.map_or([Value::HOLE; 2], |by| by.map(Value::number)) {
                     Row::push(s.mem, row, of);
                 }
-                let left = leaves(store, s.mem, (known.places, of.r), &looked.placed);
+                let key = Value::object(of.r);
+                let left = match looked.is_gone {
+                    true if Map::find(store, s.mem, known.places, key).is_none() => Vec::new(),
+                    true => vec![key],
+                    false => leaves(store, s.mem, (known.places, of.r), &looked.placed),
+                };
                 debug_assert!(
                     left.is_empty() || !of.is_alike,
                     "what has its place in a box is another, and `Known::stands_as` does not say so"
@@ -547,15 +554,16 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
 fn looked(store: &Store, view: &View<'_>, advances: Advances<'_>, of: &Of) -> Looked {
     let (mem, r) = (view.mem(), of.r);
     let boxes = view.laid().boxes;
-    let is_there = |r: &Ref<Node>| !mem.get(*r).is_a(Node_::Element) || !is_clear(&view.style(*r));
-    let placed: Vec<Ref<Node>> = boxes.placed(r).filter(is_there).collect();
+    let placed: Vec<Ref<Node>> = boxes.placed(r).collect();
     let texts = placed.iter().copied();
     let texts = texts.filter(|r| mem.get(*r).is_a(Node_::Text));
-    let Some(own) = view.own(r) else {
+    let is_gone = is_clear(&view.style(r));
+    let Some(own) = view.own(r).filter(|_| !is_gone) else {
         return Looked {
             own: None,
             texts: texts.map(|text| (text, None)).collect(),
             placed,
+            is_gone,
         };
     };
     let style = view.style(r);
@@ -614,7 +622,12 @@ fn looked(store: &Store, view: &View<'_>, advances: Advances<'_>, of: &Of) -> Lo
     });
     let texts = texts.collect();
     let own = counts.then(|| place(r, (!is_apart, is_rtl(&style)), rest, own_area));
-    Looked { own, texts, placed }
+    Looked {
+        own,
+        texts,
+        placed,
+        is_gone,
+    }
 }
 
 fn is_clear(style: &Style) -> bool {
@@ -876,19 +889,25 @@ fn leaves(
         .collect()
 }
 
-/// Those of these nodes, and of what had its place in them, that have no box now.
+/// Those of these nodes, and of what had its place in them, that have no box now, or are in one that is wholly transparent.
 fn gone(store: &Store, view: &View<'_>, places: Ref<Map>, left: Vec<Value>) -> Vec<Ref<Node>> {
-    let (mem, mut open, mut all) = (view.mem(), left, Vec::new());
-    while let Some(key) = open.pop() {
+    let (mem, mut all) = (view.mem(), Vec::new());
+    let mut open: Vec<(Value, bool)> = left.into_iter().map(|key| (key, false)).collect();
+    while let Some((key, is_in_gone)) = open.pop() {
         let r = node::of_value(key);
-        let is_element = mem.get(r).is_a(Node_::Element);
-        if view.is_shown(r) && !(is_element && is_clear(&view.style(r))) {
+        let is_shown = view.is_shown(r);
+        let is_gone =
+            is_in_gone || is_shown && mem.get(r).is_a(Node_::Element) && is_clear(&view.style(r));
+        if is_shown && !is_gone {
             continue;
         }
         let entry = Map::get(store, mem, places, key);
         let beside = entry.map_or(Value::HOLE, |of| of.beside);
         if beside != Value::HOLE {
-            open.extend(mem.get(Row::at(beside)).cells.iter(mem));
+            let inside = mem.get(Row::at(beside)).cells.iter(mem);
+            // What left it for another place is seen there.
+            let stays = |key: &Value| view.around(node::of_value(*key)).any(|of| of == r);
+            open.extend(inside.map(|key| (key, is_gone && stays(&key))));
         }
         all.push(r);
     }
