@@ -295,6 +295,98 @@ pub fn keys_of(mem: &Mem, key: Value) -> Option<Vec<Value>> {
     (sort == Sort::Array).then(|| cells(mem, key).iter(mem).skip(1).collect())
 }
 
+/// The key laid out, the same for all that `compare` equal: the type, and a time or a number in 8 bytes, or how many units, bytes or keys follow in 4.
+pub fn bytes(store: &Store, mem: &Mem, key: Value) -> Vec<u8> {
+    let mut out = Vec::new();
+    // What is still to be laid out, the next last.
+    let mut open = vec![key];
+    while let Some(key) = open.pop() {
+        let (key, sort) = seen(mem, key);
+        out.push(sort as u8);
+        let number = |v: Value| v.as_number().expect("a number");
+        // Both zeros are one key.
+        let bits = |number: f64| (number + 0.0).to_le_bytes();
+        let count = |length: usize| (length as u32).to_le_bytes();
+        match sort {
+            Sort::Number => out.extend(bits(number(key))),
+            Sort::Date => {
+                let time = cells(mem, key).get(mem, 1).expect("the time of a date");
+                out.extend(bits(number(time)));
+            }
+            Sort::Text => {
+                let units = text::units(store, mem, key);
+                out.extend(count(units.len()));
+                out.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
+            }
+            Sort::Binary => {
+                let bytes = bytes_of(mem, key);
+                out.extend(count(bytes.len()));
+                out.extend(bytes);
+            }
+            Sort::Array => {
+                let keys: Vec<Value> = cells(mem, key).iter(mem).skip(1).collect();
+                out.extend(count(keys.len()));
+                open.extend(keys.into_iter().rev());
+            }
+        }
+    }
+    out
+}
+
+/// The key that `bytes` laid out, or none for bytes that say none.
+pub fn read(mem: &mut Mem, bytes: &[u8]) -> Option<Value> {
+    let mut rest = bytes;
+    let mut take = |count: usize| {
+        let (part, behind) = rest.split_at_checked(count)?;
+        rest = behind;
+        Some(part)
+    };
+    // The arrays that are open: how many keys each has, and those that are there.
+    let mut open: Vec<(usize, Vec<Value>)> = Vec::new();
+    loop {
+        let sort = i32::from(*take(1)?.first()?);
+        let mut made = if [Sort::Number as i32, Sort::Date as i32].contains(&sort) {
+            let number = f64::from_le_bytes(take(8)?.try_into().ok()?);
+            (!number.is_nan()).then_some(())?;
+            match sort == Sort::Date as i32 {
+                true => row_of(mem, Sort::Date, [Value::number(number)]),
+                false => Value::number(number),
+            }
+        } else {
+            let count = u32::from_le_bytes(take(4)?.try_into().ok()?) as usize;
+            if sort == Sort::Text as i32 {
+                let units = take(count.checked_mul(2)?)?.as_chunks::<2>().0;
+                let units: Vec<u16> = units.iter().map(|of| u16::from_le_bytes(*of)).collect();
+                text::of_units(mem, &units)
+            } else if sort == Sort::Binary as i32 {
+                let part = take(count)?;
+                let kept = Bytes::of(mem, count as u32, None);
+                Bytes::set_row(mem, kept, 0, part);
+                row_of(
+                    mem,
+                    Sort::Binary,
+                    [Value::handle::<{ tag::STATE }, _>(kept)],
+                )
+            } else {
+                (sort == Sort::Array as i32).then_some(())?;
+                open.push((count, Vec::new()));
+                Value::HOLE
+            }
+        };
+        loop {
+            let Some((count, keys)) = open.last_mut() else {
+                return Some(made);
+            };
+            keys.extend((made != Value::HOLE).then_some(made));
+            if keys.len() < *count {
+                break;
+            }
+            let (_, keys) = open.pop().expect("an open array");
+            made = row_of(mem, Sort::Array, keys);
+        }
+    }
+}
+
 /// §7.3 "convert a key to a value".
 pub fn value_of(interpreter: &mut Interpreter<'_>, mem: &mut Mem, key: Value) -> Value {
     // The arrays that are open: their keys, which is next, and the values made.
