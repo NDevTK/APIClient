@@ -30,6 +30,7 @@ use crate::member::{Built, attribute, does, thread, web};
 use crate::others;
 use crate::permissions_policy;
 use crate::picker;
+use crate::refresh;
 use crate::remote;
 use crate::rendering;
 use crate::request::{self, Aim, How, Request, Use};
@@ -1737,6 +1738,7 @@ fn comes_in(
             let flags = flags(interpreter, mem).with(stated);
             keeps(interpreter, mem, flags);
             permissions_policy::of_frame(interpreter, mem, frame, Some(reply));
+            refresh::of_reply(interpreter, mem, reply);
         }
         loading::begin(interpreter, mem, frame);
         entered(interpreter, mem, frame);

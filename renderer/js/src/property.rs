@@ -5,7 +5,7 @@
 use crate::assumed::Assumed;
 use crate::builtins::typed_array;
 use crate::interpret::{Interpreter, environment_of};
-use crate::map::{self, Map};
+use crate::map::{self, Entry, Map};
 use crate::measure::{self, Negative};
 use crate::object::{
     Accessor, Class, Elements, Environment, Object, ObjectValue, Row, array, flag, function, tag,
@@ -444,26 +444,24 @@ impl Interpreter<'_> {
             Key::Name(name) if name.is_symbol() => return None,
             key => key.kept(),
         };
+        let entries =
+            || (0..mem.get(map).end()).filter_map(|i| Some((i, Map::entry(mem, map, i)?)));
+        let found = |(position, entry): (u32, Entry)| Property {
+            value: entry.value,
+            attributes: attributes_of(entry.beside),
+            place: Place::Entry(map, position),
+        };
+        // It is looked for as it is first, since each of the others may have been asked about many.
+        if as_unknown(of).is_some()
+            && let Some(it) = entries().find(|(_, entry)| entry.key == of)
+        {
+            return Some(Ok(found(it)));
+        }
         let mut asks = None;
-        for position in 0..mem.get(map).end() {
-            let entry = Map::entry(mem, map, position);
-            let Some(entry) = entry.filter(|entry| as_unknown(entry.key).is_some()) else {
-                continue;
-            };
+        for (position, entry) in entries().filter(|(_, entry)| as_unknown(entry.key).is_some()) {
             let is_it = Question::Compare(Compare::StrictEqual, entry.key, of);
-            let fixed = if entry.key == of {
-                Some(true)
-            } else {
-                unknown::fixed(self.store, mem, is_it)
-            };
-            match fixed {
-                Some(true) => {
-                    return Some(Ok(Property {
-                        value: entry.value,
-                        attributes: attributes_of(entry.beside),
-                        place: Place::Entry(map, position),
-                    }));
-                }
+            match unknown::fixed(self.store, mem, is_it) {
+                Some(true) => return Some(Ok(found((position, entry)))),
                 Some(false) => {}
                 None => asks = asks.or(Some(is_it)),
             }

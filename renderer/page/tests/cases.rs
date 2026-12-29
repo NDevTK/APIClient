@@ -1200,6 +1200,7 @@ fn a_document_is_stopped_as_in_chrome() {
 fn a_policy_puts_the_page_in_a_sandbox() {
     check("sandbox-alone");
     check("sandbox-allows");
+    check("sandbox-by-itself");
 }
 
 #[test]

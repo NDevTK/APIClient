@@ -4,7 +4,35 @@
 set -u
 chrome="$1" host="$2" red=0
 cd "$(dirname "$0")/../.."
-for name in cookie_h2 wire_h1 connections wire_websocket wire_events wire_pieces wire_scripts wire_frames wire_frame_goes wire_clusters wire_ports wire_partitioned wire_caches wire_shared_workers frame_acts frame_pictures pickers window_openers window_history window_keys window_typing window_composing window_zoom wire_timing; do
+# In the order of their letters, one to a line, so that two changes that each add one meet nowhere.
+names=(
+  connections
+  cookie_h2
+  frame_acts
+  frame_pictures
+  pickers
+  window_composing
+  window_history
+  window_keys
+  window_lines
+  window_openers
+  window_typing
+  window_zoom
+  wire_caches
+  wire_clusters
+  wire_events
+  wire_frame_goes
+  wire_frames
+  wire_h1
+  wire_partitioned
+  wire_pieces
+  wire_ports
+  wire_scripts
+  wire_shared_workers
+  wire_timing
+  wire_websocket
+)
+for name in "${names[@]}"; do
   said="$(timeout 600 node "testing/${name}_native.mjs" --chrome "$chrome" --host "$host" 2>&1)" && { echo "PASS $name"; continue; }
   red=$((red + 1))
   echo "FAIL $name"

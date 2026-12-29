@@ -20,6 +20,7 @@ renderer-string-domain = { workspace = true }
 url = { workspace = true }
 
 [dev-dependencies]
+math.workspace = true
 raster.workspace = true
 fonts.workspace = true
 renderer-layout = { workspace = true }

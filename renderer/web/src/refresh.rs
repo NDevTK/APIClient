@@ -2,6 +2,9 @@
 //! to its own once more, some seconds after it was loaded.
 
 use crate::address::{self, Resolved};
+use crate::body::{self, Response};
+use crate::frames;
+use crate::headers::Headers;
 use crate::history;
 use crate::member::web;
 use crate::referrer;
@@ -34,9 +37,20 @@ pub fn meta(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
         let v = attributes::get(mem, r, QName::plain(store.name(name)))?;
         Some(text::whole(store, mem, v).to_string())
     };
-    let is_one = get("http-equiv").is_some_and(|word| word.eq_ignore_ascii_case("refresh"));
+    // Chrome 159 asks the sandbox as the element comes and of no header, where the standard asks as the refresh comes due.
+    let is_one = get("http-equiv").is_some_and(|word| word.eq_ignore_ascii_case("refresh"))
+        && frames::flags(interpreter, mem).acts_alone();
     if let Some(content) = get("content").filter(|_| is_one) {
         plan(interpreter, mem, &content);
+    }
+}
+
+/// What the header of the reply says that the document of a frame was made of.
+pub fn of_reply(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Response>) {
+    let headers = body::headers(mem, r);
+    if let Some(value) = Headers::get(interpreter.store, mem, headers, "refresh") {
+        let value = text::whole(interpreter.store, mem, value).to_string();
+        plan(interpreter, mem, &value);
     }
 }
 
