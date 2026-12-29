@@ -13,10 +13,13 @@ use apiclient_view::surface::{
     RowKey, SentHere,
 };
 
+use crate::egress_url::origin_serialization;
 use crate::groups::{self, Groups, Moved};
 use crate::json_fields::{self, Way};
 use crate::observed::{self, Endpoint, Exchange, Kept};
 use crate::splits::{self, Splits};
+use crate::template;
+use url::Url;
 
 #[derive(Debug)]
 pub struct RecordStore {
@@ -245,6 +248,23 @@ impl RecordStore {
         let mut methods = methods.into_iter();
         here.method = methods.next().filter(|_| methods.next().is_none()).cloned();
         here
+    }
+
+    /// The endpoints that take requests to this address: see `Groups::at`.
+    pub fn endpoints_at(&self, method: &str, address: &str) -> Vec<GroupKey> {
+        let Some(url) = Url::parse(address, None) else {
+            return Vec::new();
+        };
+        let path = url.path();
+        let (template, mut values) = template::of(path.strip_prefix('/').unwrap_or(path), false);
+        let mut key = GroupKey {
+            origin: origin_serialization(&url),
+            method: method.to_owned(),
+            template,
+            operation: None,
+        };
+        self.splits.apply(&mut key, &mut values);
+        self.groups.at(&key)
     }
 
     /// See `Groups::list_of`.
