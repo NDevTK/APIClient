@@ -1,7 +1,6 @@
 //! What the solver panel shows: the state the zone keeps of it, which panel_page.rs writes as a document, and what the person asks of it by
 //! an act on a part of it. A selected record's detail stands in the place of the list (record_detail.rs).
 
-use apiclient_view::endpoint::GroupKey;
 use apiclient_view::surface::{Construct, RowKey};
 
 use crate::record_detail::{CopyForm, DetailLine};
@@ -13,17 +12,14 @@ pub enum Tab {
     Findings,
     /// The requests the page's code composes, and the ways another party hands it input.
     Api,
-    /// The requests the egress decision held back.
-    NotSent,
     /// The engine code runs crossed that is not built, which what they computed after it rests on.
     Gaps,
 }
 
 /// Each tab with the word its elements carry and its name.
-pub const TABS: [(Tab, &str); 4] = [
+pub const TABS: [(Tab, &str); 3] = [
     (Tab::Findings, "Findings"),
     (Tab::Api, "API"),
-    (Tab::NotSent, "Not sent"),
     (Tab::Gaps, "Gaps"),
 ];
 
@@ -79,25 +75,13 @@ pub enum Sort {
     Learned,
 }
 
-/// What a row shows: a row of the store, the refused requests to one endpoint, a gap construct runs crossed, or a section's heading.
+/// What a row shows: a row of the store, a gap construct runs crossed, or a section's heading.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum RowRef {
     Row(RowKey),
-    Refused(RefusedAt),
     Gap(Construct),
     Section(Heading),
 }
-
-/// Where requests went that the zone kept back.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum RefusedAt {
-    Endpoint(GroupKey),
-    /// By the method: no record names an endpoint that takes it, or several operations have it.
-    Address(String, String),
-}
-
-/// The requests that one signal value had the zone keep back at one origin: that, the signal and its value.
-pub type Refusal = (String, String, String);
 
 /// What a row's colour says beside its words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,8 +128,6 @@ pub enum Mark {
     Unsent,
     /// It stands behind a check that this visit did not pass.
     Checked,
-    /// The zone kept it back.
-    Held,
 }
 
 /// One row, and what it is.
@@ -177,8 +159,6 @@ pub struct Detail {
     pub lists: Vec<RowKey>,
     /// Whether the record has left the store since it was selected.
     pub gone: bool,
-    /// The refusal group whose grant the detail's Grant control asks the zone to confirm; None hides it.
-    pub grant: Option<Refusal>,
     /// The forms its request can be copied in; none hides the row of buttons.
     pub copies: Vec<CopyForm>,
     /// The Send button's word; None hides it.
@@ -203,7 +183,7 @@ pub type Count = (usize, usize);
 pub struct PanelState {
     pub tab: Tab,
     /// Per tab in TABS' order.
-    pub counts: [Count; 4],
+    pub counts: [Count; TABS.len()],
     /// The filter's text, and the text around the caret while the person types it.
     pub filter: String,
     pub typing: Option<(String, String)>,
@@ -212,8 +192,6 @@ pub struct PanelState {
     /// Whether the list holds only what an attacker chooses a part of, where the tab offers that.
     pub attacker: Option<bool>,
     pub rows: Vec<RowView>,
-    /// What holds for them but where one says something else, or nothing.
-    pub above: String,
     /// The place of the selected row among them.
     pub selected: Option<usize>,
     /// The selected row's detail, shown in place of the list; None while the list is shown.
@@ -265,12 +243,11 @@ impl PanelState {
     pub fn of(tab: Tab, rows: Vec<RowView>) -> PanelState {
         PanelState {
             tab,
-            counts: [(0, 0); 4],
+            counts: [(0, 0); TABS.len()],
             filter: String::new(),
             typing: None,
             sort: None,
             attacker: None,
-            above: String::new(),
             selected: None,
             rows,
             detail: None,
@@ -294,8 +271,6 @@ pub enum PanelIntent {
     Row(usize),
     /// Back from a detail to the list.
     List,
-    /// The grant a refusal group's detail offers, which the zone confirms on its own surface.
-    Grant,
     /// The person's page navigated to the address that proves the shown finding, as if they had typed it.
     Open,
     /// The shown record's request put on the clipboard.

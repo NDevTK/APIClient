@@ -7,8 +7,8 @@ use apiclient_messages::visit::NavigationType;
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::fetch::Asker;
 use apiclient_zone::chrome_request::CacheMode;
-use apiclient_zone::egress_policy::{Actor, Asker, Body, Bytes, Driven, Pinned, Reach};
 use fetch_metadata::{Destination, Mode};
 
 use crate::fetch::{DocumentRecord, FetchRequest, ZoneFetch, serialized_origin};
@@ -116,7 +116,7 @@ pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, S
         let bytes: Option<Vec<u8>> = value.chars().map(|c| u8::try_from(c).ok()).collect();
         let bytes =
             bytes.ok_or_else(|| format!("`{name}` holds a character a header cannot carry"))?;
-        page_headers.push((name.clone().into_bytes(), bytes, Bytes::Concrete));
+        page_headers.push((name.clone().into_bytes(), bytes));
     }
     if f.body.is_some() && matches!(f.method.as_str(), "GET" | "HEAD") {
         return Err(format!("a {} request has no body", f.method));
@@ -136,17 +136,7 @@ pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, S
         referrer: Some(s.record.url().to_owned()),
         referrer_policy: s.record.referrer_policy,
         page_headers,
-        body_class: if f.body.is_some() {
-            Body::Concrete
-        } else {
-            Body::None
-        },
         body: f.body.clone(),
-        provenance: Reach::Derived,
-        pinned: Pinned::Unpinned,
-        driven: Driven::Undriven,
-        address: Bytes::Concrete,
-        actor: Actor::Tool,
         use_cors_preflight: false,
         integrity: String::new(),
         cache_mode: CacheMode::Default,
@@ -156,7 +146,7 @@ pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, S
         is_behind: false,
         client: Some(s.record.clone()),
         user_activation: false,
-        asker: Asker::PersonSend,
+        asker: Asker::Send,
         // A redirect's target is another request, which the person has not been shown.
         asks_redirects: true,
         is_prefetch: false,
@@ -175,7 +165,6 @@ pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, S
 mod tests {
     use super::*;
     use crate::document_place::DocumentPlace;
-    use apiclient_zone::egress_policy::DocRecord;
     use apiclient_zone::request_referrer::ReferrerPolicy;
     use csp::sandbox::Flags;
 
@@ -186,11 +175,6 @@ mod tests {
                 name: "d1".to_owned(),
                 place: DocumentPlace::new(url.to_owned(), crate::fetch::origin_of_url(&u)),
                 referrer_policy: ReferrerPolicy::default(),
-                record: DocRecord {
-                    reach: Reach::Observed,
-                    driven: false,
-                    pinned: false,
-                },
                 is_worker: false,
                 is_cross_site: false,
                 is_without_same_site: false,
@@ -239,7 +223,7 @@ mod tests {
         let r = request(&filled(&[("X-Key", "k")]), &s, false).expect("a request");
         assert_eq!(r.credentials, Credentials::Omit);
         assert_eq!(r.referrer.as_deref(), Some("https://app.test/a"));
-        assert_eq!(r.asker, Asker::PersonSend);
+        assert_eq!(r.asker, Asker::Send);
         assert!(r.asks_redirects, "one send is one request");
         assert_eq!(
             *r.client.expect("a document").origin(),

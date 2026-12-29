@@ -9,9 +9,9 @@ use apiclient_net_stack::json_object;
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::fetch::Asker;
 use apiclient_view::surface::Reached;
 use apiclient_zone::chrome_request::CacheMode;
-use apiclient_zone::egress_policy::{Actor, Body, Bytes, DocRecord, Driven, Pinned, Reach, Role};
 use apiclient_zone::request_referrer::ReferrerPolicy;
 use csp::Stated;
 use csp::permissions::{Inherited, Policy as Permissions};
@@ -91,31 +91,16 @@ pub fn request(to: To<'_>) -> FetchRequest {
             .by
             .map_or(ReferrerPolicy::UnsafeUrl, |by| by.referrer_policy),
         page_headers: headers
-            .map(|(name, value)| (name.into_bytes(), value.into_bytes(), Bytes::Concrete))
+            .map(|(name, value)| (name.into_bytes(), value.into_bytes()))
             .collect(),
-        body_class: match form.body {
-            Some(_) => Body::Concrete,
-            None => Body::None,
-        },
         body: form.body,
-        provenance: match to.whose {
-            Whose::Person => Reach::Observed,
-            Whose::Page { .. } => Reach::Derived,
-        },
-        pinned: Pinned::Unpinned,
-        driven: Driven::Undriven,
-        address: Bytes::Concrete,
-        actor: match to.whose {
-            Whose::Person => Actor::Tool,
-            Whose::Page { .. } => Actor::Page,
-        },
         use_cors_preflight: false,
         integrity: String::new(),
         not_before: Instant::now(),
         is_behind: false,
         client: to.by.cloned(),
         user_activation: to.whose != Whose::Page { is_active: false },
-        asker: Role::Person.into(),
+        asker: Asker::Person,
         asks_redirects: false,
         is_prefetch: false,
         guards: Arc::new([]),
@@ -147,11 +132,6 @@ pub fn attackers_page() -> DocumentRecord {
         name: ROOT.to_owned(),
         place: DocumentPlace::new(url.to_owned(), origin),
         referrer_policy: ReferrerPolicy::NoReferrer,
-        record: DocRecord {
-            reach: Reach::Observed,
-            driven: false,
-            pinned: false,
-        },
         is_worker: false,
         is_cross_site: false,
         is_without_same_site: false,
@@ -348,11 +328,6 @@ pub fn document(
             name: ROOT.to_owned(),
             place: DocumentPlace::new(url, origin),
             referrer_policy: stated_policy(&response.headers).unwrap_or_default(),
-            record: DocRecord {
-                reach: Reach::Observed,
-                driven: false,
-                pinned: false,
-            },
             is_worker: false,
             is_cross_site: sandbox.is_alone(),
             is_without_same_site: false,

@@ -4750,6 +4750,12 @@ impl Visited {
         });
         let from = (by.as_ref().unwrap_or(record), self.namer_of(who, &asked)?);
         let request = requests::request(&asked, from, who.is_visits, since, zone.opaque())?;
+        if !who.is_visits && asked.destination == Destination::Socket {
+            // Residual. Not covered: a WebSocket that a path of the solver opens. The next diff builds: one whose messages both ways are of that
+            // path. Absence shows as: a path that goes on with no message of a server, where the page's own has some.
+            self.answers(false, &asked, Answer::Unsent, 0);
+            return Ok(None);
+        }
         let mut request = request;
         let is_told = |of: &&String| self.events.values().any(|told| told.referrer == **of);
         if let Some(referrer) = asked.referrer.as_ref().filter(is_told) {
@@ -4757,7 +4763,7 @@ impl Visited {
         }
         let told = self.events.values().flat_map(|told| &told.headers);
         for (name, value) in told {
-            let is_it = |(own, of, _): &(Vec<u8>, Vec<u8>, _)| {
+            let is_it = |(own, of): &(Vec<u8>, Vec<u8>)| {
                 own.eq_ignore_ascii_case(name.as_bytes()) && of == value
             };
             request.page_headers.retain(|of| !is_it(of));

@@ -9,17 +9,13 @@ use std::collections::{BTreeSet, HashMap};
 use apiclient_view::endpoint::GroupKey;
 use apiclient_view::identity::Identity;
 use apiclient_view::surface::{
-    ApiRow, Attacked, Body, BodyContent, Construct, Feed, FindingRow, GapRow, RefusedRow, Row,
-    RowKey, SentHere,
+    ApiRow, Attacked, Body, BodyContent, Construct, Feed, FindingRow, GapRow, Row, RowKey, SentHere,
 };
 
-use crate::egress_url::origin_serialization;
 use crate::groups::{self, Groups, Moved};
 use crate::json_fields::{self, Way};
 use crate::observed::{self, Endpoint, Exchange, Kept};
 use crate::splits::{self, Splits};
-use crate::template;
-use url::Url;
 
 #[derive(Debug)]
 pub struct RecordStore {
@@ -250,23 +246,6 @@ impl RecordStore {
         here
     }
 
-    /// The endpoints that take requests to this address: see `Groups::at`.
-    pub fn endpoints_at(&self, method: &str, address: &str) -> Vec<GroupKey> {
-        let Some(url) = Url::parse(address, None) else {
-            return Vec::new();
-        };
-        let path = url.path();
-        let (template, mut values) = template::of(path.strip_prefix('/').unwrap_or(path), false);
-        let mut key = GroupKey {
-            origin: origin_serialization(&url),
-            method: method.to_owned(),
-            template,
-            operation: None,
-        };
-        self.splits.apply(&mut key, &mut values);
-        self.groups.at(&key)
-    }
-
     /// See `Groups::list_of`.
     pub fn list_of(&self, key: &GroupKey, at: usize) -> Option<&GroupKey> {
         self.groups.list_of(key, at)
@@ -401,7 +380,7 @@ impl RecordStore {
     pub fn forgets(&mut self, is_its: impl Fn(&str) -> bool, is_document: impl Fn(usize) -> bool) {
         let is_of = |key: &&RowKey| match key {
             RowKey::Gap(partition, _) | RowKey::Record(partition, _) => is_its(partition),
-            RowKey::Group(_) | RowKey::Observed(_) | RowKey::Refused(_) => false,
+            RowKey::Group(_) | RowKey::Observed(_) => false,
         };
         let gone: Vec<RowKey> = self.feed.keys().filter(is_of).cloned().collect();
         for key in gone {
@@ -454,24 +433,6 @@ impl RecordStore {
                 });
             }
         }
-    }
-
-    /// A request the zone's egress decision refused (fetch.rs's RefusedRequest), recorded beside the solver's
-    /// rows, or restated with its sightings and witnesses since; its identity and its first refusal's order never
-    /// change.
-    pub fn refused(&mut self, row: RefusedRow) {
-        if let Some(Row::Refused(was)) = self.feed.get(&RowKey::Refused(row.seq)) {
-            assert!(
-                (&was.method, &was.url, &was.signal, &was.value)
-                    == (&row.method, &row.url, &row.signal, &row.value)
-                    && was.sightings < row.sightings
-                    && row.witnesses.starts_with(&was.witnesses),
-                "refused row {} was restated as another request, or with fewer sightings or witnesses; the zone \
-                 keeps each refused request under its first refusal's order and only adds to it",
-                row.seq
-            );
-        }
-        self.feed.upsert(Row::Refused(Box::new(row)));
     }
 
     /// The documents the API record `key` was seen in, oldest first: the zone's own records of them. A row says only which

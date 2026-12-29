@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::fetch::Asker;
 use apiclient_messages::caches::{Head, Header as Kept, Kind};
 use apiclient_messages::own::Own;
 use apiclient_messages::service_workers;
@@ -16,7 +17,6 @@ use apiclient_messages::{
 use apiclient_renderer::{Answer, Asked, Comes, Reply};
 use apiclient_zone::chrome_request::{CacheMode, SUBPROTOCOLS};
 use apiclient_zone::cors::{exposed_names, exposed_response_header};
-use apiclient_zone::egress_policy::{Actor, Body, Bytes, Driven, Pinned, Reach, Role};
 use apiclient_zone::request_referrer::ReferrerPolicy;
 use csp::sandbox::Flags;
 use fetch_metadata::Origin;
@@ -159,11 +159,8 @@ pub fn request(
         is_worker: document.is_worker || matches!(asked.client, Client::Blob | Client::Data),
         ..document.clone()
     };
-    let role = if own { Role::Person } else { Role::Solving };
-    // What a path computed from a text that is not the visit's holds an example.
-    let bytes = if own { Bytes::Concrete } else { Bytes::Example };
     let page_headers = fields
-        .map(|(name, value)| (name.clone().into_bytes(), value.clone(), bytes))
+        .map(|(name, value)| (name.clone().into_bytes(), value.clone()))
         .collect();
     Ok(FetchRequest {
         method: asked.method.clone(),
@@ -192,24 +189,6 @@ pub fn request(
         },
         page_headers,
         body: asked.body.clone(),
-        body_class: match (&asked.body, own) {
-            (None, _) => Body::None,
-            (Some(_), true) => Body::Concrete,
-            (Some(_), false) => Body::Example,
-        },
-        provenance: if asked.way.forced {
-            Reach::Forced
-        } else {
-            Reach::Derived
-        },
-        pinned: if asked.way.pinned {
-            Pinned::Pinned
-        } else {
-            Pinned::Unpinned
-        },
-        driven: Driven::Undriven,
-        address: bytes,
-        actor: Actor::Page,
         use_cors_preflight: false,
         integrity: asked.integrity.clone(),
         cache_mode: match asked.cache {
@@ -231,7 +210,7 @@ pub fn request(
         is_behind: false,
         client: Some(client),
         user_activation: false,
-        asker: role.into(),
+        asker: if own { Asker::Person } else { Asker::Solver },
         asks_redirects: asked.redirect != Redirect::Follow,
         is_prefetch: asked.is_prefetch,
         guards,
@@ -683,7 +662,6 @@ pub mod tests {
     use super::*;
     use apiclient_messages::{Cache, Document, FrameOf, Request, Str, Way};
     use apiclient_net::Header;
-    use apiclient_zone::egress_policy::DocRecord;
 
     #[test]
     fn a_server_has_what_is_at_an_address_of_its_scheme() {
@@ -705,11 +683,6 @@ pub mod tests {
                 crate::fetch::origin_of_url(&url::Url::parse(address, None).expect("an address")),
             ),
             referrer_policy: apiclient_zone::request_referrer::ReferrerPolicy::default(),
-            record: DocRecord {
-                reach: Reach::Observed,
-                driven: false,
-                pinned: false,
-            },
             is_worker: false,
             is_cross_site: false,
             is_without_same_site: false,
@@ -790,44 +763,22 @@ pub mod tests {
         }
     }
 
-    /// Whose request it is, and how its path came to be, is what the egress decision reads.
+    /// Whose request it is goes by whose path the zone has asked for, whatever its renderer says of that path.
     #[test]
-    fn a_request_is_judged_by_its_way() {
+    fn a_request_is_of_whom_the_zone_knows() {
         let now = Instant::now();
-        let own = request(&asked(), (&document(), None), true, now, 7).expect("a request");
-        assert_eq!(
-            (own.provenance, own.pinned),
-            (Reach::Derived, Pinned::Unpinned)
-        );
-        assert_eq!(
-            (own.address, own.body_class),
-            (Bytes::Concrete, Body::Concrete)
-        );
-        assert_eq!(own.asker, Role::Person.into());
-        assert_eq!(own.client.expect("its document").url(), document().url());
-        let way = Way {
-            forced: true,
-            pinned: true,
-        };
-        let other = request(
-            &Asked { way, ..asked() },
-            (&document(), None),
-            false,
-            now,
-            7,
-        )
-        .expect("a request");
-        assert_eq!(
-            (other.provenance, other.pinned),
-            (Reach::Forced, Pinned::Pinned)
-        );
-        assert_eq!(other.asker, Role::Solving.into());
-        let left = request(&asked(), (&document(), None), false, now, 7).expect("a request");
-        assert_eq!(left.asker, Role::Solving.into());
-        assert_eq!(
-            (other.address, other.body_class),
-            (Bytes::Example, Body::Example)
-        );
+        for (own, asker) in [(true, Asker::Person), (false, Asker::Solver)] {
+            for forced in [false, true] {
+                let way = Way {
+                    forced,
+                    pinned: forced,
+                };
+                let of = Asked { way, ..asked() };
+                let of = request(&of, (&document(), None), own, now, 7).expect("a request");
+                assert_eq!(of.asker, asker);
+                assert_eq!(of.client.expect("its document").url(), document().url());
+            }
+        }
     }
 
     /// What a style sheet names says that sheet as where it comes from, by the zone's record of it.

@@ -9,10 +9,10 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::fetch::Asker;
 use apiclient_messages::Credentials;
 use apiclient_messages::visit::NavigationType;
 use apiclient_zone::chrome_request::CacheMode;
-use apiclient_zone::egress_policy::{Actor, Body, Bytes, Driven, Pinned, Reach, Role};
 use fetch_metadata::{Destination, Mode};
 use url::Url;
 
@@ -81,12 +81,6 @@ pub fn request(address: &str, document: &DocumentRecord) -> FetchRequest {
         referrer_policy: document.referrer_policy,
         page_headers: Vec::new(),
         body: None,
-        body_class: Body::None,
-        provenance: Reach::Derived,
-        pinned: Pinned::Unpinned,
-        driven: Driven::Undriven,
-        address: Bytes::Concrete,
-        actor: Actor::Page,
         use_cors_preflight: false,
         integrity: String::new(),
         cache_mode: CacheMode::Default,
@@ -96,7 +90,7 @@ pub fn request(address: &str, document: &DocumentRecord) -> FetchRequest {
         is_behind: false,
         client: Some(document.clone()),
         user_activation: false,
-        asker: Role::Person.into(),
+        asker: Asker::Person,
         asks_redirects: false,
         is_prefetch: false,
         guards: Arc::new([]),
