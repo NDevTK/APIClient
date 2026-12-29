@@ -1047,6 +1047,8 @@ impl<'s> Interpreter<'s> {
         let mut begun = work.left();
         let mut left = begun;
         let mut code: &Code = store.code(running(mem, stack.frame()));
+        // Its instructions beside it, so that the next one is no load away.
+        let mut ops: &[Op] = &code.ops;
         let mut frame: &mut [Value; FRAME] = stack.frame();
         let mut pc = resting(frame);
 
@@ -1072,6 +1074,7 @@ impl<'s> Interpreter<'s> {
                 (realm, begun) = (self.realm, work.left());
                 (left, frame) = (begun, stack.frame());
                 code = store.code(running(mem, frame));
+                ops = &code.ops;
                 pc = resting(frame);
                 continue;
             }};
@@ -1207,7 +1210,7 @@ impl<'s> Interpreter<'s> {
                 rest!(Rest::Quantum);
             }
             left -= 1;
-            let op = code.ops[pc];
+            let op = ops[pc];
             pc += 1;
             match op {
                 Op::Move { to, from } => at!(to) = at!(from),
@@ -2070,6 +2073,7 @@ impl<'s> Interpreter<'s> {
                             invoke!(from, count, at!(from + 1), Value::UNDEFINED);
                         }
                         code = called;
+                        ops = &code.ops;
                         pc = 0;
                         let given = 2 + count.min(code.parameters) as usize;
                         let function = cell::FUNCTION as usize;
@@ -2168,6 +2172,7 @@ impl<'s> Interpreter<'s> {
                     let outer = mem.get(r).own_cell(function::ENVIRONMENT);
                     at!(cell::PC) = Value::int(pc as i32);
                     code = called;
+                    ops = &code.ops;
                     pc = 0;
                     let given = 2 + count.min(code.parameters) as usize;
                     let function = cell::FUNCTION as usize;
@@ -2221,9 +2226,10 @@ impl<'s> Interpreter<'s> {
                         return Leave::Frames;
                     }
                     code = store.code(running(mem, frame));
+                    ops = &code.ops;
                     pc = resting(frame);
                     // The caller's instruction before the one it goes on at is the call, which says where the result goes.
-                    match code.ops[pc - 1] {
+                    match ops[pc - 1] {
                         Op::Call { to, .. } => at!(to) = value,
                         // §10.2.2, step 10: only an object takes the place of the new one.
                         Op::New { to, .. } => {
