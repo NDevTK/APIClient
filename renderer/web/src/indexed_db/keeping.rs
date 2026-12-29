@@ -203,7 +203,7 @@ fn changed_by(store: &Store, mem: &Mem, r: Ref<Transaction>) -> (Vec<Changed>, V
 }
 
 /// The cells of a store in what `commits` asks: the store, whether its head is said, whether all its records are, a `Row` of the keys that are gone, and
-/// one of the records: the key, what is beside it, and the value as `kept::write` lays it out or as it came.
+/// one of the records: the key, what is beside it, and the bytes of the value.
 const EACH: u32 = 5;
 const EACH_RECORD: usize = 3;
 
@@ -273,13 +273,23 @@ pub fn commits(s: &mut Step<'_, '_>) -> Next {
             let keep = web(store).keep;
             return s.run(keep, [value, Value::HOLE], KEPT, 2);
         }
-        None => s.at(KEPT),
+        None => {
+            let bytes = kept::bytes(s.interpreter, s.mem, s.row(KEPT));
+            s.work.charge(bytes.len() as u64 / 8);
+            held(s.mem, &bytes)
+        }
     };
     for cell in [of(s, 1), of(s, 2), kept] {
         Row::push(s.mem, Row::at(into), cell);
     }
     s.work.charge(4);
     s.give(NEXT, Value::int(at as i32 + 1), 1)
+}
+
+fn held(mem: &mut Mem, bytes: &[u8]) -> Value {
+    let kept = Bytes::of(mem, bytes.len() as u32, None);
+    Bytes::set_row(mem, kept, 0, bytes);
+    Value::handle::<{ tag::STATE }, _>(kept)
 }
 
 /// The bytes of a value that came from who runs the page, which nobody made a value of yet.
@@ -330,9 +340,9 @@ fn commit(
             .filter(|pair| mem.get(of_value::<Index>(pair[0])).flags & flag::GONE == 0)
             .map(|pair| (mem.get(of_value::<Index>(pair[0])).number, bytes(pair[1])))
             .collect(),
-        value: match as_it_came(cells[2]) {
-            Some(of) => Bytes::row(mem, of, 0, mem.get(of).length()),
-            None => kept::bytes(interpreter, mem, Row::at(cells[2])),
+        value: {
+            let of = as_it_came(cells[2]).expect("the bytes of a value");
+            Bytes::row(mem, of, 0, mem.get(of).length())
         },
     };
     let one = |cells: &[Value]| {
@@ -738,14 +748,9 @@ fn store_takes(store: &Store, mem: &mut Mem, of: Ref<ObjectStore>, said: &OfStor
         }
         let beside = List::default().extend(mem, beside);
         let beside = Row::value(Row::of(mem, beside));
-        let value = Bytes::of(mem, entry.value.len() as u32, None);
-        Bytes::set_row(mem, value, 0, &entry.value);
+        let value = held(mem, &entry.value);
         operations::take_out(store, mem, of, key);
-        let entry = Entry {
-            key,
-            beside,
-            value: Value::handle::<{ tag::STATE }, _>(value),
-        };
+        let entry = Entry { key, beside, value };
         operations::put_back(store, mem, of, entry);
     }
 }

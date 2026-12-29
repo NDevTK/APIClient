@@ -455,24 +455,34 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             tell(s.mem, new, (parent, child), s.row(ADDED), s.row(REMOVED));
             node::Changes::note_children(s.mem, parent);
             let is_ours = s.mem.get(parent).owner() == window::document(s.interpreter, s.mem);
-            if s.at(CONNECTED) != Value::TRUE || !is_ours {
+            let is_anothers =
+                !is_ours && window::showing(s.mem, s.mem.get(parent).owner()).is_some();
+            if s.at(CONNECTED) != Value::TRUE || is_anothers {
                 return Next::Return(s.at(D));
             }
+            let scripts = Row::value(Row::of(s.mem, List::default()));
+            s.set(SCRIPTS, scripts);
+            s.set_number(PLACE, 0.0);
+            s.set(AT, Value::HOLE);
+            if !is_ours {
+                if script::may_start(s.mem, parent) && !is(Mode::Move) {
+                    script::passes(s.interpreter.store, s.mem, parent);
+                }
+                return s.to(8);
+            }
             // The style sheets that this loads, and the scripts that it may start: HTML §4.12.1.1 "children changed steps" and "post-connection steps".
-            let scripts = Row::of(s.mem, List::default());
+            let scripts = Row::at(scripts);
             if script::may_start(s.mem, parent) && !is(Mode::Move) {
                 Row::push(s.mem, scripts, Value::object(parent));
             }
             if sheets::is_style(s.mem, parent) {
                 imports::update(s.interpreter, s.mem, parent, false);
             }
-            s.set(SCRIPTS, Row::value(scripts));
-            s.set_number(PLACE, 0.0);
-            s.set(AT, Value::HOLE);
             s.to(8)
         }
         8 => {
             let (added, scripts) = (*s.mem.get(s.row(ADDED)).cells, s.row(SCRIPTS));
+            let is_ours = s.mem.get(parent).owner() == window::document(s.interpreter, s.mem);
             for _ in 0..PIECE {
                 let place = s.number(PLACE) as u32;
                 let Some(root) = added.get(s.mem, place) else {
@@ -485,6 +495,13 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
                     Some(at) => node::after(s.mem, root, at).map(|found| found.0),
                 };
                 match next {
+                    // Of a document that is not shown a script is prepared alone, for which it runs nowhere else.
+                    Some(next) if !is_ours => {
+                        if script::may_start(s.mem, next) && !is(Mode::Move) {
+                            script::passes(s.interpreter.store, s.mem, next);
+                        }
+                        s.set(AT, Value::object(next));
+                    }
                     Some(next) => {
                         control::moved(s.interpreter.store, s.mem, root, next);
                         if is(Mode::Move) {
