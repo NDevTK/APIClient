@@ -215,7 +215,7 @@ fn solves(
     let mut requests = Requests::new(files.clone());
     loop {
         let is_painted = documents.values().any(Document::is_painted);
-        let done = documents.values().map(|of| of.done).sum();
+        let done = documents.values().map(|of| of.of_paths).sum();
         let next = ears.next(running.is_empty() && !is_painted, done);
         let next = match next {
             Some(Hears::Zone(message)) => Some(message),
