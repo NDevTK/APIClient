@@ -331,6 +331,37 @@ fn a_style_goes_by_what_it_inherits() {
     assert_eq!(old[8][0].named("width").number().map(|n| n.0), Some(9.0));
 }
 
+/// css-conditional-5 §5: a container of another size has others made that go by it, by a unit in a rule or in a custom property, and nobody
+/// else that is in it.
+#[test]
+fn a_container_reaches_who_asks_for_it() {
+    const CSS: &[u8] = b"div { display: block; container-type: inline-size } ::before { color: red; width: var(--w) } i { width: 10cqw }\n\
+                         u { --w: 10cqw } b::after { --o: 1cqh } @container (width > 5px) { s { top: 1px } }";
+    let html = "<!doctype html><body><p>x</p><div><i>x</i><u>x</u><b>x</b><s>x</s><p>x</p><p><q>x</q></p></div>";
+    let page = Page::parse(html);
+    let read = Reader::new(false).step(CSS, &page.store, &mut Work::new(u32::MAX));
+    let Poll::Ready(sheet) = read else {
+        unreachable!("it rests with work left");
+    };
+    let sheets = vec![Used::whole(Origin::Author, Arc::new(sheet), None)];
+    let rules = Scopes::new(Arc::new(Rules::new(&sheets, &Machine::default())));
+    let mut maker = Maker::new(&page.store, rules.document(), Environment::default());
+    let mut resolver = Resolver::new(&page.heap, &page.store);
+    let elements = page.elements();
+    let row = (&mut maker, &mut resolver);
+    styles(&page, &rules, row, &elements, u32::MAX);
+    resolver.take_told();
+    resolver.resize(elements[4], Some([Some(100.0), None]));
+    let row = (&mut maker, &mut resolver);
+    let new = styles(&page, &rules, row, &elements, u32::MAX);
+    let told = resolver.take_told().expect("few");
+    let is_told: Vec<bool> = elements.iter().map(|r| told.contains(r)).collect();
+    let is_one = |at: usize| (5..9).contains(&at);
+    assert_eq!(is_told, (0..elements.len()).map(is_one).collect::<Vec<_>>());
+    let width = |at: usize, part: usize| new[at][part].named("width").number().map(|n| n.0);
+    assert_eq!([width(5, 0), width(6, 1)], [Some(10.0); 2]);
+}
+
 /// A class that no rule asks beside its own element is followed up without a look at the rest of the page.
 #[test]
 fn a_change_costs_what_it_reaches() {
