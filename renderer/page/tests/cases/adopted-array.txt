@@ -1,0 +1,82 @@
+# Google Chrome for Testing 159.0.8154.112
+what it is: [true,true,"[object Array]",true,true]
+nothing in it:  0 1px
+push: [2,"ab 2 3px"]
+push of a number: TypeError: Failed to convert value to 'CSSStyleSheet'.
+push of an object: TypeError: Failed to convert value to 'CSSStyleSheet'.
+push of null: TypeError: Failed to convert value to 'CSSStyleSheet'.
+push of nothing: [2,"ab 2 3px"]
+push of one written: NotAllowedError: Can't adopt non-constructed stylesheets.
+push of a and one written: NotAllowedError: Can't adopt non-constructed stylesheets.
+behind that: abc 3 4px
+an index: bbc 3 4px
+an index at the end: bbca 4 2px
+an index behind the end: TypeError: 'set' on proxy: trap returned falsish for property '9'
+an index behind the end, by Reflect: [false,"bbca 4 2px"]
+an index of what is no sheet: TypeError: Failed to convert value to 'CSSStyleSheet'.
+an index as text: [5,true,"bbca 4 2px"]
+length less: b 1 3px
+length more: TypeError: 'set' on proxy: trap returned falsish for property 'length'
+length more, by Reflect: false
+length of no number: RangeError: The provided length is invalid.
+length as text: b 1 3px
+length by an object: b 1 3px
+length that throws: Error: mine
+length is asked twice: [2,"b 1 3px"]
+length that says two things: RangeError: The provided length is invalid.
+length of a symbol: TypeError: Cannot convert a Symbol value to a number
+splice: [1,true,true,"bc 2 4px"]
+unshift: [3,"abc 3 4px"]
+reverse: cba 3 2px
+sort: acb 3 3px
+pop: [true,"ac 2 4px"]
+shift: [true,"c 1 4px"]
+fill: c 1 4px
+concat: [2,true,"c 1 4px"]
+filter: 1
+copyWithin: abb 3 3px
+delete of the last: [true,"ab 2 3px"]
+delete of the first: TypeError: 'deleteProperty' on proxy: trap returned falsish for property '0'
+delete behind the end, by Reflect: [false,false,false,true]
+delete of length: TypeError: 'deleteProperty' on proxy: trap returned falsish for property 'length'
+descriptors: [[true,true,true,true],[2,true,false,false],true]
+has: [true,false,true,true,false,true]
+keys: [["0","1"],["0","1","length"]]
+define an index as a value: [true,"cb 2 3px"]
+define an index as a value that cannot be configured: [false,"cb 2 3px"]
+define an index as a value that cannot be written: [false,"cb 2 3px"]
+define an index as a value that is hidden: [false,"cb 2 3px"]
+define an index as a getter: [false,"cb 2 3px"]
+define an index as a setter: [false,"cb 2 3px"]
+define an index as nothing: TypeError: Failed to convert value to 'CSSStyleSheet'.
+define an index as what it is: TypeError: Failed to convert value to 'CSSStyleSheet'.
+define an index as no configuring: [false,"cb 2 3px"]
+define an index as no writing: [false,"cb 2 3px"]
+define an index as a value that is no sheet: TypeError: Failed to convert value to 'CSSStyleSheet'.
+define behind the end: [true,"cb 2 3px"]
+define at the end: [true,"cba 3 2px"]
+define length as less: [true,"c 1 4px"]
+define length as more: [true,"c 1 4px"]
+define length as nothing: RangeError: The provided length is invalid.
+define length as a getter: [false,"c 1 4px"]
+define length as what cannot be written: [false,"c 1 4px"]
+define length as what is seen: [false,"c 1 4px"]
+define length as what can be configured: [false,"c 1 4px"]
+define length as what it is: RangeError: The provided length is invalid.
+define length as a value and what it is: [true,"c 1 4px"]
+defineProperty that is refused: TypeError: 'defineProperty' on proxy: trap returned falsish for property 'length'
+a name of its own: [1,[1,true,true,true],["0","length","mine"],true,true]
+freeze: TypeError: 'preventExtensions' on proxy: trap returned falsish
+preventExtensions: [false,true]
+a prototype: [true,1]
+made of it: TypeError: Failed to convert value to 'CSSStyleSheet'.
+a name set on what is made of it: [false," 0 1px"]
+given: [true,"aba 3 2px"]
+given itself: aba 3 2px
+given a set: cb 2 3px
+given one written: NotAllowedError: Failed to set the 'adoptedStyleSheets' property on 'Document': Can't adopt non-constructed stylesheets.
+behind that: a 1 2px
+given a number in it: TypeError: Failed to set the 'adoptedStyleSheets' property on 'Document': Failed to convert value to 'CSSStyleSheet'.
+behind that: a 1 2px
+a shadow root: ["auto","5","auto","5","auto",true]
+another document's: NotAllowedError: Sharing constructed stylesheets in multiple documents is not allowed

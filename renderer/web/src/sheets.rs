@@ -869,11 +869,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     let document = window::document(interpreter, mem);
     let seen = Changes::count(mem, document);
     let sizes = window::sizes(interpreter, mem);
-    let is_now = |old: &Arc<Styled>| {
-        let is_so = (old.seen, old.sizes) == (seen, sizes) && old.adopted.is_now(mem);
-        let is_so = is_so && !old.fonts.is_old();
-        is_so && old.trees.iter().all(|of| of.adopted.is_now(mem))
-    };
+    let is_now = |old: &Arc<Styled>| (old.seen, old.sizes) == (seen, sizes) && !old.fonts.is_old();
     if let Some(all) = mem.derived::<All>()
         && let Some((_, Of::Now(old, _))) = all.0.iter().find(|(of, _)| *of == document)
         && is_now(old)

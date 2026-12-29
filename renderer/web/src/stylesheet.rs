@@ -6,16 +6,14 @@
 //! text that it stood in.
 //!
 //! Residual. Not covered: a declarations rule that a change puts beside other declarations, which one text cannot tell apart and which
-//! ends the path by its name; what the rules say beside `cssText`, their names for one; and the error of
-//! an array of adopted sheets that is given something else by a method of arrays, which is left out. The next diffs build: a mark
-//! between such declarations; the members of each interface; and an observable array. Absence shows as: a
-//! visit that states the declarations rule as what it lacks, `CSSKeyframesRule.name` that is undefined, and a sheet that a page pushes
-//! to `adoptedStyleSheets` by mistake without an error.
+//! ends the path by its name; and what the rules say beside `cssText`, their names for one. The next diffs build: a mark between such
+//! declarations; and the members of each interface. Absence shows as: a visit that states the declarations rule as what it lacks, and
+//! `CSSKeyframesRule.name` that is undefined.
 
 use crate::given::Given;
 use crate::member::{Built, NEW, attribute, does, web};
 use crate::tree::is_connected;
-use crate::{css, exception, imports, platform, sheets, window};
+use crate::{css, exception, imports, observable_array, platform, sheets, window};
 use renderer_base::Text;
 use renderer_css::block::Block;
 use renderer_css::rule_text::{self, Written};
@@ -100,7 +98,7 @@ fn items(mem: &Mem, row: Value) -> Vec<Value> {
     (0..list.len()).filter_map(|i| list.get(mem, i)).collect()
 }
 
-fn is_sheet(store: &Store, mem: &Mem, r: Ref<Object>) -> bool {
+pub fn is_sheet(store: &Store, mem: &Mem, r: Ref<Object>) -> bool {
     platform::implements(store, mem, r, Home::CSSStyleSheet)
 }
 
@@ -1454,22 +1452,17 @@ pub const SCOPE: &[Built] = &[
             });
             let count = refused.map_or(given.len(), |(at, _)| at);
             let array = array(call.interpreter, call.mem, this);
-            let array = array.as_object().expect("an array");
-            let list = List::default().extend(call.mem, given[..count].iter().copied());
-            let elements = property::array_elements(call.mem.get(array));
-            let of = call.mem.edit(elements);
-            (of.length, of.list, of.sparse) = (list.len(), list, Ref::NONE);
+            observable_array::put(call.mem, this, array, &given[..count]);
             if let Some((_, why)) = refused {
                 return Err(exception::throw(call, "NotAllowedError", why));
             }
-            Changes::note(call.mem, this);
             Ok(Value::UNDEFINED)
         },
     ),
 ];
 
 /// Why a scope cannot adopt a sheet, if it cannot.
-fn refusal(mem: &Mem, scope: Ref<Node>, r: Ref<Object>) -> Option<&'static str> {
+pub fn refusal(mem: &Mem, scope: Ref<Node>, r: Ref<Object>) -> Option<&'static str> {
     let document = match mem.get(scope).is_a(Kind::Document) {
         true => scope,
         false => mem.get(scope).owner(),
@@ -1489,19 +1482,14 @@ fn array(interpreter: &mut Interpreter<'_>, mem: &mut Mem, scope: Ref<Node>) -> 
     if let Some(kept) = interpreter.own_name(mem, scope, key) {
         return kept.value;
     }
-    let array = interpreter.array(mem, List::default());
+    let array = observable_array::create(interpreter, mem, scope);
     platform::keep(interpreter, mem, scope, key, array);
-    // Who has read what is adopted asks the array from now on: see `Adopted`.
-    Changes::note(mem, scope);
     array
 }
 
-/// The sheets that a document or a shadow root has adopted, in their order, as they were read. A script writes to the array as to any other,
-/// without a change of the document, so who keeps this asks whether it `is_now`.
+/// The sheets that a document or a shadow root has adopted, in their order. A write to the array is a change of the scope.
 #[derive(Clone, PartialEq, Default)]
 pub struct Adopted {
-    array: Option<Ref<Object>>,
-    elements: Vec<Value>,
     pub sheets: Vec<Ref<Object>>,
     /// The properties that a script registered: see `css::registered`.
     pub registered: Vec<Value>,
@@ -1509,37 +1497,16 @@ pub struct Adopted {
 
 impl Adopted {
     pub fn of(store: &Store, mem: &Mem, scope: Ref<Node>) -> Adopted {
-        let registered = css::registered(store, mem, scope);
         let key = platform::own_name(store, "adoptedStyleSheets");
-        let array = property::kept(store, mem, scope, key).and_then(Value::as_object);
-        let Some(array) = array else {
-            return Adopted {
-                registered,
-                ..Adopted::default()
-            };
-        };
-        let elements: Vec<Value> = elements(mem, array).collect();
-        // What is no sheet made by a script is left out.
-        let is_one = |r: &Ref<Object>| {
-            is_sheet(store, mem, *r) && cell(mem, *r, sheet::CONSTRUCTOR) != Value::NULL
-        };
-        let sheets = elements.iter().filter_map(|of| of.as_object());
+        let array = property::kept(store, mem, scope, key);
+        let items = array
+            .into_iter()
+            .flat_map(|array| observable_array::items(mem, array));
         Adopted {
-            array: Some(array),
-            sheets: sheets.filter(is_one).collect(),
-            elements,
-            registered,
+            sheets: items
+                .map(|of| of.as_object().expect("the array takes sheets alone"))
+                .collect(),
+            registered: css::registered(store, mem, scope),
         }
     }
-
-    /// Whether the array is as it was, of a scope that did not change.
-    pub fn is_now(&self, mem: &Mem) -> bool {
-        let is_so = |array| elements(mem, array).eq(self.elements.iter().copied());
-        self.array.is_none_or(is_so)
-    }
-}
-
-fn elements(mem: &Mem, array: Ref<Object>) -> impl Iterator<Item = Value> + '_ {
-    let list = *mem.get(property::array_elements(mem.get(array))).list;
-    (0..list.len()).map(move |at| list.get(mem, at).unwrap_or(Value::HOLE))
 }

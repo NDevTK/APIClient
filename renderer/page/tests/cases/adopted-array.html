@@ -1,0 +1,110 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>Web IDL §3.10 Observable array exotic objects: adoptedStyleSheets</title>
+<style>p { position: relative; top: 1px }</style>
+<p>it</p><div></div>
+<script>/*print*/</script>
+<script>
+"use strict";
+const t = (name, run) => {
+  let got;
+  try { got = run(); } catch (e) { got = e.name + ": " + e.message; }
+  print(name + ": " + (typeof got === "string" ? got : JSON.stringify(got)));
+};
+const sheet = (top) => { const s = new CSSStyleSheet; s.replaceSync(`p { top: ${top}px }`); return s; };
+const top_of = () => getComputedStyle(document.querySelector("p")).top;
+const [a, b, c] = [sheet(2), sheet(3), sheet(4)];
+const all = document.adoptedStyleSheets;
+const which = () => [...all].map((s) => s === a ? "a" : s === b ? "b" : s === c ? "c" : "?").join("") + " " + all.length + " " + top_of();
+const written = document.querySelector("style").sheet;
+
+t("what it is", () => [Array.isArray(all), all instanceof Array, Object.prototype.toString.call(all), all === document.adoptedStyleSheets, Object.isExtensible(all)]);
+t("nothing in it", which);
+t("push", () => [all.push(a, b), which()]);
+t("push of a number", () => all.push(1));
+t("push of an object", () => all.push({}));
+t("push of null", () => all.push(null));
+t("push of nothing", () => [all.push(), which()]);
+t("push of one written", () => all.push(written));
+t("push of a and one written", () => all.push(c, written));
+t("behind that", which);
+t("an index", () => { all[0] = b; return which(); });
+t("an index at the end", () => { all[all.length] = a; return which(); });
+t("an index behind the end", () => { all[9] = a; return which(); });
+t("an index behind the end, by Reflect", () => [Reflect.set(all, 9, a), which()]);
+t("an index of what is no sheet", () => { all[0] = "a"; });
+t("an index as text", () => { all["00"] = 5; return [all["00"], delete all["00"], which()]; });
+t("length less", () => { all.length = 1; return which(); });
+t("length more", () => { all.length = 3; return which(); });
+t("length more, by Reflect", () => Reflect.set(all, "length", 3));
+t("length of no number", () => { all.length = -1; });
+t("length as text", () => { all.length = "1"; return which(); });
+t("length by an object", () => { all.length = { valueOf: () => 1 }; return which(); });
+t("length that throws", () => { all.length = { valueOf() { throw new Error("mine"); } }; });
+t("length is asked twice", () => { let asked = 0; all.length = { valueOf: () => (asked += 1, 1) }; return [asked, which()]; });
+t("length that says two things", () => { let asked = 0; all.length = { valueOf: () => asked++ }; });
+t("length of a symbol", () => { all.length = Symbol("s"); });
+t("splice", () => { all.push(a, c); const out = all.splice(1, 1); return [out.length, out[0] === a, Array.isArray(out), which()]; });
+t("unshift", () => [all.unshift(a), which()]);
+t("reverse", () => { all.reverse(); return which(); });
+t("sort", () => { all.sort((x, y) => (x === a ? 0 : 1) - (y === a ? 0 : 1)); return which(); });
+t("pop", () => [all.pop() === b || all.length, which()]);
+t("shift", () => [all.shift() === a, which()]);
+t("fill", () => { all.fill(c); return which(); });
+t("concat", () => { const more = all.concat([a]); return [more.length, Array.isArray(more), which()]; });
+t("filter", () => all.filter((s) => s === c).length);
+t("copyWithin", () => { all.push(a, b); all.copyWithin(0, 1); return which(); });
+t("delete of the last", () => [delete all[all.length - 1], which()]);
+t("delete of the first", () => delete all[0]);
+t("delete behind the end, by Reflect", () => [Reflect.deleteProperty(all, 9), Reflect.deleteProperty(all, 0), Reflect.deleteProperty(all, "length"), Reflect.deleteProperty(all, "none")]);
+t("delete of length", () => delete all.length);
+const own = (key) => { const d = Object.getOwnPropertyDescriptor(all, key); return d && [d.value === a || d.value === b || d.value === c || d.value, d.writable, d.enumerable, d.configurable]; };
+t("descriptors", () => [own(0), own("length"), own(9) === undefined]);
+t("has", () => [0 in all, 9 in all, "length" in all, "push" in all, "none" in all, Object.hasOwn(all, 0)]);
+t("keys", () => [Object.keys(all), Reflect.ownKeys(all)]);
+const define = (key, to) => Reflect.defineProperty(all, key, to);
+const descriptors = {
+  "a value": { value: c }, "a value that cannot be configured": { value: c, configurable: false }, "a value that cannot be written": { value: c, writable: false },
+  "a value that is hidden": { value: c, enumerable: false }, "a getter": { get() {} }, "a setter": { set: undefined }, "nothing": {}, "what it is": { writable: true, enumerable: true, configurable: true },
+  "no configuring": { configurable: false }, "no writing": { writable: false }, "a value that is no sheet": { value: 1 },
+};
+for (const [name, to] of Object.entries(descriptors)) {
+  t("define an index as " + name, () => [define(0, to), which()]);
+}
+t("define behind the end", () => [define(9, { value: c }), which()]);
+t("define at the end", () => [define(all.length, { value: a }), which()]);
+const lengths = {
+  "less": { value: 1 }, "more": { value: 7 }, "nothing": {}, "a getter": { get() {} }, "what cannot be written": { writable: false }, "what is seen": { enumerable: true },
+  "what can be configured": { configurable: true }, "what it is": { writable: true, enumerable: false, configurable: false }, "a value and what it is": { value: 1, writable: true, enumerable: false, configurable: false },
+};
+for (const [name, to] of Object.entries(lengths)) {
+  t("define length as " + name, () => [define("length", to), which()]);
+}
+t("defineProperty that is refused", () => Object.defineProperty(all, "length", { writable: false }));
+t("a name of its own", () => { all.mine = 1; return [all.mine, own("mine"), Reflect.ownKeys(all), delete all.mine, all.mine === undefined]; });
+t("freeze", () => Object.freeze(all));
+t("preventExtensions", () => [Reflect.preventExtensions(all), Object.isExtensible(all)]);
+t("a prototype", () => { Object.setPrototypeOf(all, null); const got = [all.push === undefined, all.length]; Object.setPrototypeOf(all, Array.prototype); return got; });
+t("made of it", () => { const of = Object.create(all); of[0] = 5; return [Object.hasOwn(of, 0), of[0] === 5, which()]; });
+t("a name set on what is made of it", () => { const of = Object.create(all); of.length = 0; return [Object.hasOwn(of, "length"), which()]; });
+t("given", () => { document.adoptedStyleSheets = [a, b, a]; return [all === document.adoptedStyleSheets, which()]; });
+t("given itself", () => { document.adoptedStyleSheets = all; return which(); });
+t("given a set", () => { document.adoptedStyleSheets = new Set([c, b]); return which(); });
+t("given one written", () => { document.adoptedStyleSheets = [a, written, b]; });
+t("behind that", which);
+t("given a number in it", () => { document.adoptedStyleSheets = [c, 1]; });
+t("behind that", which);
+t("a shadow root", () => {
+  const root = document.querySelector("div").attachShadow({ mode: "open" });
+  root.innerHTML = "<b>x</b>";
+  const s = new CSSStyleSheet; s.replaceSync("b { z-index: 5; position: relative }");
+  const z = () => getComputedStyle(root.querySelector("b")).zIndex;
+  const got = [z()];
+  root.adoptedStyleSheets.push(s); got.push(z());
+  root.adoptedStyleSheets.length = 0; got.push(z());
+  root.adoptedStyleSheets = [...root.adoptedStyleSheets, s]; got.push(z());
+  root.adoptedStyleSheets.pop(); got.push(z(), root.adoptedStyleSheets !== all);
+  return got;
+});
+t("another document's", () => { const d = document.implementation.createHTMLDocument(""); d.adoptedStyleSheets.push(a); });
+</script>
