@@ -38,6 +38,7 @@ mod history_store;
 mod hover;
 mod isolation;
 mod lettering;
+mod local_storage;
 mod marker;
 mod navigation_controller;
 mod opener_policy;
@@ -72,6 +73,7 @@ mod send_form;
 mod session;
 mod session_store;
 mod site;
+mod site_data_page;
 mod site_store;
 mod solving;
 mod suggestions;
@@ -474,7 +476,9 @@ fn host_main(
     let markers = marker::MarkerStore::at(&profile.markers());
     let kept = (zooms, visited, windows, engine, permissions, markers);
     let sites = site_store::SiteStore::start(profile.site_storage(), pump.waker());
-    let mut session = Session::new(pump, net, zone, store, (fonts, sites), downloads, kept);
+    let local = local_storage::LocalStorage::at(profile.local_storage());
+    let own = (fonts, sites, local);
+    let mut session = Session::new(pump, net, zone, store, own, downloads, kept);
     // A test switch: pages run as the person has them and nothing solves them (testing/wpt).
     if has("--disable-solver") {
         session.disable_solver();
