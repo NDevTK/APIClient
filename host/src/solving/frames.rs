@@ -5,6 +5,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use apiclient_messages::timing::Load;
 use apiclient_messages::visit::{NavigationType, Owner, Size, Target, Window, Within, Zoom};
 use apiclient_messages::windows::Navigable;
 use apiclient_messages::{Cache, FrameOf, List, Policy, Request, Str};
@@ -80,8 +81,8 @@ pub enum Came {
     /// Nothing is shown: a frame that is refused, or that no server answered, is loaded, and in no other way to be told from one of another
     /// origin (measured, Chrome 159).
     Nothing,
-    /// The frame keeps the document that it has: HTML §7.4.2.2 has a 204 or a 205 go nowhere.
-    Stays,
+    /// The frame keeps the document that it has: HTML §7.4.2.2 has a 204 or a 205 go nowhere, of which alone the page is told how it came.
+    Stays(Option<Box<Load>>),
     /// So it does here, and this is a file for the person.
     ///
     /// Residual. Not covered: a file that is written as it comes, for the body of a frame's document is had whole. The next diff builds: such a
@@ -213,6 +214,7 @@ impl Container<'_> {
         let response = match outcome {
             Outcome::Response(response) => response,
             Outcome::Declined(_) => return Came::Near(outcome),
+            Outcome::Mixed => return Came::Stays(None),
             _ => return Came::Nothing,
         };
         let frame = asked.frame.as_ref().expect("it is for a frame");
@@ -222,11 +224,11 @@ impl Container<'_> {
             return if may {
                 Came::File(response)
             } else {
-                Came::Stays
+                Came::Stays(None)
             };
         }
         if matches!(response.status, 204 | 205) {
-            return Came::Stays;
+            return Came::Stays(Some(Box::new(super::requests::load(&response, true))));
         }
         let url = response.url_list.last().expect("it has one").clone();
         let url = Url::parse(&url, None).expect("the zone asked for it");
@@ -429,6 +431,7 @@ impl Container<'_> {
                 sandbox,
                 embedder,
                 is_secure,
+                prohibits_mixed: self.record.prohibits_mixed || address.scheme() == "https",
                 permissions: Arc::new(permits),
             },
             computed_type: response.computed_type,

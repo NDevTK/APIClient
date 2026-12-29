@@ -172,6 +172,7 @@ pub(super) fn record_of(key: &str, address: &str) -> Option<(DocumentRecord, Sit
         sandbox: Flags::NONE,
         embedder: embedder_policy::Policy::UnsafeNone,
         is_secure: true,
+        prohibits_mixed: url.scheme() == "https",
         permissions: Arc::default(),
     };
     Some((record, site))
@@ -199,6 +200,7 @@ fn request(asks: &Asks, client: DocumentRecord) -> FetchRequest {
         )
     });
     FetchRequest {
+        is_upgradeable: false,
         method: "GET".to_owned(),
         url: asks.address.clone(),
         destination,
