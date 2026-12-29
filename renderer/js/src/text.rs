@@ -601,16 +601,6 @@ fn own_units(store: &Store, mem: &Mem, piece: Piece, into: &mut [u16]) {
         Form::Leaf(r) => {
             let leaf = mem.get(r);
             assert!(from.end <= leaf.len as usize, "a unit past a text's end");
-            if leaf.wide == 0 && start.is_multiple_of(8) {
-                for (into, word) in into.chunks_mut(8).zip(&leaf.words[start / 8..]) {
-                    let bytes = word.to_le_bytes().map(u16::from);
-                    match <&mut [u16; 8]>::try_from(&mut *into) {
-                        Ok(into) => *into = bytes,
-                        Err(_) => into.copy_from_slice(&bytes[..into.len()]),
-                    }
-                }
-                return;
-            }
             let (bits, each) = if leaf.wide != 0 { (16, 4) } else { (8, 8) };
             for (into, i) in into.iter_mut().zip(from) {
                 *into =
@@ -969,21 +959,6 @@ pub fn whole(store: &Store, mem: &Mem, v: Value) -> Text {
     let mut units = [0; PIECE];
     read(store, mem, v, 0, &mut units[..len]);
     Text::from_units(&units[..len])
-}
-
-/// The store's name of the whole text.
-#[track_caller]
-pub fn name(store: &Store, mem: &Mem, v: Value) -> Name {
-    if let Form::Name(name) = form(mem, v) {
-        return name;
-    }
-    let len = len(store, mem, v) as usize;
-    if len > PIECE {
-        return store.intern(whole(store, mem, v));
-    }
-    let mut units = [0; PIECE];
-    read(store, mem, v, 0, &mut units[..len]);
-    store.name_of(&units[..len])
 }
 
 record! {

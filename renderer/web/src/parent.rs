@@ -104,7 +104,7 @@ pub const BY_ID: &[Built] = &[steps("getElementById", 1, |s| {
     let (this, id) = (s.object(B), s.given(0));
     if s.stage() == 0 {
         let (store, document) = (s.interpreter.store, s.mem.get(this).owner());
-        let id = text::name(store, s.mem, id);
+        let id = store.intern(text::whole(store, s.mem, id));
         if !node::has_name(store, s.mem, document, id) {
             return Next::Return(Value::NULL);
         }

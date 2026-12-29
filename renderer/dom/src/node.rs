@@ -887,7 +887,7 @@ pub fn note_name(store: &Store, mem: &mut Mem, document: Ref<Node>, name: QName,
     }
     let value = match value.as_name() {
         Some(name) => Name(name),
-        None => text::name(store, mem, value),
+        None => store.intern(text::whole(store, mem, value)),
     };
     if !has_name(store, mem, document, value) {
         let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));

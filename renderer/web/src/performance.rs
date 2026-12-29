@@ -340,7 +340,7 @@ fn clear(call: &mut Call<'_, '_>, kind: &str) -> Result<Value, Stop> {
 
 fn name(s: &Step<'_, '_>, v: Value) -> Name {
     let store = s.interpreter.store;
-    text::name(store, s.mem, v)
+    store.intern(text::whole(store, s.mem, v))
 }
 
 fn make(interpreter: &mut Interpreter<'_>, mem: &mut Mem, home: Home, parts: [Value; 5]) -> Value {

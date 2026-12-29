@@ -1559,6 +1559,11 @@ fn a_page_that_is_not_isolated_shares_none_as_in_chrome() {
 }
 
 #[test]
+fn reports_are_observed_as_in_chrome() {
+    check("reports-observed");
+}
+
+#[test]
 fn the_policies_of_headers_hold_as_in_chrome() {
     check("policies-headers");
 }

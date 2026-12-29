@@ -472,7 +472,8 @@ pub fn initialize(s: &mut Step<'_, '_>) -> Next {
             // one world for all patterns, and no SyntaxError unless the example is one.
             need!(s.take_examples(&[B, C], Assumed::Pattern));
             let store = s.interpreter.store;
-            let [source, flags] = [B, C].map(|cell| text::name(store, s.mem, s.frame[cell]));
+            let [source, flags] =
+                [B, C].map(|cell| store.intern(text::whole(store, s.mem, s.frame[cell])));
             let id = store.pattern_of(source, flags);
             s.set(PATTERN, Value::int(id as i32));
             s.enter(3);

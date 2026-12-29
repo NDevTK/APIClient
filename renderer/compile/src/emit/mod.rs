@@ -327,8 +327,6 @@ pub struct State {
     handlers: Vec<Handler>,
     /// Each with the place of the node it is a part of.
     tasks: Vec<(Task, u32)>,
-    /// The room that `value` gathers a node's tasks in, empty between two.
-    spare: Vec<Task>,
     around: Vec<Around>,
     /// The scopes that are open whose resources are disposed of.
     disposals: Vec<Disposal>,
@@ -2406,7 +2404,7 @@ impl Emitter<'_> {
 
     fn value(&mut self, at: At, to: Reg) {
         let free = self.free;
-        let mut tasks = std::mem::take(&mut self.spare);
+        let mut tasks = Vec::new();
         match self.enter_node(at) {
             Node::Number(v) => match Value::number(v).as_int() {
                 Some(value) => self.emit(Op::Int { to, value }),
@@ -2722,8 +2720,6 @@ impl Emitter<'_> {
         }
         tasks.push(Task::Free(free));
         self.plan(&tasks);
-        tasks.clear();
-        self.spare = tasks;
     }
 
     fn int(&self, at: At) -> Option<i32> {

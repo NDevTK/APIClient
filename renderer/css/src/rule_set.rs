@@ -283,24 +283,22 @@ impl Wants {
                 Simple::WebkitAny(list) | Simple::Nesting(list) => Some(list),
                 _ => None,
             };
-            let key = match combined {
-                Some(_) => None,
-                None => Key::of(all, *part),
-            };
-            let key = key.as_slice();
             let (one_of, own, around) = match combined {
                 Some(list) => {
                     let of = &lists[list.0 as usize];
-                    (of.one_of.as_deref(), &of.own[..], &of.around[..])
+                    (of.one_of.clone(), of.own.clone(), &of.around[..])
                 }
-                None => ((!key.is_empty()).then_some(key), key, &[][..]),
+                None => {
+                    let key = Key::of(all, *part);
+                    (key.map(|key| vec![key]), key.into_iter().collect(), &[][..])
+                }
             };
             if subject {
                 wants.offer(one_of, counts);
-                wants.own.extend(own);
+                wants.own.extend(&own);
             }
             if above {
-                wants.around.extend(own);
+                wants.around.extend(&own);
             }
             if subject || above {
                 wants.around.extend(around);
@@ -310,13 +308,13 @@ impl Wants {
     }
 
     /// Takes the keys in place of those it has, if they tell elements apart better.
-    fn offer(&mut self, keys: Option<&[Key]>, counts: &Counts) {
-        let better = |keys: &&[Key]| {
+    fn offer(&mut self, keys: Option<Vec<Key>>, counts: &Counts) {
+        let better = |keys: &Vec<Key>| {
             let own = self.one_of.as_ref();
             own.is_none_or(|own| counts.cost(keys) < counts.cost(own))
         };
         if let Some(keys) = keys.filter(better) {
-            self.one_of = Some(keys.to_vec());
+            self.one_of = Some(keys);
         }
     }
 

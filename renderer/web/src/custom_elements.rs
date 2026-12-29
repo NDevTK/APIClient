@@ -190,7 +190,7 @@ fn define(s: &mut Step<'_, '_>) -> Next {
     let constructor = s.given(1);
     let name = match s.given(0).as_name() {
         Some(name) => Name(name),
-        None => text::name(store, s.mem, s.given(0)),
+        None => store.intern(text::whole(store, s.mem, s.given(0))),
     };
     let member = |name: &str| Key::Name(store.name(name));
     let asks = |s: &mut Step<'_, '_>, name: &str, then| s.get(constructor, member(name), GOT, then);
@@ -221,7 +221,7 @@ fn define(s: &mut Step<'_, '_>) -> Next {
             let extends = s.given_field(2, 0);
             let mut local = name;
             if extends != Value::HOLE {
-                local = text::name(store, s.mem, extends);
+                local = store.intern(text::whole(store, s.mem, extends));
                 let text = store.text(local);
                 if is_custom_name(store, local) {
                     let why = format!("\"{text}\" is a valid custom element name");
@@ -374,7 +374,7 @@ fn names(s: &Step<'_, '_>, cell: usize) -> Vec<Name> {
     let all = (0..cells.len()).filter_map(|i| cells.get(s.mem, i));
     all.map(|v| match v.as_name() {
         Some(name) => Name(name),
-        None => text::name(store, s.mem, v),
+        None => store.intern(text::whole(store, s.mem, v)),
     })
     .collect()
 }
@@ -759,7 +759,7 @@ pub fn created(call: &mut Call<'_, '_>, name: QName, options: usize) -> Result<V
     };
     let is = match is {
         Value::HOLE => is,
-        _ => Value::name(text::name(store, call.mem, is).0),
+        _ => Value::name(store.intern(text::whole(store, call.mem, is)).0),
     };
     if let Some(found) = custom::definition(store, call.mem, document, name, is) {
         let context = web(store).context_of(store, call.mem, call.callee);

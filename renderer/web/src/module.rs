@@ -429,7 +429,7 @@ pub fn load_worker(
     let empty = Value::name(Name::EMPTY.0);
     let root = make(mem, address, Options::of(mem.get(to).how(), empty));
     mem.edit(root).request = to;
-    let key = text::name(store, mem, mem.get(to).address);
+    let key = store.intern(text::whole(store, mem, mem.get(to).address));
     let map = map_of(interpreter, mem);
     Map::add(
         store,

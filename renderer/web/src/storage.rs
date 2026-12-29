@@ -364,7 +364,7 @@ fn read(s: &mut Step<'_, '_>, of: Ref<Area>, key: Value, otherwise: Value) -> Ne
     let store = s.interpreter.store;
     let name = match key.as_name() {
         Some(name) => Name(name),
-        None => text::name(store, s.mem, key),
+        None => store.intern(text::whole(store, s.mem, key)),
     };
     let (items, key) = (s.mem.get(of).items, Value::name(name.0));
     if s.stage() == 0 {

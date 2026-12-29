@@ -111,7 +111,7 @@ fn observe(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
         let given = *call.mem.get(Row::at(names)).cells;
         for i in 0..given.len() {
             let name = given.get(call.mem, i).expect("inside the list");
-            let name = text::name(store, call.mem, name);
+            let name = store.intern(text::whole(store, call.mem, name));
             wanted = wanted.push(call.mem, filter(name));
         }
     }

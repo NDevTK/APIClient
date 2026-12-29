@@ -743,7 +743,7 @@ impl Step<'_> {
         let is = is.map_or(Value::HOLE, |is| {
             let is = match is.as_name() {
                 Some(_) => is,
-                None => Value::name(text::name(self.store, self.mem, is).0),
+                None => Value::name(self.store.intern(text::whole(self.store, self.mem, is)).0),
             };
             custom::set_is(self.mem, node, is);
             is

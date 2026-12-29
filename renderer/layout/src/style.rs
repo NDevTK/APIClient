@@ -859,20 +859,17 @@ impl Styles {
 
 /// The keywords of a value.
 pub fn words(value: &Computed) -> Vec<&'static str> {
-    each_word(value).collect()
-}
-
-fn each_word(value: &Computed) -> impl Iterator<Item = &'static str> {
     let names = &Grammar::get().keywords;
-    value.items().iter().filter_map(|item| match item {
+    let of = |item: &Item| match item {
         Item::Keyword(word) | Item::Function(word, _) => Some(names.name(*word)),
         _ => None,
-    })
+    };
+    value.items().iter().filter_map(of).collect()
 }
 
 /// The first keyword of a property, or nothing.
 pub fn word(style: &Style, name: &str) -> &'static str {
-    each_word(style.named(name)).next().unwrap_or("")
+    words(style.named(name)).first().copied().unwrap_or("")
 }
 
 /// A length or a share, or none for a word.
@@ -888,7 +885,7 @@ pub fn length(value: &Computed) -> Option<Length> {
 }
 
 fn size(value: &Computed) -> Size {
-    match each_word(value).next() {
+    match words(value).first().copied() {
         Some("min-content" | "-webkit-min-content") => Size::MinContent,
         Some("max-content" | "-webkit-max-content") => Size::MaxContent,
         Some("fit-content" | "-webkit-fit-content") if value.items().len() == 1 => Size::FitContent,
@@ -996,7 +993,7 @@ pub fn ellipsis(style: &Style) -> Option<Arc<[u16]>> {
     let value = style.named("text-overflow");
     let text = match value.items() {
         [Item::String(text)] => &value.values().texts[*text as usize],
-        _ if each_word(value).any(|word| word == "ellipsis") => return Some(Arc::new([])),
+        _ if words(value).contains(&"ellipsis") => return Some(Arc::new([])),
         _ => return None,
     };
     let is_end = |unit: &u16| matches!(unit, 0xA..=0xC | 0x85 | 0x2028 | 0x2029);
@@ -1500,7 +1497,7 @@ fn ratio(value: &Computed) -> Option<(Float, bool)> {
 }
 
 fn vertical_align(value: &Computed) -> VerticalAlign {
-    match each_word(value).next() {
+    match words(value).first().copied() {
         Some("sub") => VerticalAlign::Sub,
         Some("super") => VerticalAlign::Super,
         Some("text-top") => VerticalAlign::TextTop,
@@ -1625,7 +1622,7 @@ impl Font {
                     .values()
                     .number(*angle)
                     .is_none_or(|(angle, _)| angle >= 14.0),
-                _ => each_word(slope).next() != Some("normal"),
+                _ => words(slope).first() != Some(&"normal"),
             },
             makes: ["font-synthesis-weight", "font-synthesis-style"]
                 .map(|name| word(style, name) != "none"),

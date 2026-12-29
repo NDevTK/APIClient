@@ -197,7 +197,7 @@ fn observe(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let mut types: Vec<Value> = Vec::new();
     for name in given {
         if is_known(store, call.mem, name) {
-            let name = text::name(store, call.mem, name);
+            let name = store.intern(text::whole(store, call.mem, name));
             types.push(Value::name(name.0));
         }
     }
