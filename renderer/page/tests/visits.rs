@@ -893,7 +893,8 @@ fn windows_of_other_renderers_are_seen_and_told_of() {
     };
     let expected = [
         enters(1, 0, 0, "mine", Entered::Rests),
-        enters(2, 0, 0, "", Entered::Script),
+        // Before the other in the tree, and behind it as Chrome 159 has them.
+        enters(2, 0, 1, "", Entered::Script),
         named(0, "me"),
         named(2, "its"),
         Became::Leaves { window: 2 },
