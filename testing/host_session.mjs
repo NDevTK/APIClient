@@ -34,9 +34,8 @@ export function killsLate(host, ms) {
   let text = '';
   host.stderr.on('data', (d) => { text = (text + d).slice(-20000); });
   return setTimeout(() => {
-    console.log(`  the host is there still after ${ms / 1000} s`);
-    const stands = spawnSync('gdb', ['-p', String(host.pid), '-batch', '-ex', 'thread apply all bt 30'], { encoding: 'utf8', timeout: 60000, killSignal: 'SIGKILL' });
-    console.log(`  it wrote last:\n${text.split('\n').slice(-50).join('\n')}\n${(stands.stdout ?? '').split('\n').filter((l) => /^(#|Thread)/.test(l)).join('\n')}`);
+    const stands = spawnSync('gdb', ['-p', String(host.pid), '-batch', '-ex', 'thread apply all bt 30'], { encoding: 'utf8', timeout: 60000 });
+    console.log(`  the host is there still, and wrote last:\n${text.split('\n').slice(-50).join('\n')}\n${(stands.stdout ?? '').split('\n').filter((l) => /^(#|Thread)/.test(l)).join('\n')}`);
     host.kill('SIGKILL');
   }, ms);
 }

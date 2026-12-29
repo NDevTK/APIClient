@@ -1349,7 +1349,7 @@ impl Interpreter<'_> {
         let Some(old) = self.own(mem, r, key) else {
             return true;
         };
-        Spot::forget(self.store, mem, r, key);
+        Spot::forget(mem, r, key);
         if old.place == Place::Computed && mem.get(r).class().is_exotic() {
             return (self.store.tables.exotic.deletes)(self, mem, r, key);
         }

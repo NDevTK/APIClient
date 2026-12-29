@@ -85,19 +85,8 @@ const server = createServer((req, res) => {
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const seed = `http://a.test:${server.address().port}/a`;
 
-/* What came of the step, in an order that does not go by which connection was quicker. */
-function came() {
-  // The two pages of a step are in two processes, and which
-  // document has the key as it goes up behind one that led to another goes by how quick each was.
-  const notes = log.filter(([kind]) => kind === 'note').sort((a, b) => a[1].localeCompare(b[1]) || a[2] - b[2]).map(([, of, , text]) => `${of}: ${text}`)
-    .filter((of, i, all) => !of.includes('keyup') || all.slice(0, i).includes(of.replace('keyup', 'keydown')) && !all.some((one) => one.endsWith('hidden') || one.includes(': loads')));
-  return [...log.filter(([kind]) => kind === 'asked').map(([, ...of]) => of.join(' ')), ...notes];
-}
-
-/* The most that a step waits for what is to come of it: a machine with much to do has Chrome say it late, and then it would stand in the next step. */
-const LATE = 10000;
-/* What came of each step. Where the other browser's are known, each has until LATE to say the same: what it says else, or not, is the difference. */
-async function goes(does, others = null) {
+/* What came of each step, in an order that does not go by which connection was quicker. */
+async function goes(does) {
   const all = new Map();
   await nap(1500);
   for (const [name, acts] of STEPS) {
@@ -105,28 +94,29 @@ async function goes(does, others = null) {
     log = [];
     for (const act of acts) { await does(act); await nap(250); }
     await nap(700);
-    const wanted = JSON.stringify(others?.get(name));
-    for (const end = Date.now() + LATE; wanted && JSON.stringify(came()) !== wanted && Date.now() < end;) await nap(50);
-    all.set(name, came());
+    // The two pages of a step are in two processes, and which
+    // document has the key as it goes up behind one that led to another goes by how quick each was.
+    const notes = log.filter(([kind]) => kind === 'note').sort((a, b) => a[1].localeCompare(b[1]) || a[2] - b[2]).map(([, of, , text]) => `${of}: ${text}`)
+      .filter((of, i, all) => !of.includes('keyup') || all.slice(0, i).includes(of.replace('keyup', 'keydown')) && !all.some((one) => one.endsWith('hidden') || one.includes(': loads')));
+    all.set(name, [...log.filter(([kind]) => kind === 'asked').map(([, ...of]) => of.join(' ')), ...notes]);
   }
   return all;
 }
 
-async function chromes(others) {
-  const c = await chromeWindow(args.chrome, [800, 520], ['--disable-features=HttpsUpgrades,BackForwardCache']);
-  await c.send('Page.navigate', { url: seed });
-  await nap(1000);
-  // Its window began with a page of its own.
-  await c.send('Page.resetNavigationHistory');
-  const press = async (codes, inside = async () => {}) => {
-    for (const code of codes) { await c.pointer.key(KEYS[code][0], true); await nap(20); }
-    await inside();
-    for (const code of codes.toReversed()) { await c.pointer.key(KEYS[code][0], false); await nap(20); }
-  };
-  const click = async ([x, y]) => { await c.pointer.move(c.corner[0] + x, c.corner[1] + y); await c.pointer.button(1, true); await c.pointer.button(1, false); await nap(50); };
-  return goes((act) => (act.chord ? press(act.chord) : act.held ? press([act.held], () => click(act.click)) : click(act.click)), others).finally(() => c.stop());
-}
-if (!args.host) { for (const [name, of] of await chromes()) console.log(name, '\n   ', of.join('\n    ')); process.exit(); }
+const c = await chromeWindow(args.chrome, [800, 520], ['--disable-features=HttpsUpgrades,BackForwardCache']);
+await c.send('Page.navigate', { url: seed });
+await nap(1000);
+// Its window began with a page of its own.
+await c.send('Page.resetNavigationHistory');
+const press = async (codes, inside = async () => {}) => {
+  for (const code of codes) { await c.pointer.key(KEYS[code][0], true); await nap(20); }
+  await inside();
+  for (const code of codes.toReversed()) { await c.pointer.key(KEYS[code][0], false); await nap(20); }
+};
+const click = async ([x, y]) => { await c.pointer.move(c.corner[0] + x, c.corner[1] + y); await c.pointer.button(1, true); await c.pointer.button(1, false); await nap(50); };
+const chrome = await goes((act) => (act.chord ? press(act.chord) : act.held ? press([act.held], () => click(act.click)) : click(act.click)));
+await c.stop();
+if (!args.host) { for (const [name, of] of chrome) console.log(name, '\n   ', of.join('\n    ')); process.exit(); }
 
 const profile = mkdtempSync(join(tmpdir(), 'window-keys-'));
 log = [];
@@ -155,10 +145,9 @@ host.stdin.end();
 const kill = killsLate(host, 20000);
 const code = await ended;
 clearTimeout(kill);
-rmSync(profile, { recursive: true, force: true });
-if (args.log) writeFileSync(args.log, text);
-const chrome = await chromes(found);
 server.closeAllConnections();
 server.close();
+rmSync(profile, { recursive: true, force: true });
+if (args.log) writeFileSync(args.log, text);
 const rows = [...chrome].map(([name, of]) => [name, JSON.stringify(of) === JSON.stringify(found.get(name)), JSON.stringify(of) === JSON.stringify(found.get(name)) ? of.length : `Chrome ${JSON.stringify(of)}, host ${JSON.stringify(found.get(name))}`]);
 report(rows, { code, text });

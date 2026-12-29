@@ -242,7 +242,7 @@ impl Pump {
                     match err.raw_os_error() {
                         Some(libc::EAGAIN) => break,
                         Some(libc::EINTR) => continue,
-                        // The peer closed its end.
+                        // The peer closed its end; the read side reports it.
                         _ => {
                             broken = true;
                             break;
@@ -257,8 +257,6 @@ impl Pump {
             }
         }
         if broken {
-            // What it wrote before that is read all the same: a renderer that crashes says why.
-            self.drain(id, true);
             self.close(id, true);
             return;
         }

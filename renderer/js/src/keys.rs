@@ -390,7 +390,7 @@ pub fn covers(s: &mut Step<'_, '_>, target: Ref<Object>, from: Ref<Object>) {
         let is_open = [Value::NULL, Value::UNDEFINED, Value::TRUE, Value::FALSE];
         if is_open.contains(&own.value)
             && s.interpreter.own(s.mem, from, key).is_none()
-            && let Some(v) = Spot::covers(s.interpreter.store, s.mem, from, key, own.value)
+            && let Some(v) = Spot::covers(s.mem, from, key, own.value)
         {
             s.interpreter.define_own(s.mem, target, key, v, PLAIN);
         }

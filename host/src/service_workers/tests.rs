@@ -592,29 +592,6 @@ fn the_profile_has_what_was_installed() {
     assert!(!next.reserves((KEY, "https://a.test/a/b"), (id, false)));
 }
 
-/// What the profile has of a site that locks is not written, so it is the same as it is read again.
-#[test]
-fn a_site_that_locks_has_its_workers_end_and_no_registration_go() {
-    let mut case = Case::new();
-    let at = case.is_active("https://a.test/");
-    let kept = case.all.kept(KEY).expect("one is active");
-    let (client, documents) = (Client::Is(root(1)), [(root(1), "https://a.test/p")]);
-    case.asks(Does::Claims, Some(&at));
-    case.all.claims((KEY, 1), documents.into_iter());
-    case.acts();
-    case.all.fetches(client, fetch(1));
-    case.acts();
-    case.all.forgets_keys(|key| key != KEY);
-    assert_eq!(case.acts(), []);
-    case.all.forgets_keys(|key| key == KEY);
-    let fails = Act::Fails(FetchId::for_test(1));
-    assert_eq!(case.acts(), [Act::Ends(at), fails]);
-    assert!(!case.all.knows(KEY) && case.all.serves(client).is_none());
-    case.all.is_known(KEY, Some(&kept));
-    let id = FetchId::for_test(2);
-    assert!((case.all).reserves((KEY, "https://a.test/b"), (id, false)));
-}
-
 /// A request goes to the worker of its document, waits for one that is not active yet, and goes on or fails by what the worker says.
 #[test]
 fn a_request_has_its_answer_from_the_worker() {

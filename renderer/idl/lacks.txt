@@ -236,7 +236,6 @@ service Performance.memory
 service PerformanceEntry.id
 service Permissions.request
 service Permissions.revoke
-service PushEvent.notification
 service ReadableStream.from
 service ServiceWorkerContainer
 service ServiceWorkerGlobalScope.oncontentdelete

@@ -2,9 +2,8 @@
 //!
 //! Residual. Not covered: what an animation moves by another property than `transform`, which counts at the next change of the page; the
 //! shadow of a box, for which the box is taken; one whose lines go down, where the way that lines go is not across;
-//! what a box, or the page for the person, scrolled itself to keep its place; and a node that was taken out and put in again within one frame,
-//! which Chrome has as a new one. The next diffs build: the places with what is painted around a box, from `renderer-paint`, and a mark of
-//! what came in. Absence shows as: a card with a shadow that counts as less than in Chrome, and a list put in another order that counts.
+//! and what a box, or the page for the person, scrolled itself to keep its place. The next diffs build: the places with what is painted around
+//! a box, from `renderer-paint`. Absence shows as: a card with a shadow that counts as less than in Chrome.
 
 use crate::boxes::View;
 use crate::geometry;
@@ -17,7 +16,6 @@ use crate::timeline;
 use crate::view;
 use crate::vitals::{self, Kind, OWN};
 use crate::window;
-use renderer_base::dfail;
 use renderer_base::hash::Seeded;
 use renderer_css::style::Style;
 use renderer_css::transform::Flat;
@@ -193,10 +191,8 @@ impl Carriers {
         let mut all: Vec<_> = own.into_iter().map(|own| (own, true)).collect();
         let mut next = carrier;
         while let Some(of) = next {
-            let Some(of) = self.get(store, mem, of) else {
-                dfail!("what carries a box is seen before it");
-                break;
-            };
+            let of = self.get(store, mem, of);
+            let of = of.expect("what carries a box is seen before it");
             all.push((of, false));
             next = of.around;
         }
@@ -893,20 +889,25 @@ fn leaves(
         .collect()
 }
 
-/// Those of these nodes, and of what had its place in them, that have no box now or are in one that is clear, in which a frame looks at nothing.
+/// Those of these nodes, and of what had its place in them, that have no box now, or are in one that is wholly transparent.
 fn gone(store: &Store, view: &View<'_>, places: Ref<Map>, left: Vec<Value>) -> Vec<Ref<Node>> {
-    let (mem, mut open, mut all) = (view.mem(), left, Vec::new());
-    while let Some(key) = open.pop() {
+    let (mem, mut all) = (view.mem(), Vec::new());
+    let mut open: Vec<(Value, bool)> = left.into_iter().map(|key| (key, false)).collect();
+    while let Some((key, is_in_gone)) = open.pop() {
         let r = node::of_value(key);
-        let own = mem.get(r).is_a(Node_::Element).then_some(r);
-        let mut around = own.into_iter().chain(view.around(r));
-        if view.is_shown(r) && !around.any(|of| is_clear(&view.style(of))) {
+        let is_shown = view.is_shown(r);
+        let is_gone =
+            is_in_gone || is_shown && mem.get(r).is_a(Node_::Element) && is_clear(&view.style(r));
+        if is_shown && !is_gone {
             continue;
         }
         let entry = Map::get(store, mem, places, key);
         let beside = entry.map_or(Value::HOLE, |of| of.beside);
         if beside != Value::HOLE {
-            open.extend(mem.get(Row::at(beside)).cells.iter(mem));
+            let inside = mem.get(Row::at(beside)).cells.iter(mem);
+            // What left it for another place is seen there.
+            let stays = |key: &Value| view.around(node::of_value(*key)).any(|of| of == r);
+            open.extend(inside.map(|key| (key, is_gone && stays(&key))));
         }
         all.push(r);
     }

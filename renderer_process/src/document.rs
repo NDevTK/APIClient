@@ -367,11 +367,6 @@ impl<'s> Document<'s> {
         explorer.expect("a document runs once enough of it came")
     }
 
-    /// How much of what it did went into making paths again.
-    pub fn again(&self) -> u64 {
-        self.explorer.as_ref().map_or(0, |of| of.counts.again)
-    }
-
     pub fn is_visits(&self) -> bool {
         self.paths == Paths::Visit
     }
@@ -755,10 +750,7 @@ impl<'s> Document<'s> {
             },
             renderer_solver::Waits::Nothing => Waits::Nothing,
             renderer_solver::Waits::Answers => Waits::Answers,
-            renderer_solver::Waits::Full => {
-                debug_assert!(self.paths == Paths::All, "a visit has no paths that wait");
-                Waits::Memory
-            }
+            renderer_solver::Waits::Full => Waits::Memory,
             renderer_solver::Waits::Time(at) => Waits::Time {
                 at: at.ceil() as u32,
             },

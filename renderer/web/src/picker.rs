@@ -10,12 +10,10 @@
 mod choices;
 mod colours;
 mod dates;
-mod slides;
 pub mod suggestions;
 pub use self::choices::Choices;
 pub use self::colours::Colours;
 pub use self::dates::Dates;
-pub use self::slides::Slides;
 pub use self::suggestions::Suggested;
 
 use self::colours::Has;
@@ -30,8 +28,8 @@ use crate::target::OUTSIDE;
 use crate::tree::is_connected;
 use crate::visit::{Act, Happened, Keys, Pointer, Window, happened};
 use crate::{
-    boxes, computed, control, document, event, fonts, loading, page_focus, rendering, scroll_bar,
-    tasks, tree, typing, view, window,
+    boxes, computed, control, document, event, fonts, loading, markup, page_focus, rendering,
+    scroll_bar, tasks, tree, typing, view, window,
 };
 use renderer_css::block::Of;
 use renderer_css::properties::Property;
@@ -391,10 +389,8 @@ fn dated(s: &mut Step<'_, '_>, field: Ref<Node>) -> Ref<Dates> {
         field: states.field_with_focus(field),
         now,
     };
-    let (dates, slides) = (s.mem.make::<Dates>(0).0, s.mem.make::<Slides>(0).0);
-    let new = s.mem.edit(dates);
-    new.slides = slides;
-    new.begins(&given);
+    let dates = s.mem.make::<Dates>(0).0;
+    s.mem.edit(dates).begins(&given);
     dates
 }
 
@@ -940,7 +936,6 @@ pub fn renewed(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN + 3;
     const FILLED: i32 = 1;
     const CHOSEN: i32 = 2;
-    const PARSED: i32 = 3;
     let picker = open(s.interpreter, s.mem).filter(|_| is_own(s.interpreter, s.mem));
     let Some((picker, list)) = picker.zip(list(s)) else {
         return Next::Return(Value::UNDEFINED);
@@ -964,10 +959,7 @@ pub fn renewed(s: &mut Step<'_, '_>) -> Next {
         }
         let items = text::whole(store, s.mem, s.mem.get(picker).items).to_string();
         s.work.charge(items.len() as u64 / 16);
-        return written(s, list, &items, (GOT, PARSED));
-    }
-    if s.stage() == PARSED {
-        let new = s.object(GOT);
+        let new = markup::of_browser(s.interpreter, s.mem, list, &items);
         return tree::fill(s, new, list, GOT, FILLED);
     }
     if s.stage() == CHOSEN {
@@ -1118,7 +1110,7 @@ pub fn types(s: &mut Step<'_, '_>, (key, text): (&str, &str), keys: Keys) -> Nex
         let document = window::document(s.interpreter, s.mem);
         focus::set_pointed(s.mem, document, false);
         let does = match panel {
-            Panel::Dates(r) => slides_by(s, r, |s| s.mem.edit(r).key(key, keys)),
+            Panel::Dates(r) => s.mem.edit(r).key(key, keys),
             Panel::Colours(r) => s.mem.edit(r).key(key, keys, s.work),
             Panel::Suggested(_) => Then::Nothing,
             Panel::Choices(r) => {
@@ -1264,7 +1256,12 @@ fn points_at(s: &mut Step<'_, '_>, panel: Panel, act: &Pointer) -> Next {
         clicked = is_same.then_some(&name[..]);
     }
     let does = match (panel, act.act) {
-        (Panel::Dates(r), _) => slides_by(s, r, |s| on_dates(s, r, act, (&name, clicked), at)),
+        (Panel::Dates(r), Act::Press(0, _)) => s.mem.edit(r).goes_down(&name),
+        (Panel::Dates(r), Act::Release(0, _)) => match clicked {
+            Some(name) => s.mem.edit(r).clicks(name),
+            None => Then::Nothing,
+        },
+        (Panel::Dates(r), Act::Wheel(by, _)) => s.mem.edit(r).wheel(&name, by[1]),
         (Panel::Colours(r), Act::Press(0, _)) => s.mem.edit(r).goes_down(&name, at),
         (Panel::Colours(r), Act::Move) => s.mem.edit(r).moves(&name, at),
         (Panel::Colours(r), Act::Release(0, _)) => {
@@ -1446,92 +1443,6 @@ pub fn suggests(s: &mut Step<'_, '_>) -> Next {
     }
 }
 
-/// What an act of the pointer does in a calendar. `over`: the name of what it is on, and of what it clicked. `at`: where it is.
-fn on_dates(
-    s: &mut Step<'_, '_>,
-    r: Ref<Dates>,
-    act: &Pointer,
-    (over, clicked): (&str, Option<&str>),
-    at: [i32; 2],
-) -> Then {
-    let now = tasks::time(s.interpreter, s.mem);
-    let dates = s.mem.edit(r);
-    let slides = dates.slides;
-    let (down, high) = (at[1] - dates.top_of_bar(), dates.height_of_years());
-    match act.act {
-        Act::Press(0, _) if over == "bar" => {
-            s.mem.edit(slides).pulls(down, high, now);
-            Then::Draws
-        }
-        Act::Press(0, _) => {
-            let does = dates.goes_down(over);
-            if let Some(by) = dates::way(over) {
-                s.mem.edit(slides).holds(by, now);
-            }
-            does
-        }
-        Act::Move if s.mem.get(slides).is_pulled() => {
-            s.mem.edit(slides).pulls(down, high, now);
-            Then::Draws
-        }
-        Act::Release(0, _) => {
-            let was_pulled = s.mem.edit(slides).ends(now);
-            match clicked {
-                Some(name) if !was_pulled => s.mem.edit(r).clicks(name),
-                _ if was_pulled => Then::Draws,
-                _ => Then::Nothing,
-            }
-        }
-        Act::Wheel(by, _) => s.mem.edit(r).wheel(over, by[1]),
-        _ => Then::Nothing,
-    }
-}
-
-/// Does this to a calendar, which slides to where it stands by that, and has the task come that goes on with it.
-fn slides_by(
-    s: &mut Step<'_, '_>,
-    r: Ref<Dates>,
-    does: impl FnOnce(&mut Step<'_, '_>) -> Then,
-) -> Then {
-    let (slides, was) = (s.mem.get(r).slides, s.mem.get(r).place());
-    let does = does(s);
-    let now = tasks::time(s.interpreter, s.mem);
-    let dates = s.mem.edit(r);
-    let (to, jumps) = (dates.place(), dates.takes_jump());
-    slides::follows(s.mem, slides, [was, to], (jumps, now));
-    if let Some((number, delay)) = slides::next(s.mem, slides, now) {
-        let machine = web(s.interpreter.store).picker_slides;
-        let given = [Value::number(number.into())];
-        tasks::queue_later(s.interpreter, s.mem, machine, given, delay);
-    }
-    does
-}
-
-/// The next frame of a calendar that slides, or that is pulled or turned on by a button that is down. `A`: the number of the task.
-pub fn slides(s: &mut Step<'_, '_>) -> Next {
-    let Some(Panel::Dates(r)) = panel(s) else {
-        return Next::Return(Value::UNDEFINED);
-    };
-    let slides = s.mem.get(r).slides;
-    let number = s.at(A).as_number().expect("`slides_by` gave it") as u32;
-    if !slides::comes(s.mem, slides, number) {
-        return Next::Return(Value::UNDEFINED);
-    }
-    let does = slides_by(s, r, |s| {
-        let now = tasks::time(s.interpreter, s.mem);
-        let at = s.mem.get(r).place().years;
-        let to = s.mem.edit(slides).pulled(at, now);
-        if to != at {
-            s.mem.edit(r).stands_at(to);
-        }
-        if let Some(by) = s.mem.edit(slides).turns(now) {
-            s.mem.edit(r).turns(by);
-        }
-        Then::Draws
-    });
-    happens(s, does, web(s.interpreter.store).points)
-}
-
 /// PagePopupController.setValue and closePopup: what an act in a picker that is no list leads to. `machine`: what does the act in a page.
 fn happens(s: &mut Step<'_, '_>, does: Then, machine: Machine) -> Next {
     let store = s.interpreter.store;
@@ -1664,19 +1575,6 @@ fn dresses(s: &mut Step<'_, '_>, colours: Ref<Colours>, document: Ref<Node>) {
     }
 }
 
-/// Has the machine go on at the stage `then` with what this text is as the content of an element of the picker's own document, in the cell `into`.
-fn written(
-    s: &mut Step<'_, '_>,
-    context: Ref<Node>,
-    text: &str,
-    (into, then): (usize, i32),
-) -> Next {
-    let text = text::of_str(s.mem, text);
-    let context = Value::object(context);
-    let given = [context, context, text, Value::UNDEFINED, Value::FALSE];
-    s.run(web(s.interpreter.store).parse, given, into, then)
-}
-
 /// Has the document of a picker that is no list be what it stands as, with the focus where that says and what is under the pointer known.
 /// That of a colour is written once, and its elements are changed.
 pub fn draws(s: &mut Step<'_, '_>) -> Next {
@@ -1684,7 +1582,6 @@ pub fn draws(s: &mut Step<'_, '_>) -> Next {
     const DRAWN: i32 = 1;
     const LOOKS: i32 = 2;
     const SIZES: i32 = 3;
-    const PARSED: i32 = 4;
     let Some(panel) = panel(s) else {
         return Next::Return(Value::UNDEFINED);
     };
@@ -1696,11 +1593,7 @@ pub fn draws(s: &mut Step<'_, '_>) -> Next {
             return Next::Return(Value::UNDEFINED);
         };
         let markup = match panel {
-            Panel::Dates(r) => {
-                let (of, now) = (s.mem.get(r), tasks::time(s.interpreter, s.mem));
-                let slides = s.mem.get(of.slides);
-                of.markup(&slides.seen(s.mem, of.place(), of.height_of_years(), now))
-            }
+            Panel::Dates(r) => s.mem.get(r).markup(),
             Panel::Colours(r) => {
                 let is_there =
                     |name| by_id(states_of(s.interpreter, s.mem), document, name).is_some();
@@ -1721,11 +1614,7 @@ pub fn draws(s: &mut Step<'_, '_>) -> Next {
             }
         };
         s.work.charge(markup.len() as u64 / 16);
-        return written(s, body, &markup, (GOT, PARSED));
-    }
-    if s.stage() == PARSED {
-        let new = s.object(GOT);
-        let body = document::body(s.mem, document);
+        let new = markup::of_browser(s.interpreter, s.mem, body, &markup);
         return tree::fill(s, new, body, GOT, DRAWN);
     }
     if s.stage() == SIZES {

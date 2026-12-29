@@ -124,12 +124,6 @@ impl ServerAuth {
             .reset_auth(credentials);
     }
 
-    /// What the person gave a server goes where this is true of its address, or of the site that they gave it in.
-    pub fn forgets(&mut self, is_its: impl Fn(&str) -> bool) {
-        let mut cache = self.cache.borrow_mut();
-        cache.removes(|server, site| is_its(&server.serialize()) || site.is_some_and(&is_its));
-    }
-
     /// The fetch is over.
     pub fn ends(&mut self, id: u64) {
         self.asked.remove(&id);
@@ -174,9 +168,6 @@ mod tests {
         assert_eq!(auth.field(3, &at("/"), "https://a.test"), None);
         assert_eq!(auth.challenged(3, &ask), Challenged::Again);
         assert_eq!(auth.field(3, &at("/"), "https://a.test"), right);
-        let is_own = |of: &str| of == "https://a.test";
-        auth.forgets(|of| !is_own(of));
-        assert_eq!(auth.field(6, &at("/in/two"), "https://a.test"), right);
         // A scheme that nobody here knows is not asked for.
         assert_eq!(auth.field(4, &at("/x"), "https://a.test"), right);
         assert_eq!(
@@ -191,8 +182,6 @@ mod tests {
             auth.challenged(5, &head("WWW-Authenticate: Mystery x")),
             Challenged::Response
         );
-        auth.forgets(is_own);
-        assert_eq!(auth.field(7, &at("/in/two"), "https://a.test"), None);
     }
 
     #[test]

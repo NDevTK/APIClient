@@ -737,9 +737,7 @@ impl Step<'_, '_> {
             _ if !has_end => self.run(Machine::GetValue, [from, key.kept(), receiver], into, then),
             Got::Value(v) => self.give(into, v, then),
             Got::Absent => {
-                let lacks = from
-                    .as_object()
-                    .and_then(|r| Spot::lacks(self.interpreter.store, self.mem, r, key));
+                let lacks = from.as_object().and_then(|r| Spot::lacks(self.mem, r, key));
                 self.give(into, lacks.unwrap_or(Value::UNDEFINED), then)
             }
             Got::Getter(getter) => self.call(getter, receiver, &[], into, then),

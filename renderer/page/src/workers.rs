@@ -322,26 +322,21 @@ impl Pages<'_> {
             let next = worker::next(&self.interpreter, &mut world.mem, r);
             let (machine, given) = next.expect("a task is due");
             world.mem.edit(r).runs = 1;
-            let of = world.mem.edit(world.anchor::<Page>());
-            of.waited = 0;
-            of.begun += 1;
+            world.mem.edit(world.anchor::<Page>()).waited = 0;
             let World { mem, stack, .. } = world;
             self.interpreter.begin(mem, stack, path, machine, &given);
             return None;
         }
-        let page = world.anchor::<Page>();
         let World { mem, stack, .. } = world;
         match self.interpreter.run(mem, stack, path, work) {
             interpret::Rest::Done(_) if mem.get(r).runs != 0 => {
                 mem.edit(r).runs = 0;
-                mem.edit(page).begun += 1;
                 let checkpoint = web(self.store).checkpoint;
                 self.interpreter
                     .begin(mem, stack, path, checkpoint, &operands([]));
                 None
             }
             interpret::Rest::Done(_) => {
-                mem.edit(page).begun += 1;
                 if mem.get(r).closes() {
                     worker::ends(&mut self.interpreter, mem, r);
                 }
@@ -353,10 +348,8 @@ impl Pages<'_> {
             interpret::Rest::Host { call, value, .. } => {
                 if let Some(request) = exchange::paused(self.store, call, value) {
                     mem.edit(r).pauses = request;
-                    mem.edit(page).begun += 1;
                 } else if let Some(waiter) = atomics::waits(self.store, call, value) {
                     mem.edit(r).waits = waiter;
-                    mem.edit(page).begun += 1;
                 } else {
                     machine::answer(stack, Value::UNDEFINED);
                 }

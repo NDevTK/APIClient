@@ -335,10 +335,6 @@ impl Serve<'_> {
                     }
                     continue;
                 }
-                Ok(Some(ToProcess::ClosesIdle)) => {
-                    self.pool.close_idle_connections();
-                    continue;
-                }
                 Ok(Some(ToProcess::Taken { id, bytes })) => {
                     if let Some(job) = self.jobs.borrow().get(&id) {
                         job.taken(usize::try_from(bytes).expect("no more was told"));

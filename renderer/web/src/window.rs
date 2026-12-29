@@ -152,19 +152,14 @@ record! {
         pub windows: u32,
         /// How many tasks were queued.
         pub order: f64,
-        /// How often something was drawn on a canvas, and how many images that a style names came.
+        /// How often something was drawn on a canvas.
         pub drawn: u32,
-        pub pictured: u32,
         /// How many pickers were opened.
         pub picked: u32,
         /// How many dialogs were asked for: see `simple_dialog`.
         pub dialogs: u32,
         /// How many documents hear at this moment that they are left: see `unload`.
-        pub leaving: u16,
-        /// `ISOLATED`, see `is_isolated`, and `FREE`, see `may_open`.
-        grants: u16,
-        /// How many cookies its scripts set: see `cookie::sets`.
-        pub baked: u32,
+        pub leaving: u32,
         /// How many files the page had the person keep: see `saving`.
         pub saved: u32,
         /// How often the person was asked for files, and the field that they are asked for now: see `file_chooser`.
@@ -177,6 +172,10 @@ record! {
         pub picker: Ref<Picker>,
         /// What the menu of the browser was asked for last: see `context_menu`.
         pub menu: Ref<Node>,
+        /// How many cookies its scripts set: see `cookie::sets`.
+        pub baked: u32,
+        /// `ISOLATED`, see `is_isolated`, and `FREE`, see `may_open`.
+        grants: u32,
         /// How often the page left a text that an input method had under way: see `composition::leaves`.
         pub composed: u32,
         /// How often it was given what it holds, as a page of the browser's own: see `own_page`.
@@ -276,8 +275,8 @@ pub fn spends(interpreter: &Interpreter<'_>, mem: &mut Mem) {
 }
 
 /// Bits of `Site::grants`.
-const ISOLATED: u16 = 1;
-const FREE: u16 = 2;
+const ISOLATED: u32 = 1;
+const FREE: u32 = 2;
 
 /// What a window reads from outside, by the names the solver has for them, and what each holds in a document of no address. The
 /// scheme and the host of its address are those of the visit on every path, and `location.href` is made of its parts.
@@ -486,7 +485,7 @@ pub fn open(
         let (site, new) = mem.make::<Site>(0);
         (new.focus, new.posting, new.agent) = (frame, posting, agent);
         new.grants =
-            (u16::from(visit.is_isolated) * ISOLATED) | (u16::from(visit.opens_freely) * FREE);
+            (u32::from(visit.is_isolated) * ISOLATED) | (u32::from(visit.opens_freely) * FREE);
         At {
             frame,
             site,

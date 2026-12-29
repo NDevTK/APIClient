@@ -24,7 +24,6 @@ use apiclient_messages::service_workers::{Registration as Told, Runs as Opens};
 use apiclient_messages::timing;
 use apiclient_messages::{Bytes, List, Mode, Str};
 use apiclient_net::Header;
-use crypto::digest::EvpMd;
 
 use crate::embedder_policy::{self, Policy};
 use crate::fetch::{DocumentRecord, FetchId};
@@ -815,16 +814,6 @@ impl ServiceWorkers {
         embedder_policy::stated(&Vec::from_iter(headers), true)
     }
 
-    /// What a solver that had this worker's script knows it by: its address and its bytes. What it imports for the first time comes as it runs.
-    pub fn digest(&mut self, at: &At) -> Option<[u8; 32]> {
-        let version = self.version(at)?;
-        let mut scripts = version.scripts.iter().map(|(script, _)| script);
-        let own = scripts.find(|script| script.address == version.address)?;
-        let parts = [at.key.as_bytes(), own.address.as_bytes(), &own.body];
-        let digest = EvpMd::Sha256.digest(&parts.join(&0));
-        Some(digest.try_into().expect("it has 32 bytes"))
-    }
-
     /// What the worker's renderer opens with.
     pub fn opens(&mut self, at: &At) -> Option<Opens> {
         let registration = self.of(at)?.told();
@@ -1100,27 +1089,6 @@ impl ServiceWorkers {
             self.clears(&key, number);
         }
         self.drops_jobs(is_its);
-    }
-
-    /// The storage keys of which this is true are as they were before the profile was asked for them: their workers end, and what they were to do
-    /// fails. What the profile has of them stays.
-    pub fn forgets_keys(&mut self, is_its: impl Fn(&str) -> bool) {
-        self.drops_jobs(&is_its);
-        let keys = self.keys.keys().filter(|key| is_its(key));
-        for key in Vec::from_iter(keys.cloned()) {
-            let numbers = { self.keys[&key].all.iter() }
-                .flat_map(|of| of.versions().map(|of| of.number).collect::<Vec<_>>());
-            for worker in Vec::from_iter(numbers) {
-                self.ends(&At {
-                    key: key.clone(),
-                    worker,
-                });
-            }
-            self.keys.remove(&key);
-            let served = &mut self.served;
-            served.retain(|_, of| of.0 != key);
-            self.loading.retain(|client, _| served.contains_key(client));
-        }
     }
 
     /// Ends the renderers that did nothing for a while, or too long one thing, and asks for the scripts again that it is time for. When the next is due.

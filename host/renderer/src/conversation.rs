@@ -9,8 +9,7 @@ use apiclient_messages::streams::Comes;
 use apiclient_messages::visit::{Did, Input};
 use apiclient_messages::windows::ROOM;
 use apiclient_messages::{
-    Destination, Document, End, Mode, Paths, Reader, Request, ToHost, ToRenderer, Waits, Way,
-    Wrong, frame,
+    Destination, Document, End, Mode, Paths, Reader, Request, ToHost, ToRenderer, Way, Wrong, frame,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -609,16 +608,6 @@ impl Conversation {
                     self.judge_paths(document, Paths::Visit)?;
                     return Ok(Some(Heard::Said(Box::new(message))));
                 }
-                // A visit is one path, which nobody ends for the memory that others wait with.
-                ToHost::Resting {
-                    document,
-                    waits: Waits::Memory,
-                    ..
-                } => {
-                    self.judge(document, &message)?;
-                    self.judge_paths(document, Paths::All)?;
-                    return Ok(Some(Heard::Said(Box::new(message))));
-                }
                 ToHost::Gap { document, .. }
                 | ToHost::Threw { document, .. }
                 | ToHost::Resting { document, .. } => {
@@ -895,7 +884,6 @@ mod tests {
             is_awaited: false,
             memory: 0,
             done: 0,
-            again: 0,
         };
         assert_eq!(hears(rests(1, 1)), Ok(()));
         // It rests with that one, and never by itself.
@@ -1127,7 +1115,6 @@ mod tests {
             is_awaited: false,
             memory: 0,
             done: 0,
-            again: 0,
         }
     }
 
@@ -1412,24 +1399,10 @@ mod tests {
                     is_awaited: false,
                     memory: 0,
                     done: 0,
-                    again: 0,
                 }],
                 Broken::Order(Document(1)),
             ),
             (vec![resting(1), threw(1)], Broken::Order(Document(1))),
-            (
-                vec![ToHost::Resting {
-                    document: Document(1),
-                    waits: Waits::Memory,
-                    at: 0,
-                    inputs: 0,
-                    is_awaited: false,
-                    memory: 0,
-                    done: 0,
-                    again: 0,
-                }],
-                Broken::Paths(Document(1)),
-            ),
             (vec![moves(2)], Broken::Paths(Document(2))),
             (vec![moves(3)], Broken::Unknown(Document(3))),
             // A frame has the next number and a place that there is, and two wait at most.

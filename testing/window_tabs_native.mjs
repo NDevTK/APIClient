@@ -37,7 +37,7 @@ let count = 0;
 /* What the person does, and which page stands before them then, with what the strip has: the colour in the middle of each tab. */
 const step = (what, acts, page) => {
   const file = join(dir, `${count++}.ppm`);
-  lines.push(`says ${what.replaceAll(' ', '-')}`, ...acts, 'wait 1500', `picture ${file}`);
+  lines.push(...acts, 'wait 1500', `picture ${file}`);
   rows.push([what, file, page]);
 };
 const at = (row) => `move 50 ${TOP + 100 * row + 50}`, click = (button = '') => [`press${button}`, `release${button}`];

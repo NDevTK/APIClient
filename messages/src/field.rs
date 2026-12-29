@@ -165,7 +165,7 @@ impl<T: Field> Field for Box<T> {
 }
 
 /// A text of at most `N` bytes of UTF-8.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Str<const N: usize>(String);
 
 impl<const N: usize> Str<N> {

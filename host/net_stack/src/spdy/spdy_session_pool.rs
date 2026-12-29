@@ -88,16 +88,6 @@ impl SpdySessionPool {
         self.sessions.find_available_session(key)
     }
 
-    /// CloseCurrentIdleSessions.
-    pub fn close_current_idle_sessions(&self) {
-        let sessions = self.sessions.sessions.borrow().clone();
-        for session in sessions {
-            if !session.is_active() && !session.is_draining() {
-                session.close_session_on_error(ERR_ABORTED, "Closing idle sessions.", true);
-            }
-        }
-    }
-
     pub fn create_session(&self, key: &SpdySessionKey) -> Rc<SpdySession> {
         self.sessions.create_session(key)
     }

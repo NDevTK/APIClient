@@ -30,7 +30,6 @@ fn explore(source: &str, quantum: u32) -> (Vec<End>, Counts) {
 fn explore_for(source: &str, quantum: u32, most: usize) -> (Vec<End>, Counts) {
     let store = renderer_page::asked_store();
     let mut explorer = Explorer::new(&store, &document(source), &Visit::of(&VISIT));
-    explorer.tells_held = true;
     let mut turns = 0;
     while turns < most && !matches!(explorer.turn(quantum), Waits::Nothing | Waits::Again(4..)) {
         turns += 1;
@@ -893,7 +892,6 @@ fn worlds_that_have_no_room_are_made_again() {
     let ends = |ceiling| {
         let store = renderer_page::asked_store();
         let mut explorer = Explorer::within(ceiling, &store, &document(&source), &Visit::of(&[]));
-        explorer.tells_held = true;
         let mut turns = 0;
         while explorer.turn(1000) == Waits::New {
             turns += 1;
@@ -919,7 +917,6 @@ fn a_path_that_takes_all_memory_ends() {
     let source = "var h = unknown('h', ''), kept = []; if (h === 'a') print('a');
         if (h !== 'b') for (;;) kept.push({ kept: kept }); else print('b');";
     let mut explorer = Explorer::within(1 << 27, &store, &document(source), &Visit::of(&[]));
-    explorer.tells_held = true;
     while explorer.turn(1000) != Waits::Nothing {}
     let ends = explorer.ended.iter();
     let mut ends: Vec<_> = ends

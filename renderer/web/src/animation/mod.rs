@@ -381,35 +381,29 @@ fn class(mem: &Mem, animation: Value) -> u8 {
 /// §5.4.2 The effect stack, which css-transitions-2 §4.1 and css-animations-2 §2.2 have the order of: transitions, then CSS animations, each
 /// by their elements and by what began them, then the others by when they did.
 fn compare(store: &Store, mem: &Mem, a: Value, b: Value) -> Ordering {
+    let class = |of: Value| class(mem, of);
     let owner = |of: Value| cell(mem, of, of::OWNER).as_object();
-    // An element that was taken out has no place among the others, so its own are behind theirs.
-    let is_out = |of: Value| owner(of).is_some_and(|owner| !is_connected(mem, owner));
-    let group = |of: Value| (class(mem, of), is_out(of));
-    let by_group = group(a).cmp(&group(b));
-    if by_group.is_ne() {
-        return by_group;
-    }
-    if let (Some(first), Some(second)) = (owner(a), owner(b))
-        && first != second
-        && !is_out(a)
-    {
-        let precedes = shadow::precedes(mem, first, second);
-        debug_assert_ne!(
-            precedes,
-            shadow::precedes(mem, second, first),
-            "the elements that one list has animations of are in one document"
-        );
-        return match precedes {
-            true => Ordering::Less,
-            false => Ordering::Greater,
-        };
-    }
     let order = |of: Value| number(mem, of, of::ORDER).expect("a number");
-    let name = |of: Value| match class(mem, of) {
+    if let (Some(first), Some(second)) = (owner(a), owner(b))
+        && class(a) == class(b)
+        && first != second
+        && is_connected(mem, first)
+        && is_connected(mem, second)
+    {
+        // Of two that are in different trees neither does.
+        if shadow::precedes(mem, first, second) {
+            return Ordering::Less;
+        }
+        if shadow::precedes(mem, second, first) {
+            return Ordering::Greater;
+        }
+    }
+    let name = |of: Value| match class(of) {
         0 => word(store, mem, cell(mem, of, of::NAME)),
         _ => String::new(),
     };
-    let by_order = order(a).total_cmp(&order(b));
+    let own = |of: Value| (class(of), order(of));
+    let by_order = own(a).partial_cmp(&own(b)).expect("numbers");
     by_order.then_with(|| name(a).cmp(&name(b)))
 }
 

@@ -18,9 +18,6 @@ use apiclient_messages::visit::Item;
 use apiclient_sandbox::os_crypt::{NoKey, StoreKey};
 use apiclient_sandbox::pump::Waker;
 
-use apiclient_seal::Lock;
-
-use crate::site_data_page::is_of;
 use crate::web_storage::StorageAreas;
 use files::{Files, Found, Job, Said, item, seconds};
 
@@ -39,7 +36,8 @@ enum Items {
     Unread,
     Asked,
     Here,
-    /// They are behind a lock, or the disk does not give them: the file stays as it is, and what pages write is gone with the session.
+    /// They are behind a lock that this version has not, or the disk does not give them: the file stays as it is, and what pages write is gone with the
+    /// session.
     Locked,
 }
 
@@ -75,8 +73,6 @@ pub struct LocalStorage {
     has_unopened: bool,
     kept: BTreeMap<String, Kept>,
     last: u32,
-    /// The sites that were opened by the person's password, and of which the thread has not said yet what is there now.
-    opening: Vec<String>,
     changed: BTreeMap<String, Changed>,
     writes_at: Option<Instant>,
     /// None where nothing is kept, and once the session is over.
@@ -139,7 +135,6 @@ impl LocalStorage {
             has_unopened,
             kept: BTreeMap::new(),
             last: 0,
-            opening: Vec::new(),
             changed: BTreeMap::new(),
             writes_at: None,
             thread,
@@ -205,14 +200,6 @@ impl LocalStorage {
                     self.areas.stored(&key, (item.as_deref(), value.as_deref()));
                 }
             }
-            Said::Opened(site, numbers) => {
-                self.opening.retain(|of| *of != site);
-                for kept in self.kept.values_mut() {
-                    if kept.items == Items::Locked && numbers.contains(&kept.number) {
-                        kept.items = Items::Unread;
-                    }
-                }
-            }
             Said::Failed(number) => {
                 let kept = self.kept.iter_mut().find(|(_, of)| of.number == number);
                 if let Some((key, kept)) = kept {
@@ -233,8 +220,7 @@ impl LocalStorage {
     /// Whether the items of this key are in memory. Where they are not they are asked for, and the session wakes as they come.
     pub fn has(&mut self, key: &str) -> bool {
         self.hears();
-        let mut opening = self.opening.iter();
-        if !self.is_found || opening.any(|site| is_of(key, Some(site))) {
+        if !self.is_found {
             return false;
         }
         let Some(kept) = self.kept.get_mut(key) else {
@@ -247,32 +233,6 @@ impl LocalStorage {
             return false;
         }
         kept.items != Items::Asked
-    }
-
-    /// The lock of a site stands so from now on. What its pages wrote is in the files before one closes, and out of this memory then.
-    pub fn locks(&mut self, site: &str, lock: Lock) {
-        while !self.is_found && self.waits() {}
-        self.writes();
-        match lock {
-            Lock::Opens(_) | Lock::Goes => self.opening.push(site.to_owned()),
-            Lock::Closes => {
-                self.opening.retain(|of| of != site);
-                for (key, kept) in &mut self.kept {
-                    if is_of(key, Some(site)) {
-                        kept.items = Items::Locked;
-                        self.areas.stored(key, (None, None));
-                    }
-                }
-            }
-        }
-        if self.thread.is_none() {
-            return self.opening.clear();
-        }
-        // Once it is behind no password any more, the files say so before this is over.
-        let is_free = matches!(lock, Lock::Goes);
-        self.says(Job::Locks(site.to_owned(), lock));
-        let is_told = |own: &Self| !own.opening.iter().any(|of| of == site);
-        while is_free && !is_told(self) && self.waits() {}
     }
 
     /// See `StorageAreas::items`, of a key that `has` was asked for.
@@ -640,39 +600,6 @@ mod tests {
         storage.stored(A, (Some("k"), Some("3")));
         storage.ends();
         assert_eq!(dir.finds(A), pairs(&[("k", "3")]));
-    }
-
-    /// What a site has behind the person's password opens by the key of that alone, and nothing has to be read to put it there.
-    #[test]
-    fn a_locked_site_opens_by_its_key_alone() {
-        let dir = Dir::new("lock");
-        let own = |of: u8| Lock::Opens(Secret::of(&mut Key::from([of; 32])));
-        const BANK: &str = "https://www.bank.test";
-        dir.session(|of| {
-            of.puts(BANK, (Some("k"), Some("1")));
-            of.puts(A, (Some("k"), Some("2")));
-        });
-        dir.session(|of| {
-            of.locks("bank.test", own(7));
-            of.puts("https://bank.test", (Some("l"), Some("3")));
-            of.puts(BANK, (Some("m"), Some("4")));
-            of.locks("bank.test", Lock::Closes);
-            assert_eq!(of.found(BANK).len(), 0);
-            of.stored(BANK, (Some("k"), Some("nobody's")));
-            of.locks("bank.test", own(7));
-            assert_eq!(of.found(BANK).len(), 2);
-        });
-        assert_eq!(dir.finds(BANK), []);
-        assert_eq!(dir.finds(A), pairs(&[("k", "2")]));
-        dir.session(|of| {
-            of.locks("bank.test", own(8));
-            assert_eq!(of.found(BANK).len(), 0);
-            of.locks("bank.test", own(7));
-            assert_eq!(of.found("https://bank.test").len(), 1);
-            of.locks("bank.test", Lock::Goes);
-        });
-        assert_eq!(dir.finds(BANK), pairs(&[("k", "1"), ("m", "4")]));
-        assert_eq!(dir.finds("https://bank.test"), pairs(&[("l", "3")]));
     }
 
     /// The file of an item that is written again and again stays within its bound.

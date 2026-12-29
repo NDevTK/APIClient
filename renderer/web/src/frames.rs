@@ -65,6 +65,7 @@ use renderer_js::realm::{Intrinsic, Realm, realm_value};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_xml::Parser as Xml;
+use std::cmp::Ordering;
 use url::Url;
 
 const INITIAL: u16 = 1;
@@ -435,7 +436,7 @@ pub fn all(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Ref<Frame>> {
     frames.iter(mem).map(at).collect()
 }
 
-/// The frames of a document, those in its shadow trees among them. HTML has them in tree order, and Chrome 159 in that in which they came.
+/// §7.3.1.5 "document-tree child navigables" of a document, in the order of their elements.
 pub fn below(interpreter: &Interpreter<'_>, mem: &Mem, document: Ref<Node>) -> Vec<Ref<Frame>> {
     let is_one = |frame: &Ref<Frame>| {
         let element = mem.get(*frame).element;
@@ -443,6 +444,15 @@ pub fn below(interpreter: &Interpreter<'_>, mem: &Mem, document: Ref<Node>) -> V
     };
     let mut found = all(interpreter, mem);
     found.retain(is_one);
+    let stands = |frame: &Ref<Frame>| mem.get(*frame).element;
+    found.sort_by(|one, other| {
+        let [one, other] = [one, other].map(stands);
+        match one == other {
+            true => Ordering::Equal,
+            false if shadow::precedes(mem, one, other) => Ordering::Less,
+            false => Ordering::Greater,
+        }
+    });
     found
 }
 
@@ -1604,11 +1614,6 @@ pub fn retires(s: &mut Step<'_, '_>) -> Next {
 
 /// What the frame showed is gone, and its window is one that no script here sees into.
 fn goes_far(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
-    if mem.get(frame).element.is_none() {
-        // Its window had the name until now, and no container is here that has it.
-        let name = target_name(interpreter, mem, frame);
-        mem.edit(frame).name = Value::name(interpreter.store.name(&name).0);
-    }
     is_left(mem, frame);
     leaves_far(interpreter, mem, frame);
     let of = mem.edit(frame);
@@ -1971,7 +1976,7 @@ pub fn documents(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<(Ref<Node>, [u
             let window = mem.get(window::of_realm(mem, realm));
             let frames = mem.get(mem.get(window.tasks).frames);
             let drawn = mem.get(window.site).drawn;
-            let counts = [frames.scrolled, drawn, image::pictures(mem, window)];
+            let counts = [frames.scrolled, drawn, frames.pictured];
             (window.document, counts)
         })
     };
@@ -2050,13 +2055,6 @@ pub fn loads(s: &mut Step<'_, '_>) -> Next {
     Next::Return(Value::UNDEFINED)
 }
 
-/// §7.3.1.5 "document-tree child navigables" of a document: a frame in a shadow tree is none.
-fn in_its_tree(interpreter: &Interpreter<'_>, mem: &Mem, document: Ref<Node>) -> Vec<Ref<Frame>> {
-    let mut all = below(interpreter, mem, document);
-    all.retain(|frame| shadow::root_of(mem, mem.get(*frame).element) == document);
-    all
-}
-
 /// §7.2.2.3 and Web IDL's indexed properties of a window: the window of the frame at this place among those of its document.
 pub fn by_index(
     interpreter: &mut Interpreter<'_>,
@@ -2065,7 +2063,7 @@ pub fn by_index(
     index: u32,
 ) -> Option<Value> {
     sweep(interpreter, mem);
-    let frame = in_its_tree(interpreter, mem, document)
+    let frame = below(interpreter, mem, document)
         .get(index as usize)
         .copied()?;
     Some(global(interpreter, mem, frame))
@@ -2083,14 +2081,14 @@ pub fn by_name(
     }
     sweep(interpreter, mem);
     let name = interpreter.store.text(name).to_string();
-    let mut found = in_its_tree(interpreter, mem, document).into_iter();
+    let mut found = below(interpreter, mem, document).into_iter();
     let frame = found.find(|frame| target_name(interpreter, mem, *frame) == name)?;
     Some(global(interpreter, mem, frame))
 }
 
 pub fn count(interpreter: &mut Interpreter<'_>, mem: &mut Mem, document: Ref<Node>) -> u32 {
     sweep(interpreter, mem);
-    in_its_tree(interpreter, mem, document).len() as u32
+    below(interpreter, mem, document).len() as u32
 }
 
 pub const WINDOW: &[Built] = &[

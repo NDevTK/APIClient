@@ -10,8 +10,7 @@ use crate::request::{self, How, ImageFile, Request, Use, request};
 use crate::script::{self, attribute_of, trimmed};
 use crate::security_policy;
 use crate::source_set::{self, Selected};
-use crate::window::{self, Window};
-use crate::{element, exception, platform, tasks, view};
+use crate::{element, exception, platform, tasks, view, window};
 use renderer_css::hints;
 use renderer_css::style::Style;
 use renderer_css::value::Item;
@@ -581,8 +580,8 @@ pub fn of_style(
 ) {
     let how = How::of_element(by_cors.then_some("anonymous"));
     let address = text::of_str(mem, address);
-    let own = listed(interpreter, mem, Of::Document, (address, how));
-    if let Some((_, first)) = own.or_else(|| listed(interpreter, mem, Of::All, (address, how))) {
+    let found = [Of::Document, Of::All].map(|of| listed(interpreter, mem, of, (address, how)));
+    if let Some((_, first)) = found.into_iter().flatten().next() {
         let of = mem.get(first);
         let is_new = of.purpose() != Use::Backdrop && of.is_in_style == 0;
         let is_there = of.answer != Value::HOLE;
@@ -611,16 +610,10 @@ pub fn style_answered(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Reque
     is_in_style(interpreter, mem);
 }
 
-/// An image came that a style names: what shows it is drawn again, in each document that has it by the list of the origin.
+/// An image came that a style names: what shows it is drawn again.
 pub fn is_in_style(interpreter: &Interpreter<'_>, mem: &mut Mem) {
-    let site = window::site(interpreter, mem);
-    mem.edit(site).pictured += 1;
-}
-
-/// How often the document of this window had other images in its styles, or another picture in one of its frames.
-pub fn pictures(mem: &Mem, window: &Window) -> u32 {
-    let frames = mem.get(mem.get(window.tasks).frames);
-    mem.get(window.site).pictured.wrapping_add(frames.pictured)
+    let frames = rendering::of(interpreter, mem);
+    mem.edit(frames).pictured += 1;
 }
 
 /// The lists that a document reads: that of its origin, and its own.
@@ -649,12 +642,11 @@ fn entry(
 ) -> Option<(Value, Value)> {
     let how = How::of_element(by_cors.then_some("anonymous"));
     let key = named_so(store, address, how);
-    let of = |list: Ref<Map>| Map::get(store, mem, list.some()?, key);
-    // One that the document itself asked for is there when that request is answered, whoever else had it before.
-    if let Some(found) = of(images.own) {
-        return Some((mem.get(request::request(found.beside)).answer, found.beside));
-    }
-    of(images.all).map(|found| (found.value, found.beside))
+    let lists = [images.all, images.own].into_iter().filter_map(Ref::some);
+    let found = lists
+        .filter_map(|list| Map::get(store, mem, list, key))
+        .next()?;
+    Some((found.value, found.beside))
 }
 
 /// The image of this address that was asked for by CORS or not, once it is there.

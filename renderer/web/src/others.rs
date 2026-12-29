@@ -10,6 +10,7 @@ use crate::service_workers::{self, scope};
 use crate::visit::{self, Bounds, Happened};
 use crate::{boxes, broadcast, channel, kept, tasks, window, worker};
 use renderer_dom::Tree;
+use renderer_dom::shadow;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_js::interpret::Interpreter;
 use renderer_js::object::{ObjectValue, Row};
@@ -173,9 +174,6 @@ pub fn find(interpreter: &Interpreter<'_>, mem: &Mem, number: u32) -> Option<Ref
 }
 
 /// Those in the document that this one shows, in their order: it is one that another renderer shows.
-///
-/// Residual. Not covered: that one in a shadow tree is no "document-tree child navigable". The next diff builds: a word of it in
-/// `Became::Enters`. Absence shows as: `length` of another origin's window counts a frame that a component of its page made.
 pub fn below(interpreter: &Interpreter<'_>, mem: &Mem, frame: Ref<Frame>) -> Vec<Ref<Frame>> {
     let mut all = all(interpreter, mem);
     all.retain(|of| mem.get(*of).outer == frame);
@@ -297,8 +295,16 @@ pub fn enters(
         return;
     }
     let element = mem.get(frame).element;
-    let beside = frames::below(interpreter, mem, mem.get(element).owner());
-    let place = beside.iter().filter(|of| **of != frame).count() as u32;
+    let is_before = |of: &Ref<Frame>| {
+        let other = mem.get(*of).element;
+        *of != frame
+            && mem.get(other).owner() == mem.get(element).owner()
+            && shadow::precedes(mem, other, element)
+    };
+    let place = frames::all(interpreter, mem)
+        .iter()
+        .filter(|of| is_before(of))
+        .count() as u32;
     let around = frames::current(interpreter, mem);
     let around = mem.get(around).number;
     let name = frames::target_name(interpreter, mem, frame);

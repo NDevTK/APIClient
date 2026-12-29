@@ -82,21 +82,14 @@ async function looks(name, isAsked = false) {
   return last;
 }
 const pixel = (of, x, y) => of.subarray(3 * (y * SIZE[0] + x), 3 * (y * SIZE[0] + x) + 3);
-/* How many pixels are others, by whether a place counts. The second picture is moved by so much against the first: where a font has pictures of its
-   signs, each pixel of one is weighed of four by sixteenths, as Skia does it, and which sixteenth it is goes by where on the screen the sign stands. So
-   it may be another by two of these there. */
+/* How many pixels are others, by whether a place counts. The second picture is moved by so much against the first. */
 function others(a, b, counts, [right, down] = [0, 0]) {
-  let count = 0, first = null, most = 0;
-  const few = right || down ? 32 : 0;
+  let count = 0, first = null;
   for (let y = 0; y < SIZE[1]; y++) for (let x = 0; x < SIZE[0]; x++) {
-    if (!counts(x, y)) continue;
-    const [one, other] = [pixel(a, x, y), pixel(b, x + right, y + down)];
-    const by = Math.max(...[0, 1, 2].map((k) => Math.abs(one[k] - other[k])));
-    most = Math.max(most, by);
-    if (by <= few) continue;
+    if (!counts(x, y) || pixel(a, x, y).equals(pixel(b, x + right, y + down))) continue;
     count++; first ??= [x, y];
   }
-  return count ? `${count} from ${first}, by at most ${most}` : 'none';
+  return count ? `${count} from ${first}` : 'none';
 }
 const within = ([left, top, right, bottom]) => (x, y) => x >= left && x < right && y >= top && y < bottom;
 /* Where something in a part of the picture has a colour that is not the ground's, from the left. */

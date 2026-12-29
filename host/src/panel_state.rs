@@ -233,10 +233,8 @@ pub enum Solver {
     Stopped,
     /// The solver gave its memory back before it had run what it could.
     Paused,
-    /// The solver goes on once the person comes to the page: it has too little memory before.
-    Stands,
-    /// The solver had more to run than there is memory for, as it had so many bytes.
-    Full(u64),
+    /// The solver had more to run than there is memory for.
+    Full,
 }
 
 impl Solver {

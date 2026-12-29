@@ -4,7 +4,7 @@ use crate::fact::{Fact, Held};
 use crate::plan::Asked;
 use crate::table::Table;
 use crate::trail::Trail;
-use crate::way::Past;
+use crate::way::Way;
 use renderer_base::Text;
 use renderer_heap::Root;
 use renderer_js::store::Name;
@@ -17,7 +17,7 @@ pub(crate) struct Read {
     /// Taken only while a fork of it is made.
     pub root: RefCell<Option<Root>>,
     /// What the path was then.
-    pub way: Past,
+    pub way: Way,
 }
 
 /// A source that a path has read.
@@ -84,11 +84,6 @@ impl Sources {
 
     pub fn iter(&self) -> impl Iterator<Item = &Source> {
         let all = (0..self.all.len()).map(|at| self.all.get(at));
-        all.map(|of| &**of.expect("they stand without gaps"))
-    }
-
-    pub fn last_first(&self) -> impl Iterator<Item = &Source> {
-        let all = (0..self.all.len()).rev().map(|at| self.all.get(at));
         all.map(|of| &**of.expect("they stand without gaps"))
     }
 

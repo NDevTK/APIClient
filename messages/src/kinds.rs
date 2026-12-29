@@ -67,7 +67,7 @@ choice! {
             /// With the last: how long all of them were before their codings.
             length: u64,
         } = 2,
-        /// A document that rests goes on for as much work. With none it rests again as soon as it has given back what is beyond `memory`.
+        /// A document that rests goes on for as much work.
         Solve {
             document: Document,
             work: u32,
@@ -236,8 +236,6 @@ choice! {
             memory: u64,
             /// How much work the document did since it was committed, of which `Solve` gives it so much at once.
             done: u64,
-            /// How much of that went into making paths again whose worlds had gone.
-            again: u64,
         } = 3,
         /// The renderer ends at a check of its own, which it states with its place.
         Crashed {

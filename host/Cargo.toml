@@ -12,11 +12,6 @@ build = "build.rs"
 name = "apiclient-host"
 path = "src/main.rs"
 
-# What testing/window_locks_native.mjs reads a profile with.
-[[example]]
-name = "opens_profile"
-path = "../testing/native/opens_profile.rs"
-
 [[test]]
 name = "lying_renderer"
 path = "../testing/native/lying_renderer.rs"

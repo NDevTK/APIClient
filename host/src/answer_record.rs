@@ -25,11 +25,6 @@ impl AnswerRecord {
         }
     }
 
-    /// No answer to one of these stays.
-    pub fn forgets(&mut self, is_its: impl Fn(&Act) -> bool) {
-        self.answers.retain(|act, _| !is_its(act));
-    }
-
     /// The answer to `act` as the tool asks it.
     pub fn reply_for(&self, act: &Act) -> Option<Answer> {
         self.answers.get(act).map(|(_, answer)| answer.clone())

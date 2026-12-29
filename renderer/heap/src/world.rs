@@ -67,11 +67,6 @@ impl Heap {
         self.arena.has_room()
     }
 
-    /// Bytes of what [`Heap::taken`] counts that no world has, for the next steps.
-    pub fn spare(&self) -> usize {
-        self.arena.spare()
-    }
-
     /// Gives memory nobody uses back to the system. Without it the heap keeps what it once took for what it needs next:
     /// the scheduler asks for it after it dropped or parked many worlds at once.
     pub fn trim(&self) {
@@ -355,19 +350,17 @@ impl World {
         each(&self.mem, &self.stack, &self.roots(Vec::new()), from, show)
     }
 
-    /// Whether such a record of the type `T` was made since then, alive or not: what is cheap to ask before `each_since`. And how many blocks were
-    /// looked at for that.
+    /// Whether such a record of the type `T` was made since then, alive or not: what is cheap to ask before `each_since`.
     pub fn may_have_since<T: Record + ?Sized>(
         &self,
         from: u64,
         is_it: &dyn Fn(&T) -> bool,
-    ) -> (bool, usize) {
+    ) -> bool {
         let arena = &self.mem.heap.arena;
-        let (mut found, mut looked) = (false, 0);
+        let mut found = false;
         self.mem
             .table
             .each_from(arena, from / PLACES, &mut |block, unit| {
-                looked += 1;
                 if arena.state(unit) & CONTENT == RECORDS {
                     let whole = block::copy(arena, unit);
                     let words = whole.map(AtomicU64::new);
@@ -378,7 +371,7 @@ impl World {
                 }
                 !found
             });
-        (found, looked)
+        found
     }
 
     /// Records are made in an order: what is behind all that were made so far.

@@ -237,7 +237,7 @@ impl Pump {
                     match err.raw_os_error() {
                         Some(libc::EAGAIN) => break,
                         Some(libc::EINTR) => continue,
-                        // The peer closed its end.
+                        // The peer closed its end; the read side reports it.
                         _ => {
                             broken = true;
                             break;
@@ -252,8 +252,6 @@ impl Pump {
             }
         }
         if broken {
-            // What it wrote before that is read all the same: a renderer that crashes says why.
-            self.drain(id, true);
             self.close(id, true);
             return;
         }
@@ -523,43 +521,5 @@ impl Pump {
             "peer {id} is forgotten only after its Ended"
         );
         self.peers.remove(&id);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::Write;
-
-    #[test]
-    fn what_a_peer_wrote_last_is_read_though_it_takes_no_more() {
-        let mut pump = Pump::new();
-        let (ours, mut theirs) = UnixStream::pair().expect("a socket pair");
-        ours.set_nonblocking(true).expect("it is open");
-        ctl(
-            &pump.epoll,
-            libc::EPOLL_CTL_ADD,
-            ours.as_raw_fd(),
-            READ,
-            key(0, false),
-        );
-        let entry = Entry {
-            chan: Some(ours),
-            process: None,
-            out: VecDeque::new(),
-            out_off: 0,
-            watched: READ,
-            inbox: Inbox::default(),
-            deadline: None,
-            abandoned: false,
-        };
-        pump.peers.insert(0, entry);
-        theirs.write_all(b"why").expect("it is open");
-        drop(theirs);
-        pump.send(0, b"more".to_vec(), None);
-        let inbox = &mut pump.entry(0).inbox;
-        assert!(matches!(inbox.pop(), Some(PeerEvent::Bytes(of)) if of == b"why"));
-        assert!(matches!(inbox.pop(), Some(PeerEvent::Closed)));
-        assert!(inbox.pop().is_none());
     }
 }

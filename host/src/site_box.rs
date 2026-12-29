@@ -18,9 +18,6 @@ pub enum SiteRow {
     May(Permission),
     /// See `isolation`.
     Isolated,
-    /// See `protected_sites`. One that is so is isolated too, and has no row for that.
-    Protected,
-    LocksNow,
     /// See `marker`.
     Marker,
     /// What the site keeps in the profile, of whatever origin of it.
@@ -28,19 +25,12 @@ pub enum SiteRow {
 }
 
 /// From the top.
-pub fn rows(is_protected: bool) -> [SiteRow; 5] {
-    let (first, second) = match is_protected {
-        true => (SiteRow::Protected, SiteRow::LocksNow),
-        false => (SiteRow::Isolated, SiteRow::Protected),
-    };
-    [
-        SiteRow::May(Permission::ClipboardRead),
-        first,
-        second,
-        SiteRow::Marker,
-        SiteRow::Keeps,
-    ]
-}
+pub const ROWS: [SiteRow; 4] = [
+    SiteRow::May(Permission::ClipboardRead),
+    SiteRow::Isolated,
+    SiteRow::Marker,
+    SiteRow::Keeps,
+];
 
 /// What there is to say.
 pub struct About<'a> {
@@ -48,7 +38,6 @@ pub struct About<'a> {
     pub site: &'a Site,
     pub may: &'a dyn Fn(Permission) -> Permitted,
     pub is_isolated: bool,
-    pub is_protected: bool,
     pub marker: Option<&'a Marker>,
     /// The host of the site, and what it keeps in words, which are empty for nothing, or none while that is not known.
     pub keeps: (&'a str, Option<&'a str>),
@@ -93,17 +82,6 @@ impl About<'_> {
                 mark: Some(self.is_isolated),
                 ..of(format!("Isolate {} and all below it", self.site), "")
             },
-            SiteRow::Protected => {
-                let host = self.site.host().expect("the person can name it");
-                Row {
-                    mark: Some(self.is_protected),
-                    ..of(format!("Ask for a password before {host} opens"), "")
-                }
-            }
-            SiteRow::LocksNow => of(
-                "It is open, and locks when its last tab closes".to_owned(),
-                "Lock now",
-            ),
             SiteRow::Marker => match self.marker {
                 Some(marker) => Row {
                     writer: Writer::Person,
@@ -124,9 +102,6 @@ impl About<'_> {
     /// `at`: the row that the keys are at.
     pub fn shown(&self, at: usize) -> Shown {
         let isolated = match self.is_isolated {
-            _ if self.is_protected => {
-                "It is behind your password, and no other site can open it, show it or ask it for anything."
-            }
             true => {
                 "No other site can open it, show it or ask it for anything. Its open pages begin anew once you close this."
             }
@@ -142,7 +117,7 @@ impl About<'_> {
             fields: Vec::new(),
             at: 0,
             rows: Some(Rows {
-                all: rows(self.is_protected).map(|row| self.row(row)).into(),
+                all: ROWS.map(|row| self.row(row)).into(),
                 at,
                 first: 0,
                 other: None,
@@ -164,7 +139,6 @@ mod tests {
             site: &Site::of_url(&url),
             may: &|_| may,
             is_isolated: false,
-            is_protected: false,
             marker: None,
             keeps: ("a.test", keeps),
             asks: false,
@@ -191,8 +165,8 @@ mod tests {
             let rows = shown("https://a.test", may, keeps)
                 .rows
                 .expect("it has some");
-            assert_eq!((rows.at, rows.all.len()), (1, 5));
-            [0, 4].map(|at| match rows.all[at].end {
+            assert_eq!((rows.at, rows.all.len()), (1, ROWS.len()));
+            [0, 3].map(|at| match rows.all[at].end {
                 End::Act(act) => act,
                 End::Note(_) => panic!("none of these"),
             })

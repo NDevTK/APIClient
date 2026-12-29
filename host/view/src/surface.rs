@@ -497,11 +497,6 @@ impl Feed {
         self.change(key, Some(row));
     }
 
-    pub fn keys(&self) -> impl Iterator<Item = &RowKey> {
-        let there = self.rows.iter().filter(|(_, (_, row))| row.is_some());
-        there.map(|(key, _)| key)
-    }
-
     /// The row of `key`, which has one, changed where it stands.
     pub fn edit(&mut self, key: &RowKey, change: impl FnOnce(&mut Row)) {
         let Some((at, Some(row))) = self.rows.get_mut(key) else {

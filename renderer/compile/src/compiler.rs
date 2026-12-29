@@ -160,10 +160,9 @@ impl Compiler {
                     Reading::Bytes(parser) => read(parser, store, work)?,
                     Reading::Units(parser) => read(parser, store, work)?,
                 };
-                let Some(mut tree) = tree else {
+                let Some(tree) = tree else {
                     return Ok(None);
                 };
-                tree.close();
                 Stage::Plan {
                     digest: *digest,
                     tree: Box::new(tree),

@@ -45,8 +45,6 @@ enum Job {
 
 enum Message {
     Of(PathBuf, Job),
-    /// Hears of it once all before it is on the disk.
-    Through(Sender<()>),
     Ends,
 }
 
@@ -114,16 +112,7 @@ impl Own {
 
 fn runs(messages: &Receiver<Message>) {
     let mut all: HashMap<PathBuf, Own> = HashMap::new();
-    loop {
-        let (path, job) = match messages.recv() {
-            Ok(Message::Of(path, job)) => (path, job),
-            Ok(Message::Through(to)) => {
-                // Who asked may be gone.
-                let _ = to.send(());
-                continue;
-            }
-            Ok(Message::Ends) | Err(_) => return,
-        };
+    while let Ok(Message::Of(path, job)) = messages.recv() {
         if let Job::Opens(own) = job {
             all.insert(path, own);
             continue;
@@ -154,15 +143,6 @@ impl ProfileFiles {
         ProfileFiles {
             to,
             thread: Some(thread.expect("the OS refused a thread")),
-        }
-    }
-
-    /// Waits until all that the stores gave by now is on the disk.
-    pub fn is_through(&self) {
-        let (to, through) = channel();
-        if self.to.send(Message::Through(to)).is_ok() {
-            // An error is a thread that has ended, behind all that it had.
-            let _ = through.recv();
         }
     }
 

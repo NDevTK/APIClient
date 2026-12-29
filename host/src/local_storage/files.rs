@@ -7,15 +7,13 @@ use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use apiclient_messages::sealed::{Entry, OPEN, PASSWORD};
+use apiclient_messages::sealed::{Entry, OPEN};
 use apiclient_messages::visit::Written;
 use apiclient_messages::{Field, Piece, Str};
 use apiclient_net_stack::json_object;
 use apiclient_sandbox::os_crypt::StoreKey;
 use apiclient_sandbox::platform::replaces;
-use apiclient_seal::{Lock, Locks, Place, Records, SiteKey, by_either, puts, text_of, value_of};
-
-use crate::site_data_page;
+use apiclient_seal::{Place, Records, SiteKey, by_either, puts, text_of, value_of};
 
 /// More than a file has: the items of a key are no more than `kPerStorageAreaQuota` units of up to 3 bytes, twice, with some beside them.
 const MOST: usize = 64 << 20;
@@ -29,7 +27,7 @@ pub struct Found {
     pub bytes: u64,
     /// In seconds since 1970.
     pub used: u64,
-    /// Its entry has a lock: until that is open the file stays as it is.
+    /// Its entry has a lock that this version has not: the file stays as it is.
     pub is_locked: bool,
     /// It is to be written anew, by the key of now.
     pub is_old: bool,
@@ -45,7 +43,6 @@ pub enum Job {
     Is(u32, String, Vec<u8>),
     Reads(String, u32),
     Goes(u32),
-    Locks(String, Lock),
 }
 
 pub enum Said {
@@ -55,15 +52,10 @@ pub enum Said {
     Read(String, Option<(Items, bool)>),
     /// The file was not written.
     Failed(u32),
-    /// The site was opened, or is behind no password any more, and these of its files that were locked are open.
-    Opened(String, Vec<u32>),
 }
 
 struct Own {
-    storage_key: String,
-    entry: Entry,
-    /// None while the entry is locked.
-    key: Option<SiteKey>,
+    key: SiteKey,
     /// None until it was read.
     place: Option<Place>,
 }
@@ -71,8 +63,7 @@ struct Own {
 pub struct Files {
     dir: PathBuf,
     key: StoreKey,
-    all: BTreeMap<u32, Own>,
-    locks: Locks,
+    open: BTreeMap<u32, Own>,
 }
 
 pub fn seconds(of: SystemTime) -> u64 {
@@ -131,8 +122,7 @@ impl Files {
         Files {
             dir,
             key,
-            all: BTreeMap::new(),
-            locks: Locks::new(|key, site| site_data_page::is_of(key, Some(site))),
+            open: BTreeMap::new(),
         }
     }
 
@@ -164,7 +154,10 @@ impl Files {
         let opens = |key: &_| Records::of(&name, &first).next(key);
         let (text, is_old) = by_either(&self.key, opens)?;
         let entry: Entry = value_of(&text)?;
-        let storage_key = entry.site.as_ref()?.to_string();
+        let site = entry.site.as_ref()?.to_string();
+        if let Some(key) = SiteKey::of(&entry) {
+            self.open.insert(number, Own { key, place: None });
+        }
         let found = Found {
             number,
             bytes: about.len(),
@@ -172,21 +165,13 @@ impl Files {
             is_locked: entry.lock != OPEN,
             is_old,
         };
-        let own = Own {
-            storage_key: storage_key.clone(),
-            key: self.locks.opens(&entry),
-            entry,
-            place: None,
-        };
-        self.all.insert(number, own);
-        Some((storage_key, found))
+        Some((site, found))
     }
 
     fn reads(&mut self, number: u32) -> Option<(Items, bool)> {
         let mut all = Vec::new();
         let path = self.at(number);
-        let own = self.all.get_mut(&number)?;
-        let key = own.key.as_ref()?;
+        let own = self.open.get_mut(&number)?;
         let bytes = match apiclient_seal::read(&path, MOST) {
             Ok(bytes) => bytes,
             Err(why) => {
@@ -201,7 +186,7 @@ impl Files {
             .into_iter()
             .flatten()
             .any(|key| records.next(key).is_some());
-        while is_there && let Some(text) = records.next(key) {
+        while is_there && let Some(text) = records.next(&own.key) {
             items(&text, &mut all);
         }
         // The browser ended while it wrote, or the disk was full.
@@ -217,11 +202,10 @@ impl Files {
     pub fn does(&mut self, job: Job) -> Option<Said> {
         let (number, done) = match job {
             Job::Reads(key, number) => return Some(Said::Read(key, self.reads(number))),
-            Job::Locks(site, lock) => return self.locks(site, lock),
             Job::Appends(number, text) => (number, self.appends(number, &text)),
             Job::Is(number, key, text) => (number, self.is(number, &key, &text)),
             Job::Goes(number) => {
-                self.all.remove(&number);
+                self.open.remove(&number);
                 (number, self.goes(number))
             }
         };
@@ -248,13 +232,17 @@ impl Files {
 
     fn appends(&mut self, number: u32, text: &[u8]) -> std::io::Result<()> {
         let path = self.at(number);
-        let own = self.all.get_mut(&number);
+        let own = self.open.get_mut(&number);
         let own = own.filter(|own| own.place.is_some());
-        let not_read = || std::io::Error::other("the file was not read");
-        let own = own.ok_or_else(not_read)?;
-        let key = own.key.as_ref().ok_or_else(not_read)?;
+        let own = own.ok_or_else(|| std::io::Error::other("the file was not read"))?;
         let mut bytes = Vec::new();
-        puts(&mut bytes, key, &number.to_string(), &mut own.place, text);
+        puts(
+            &mut bytes,
+            &own.key,
+            &number.to_string(),
+            &mut own.place,
+            text,
+        );
         let mut file = File::options().append(true).open(path)?;
         file.write_all(&bytes)
     }
@@ -262,7 +250,7 @@ impl Files {
     fn is(&mut self, number: u32, storage_key: &str, text: &[u8]) -> std::io::Result<()> {
         std::fs::create_dir_all(&self.dir)?;
         let key = SiteKey::drawn();
-        let entry = key.entry(storage_key, self.locks.by(storage_key));
+        let entry = key.entry(storage_key);
         if entry.site.is_none() {
             // No server has an address so long.
             return Ok(());
@@ -276,58 +264,7 @@ impl Files {
             &text_of(&entry),
         );
         puts(&mut bytes, &key, &name, &mut place, text);
-        let own = Own {
-            storage_key: storage_key.to_owned(),
-            entry,
-            key: Some(key),
-            place,
-        };
-        self.all.insert(number, own);
+        self.open.insert(number, Own { key, place });
         replaces(&self.at(number), &bytes)
-    }
-
-    /// A site is behind the person's password from now on, or not, or was opened or closed: each of its files stands so behind this. A whole one is
-    /// written anew where its lock is another, since its records are bound to the first.
-    fn locks(&mut self, site: String, lock: Lock) -> Option<Said> {
-        let is_closed = matches!(lock, Lock::Closes);
-        self.locks.stands(&site, lock);
-        let is_its = |own: &Own| self.locks.is_of(&own.storage_key, &site);
-        let its = self.all.iter().filter(|(_, own)| is_its(own));
-        let its: Vec<u32> = its.map(|(number, _)| *number).collect();
-        let mut opened = Vec::new();
-        for number in its {
-            let own = self.all.get_mut(&number).expect("just seen");
-            if is_closed {
-                (own.key, own.place) = (None, None);
-                continue;
-            }
-            if own.key.is_none() {
-                own.key = self.locks.opens(&own.entry);
-                opened.extend(own.key.is_some().then_some(number));
-                continue;
-            }
-            let is_locked = own.entry.lock == PASSWORD;
-            if is_locked == self.locks.by(&own.storage_key).is_some() {
-                continue;
-            }
-            let storage_key = own.storage_key.clone();
-            let done = self
-                .whole(number)
-                .and_then(|text| self.is(number, &storage_key, &text));
-            if let Err(why) = done {
-                says("what a site keeps", &why);
-            }
-        }
-        (!is_closed).then_some(Said::Opened(site, opened))
-    }
-
-    /// All that pages wrote to the file.
-    fn whole(&mut self, number: u32) -> std::io::Result<Vec<u8>> {
-        let read = self.reads(number);
-        let (items, _) = read.ok_or_else(|| std::io::Error::other("the file was not read"))?;
-        let all = items
-            .iter()
-            .filter_map(|(key, value)| item(key.as_deref(), value.as_deref()));
-        Ok(all.flatten().collect())
     }
 }

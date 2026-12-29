@@ -87,10 +87,7 @@ pub fn ready(s: &mut Step<'_, '_>, element: Ref<Node>) -> Early<Arc<Styled>> {
     frames::measures(s)?;
     animation::tick(s.interpreter, s.mem);
     let document = window::document(s.interpreter, s.mem);
-    let mut styled = sheets::styled(s.interpreter, s.mem);
-    if !styled.has_style(element) {
-        styled = sheets::alone(s.interpreter, s.mem, styled);
-    }
+    let styled = sheets::styled(s.interpreter, s.mem);
     if let Some(changes) = Changes::come(s.mem, document, false) {
         s.work.charge(u64::from(changes) * CHANGE);
     }

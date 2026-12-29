@@ -60,8 +60,6 @@ pub fn way(before: &[Site], sent_on: &[SentOn]) -> Way {
 pub struct Stopped {
     pub by: Site,
     pub to: Url,
-    /// Nobody goes there before the person opened the site: see `protected_sites`.
-    pub is_locked: bool,
 }
 
 impl Stopped {
@@ -181,7 +179,6 @@ impl Isolation {
         Some(Stopped {
             by: by.clone(),
             to: to.clone(),
-            is_locked: false,
         })
     }
 

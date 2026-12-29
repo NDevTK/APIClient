@@ -293,10 +293,6 @@ impl Endpoint {
         &self.documents[k]
     }
 
-    pub fn all_documents(&self) -> impl Iterator<Item = usize> {
-        self.documents.iter().flatten().copied()
-    }
-
     /// Has the lists of its bodies read by their places that `known` has. Those of them that are now. What a field had before is not known where its
     /// list was read otherwise.
     pub fn lays(&mut self, known: &BTreeSet<Way>) -> BTreeSet<Way> {

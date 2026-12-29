@@ -36,10 +36,6 @@ impl Sessions {
         self.dir.join("Store")
     }
 
-    pub fn files(&self) -> &ProfileFiles {
-        &self.files
-    }
-
     /// What the store of the session before gave is on the disk, and it gives no more.
     pub fn ends(&mut self) {
         self.files.ends();

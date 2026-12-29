@@ -4,19 +4,13 @@
 set -u
 chrome="$1" host="$2" red=0
 cd "$(dirname "$0")/../.."
-# In the order of their letters, one to a line, so that two changes that each add one meet nowhere. After a colon stands the part of a check (`--of`).
+# In the order of their letters, one to a line, so that two changes that each add one meet nowhere.
 names=(
   connections
   cookie_h2
   frame_acts
   frame_pictures
-  pickers:changes
-  pickers:choices
-  pickers:colours
-  pickers:dates
-  pickers:page
-  pickers:slides
-  pickers:suggestions
+  pickers
   wire_caches
   wire_clear_site_data
   wire_clusters
@@ -32,7 +26,6 @@ names=(
   wire_partitioned
   wire_pieces
   wire_ports
-  wire_push
   wire_reports
   wire_routes
   wire_scripts
@@ -45,19 +38,9 @@ names=(
   wire_workers_kept
 )
 for name in "${names[@]}"; do
-  part=()
-  [[ $name == *:* ]] && part=(--of "${name#*:}")
-  began=$SECONDS
-  said="$(timeout 600 node "testing/${name%%:*}_native.mjs" --chrome "$chrome" --host "$host" "${part[@]}" 2>&1)"
-  ended=$?
-  ((ended == 0)) && { echo "PASS $name ($((SECONDS - began)) s)"; continue; }
+  said="$(timeout 600 node "testing/${name}_native.mjs" --chrome "$chrome" --host "$host" 2>&1)" && { echo "PASS $name"; continue; }
   red=$((red + 1))
-  if ((ended == 124)); then
-    echo "FAIL $name: not at its end after 600 s, stopped; its last lines were"
-    grep -v chrome_launch <<<"$said" | tail -8 | cut -c1-1000
-  else
-    echo "FAIL $name (status $ended)"
-    grep -v 'chrome_launch\|^  PASS' <<<"$said" | cut -c1-1000
-  fi
+  echo "FAIL $name"
+  grep -v 'chrome_launch\|^  PASS' <<<"$said" | cut -c1-1000
 done
 exit "$((red > 0))"

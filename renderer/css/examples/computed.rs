@@ -32,6 +32,7 @@ fn main() {
         place: &|| (1, 1),
         kind: Kind::Plain,
         is_past: false,
+        is_styled: None,
     };
     let around = [Declared::of_block(&around, Origin::Author, None)];
     let root = styles.make(&store, &on(None, None), &[]);

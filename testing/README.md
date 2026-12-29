@@ -131,7 +131,6 @@ In Chrome's window they press and type as a person's hand does, by `testing/x11_
 workers that several documents have together, with a solver beside them that asks the server nothing. `wire_service_workers_native` compares what a page hears of
 its service workers, what these answer, post and ask for, `wire_routes_native` what their static routes have answered by whom, `wire_workers_kept_native` what the profile has of them once the browser was killed or closed in
 the middle of their work, and `wire_worker_policies_native` what each kind of worker may ask for by its own embedder policy.
-`wire_push_native` compares what a page and its service worker read of push and notifications, and has the solver find what they ask for behind each.
 `testing/ci/wire_beside_chrome.sh` runs all of these but those of the window, as `programs.yml` does for each landing on main, and for a lane's revision by
 `node tools/ghtest.mjs <rev> --lane <name> --chrome`.
 

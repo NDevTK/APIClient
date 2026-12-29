@@ -24,7 +24,6 @@ pub mod mldsa;
 pub mod mlkem;
 pub mod poly1305;
 pub mod rsa;
-pub mod scrypt;
 pub mod sha;
 pub mod third_party;
 #[cfg(test)]

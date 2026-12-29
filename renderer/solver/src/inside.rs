@@ -24,7 +24,7 @@ const NOBODYS: u32 = 1 << 31;
 
 #[derive(Default)]
 pub(crate) struct Inside {
-    pub callers: Callers,
+    callers: Callers,
     /// A function of each script that stands, and the number of the world that it stands in.
     beside: HashMap<u32, (Closure, usize)>,
     asked: Rc<Asked>,

@@ -81,11 +81,7 @@ impl Unknown {
             "document.referrer" => Some("referrer"),
             "document.cookie" => Some("cookie"),
             "window.name" => Some("name"),
-            name if name.starts_with("message ") || name.starts_with("posted ") => Some("message"),
-            name if name.starts_with("request ") => match name.ends_with(" query") {
-                true => Some("query"),
-                false => Some("path"),
-            },
+            name if name.starts_with("message ") => Some("message"),
             name if name.starts_with(STATUS) => Some("status"),
             _ => None,
         })

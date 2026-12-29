@@ -1,5 +1,8 @@
 //! What the sites keep in the profile, in a tab: their cookies, their local storage, their caches and their service workers, one row for each site, with
 //! "Remove" for all of that (own_list.rs). It says how all that the profile keeps of the person is kept from who has the files.
+//!
+//! Residual. Not covered: a site that is locked is shown as such, and not unlocked from here. The next diff builds: the password of a locked site.
+//! Absence shows as: a site with the words "locked" of which nothing else is said.
 
 use std::collections::BTreeMap;
 
@@ -21,8 +24,6 @@ const MOST: usize = 500;
 struct Row {
     cookies: u32,
     is_locked: bool,
-    /// Whether it is behind the person's password: see `protected_sites`.
-    is_protected: bool,
     bytes: u64,
     /// In seconds since 1970.
     used: u64,
@@ -32,10 +33,8 @@ impl Row {
     /// What there is of it, in words.
     fn has(&self) -> String {
         let mut has = Vec::new();
-        match (self.is_protected, self.is_locked) {
-            (_, true) => has.push("locked".to_owned()),
-            (true, false) => has.push("behind your password, open now".to_owned()),
-            (false, false) => {}
+        if self.is_locked {
+            has.push("locked".to_owned());
         }
         if self.cookies > 0 {
             let more = if self.cookies == 1 { "" } else { "s" };
@@ -109,12 +108,6 @@ impl SiteData {
         let is_whole = self.how.troubles.is_empty() && !self.how.has_unopened;
         let row = self.sites.get(host).map(Row::has);
         row.or(is_whole.then(String::new))
-    }
-
-    /// The site is behind the person's password, whatever it keeps.
-    pub fn is_protected(&mut self, site: &str, is_locked: bool) {
-        let row = self.sites.entry(site.to_owned()).or_default();
-        (row.is_protected, row.is_locked) = (true, is_locked);
     }
 }
 

@@ -5,12 +5,11 @@ use crate::act::{self, Act, Does};
 use crate::compose;
 use crate::explorer::{Aim, Explorer, Here, Put};
 use crate::record::{Place, Record, Source};
-use crate::shorter::Asks;
 use crate::step::Step;
 use crate::way::Way;
 use renderer_base::{Text, json};
 use renderer_page::{Asked, Sent};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -35,18 +34,8 @@ pub(crate) struct Attacks {
     led: HashSet<(u32, bool)>,
     /// Their runs, until the visit came to where it stands: it may ask for them too.
     waiting: Vec<Attacked>,
-    /// With how many steps each was told of, at the least.
-    steps: HashMap<u32, usize>,
     /// Those that a path goes to with a value for each part.
     filled: HashSet<(String, Parts)>,
-}
-
-impl Attacks {
-    pub fn is_moot(&self, asks: &Asks) -> bool {
-        self.steps
-            .get(&asks.record)
-            .is_some_and(|steps| *steps < asks.than)
-    }
 }
 
 /// Who has a path take its way, where nothing on it had to be given.
@@ -104,13 +93,6 @@ impl Explorer<'_> {
 
     /// The path comes to this request, which was recorded. A part that the attacker left out is given a value first, on a path of its own.
     pub(crate) fn attacked(&mut self, here: &Here, asked: Asked, sent: Sent) {
-        if let Some(asks) = here.aim.as_ref().and_then(|aim| aim.asks) {
-            let is_it = self.states_again(here, asked).alike == asks.alike;
-            if is_it && !self.attacks_on.is_moot(&asks) {
-                self.led_there(here, asks, sent);
-            }
-            return;
-        }
         let (of, has_person) = (&self.attacks_on, here.way.is_of_person());
         let is_known = |number: &u32| {
             let is_led = |has_person| of.led.contains(&(*number, has_person));
@@ -133,33 +115,16 @@ impl Explorer<'_> {
             }
             return;
         }
-        self.attacks_on.led.insert((number, has_person));
-        let asks = Asks {
-            record: number,
-            alike: record.alike,
-            than: usize::MAX,
-        };
-        self.led_there(here, asks, sent);
-    }
-
-    /// The path has the page ask for this, which is told if it has fewer steps, and then once more for fewer still.
-    fn led_there(&mut self, here: &Here, asks: Asks, sent: Sent) {
         let path = here.way.unforced().expect("nothing had to be given");
         let set = path.attack().expect("an attacker led the path");
         let (_, steps) = self.brought_about(&path, &set);
-        let than = steps.len();
-        if than >= asks.than {
-            return;
-        }
-        let record = asks.record;
-        self.attacks_on.steps.insert(record, than);
+        self.attacks_on.led.insert((number, has_person));
         self.attacks_on.waiting.push(Attacked {
-            record,
+            record: number,
             steps,
             sent,
         });
         self.tells_attacked();
-        self.tries_shorter(here, |rank| Aim::to_ask(Asks { than, ..asks }, rank));
     }
 
     /// Once the visit stands, what waited and the page did not ask for by itself is an attacker's.

@@ -11,7 +11,7 @@
 use crate::record::{Body, Field, Kind, Node, Place, Run, Runs, Tag, Value, Wired};
 use crate::recorder::OPERATIONS;
 use renderer_js::store::Store;
-use renderer_page::source::{STATUS, replied_to, unnumbered};
+use renderer_page::source::{STATUS, replied_to};
 use std::collections::BTreeSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use url::percent;
@@ -64,14 +64,17 @@ fn within(way: u64, name: impl Hash) -> u64 {
     hasher.finish()
 }
 
-/// The name of a source, but for what tells which of several it was: a message, a request or a reply of the path by its number, the request that the reply
+/// The name of a source, but for what tells which of several it was: a message or a reply of the path by its number, the request that the reply
 /// is to by what tells that apart, and the function that nothing called by which of the page's it is.
 fn any(store: &Store, name: String) -> String {
     if name.starts_with("arguments of ") {
         return ARGUMENTS.to_owned();
     }
-    if let Some(heard) = unnumbered(&name) {
-        return heard;
+    if let Some(rest) = name.strip_prefix("message ") {
+        return format!(
+            "message{}",
+            rest.trim_start_matches(|c| char::is_ascii_digit(&c))
+        );
     }
     let Some((_, request)) = replied_to(&name) else {
         return name;
@@ -172,62 +175,6 @@ fn is_json(units: &[Unit]) -> bool {
     )
 }
 
-/// The same runs with those of a list that the page joined said twice at the most, as `/{},{}`: how many a reply or an argument has is no fact of
-/// the API, and a path is there for each count of them.
-pub(crate) fn folded(runs: &Runs) -> Vec<&Run> {
-    // Two members of one thing, or the same of two elements of a list.
-    let is_beside = |a: &Place, b: &Place| {
-        let parts = |of: &Place| -> Vec<String> {
-            let path = of.path.iter().flat_map(|path| path.split('/'));
-            path.map(str::to_owned).collect()
-        };
-        let (one, other) = (parts(a), parts(b));
-        let last = one.len().saturating_sub(1);
-        let is_number = |part: &String| part.parse::<u32>().is_ok();
-        let mut pairs = one.iter().zip(&other).enumerate();
-        a.source == b.source
-            && one.len() == other.len()
-            && pairs.all(|(at, (a, b))| a == b || at == last || is_number(a) && is_number(b))
-    };
-    let is_same = |a: &Run, b: &Run| match a.from.is_empty() && b.from.is_empty() {
-        true => a.text == b.text,
-        false => {
-            a.from.len() == b.from.len() && a.from.iter().zip(&b.from).all(|(a, b)| is_beside(a, b))
-        }
-    };
-    let mut all: Vec<&Run> = Vec::new();
-    for run in runs {
-        all.push(run);
-        // One of the page's own between each two: a value alone, or a key and its value.
-        for length in [2, 4] {
-            let Some(first) = all.len().checked_sub(2 * length) else {
-                break;
-            };
-            let (one, other) = all[first..].split_at(length);
-            let is_list = one.iter().any(|run| !run.from.is_empty())
-                && one.iter().any(|run| run.from.is_empty());
-            if is_list && one.iter().zip(other).all(|(a, b)| is_same(a, b)) {
-                all.truncate(first + length);
-            }
-        }
-    }
-    all
-}
-
-/// The place of a value in JSON, whichever element of a list it is of, and of a list that was joined whichever member.
-fn any_element(path: &str, is_joined: bool) -> String {
-    let last = path.matches('/').count();
-    let one = |(at, part): (usize, &str)| {
-        let is_any = part.parse::<u32>().is_ok() || is_joined && at == last;
-        if is_any { "*" } else { part }.to_owned()
-    };
-    path.split('/')
-        .enumerate()
-        .map(one)
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
 impl<'s> Alike<'s> {
     pub fn new(store: &'s Store, names: impl Iterator<Item = String>) -> Alike<'s> {
         Alike {
@@ -262,15 +209,8 @@ impl<'s> Alike<'s> {
             Unit::Own(c) => *c == '?',
             Unit::From(at) => self.from[*at].1,
         };
-        // What the page puts with `&` behind an address that it was given is of the query which that has.
-        let from = |unit: &Unit| matches!(unit, Unit::From(_));
-        let given = units.iter().position(from).unwrap_or(units.len());
-        let joined = units[given..].iter().position(|unit| is_own(unit, '&'));
-        let (path, query) = match (units.iter().position(ends), joined) {
-            (Some(at), _) => units.split_at(at + 1),
-            (None, Some(at)) => (&units[..given + at], &units[given + at + 1..]),
-            (None, None) => (&units[..], &[][..]),
-        };
+        let path = units.iter().position(ends).map_or(units.len(), |at| at + 1);
+        let (path, query) = units.split_at(path);
         let end = query.iter().position(|unit| is_own(unit, '#'));
         let (query, fragment) = query.split_at(end.unwrap_or(query.len()));
         self.marked(within(0, "path"), path, By::Units);
@@ -323,14 +263,7 @@ impl<'s> Alike<'s> {
 
     fn units(&mut self, runs: &Runs) -> Vec<Unit> {
         let mut all = Vec::new();
-        let once = folded(runs);
-        // A joined list has its members by their own names where they are those of an object.
-        let paths = (runs.iter().flat_map(|run| &run.from)).filter_map(|of| of.path.as_ref());
-        let paths: Vec<_> = paths.filter_map(|path| path.rsplit_once('/')).collect();
-        let is_beside = |(a, b): (&(&str, &str), &(&str, &str))| a.0 == b.0 && a.1 != b.1;
-        let is_list =
-            once.len() < runs.len() && paths.iter().zip(paths.iter().skip(1)).any(is_beside);
-        for run in once {
+        for run in runs {
             let text = run.text.as_deref();
             if run.from.is_empty()
                 && let Some(text) = text
@@ -339,10 +272,9 @@ impl<'s> Alike<'s> {
                 continue;
             }
             let of = |place: &Place| {
-                let path = place.path.as_ref();
                 (
                     self.names[place.source as usize].clone(),
-                    path.map(|path| any_element(path, is_list)),
+                    place.path.clone(),
                 )
             };
             let from = run.from.iter().map(of).collect();

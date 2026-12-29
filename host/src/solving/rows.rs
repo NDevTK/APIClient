@@ -478,16 +478,13 @@ fn address(all: &[Span], provenance: Provenance) -> Address {
     let mut spans = Vec::new();
     // The query cut into its fields.
     let mut query: Option<Vec<Vec<Span>>> = None;
-    // An unknown before it may be an address with a query, which one of the page's own `&` goes on with. Where it is seen to hold the `?`, a
-    // later one is a part of a value.
-    let (mut is_given, mut is_begun) = (false, false);
+    // An unknown that holds the `?` says no more of what is behind it: all of the address stands as it is.
+    let mut is_whole = false;
     for of in all.iter().cloned() {
         if query.is_none() {
-            let begins = |unit: char| unit == '?' && !is_begun || unit == '&' && is_given;
-            let text = of.text.as_deref().filter(|_| of.unknown.is_none());
-            let Some((path, behind)) = text.and_then(|text| text.split_once(begins)) else {
-                is_given |= of.unknown.is_some();
-                is_begun |= of.text.as_deref().is_some_and(|text| text.contains('?'));
+            let cut = of.text.as_deref().and_then(|text| text.split_once('?'));
+            let Some((path, behind)) = cut.filter(|_| of.unknown.is_none() && !is_whole) else {
+                is_whole |= cut.is_some();
                 spans.push(of);
                 continue;
             };
@@ -1127,29 +1124,6 @@ mod tests {
         assert_eq!(of("1").as_deref(), Some("a"));
         assert_eq!(of("41; b=2"), None);
         assert_eq!(of(held), None);
-    }
-
-    #[test]
-    fn a_query_goes_on_behind_an_address_that_was_given() {
-        let given = |text: Option<&str>| Span {
-            text: text.map(str::to_owned),
-            unknown: Some(Unknown::default()),
-            ..Span::default()
-        };
-        let of = |all: &[Span]| {
-            let of = address(all, Provenance::Forced);
-            let names = of.params.iter().map(|param| param.name.clone());
-            (of.spans.len(), names.collect::<Vec<_>>())
-        };
-        let behind = Span::own("&callback=a&t=1");
-        let of_both = vec!["callback".to_owned(), "t".to_owned()];
-        assert_eq!(
-            of(&[Span::own("/show"), given(None), behind.clone()]),
-            (2, of_both.clone())
-        );
-        let own = [given(Some("/show?id=3")), Span::own("?/"), behind.clone()];
-        assert_eq!(of(&own), (2, of_both));
-        assert_eq!(of(&[Span::own("/a&b/c"), given(None)]), (2, vec![]));
     }
 
     /// docs/spec/tool-output.md: what only a forced path sends is no security fact, as what stands behind an item that was made up.

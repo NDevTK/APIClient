@@ -2,527 +2,400 @@
 145x18 110.5x20.5 278x18 183x18 173x18 125x18 110.5x20.5 145x18 145x18
 focus date  "" false true FocusEvent false true false
 keyup date Tab "" false true KeyboardEvent true true true
-true true true true
 keydown date 1 "" false true KeyboardEvent true true true
 keypress date 1 "" false true KeyboardEvent true true true
 keyup date 1 "" true false KeyboardEvent true true true
-true true true true
 keydown date 2 "" true false KeyboardEvent true true true
 keypress date 2 "" true false KeyboardEvent true true true
 keyup date 2 "" true false KeyboardEvent true true true
-true true true true
 keydown date 3 "" true false KeyboardEvent true true true
 keypress date 3 "" true false KeyboardEvent true true true
 keyup date 3 "" true false KeyboardEvent true true true
-true true true true
 keydown date Tab "" true false KeyboardEvent true true true
 keyup date Tab "" true false KeyboardEvent true true true
-true true true true
 keydown date Shift "" true false KeyboardEvent true true true
 keydown date Tab "" true false KeyboardEvent true true true
 keyup date Tab "" true false KeyboardEvent true true true
-true true true true
 keyup date Shift "" true false KeyboardEvent true true true
-true true true true
 keydown date 5 "" true false KeyboardEvent true true true
 keypress date 5 "" true false KeyboardEvent true true true
 keyup date 5 "" true false KeyboardEvent true true true
-true true true true
 keydown date ArrowLeft "" true false KeyboardEvent true true true
 keyup date ArrowLeft "" true false KeyboardEvent true true true
-true true true true
 keydown date ArrowRight "" true false KeyboardEvent true true true
 keyup date ArrowRight "" true false KeyboardEvent true true true
-true true true true
 keydown date 2 "" true false KeyboardEvent true true true
 keypress date 2 "" true false KeyboardEvent true true true
 input date  "0002-12-05" false true Event true true false
 change date  "0002-12-05" false true Event true false false
 keyup date 2 "0002-12-05" false true KeyboardEvent true true true
-true true true true
 keydown date 0 "0002-12-05" false true KeyboardEvent true true true
 keypress date 0 "0002-12-05" false true KeyboardEvent true true true
 input date  "0020-12-05" false true Event true true false
 change date  "0020-12-05" false true Event true false false
 keyup date 0 "0020-12-05" false true KeyboardEvent true true true
-true true true true
 keydown date 2 "0020-12-05" false true KeyboardEvent true true true
 keypress date 2 "0020-12-05" false true KeyboardEvent true true true
 input date  "0202-12-05" false true Event true true false
 change date  "0202-12-05" false true Event true false false
 keyup date 2 "0202-12-05" false true KeyboardEvent true true true
-true true true true
 keydown date 4 "0202-12-05" false true KeyboardEvent true true true
 keypress date 4 "0202-12-05" false true KeyboardEvent true true true
 input date  "2024-12-05" false true Event true true false
 change date  "2024-12-05" false true Event true false false
 keyup date 4 "2024-12-05" false true KeyboardEvent true true true
-true true true true
 keydown date ArrowLeft "2024-12-05" false true KeyboardEvent true true true
 keyup date ArrowLeft "2024-12-05" false true KeyboardEvent true true true
-true true true true
 keydown date ArrowDown "2024-12-05" false true KeyboardEvent true true true
 input date  "2024-12-04" false true Event true true false
 change date  "2024-12-04" false true Event true false false
 keyup date ArrowDown "2024-12-04" false true KeyboardEvent true true true
-true true true true
 keydown date Backspace "2024-12-04" false true KeyboardEvent true true true
 input date  "" true false Event true true false
 change date  "" true false Event true false false
 keyup date Backspace "" true false KeyboardEvent true true true
-true true true true
 keydown date 3 "" true false KeyboardEvent true true true
 keypress date 3 "" true false KeyboardEvent true true true
 input date  "2024-12-03" false true Event true true false
 change date  "2024-12-03" false true Event true false false
 keyup date 3 "2024-12-03" false true KeyboardEvent true true true
-true true true true
 keydown date 9 "2024-12-03" false true KeyboardEvent true true true
 keypress date 9 "2024-12-03" false true KeyboardEvent true true true
 input date  "2024-12-31" false true Event true true false
 change date  "2024-12-31" false true Event true false false
 keyup date 9 "2024-12-31" false true KeyboardEvent true true true
-true true true true
 keydown date ArrowLeft "2024-12-31" false true KeyboardEvent true true true
 keyup date ArrowLeft "2024-12-31" false true KeyboardEvent true true true
-true true true true
 keydown date 0 "2024-12-31" false true KeyboardEvent true true true
 keypress date 0 "2024-12-31" false true KeyboardEvent true true true
 input date  "" true false Event true true false
 change date  "" true false Event true false false
 keyup date 0 "" true false KeyboardEvent true true true
-true true true true
 keydown date ArrowRight "" true false KeyboardEvent true true true
 input date  "2024-12-01" false true Event true true false
 change date  "2024-12-01" false true Event true false false
 keyup date ArrowRight "2024-12-01" false true KeyboardEvent true true true
-true true true true
 keydown date ArrowLeft "2024-12-01" false true KeyboardEvent true true true
 keyup date ArrowLeft "2024-12-01" false true KeyboardEvent true true true
-true true true true
 keydown date ArrowUp "2024-12-01" false true KeyboardEvent true true true
 input date  "2024-12-02" false true Event true true false
 change date  "2024-12-02" false true Event true false false
 keyup date ArrowUp "2024-12-02" false true KeyboardEvent true true true
-true true true true
 keydown date ArrowRight "2024-12-02" false true KeyboardEvent true true true
 keyup date ArrowRight "2024-12-02" false true KeyboardEvent true true true
-true true true true
 keydown date ArrowRight "2024-12-02" false true KeyboardEvent true true true
 keyup date ArrowRight "2024-12-02" false true KeyboardEvent true true true
-true true true true
 keydown date 1 "2024-12-02" false true KeyboardEvent true true true
 keypress date 1 "2024-12-02" false true KeyboardEvent true true true
 input date  "0001-12-02" false true Event true true false
 change date  "0001-12-02" false true Event true false false
 keyup date 1 "0001-12-02" false true KeyboardEvent true true true
-true true true true
 keydown date 9 "0001-12-02" false true KeyboardEvent true true true
 keypress date 9 "0001-12-02" false true KeyboardEvent true true true
 input date  "0019-12-02" false true Event true true false
 change date  "0019-12-02" false true Event true false false
 keyup date 9 "0019-12-02" false true KeyboardEvent true true true
-true true true true
 keydown date 0 "0019-12-02" false true KeyboardEvent true true true
 keypress date 0 "0019-12-02" false true KeyboardEvent true true true
 input date  "0190-12-02" false true Event true true false
 change date  "0190-12-02" false true Event true false false
 keyup date 0 "0190-12-02" false true KeyboardEvent true true true
-true true true true
 keydown date 0 "0190-12-02" false true KeyboardEvent true true true
 keypress date 0 "0190-12-02" false true KeyboardEvent true true true
 input date  "1900-12-02" false true Event true true false
 change date  "1900-12-02" false true Event true false false
 false true
 keyup date 0 "2024-02-03" false true KeyboardEvent true true true
-true true true true
 keydown date Tab "2024-02-03" false true KeyboardEvent true true true
 keyup date Tab "2024-02-03" false true KeyboardEvent true true true
-false false true true
 keydown date Tab "2024-02-03" false true KeyboardEvent true true true
 blur date  "2024-02-03" false true FocusEvent false true false
 focus time  "12:30" false true FocusEvent false true false
 keyup time Tab "12:30" false true KeyboardEvent true true true
-true true true true
 keydown time ArrowUp "12:30" false true KeyboardEvent true true true
 input time  "13:30" false true Event true true false
 change time  "13:30" false true Event true false false
 keyup time ArrowUp "13:30" false true KeyboardEvent true true true
-true true true true
 keydown time ArrowUp "13:30" false true KeyboardEvent true true true
 input time  "14:30" false true Event true true false
 change time  "14:30" false true Event true false false
 keyup time ArrowUp "14:30" false true KeyboardEvent true true true
-true true true true
 keydown time ArrowRight "14:30" false true KeyboardEvent true true true
 keyup time ArrowRight "14:30" false true KeyboardEvent true true true
-true true true true
 keydown time ArrowDown "14:30" false true KeyboardEvent true true true
 input time  "14:29" false true Event true true false
 change time  "14:29" false true Event true false false
 keyup time ArrowDown "14:29" false true KeyboardEvent true true true
-true true true true
 keydown time Delete "14:29" false true KeyboardEvent true true true
 input time  "" true false Event true true false
 change time  "" true false Event true false false
 keyup time Delete "" true false KeyboardEvent true true true
-true true true true
 keydown time 7 "" true false KeyboardEvent true true true
 keypress time 7 "" true false KeyboardEvent true true true
 input time  "14:07" false true Event true true false
 change time  "14:07" false true Event true false false
 keyup time 7 "14:07" false true KeyboardEvent true true true
-true true true true
 keydown time p "14:07" false true KeyboardEvent true true true
 keypress time p "14:07" false true KeyboardEvent true true true
 keyup time p "14:07" false true KeyboardEvent true true true
-true true true true
 keydown time a "14:07" false true KeyboardEvent true true true
 keypress time a "14:07" false true KeyboardEvent true true true
 input time  "02:07" false true Event true true false
 change time  "02:07" false true Event true false false
 keyup time a "02:07" false true KeyboardEvent true true true
-true true true true
 keydown time ArrowLeft "02:07" false true KeyboardEvent true true true
 keyup time ArrowLeft "02:07" false true KeyboardEvent true true true
-true true true true
 keydown time ArrowLeft "02:07" false true KeyboardEvent true true true
 keyup time ArrowLeft "02:07" false true KeyboardEvent true true true
-true true true true
 keydown time 1 "02:07" false true KeyboardEvent true true true
 keypress time 1 "02:07" false true KeyboardEvent true true true
 input time  "01:07" false true Event true true false
 change time  "01:07" false true Event true false false
 keyup time 1 "01:07" false true KeyboardEvent true true true
-true true true true
 keydown time 3 "01:07" false true KeyboardEvent true true true
 keypress time 3 "01:07" false true KeyboardEvent true true true
 input time  "13:07" false true Event true true false
 change time  "13:07" false true Event true false false
 keyup time 3 "13:07" false true KeyboardEvent true true true
-true true true true
 keydown time Tab "13:07" false true KeyboardEvent true true true
 keyup time Tab "13:07" false true KeyboardEvent true true true
-true true true true
 keydown time Tab "13:07" false true KeyboardEvent true true true
 keyup time Tab "13:07" false true KeyboardEvent true true true
-false false true true
 keydown time Tab "13:07" false true KeyboardEvent true true true
 blur time  "13:07" false true FocusEvent false true false
 focus both  "" false true FocusEvent false true false
 keyup both Tab "" false true KeyboardEvent true true true
-true true true true
 keydown both 1 "" false true KeyboardEvent true true true
 keypress both 1 "" false true KeyboardEvent true true true
 keyup both 1 "" true false KeyboardEvent true true true
-true true true true
 keydown both 1 "" true false KeyboardEvent true true true
 keypress both 1 "" true false KeyboardEvent true true true
 keyup both 1 "" true false KeyboardEvent true true true
-true true true true
 keydown both 1 "" true false KeyboardEvent true true true
 keypress both 1 "" true false KeyboardEvent true true true
 keyup both 1 "" true false KeyboardEvent true true true
-true true true true
 keydown both 9 "" true false KeyboardEvent true true true
 keypress both 9 "" true false KeyboardEvent true true true
 keyup both 9 "" true false KeyboardEvent true true true
-true true true true
 keydown both 9 "" true false KeyboardEvent true true true
 keypress both 9 "" true false KeyboardEvent true true true
 keyup both 9 "" true false KeyboardEvent true true true
-true true true true
 keydown both 9 "" true false KeyboardEvent true true true
 keypress both 9 "" true false KeyboardEvent true true true
 keyup both 9 "" true false KeyboardEvent true true true
-true true true true
 keydown both Tab "" true false KeyboardEvent true true true
 keyup both Tab "" true false KeyboardEvent true true true
-true true true true
 keydown both 1 "" true false KeyboardEvent true true true
 keypress both 1 "" true false KeyboardEvent true true true
 keyup both 1 "" true false KeyboardEvent true true true
-true true true true
 keydown both 2 "" true false KeyboardEvent true true true
 keypress both 2 "" true false KeyboardEvent true true true
 keyup both 2 "" true false KeyboardEvent true true true
-true true true true
 keydown both 3 "" true false KeyboardEvent true true true
 keypress both 3 "" true false KeyboardEvent true true true
 keyup both 3 "" true false KeyboardEvent true true true
-true true true true
 keydown both 0 "" true false KeyboardEvent true true true
 keypress both 0 "" true false KeyboardEvent true true true
 keyup both 0 "" true false KeyboardEvent true true true
-true true true true
 keydown both ArrowDown "" true false KeyboardEvent true true true
 keyup both ArrowDown "" true false KeyboardEvent true true true
-true true true true
 keydown both ArrowDown "" true false KeyboardEvent true true true
 keyup both ArrowDown "" true false KeyboardEvent true true true
-true true true true
 keydown both a "" true false KeyboardEvent true true true
 keypress both a "" true false KeyboardEvent true true true
 keyup both a "" true false KeyboardEvent true true true
-true true true true
 keydown both x "" true false KeyboardEvent true true true
 keypress both x "" true false KeyboardEvent true true true
 keyup both x "" true false KeyboardEvent true true true
-true true true true
 keydown both Tab "" true false KeyboardEvent true true true
 keyup both Tab "" true false KeyboardEvent true true true
-true true true true
 keydown both Tab "" true false KeyboardEvent true true true
 keyup both Tab "" true false KeyboardEvent true true true
-false false true true
 keydown both j "" true false KeyboardEvent true true true
 keypress both j "" true false KeyboardEvent true true true
 keyup both j "" true false KeyboardEvent true true true
-false false true true
 keydown both j "" true false KeyboardEvent true true true
 keypress both j "" true false KeyboardEvent true true true
 keyup both j "" true false KeyboardEvent true true true
-false false true true
 keydown both u "" true false KeyboardEvent true true true
 keypress both u "" true false KeyboardEvent true true true
 keyup both u "" true false KeyboardEvent true true true
-false false true true
 keydown both Tab "" true false KeyboardEvent true true true
 blur both  "" true false FocusEvent false true false
 focus month  "" false true FocusEvent false true false
 keyup month Tab "" false true KeyboardEvent true true true
-true true true true
 keydown month 1 "" false true KeyboardEvent true true true
 keypress month 1 "" false true KeyboardEvent true true true
 keyup month 1 "" true false KeyboardEvent true true true
-true true true true
 keydown month Backspace "" true false KeyboardEvent true true true
 keyup month Backspace "" false true KeyboardEvent true true true
-true true true true
 keydown month ArrowLeft "" false true KeyboardEvent true true true
 keyup month ArrowLeft "" false true KeyboardEvent true true true
-true true true true
 keydown month ArrowUp "" false true KeyboardEvent true true true
 keyup month ArrowUp "" true false KeyboardEvent true true true
-true true true true
 keydown month f "" true false KeyboardEvent true true true
 keypress month f "" true false KeyboardEvent true true true
 keyup month f "" true false KeyboardEvent true true true
-true true true true
 keydown month e "" true false KeyboardEvent true true true
 keypress month e "" true false KeyboardEvent true true true
 keyup month e "" true false KeyboardEvent true true true
-true true true true
 keydown month Delete "" true false KeyboardEvent true true true
 keyup month Delete "" false true KeyboardEvent true true true
-true true true true
 keydown month Tab "" false true KeyboardEvent true true true
 keyup month Tab "" false true KeyboardEvent true true true
-true true true true
 keydown month Tab "" false true KeyboardEvent true true true
 keyup month Tab "" false true KeyboardEvent true true true
-false false true true
 keydown month Tab "" false true KeyboardEvent true true true
 blur month  "" false true FocusEvent false true false
 focus week  "2021-W07" false true FocusEvent false true false
 keyup week Tab "2021-W07" false true KeyboardEvent true true true
-true true true true
 keydown week 5 "2021-W07" false true KeyboardEvent true true true
 keypress week 5 "2021-W07" false true KeyboardEvent true true true
 input week  "2021-W05" false true Event true true false
 change week  "2021-W05" false true Event true false false
 keyup week 5 "2021-W05" false true KeyboardEvent true true true
-true true true true
 keydown week 3 "2021-W05" false true KeyboardEvent true true true
 keypress week 3 "2021-W05" false true KeyboardEvent true true true
 input week  "" true false Event true true false
 change week  "" true false Event true false false
 keyup week 3 "" true false KeyboardEvent true true true
-true true true true
 keydown week 2 "" true false KeyboardEvent true true true
 keypress week 2 "" true false KeyboardEvent true true true
 keyup week 2 "" true false KeyboardEvent true true true
-true true true true
 keydown week 0 "" true false KeyboardEvent true true true
 keypress week 0 "" true false KeyboardEvent true true true
 input week  "0020-W53" false true Event true true false
 change week  "0020-W53" false true Event true false false
 keyup week 0 "0020-W53" false true KeyboardEvent true true true
-true true true true
 keydown week 2 "0020-W53" false true KeyboardEvent true true true
 keypress week 2 "0020-W53" false true KeyboardEvent true true true
 input week  "" true false Event true true false
 change week  "" true false Event true false false
 keyup week 2 "" true false KeyboardEvent true true true
-true true true true
 keydown week 0 "" true false KeyboardEvent true true true
 keypress week 0 "" true false KeyboardEvent true true true
 input week  "2020-W53" false true Event true true false
 change week  "2020-W53" false true Event true false false
 keyup week 0 "2020-W53" false true KeyboardEvent true true true
-true true true true
 keydown week ArrowLeft "2020-W53" false true KeyboardEvent true true true
 keyup week ArrowLeft "2020-W53" false true KeyboardEvent true true true
-true true true true
 keydown week 6 "2020-W53" false true KeyboardEvent true true true
 keypress week 6 "2020-W53" false true KeyboardEvent true true true
 input week  "2020-W06" false true Event true true false
 change week  "2020-W06" false true Event true false false
 keyup week 6 "2020-W06" false true KeyboardEvent true true true
-true true true true
 keydown week 0 "2020-W06" false true KeyboardEvent true true true
 keypress week 0 "2020-W06" false true KeyboardEvent true true true
 input week  "" true false Event true true false
 change week  "" true false Event true false false
 keyup week 0 "" true false KeyboardEvent true true true
-true true true true
 keydown week Shift "" true false KeyboardEvent true true true
 keydown week Tab "" true false KeyboardEvent true true true
 input week  "0001-W06" false true Event true true false
 change week  "0001-W06" false true Event true false false
 keyup week Tab "0001-W06" false true KeyboardEvent true true true
-true true true true
 keyup week Shift "0001-W06" false true KeyboardEvent true true true
-true true true true
 keydown week Shift "0001-W06" false true KeyboardEvent true true true
 keydown week Tab "0001-W06" false true KeyboardEvent true true true
 blur week  "0001-W06" false true FocusEvent false true false
 focus month  "" false true FocusEvent false true false
 keyup month Tab "" false true KeyboardEvent true true true
-false false true true
 keyup month Shift "" false true KeyboardEvent true true true
-false false true true
 keydown month Shift "" false true KeyboardEvent true true true
 keydown month Tab "" false true KeyboardEvent true true true
 keyup month Tab "" false true KeyboardEvent true true true
-true true true true
 keyup month Shift "" false true KeyboardEvent true true true
-true true true true
 keydown month ArrowUp "" false true KeyboardEvent true true true
 keyup month ArrowUp "" true false KeyboardEvent true true true
-true true true true
 keydown month Tab "" true false KeyboardEvent true true true
 keyup month Tab "" true false KeyboardEvent true true true
-false false true true
 keydown month Tab "" true false KeyboardEvent true true true
 blur month  "" true false FocusEvent false true false
 focus week  "0001-W06" false true FocusEvent false true false
 keyup week Tab "0001-W06" false true KeyboardEvent true true true
-true true true true
 keydown week Tab "0001-W06" false true KeyboardEvent true true true
 keyup week Tab "0001-W06" false true KeyboardEvent true true true
-true true true true
 keydown week Tab "0001-W06" false true KeyboardEvent true true true
 keyup week Tab "0001-W06" false true KeyboardEvent true true true
-false false true true
 keydown week Tab "0001-W06" false true KeyboardEvent true true true
 blur week  "0001-W06" false true FocusEvent false true false
 focus near  "" false true FocusEvent false true false
 keyup near Tab "" false true KeyboardEvent true true true
-true true true true
 keydown near ArrowUp "" false true KeyboardEvent true true true
 keyup near ArrowUp "" true false KeyboardEvent true true true
-true true true true
 keydown near ArrowUp "" true false KeyboardEvent true true true
 keyup near ArrowUp "" true false KeyboardEvent true true true
-true true true true
 keydown near ArrowDown "" true false KeyboardEvent true true true
 keyup near ArrowDown "" true false KeyboardEvent true true true
-true true true true
 keydown near ArrowRight "" true false KeyboardEvent true true true
 keyup near ArrowRight "" true false KeyboardEvent true true true
-true true true true
 keydown near ArrowUp "" true false KeyboardEvent true true true
 keyup near ArrowUp "" true false KeyboardEvent true true true
-true true true true
 keydown near ArrowRight "" true false KeyboardEvent true true true
 keyup near ArrowRight "" true false KeyboardEvent true true true
-true true true true
 keydown near ArrowUp "" true false KeyboardEvent true true true
 input near  "2024-05-10" false true Event true true false
 change near  "2024-05-10" false true Event true false false
 keyup near ArrowUp "2024-05-10" false true KeyboardEvent true true true
-true true true true
 keydown near ArrowUp "2024-05-10" false true KeyboardEvent true true true
 keyup near ArrowUp "2024-05-10" false true KeyboardEvent true true true
-true true true true
 keydown near Tab "2024-05-10" false true KeyboardEvent true true true
 keyup near Tab "2024-05-10" false true KeyboardEvent true true true
-false false true true
 keydown near Tab "2024-05-10" false true KeyboardEvent true true true
 blur near  "2024-05-10" false true FocusEvent false true false
 focus steps  "" false true FocusEvent false true false
 keyup steps Tab "" false true KeyboardEvent true true true
-true true true true
 keydown steps 1 "" false true KeyboardEvent true true true
 keypress steps 1 "" false true KeyboardEvent true true true
 keyup steps 1 "" true false KeyboardEvent true true true
-true true true true
 keydown steps ArrowUp "" true false KeyboardEvent true true true
 keyup steps ArrowUp "" true false KeyboardEvent true true true
-true true true true
 keydown steps ArrowRight "" true false KeyboardEvent true true true
 keyup steps ArrowRight "" true false KeyboardEvent true true true
-true true true true
 keydown steps 3 "" true false KeyboardEvent true true true
 keypress steps 3 "" true false KeyboardEvent true true true
 keyup steps 3 "" true false KeyboardEvent true true true
-true true true true
 keydown steps 0 "" true false KeyboardEvent true true true
 keypress steps 0 "" true false KeyboardEvent true true true
 keyup steps 0 "" true false KeyboardEvent true true true
-true true true true
 keydown steps p "" true false KeyboardEvent true true true
 keypress steps p "" true false KeyboardEvent true true true
 input steps  "21:30" false false Event true true false
 change steps  "21:30" false false Event true false false
 keyup steps p "21:30" false false KeyboardEvent true true true
-true true true true
 keydown steps Tab "21:30" false false KeyboardEvent true true true
 keyup steps Tab "21:30" false false KeyboardEvent true true true
-false false true true
 keydown steps Tab "21:30" false false KeyboardEvent true true true
 blur steps  "21:30" false false FocusEvent false true false
 focus held  "2000-01-02" false true FocusEvent false true false
 keyup held Tab "2000-01-02" false true KeyboardEvent true true true
-true true true true
 keydown held 5 "2000-01-02" false true KeyboardEvent true true true
 keypress held 5 "2000-01-02" false true KeyboardEvent true true true
 keyup held 5 "2000-01-02" false true KeyboardEvent true true true
-true true true true
 keydown held ArrowUp "2000-01-02" false true KeyboardEvent true true true
 keyup held ArrowUp "2000-01-02" false true KeyboardEvent true true true
-true true true true
 keydown held ArrowRight "2000-01-02" false true KeyboardEvent true true true
 keyup held ArrowRight "2000-01-02" false true KeyboardEvent true true true
-true true true true
 keydown held Backspace "2000-01-02" false true KeyboardEvent true true true
 keyup held Backspace "2000-01-02" false true KeyboardEvent true true true
-true true true true
 keydown held Tab "2000-01-02" false true KeyboardEvent true true true
 keyup held Tab "2000-01-02" false true KeyboardEvent true true true
-true true true true
 keydown held Tab "2000-01-02" false true KeyboardEvent true true true
 blur held  "2000-01-02" false true FocusEvent false true false
 focus last  "" false true FocusEvent false true false
 keyup last Tab "" false true KeyboardEvent true true true
-true true true true
 keydown last 0 "" false true KeyboardEvent true true true
 keypress last 0 "" false true KeyboardEvent true true true
 keyup last 0 "" false true KeyboardEvent true true true
-true true true true
 keydown last 2 "" false true KeyboardEvent true true true
 keypress last 2 "" false true KeyboardEvent true true true
 keyup last 2 "" true false KeyboardEvent true true true
-true true true true
 keydown last 3 "" true false KeyboardEvent true true true
 keypress last 3 "" true false KeyboardEvent true true true
 keyup last 3 "" true false KeyboardEvent true true true
-true true true true
 keydown last 0 "" true false KeyboardEvent true true true
 keypress last 0 "" true false KeyboardEvent true true true
 keyup last 0 "" true false KeyboardEvent true true true
-true true true true
 keydown last Enter "" true false KeyboardEvent true true true
 keypress last Enter "" true false KeyboardEvent true true true
 invalid both  "" true false Event false false true
@@ -536,23 +409,18 @@ Please enter a valid value. The field is incomplete or has an invalid date.
 blur last  "" true false FocusEvent false true false
 focus both  "" true false FocusEvent false true false
 keyup both Enter "" true false KeyboardEvent true true true
-true true true true
 keydown both 2 "" true false KeyboardEvent true true true
 keypress both 2 "" true false KeyboardEvent true true true
 keyup both 2 "" true false KeyboardEvent true true true
-true true true true
 keydown both 0 "" true false KeyboardEvent true true true
 keypress both 0 "" true false KeyboardEvent true true true
 keyup both 0 "" true false KeyboardEvent true true true
-true true true true
 keydown both 2 "" true false KeyboardEvent true true true
 keypress both 2 "" true false KeyboardEvent true true true
 keyup both 2 "" true false KeyboardEvent true true true
-true true true true
 keydown both 3 "" true false KeyboardEvent true true true
 keypress both 3 "" true false KeyboardEvent true true true
 keyup both 3 "" true false KeyboardEvent true true true
-true true true true
 keydown both Enter "" true false KeyboardEvent true true true
 keypress both Enter "" true false KeyboardEvent true true true
 invalid both  "" true false Event false false true
@@ -564,18 +432,14 @@ Value must be 10:45 AM or earlier.
 invalid last  "" true false Event false false true
 Please enter a valid value. The field is incomplete or has an invalid date.
 keyup both Enter "" true false KeyboardEvent true true true
-true true true true
 keydown both ArrowLeft "" true false KeyboardEvent true true true
 keyup both ArrowLeft "" true false KeyboardEvent true true true
-true true true true
 keydown both 2 "" true false KeyboardEvent true true true
 keypress both 2 "" true false KeyboardEvent true true true
 keyup both 2 "" true false KeyboardEvent true true true
-true true true true
 keydown both 8 "" true false KeyboardEvent true true true
 keypress both 8 "" true false KeyboardEvent true true true
 keyup both 8 "" true false KeyboardEvent true true true
-true true true true
 keydown both Enter "" true false KeyboardEvent true true true
 keypress both Enter "" true false KeyboardEvent true true true
 invalid both  "" true false Event false false true
@@ -587,17 +451,12 @@ Value must be 10:45 AM or earlier.
 invalid last  "" true false Event false false true
 Please enter a valid value. The field is incomplete or has an invalid date.
 keyup both Enter "" true false KeyboardEvent true true true
-true true true true
 keydown both Shift "" true false KeyboardEvent true true true
 keyup both Shift "" true false KeyboardEvent true true true
-true true true true
 keydown both Tab "" true false KeyboardEvent true true true
 keyup both Tab "" true false KeyboardEvent true true true
-true true true true
 keydown both Tab "" true false KeyboardEvent true true true
 keyup both Tab "" true false KeyboardEvent true true true
-true true true true
 keydown both Tab "" true false KeyboardEvent true true true
 keyup both Tab "" true false KeyboardEvent true true true
-true true true true
 blur both  "" true false FocusEvent false true false
