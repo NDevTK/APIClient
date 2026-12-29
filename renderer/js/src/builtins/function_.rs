@@ -10,7 +10,7 @@ use crate::machine::{Early, Machine, Next, Step};
 use crate::need;
 use crate::object::{Class, Environment, Object, ObjectValue, Row, function};
 use crate::operate;
-use crate::property::{Got, Key};
+use crate::property::Key;
 use crate::realm::Intrinsic::{self, FunctionPrototype as PROTOTYPE, *};
 use crate::store::{CONFIGURABLE, Name};
 use crate::text;
@@ -468,17 +468,14 @@ fn apply_passes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, of: &Invoke) -
     let mut buffer = Vec::new();
     let given = of.arguments.slice(mem, &mut buffer);
     let [this, from] = [0, 1].map(|i| given.get(i).copied().unwrap_or(Value::UNDEFINED));
-    let mut read = |mem: &mut Mem, r, key| match interpreter.get(mem, r, key) {
-        Got::Value(v) => Some(v),
-        Got::Absent => Some(Value::UNDEFINED),
-        _ => None,
-    };
     let mut given = Vec::new();
     if !matches!(from, Value::UNDEFINED | Value::NULL) {
         let r = from.as_object()?;
-        let length = read(mem, r, Key::Name(Name::LENGTH))?.as_int()?;
+        let length = interpreter
+            .read_now(mem, r, Key::Name(Name::LENGTH))?
+            .as_int()?;
         for i in 0..Some(length).filter(|length| *length <= MOST)? {
-            given.push(read(mem, r, Key::Index(i as u32))?);
+            given.push(interpreter.read_now(mem, r, Key::Index(i as u32))?);
         }
     }
     Some(Invoke {

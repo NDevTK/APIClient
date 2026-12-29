@@ -9,7 +9,7 @@ use crate::machine::{Machine, Next, Step};
 use crate::need;
 use crate::object::{Class, Object, ObjectValue};
 use crate::pattern;
-use crate::property::{Got, Key};
+use crate::property::Key;
 use crate::realm::Intrinsic::*;
 use crate::store::Name;
 use crate::unknown::{self, Question};
@@ -141,9 +141,7 @@ fn next_quickly(call: &mut Call<'_, '_>) -> Option<Value> {
     let from = from
         .as_object()
         .filter(|of| !mem.get(*of).is(Class::TypedArray))?;
-    let Got::Value(length) = interpreter.get(mem, from, Key::Name(Name::LENGTH)) else {
-        return None;
-    };
+    let length = interpreter.read_now(mem, from, Key::Name(Name::LENGTH))?;
     let (index, length) = (at.as_int()?, length.as_int()?);
     if index >= length {
         mem.edit(r).set_own_cell(0, Value::NULL);
@@ -151,11 +149,7 @@ fn next_quickly(call: &mut Call<'_, '_>) -> Option<Value> {
     }
     let mut v = at;
     if how != KEYS {
-        v = match interpreter.get(mem, from, Key::Index(index as u32)) {
-            Got::Value(v) => v,
-            Got::Absent => Value::UNDEFINED,
-            _ => return None,
-        };
+        v = interpreter.read_now(mem, from, Key::Index(index as u32))?;
         if how == ENTRIES {
             let list = List::default().extend(mem, [at, v]);
             v = interpreter.array(mem, list);
