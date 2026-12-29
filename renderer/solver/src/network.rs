@@ -22,6 +22,7 @@ use renderer_heap::Value;
 use renderer_js::store::Name;
 use renderer_page::caches::{Does, Done};
 use renderer_page::databases;
+use renderer_page::locks;
 use renderer_page::service_workers;
 use renderer_page::source::{is_attackers, is_item};
 use renderer_page::{
@@ -537,6 +538,7 @@ impl Explorer<'_> {
                 Own::Caches(_) => Some(Answer::Kept(Done::Apart)),
                 Own::Workers(_) => Some(Answer::Served(service_workers::Done::Apart)),
                 Own::Databases(_) => Some(Answer::Databases(databases::Done::Apart)),
+                Own::Locks(_) => Some(Answer::Locks(locks::Done::Apart)),
             };
             if let Some(apart) = apart {
                 self.pages.answer(&mut self.world, asked.id, 0, apart);

@@ -8,6 +8,7 @@ use crate::stand::Stand;
 use renderer_heap::Value;
 use renderer_page::caches::Change;
 use renderer_page::databases;
+use renderer_page::locks;
 use renderer_page::others::From;
 use renderer_page::service_workers;
 use renderer_page::service_workers::does::{Client, Worker};
@@ -216,6 +217,11 @@ pub enum Input {
     Databases {
         window: u32,
         change: databases::Change,
+    },
+    /// The same of its locks.
+    Locks {
+        window: u32,
+        change: locks::Broken,
     },
     /// See `Changed::Workers`, and the one behind it.
     Workers {
@@ -451,6 +457,10 @@ impl Input {
             Input::Databases { window, change } => Changed::Databases {
                 window: *window,
                 change,
+            },
+            Input::Locks { window, change } => Changed::Locks {
+                window: *window,
+                change: *change,
             },
             Input::Workers { window, change } => Changed::Workers {
                 window: *window,
