@@ -298,12 +298,12 @@ pub(crate) struct Drawing {
     /// The parts that are being painted, each in the one before. None for one that is not noted.
     pub(crate) recordings: Vec<Option<Recording>>,
     /// The `svg` that is being painted, the box that it met last, and those which wait for one, if there is more of them.
-    walk: Option<svg::Walk>,
+    walk: Option<Box<svg::Walk>>,
     foreign: Option<Unit>,
-    waits: Vec<Option<svg::Walk>>,
+    waits: Vec<Option<Box<svg::Walk>>>,
     swatches: Swatches,
     /// The outline that is being painted.
-    outline: Option<Tracing>,
+    outline: Option<Box<Tracing>>,
     /// The backgrounds that are seen through texts.
     through: Through,
     /// The transforms and the clips that no box has, by which an SVG has more.
@@ -1103,7 +1103,7 @@ impl Eye for Hand<'_> {
         let is_open = look.is_some_and(|look| look.is_open);
         let is_ring = is(style.named("outline-style"), "auto");
         if is_visible(style) && !(is_open && is_ring) {
-            self.drawing.outline = Tracing::new(laid, of, style, work);
+            self.drawing.outline = Tracing::new(laid, of, style, work).map(Box::new);
         }
     }
 }
@@ -1315,7 +1315,7 @@ impl Drawing {
     }
 
     /// Goes on with an outline, and paints it once all that it is around is known.
-    fn trace(&mut self, page: Page<'_>, mut outline: Tracing, work: &mut Work) {
+    fn trace(&mut self, page: Page<'_>, mut outline: Box<Tracing>, work: &mut Work) {
         let laid = page.laid;
         let shown = laid.boxes.shown(outline.of.shown(laid));
         let style = shown.style.as_deref();
@@ -1398,7 +1398,8 @@ impl Drawing {
         if let Some(of) = background::element(style, ground) {
             debug_assert!(self.walk.is_none(), "one drawing is painted at a time");
             let tree = &Tree { laid };
-            self.walk = svg::Walk::masks(tree, unit.shown(laid).of, &of, space, self);
+            let walk = svg::Walk::masks(tree, unit.shown(laid).of, &of, space, self);
+            self.walk = walk.map(Box::new);
         }
     }
 
@@ -1897,7 +1898,8 @@ impl Drawing {
         };
         let key = Key::drawing(tree.laid, (unit, clip));
         if !self.has_part(page, (unit.space, clip), key) {
-            self.walk = svg::Walk::new(tree, element, (unit, clip), [corner, inner], self);
+            let walk = svg::Walk::new(tree, element, (unit, clip), [corner, inner], self);
+            self.walk = walk.map(Box::new);
             if self.walk.is_none() {
                 self.ends_part();
             }
