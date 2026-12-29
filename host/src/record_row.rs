@@ -10,7 +10,7 @@ use apiclient_view::endpoint::{
     GroupRow, ObservedRequest, ObservedRow, Operation, Outcome, Part, RequestKind,
 };
 use apiclient_view::surface::{
-    ApiRow, Body, BodyContent, Feed, FindingRow, Header, Provenance, RecordClass, Row, RowKey,
+    ApiRow, Body, BodyContent, Feed, FindingRow, Header, Provenance, Row, RowKey,
 };
 use apiclient_view::unknown::spelled;
 
@@ -36,14 +36,35 @@ pub struct Record {
     pub not_asked: bool,
     /// A finding whose attack waits for an act of the person, which follows those that one does not hold up.
     pub waits: bool,
-    /// Whether an attacker chooses a part of it.
-    pub attacker: bool,
+    pub asker: Asker,
     /// What the text filter reads, in lower case: the row's own words and the engine's.
     pub text: String,
     /// An endpoint's requests, what the page itself sent first, by the store's rows they are; empty for any other row.
     pub members: Vec<RowKey>,
     /// The values that its fields have over all of those, or of the one request.
     pub values: Vec<FieldValues>,
+}
+
+/// Who has the page make the request, by the first of these that does.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Asker {
+    /// An attacker, where the page does not by itself.
+    Attacker,
+    /// The page, as it is opened: whoever sends a person there has it do that, and the browser's own network list shows it too.
+    Page,
+    /// The person, by what they do there.
+    Person,
+    /// Nobody that is known: a check of the page stands before it.
+    Nobody,
+}
+
+fn asker(a: &ApiRow) -> Asker {
+    match (a.is_reachable, a.is_default, a.provenance) {
+        (true, ..) => Asker::Attacker,
+        (_, true, _) => Asker::Page,
+        (_, _, Provenance::Forced) => Asker::Nobody,
+        _ => Asker::Person,
+    }
 }
 
 impl Record {
@@ -179,14 +200,14 @@ pub fn observed(o: &ObservedRow) -> Record {
             mark: Some(mark),
             sub: String::new(),
             fields,
-            attacks: Vec::new(),
+            reach: None,
             tone: RowTone::Plain,
         },
         said,
         learned: 0,
         not_asked: false,
         waits: false,
-        attacker: false,
+        asker: Asker::Page,
         text,
         members: Vec::new(),
         values,
@@ -231,11 +252,11 @@ pub fn api(a: &ApiRow) -> Record {
         mark: Some(mark),
         sub: String::new(),
         fields: row_parts::of(a),
-        attacks: row_parts::attack(a).into_iter().collect(),
+        reach: row_parts::reach(&[a]),
         tone: RowTone::Plain,
     };
     engine.extend([view.lead.as_str(), &view.main, &marked]);
-    engine.extend(view.attacks.iter().map(|of| of.said.as_str()));
+    engine.extend(view.reach.as_deref());
     let roots = a.attacker.iter();
     let roots = roots.flat_map(|of| {
         let headers = of.headers.iter().flat_map(|(_, names)| names);
@@ -253,7 +274,7 @@ pub fn api(a: &ApiRow) -> Record {
     let text = lower(&engine);
     Record {
         section: of_kind(a.kind),
-        attacker: !view.attacks.is_empty(),
+        asker: asker(a),
         view,
         said,
         learned: 0,
@@ -289,7 +310,7 @@ pub fn finding(f: &FindingRow) -> Record {
         mark: None,
         sub: String::new(),
         fields: Vec::new(),
-        attacks: Vec::new(),
+        reach: None,
         tone: RowTone::Proven,
     };
     let text = lower(&[
@@ -308,7 +329,7 @@ pub fn finding(f: &FindingRow) -> Record {
         learned: 0,
         not_asked: !f.not_asked.is_empty(),
         waits: f.attack.iter().any(|step| matches!(step, Step::Act(_))),
-        attacker: true,
+        asker: Asker::Attacker,
         text,
         members: Vec::new(),
         values: Vec::new(),
@@ -395,7 +416,7 @@ pub fn endpoint(
         Provenance::Forced => 2,
     };
     records.sort_by_cached_key(|(key, a)| {
-        let is_plain = a.class != RecordClass::SecurityApi;
+        let is_plain = !a.is_reachable;
         let chosen = Reverse(row_parts::count_chosen(a));
         let (fields, unknown) = leaves[key][0].counts();
         let says = (Reverse(fields), unknown);
@@ -441,7 +462,7 @@ pub fn endpoint(
         let (said, mark) = page_sent(&sent.iter().map(|(_, o)| *o).collect::<Vec<_>>());
         (said, Some(mark))
     };
-    let attacks = row_parts::attacks(&records.iter().map(|(_, a)| *a).collect::<Vec<_>>());
+    let reach = row_parts::reach(&records.iter().map(|(_, a)| *a).collect::<Vec<_>>());
     for (key, o) in &sent {
         for (r, leaves) in o.requests.iter().zip(&leaves[key]) {
             read.insert(as_read(
@@ -479,6 +500,8 @@ pub fn endpoint(
     words.extend(sent.iter().map(|(_, o)| observed(o).text));
     words.push(main.to_lowercase());
     words.push(said.join("\n").to_lowercase());
+    let askers = sent.iter().map(|_| Asker::Page);
+    let askers = askers.chain(rows.iter().map(|r| r.asker));
     let kinds = sent.iter().map(|(_, o)| o.kind).chain([g.kind]);
     Record {
         section: of_kind(kinds.min().expect("a group has a kind")),
@@ -489,14 +512,14 @@ pub fn endpoint(
             mark,
             sub: String::new(),
             fields,
-            attacks,
+            reach,
             tone: best.view.tone,
         },
         said,
         learned: 0,
         not_asked: false,
         waits: false,
-        attacker: rows.iter().any(|r| r.attacker),
+        asker: askers.min().expect("a group holds a record"),
         text: words.join("\n"),
         members,
         values,

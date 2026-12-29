@@ -1,21 +1,20 @@
-//! Requests with a part that an attacker chooses, or that the page sends for them alone, each as a run had it: which record it is, and what the attacker
-//! did for it. Whether that is a fault is for who reads it to say: no such request is a finding.
+//! Who has the page ask for a request, as the runs show it: the page by itself, as it is opened, or an attacker, with what they did for it. A request
+//! of the first kind is the page's default however much of its address it carries, and none of either kind is a finding.
 
-use crate::act::{self, Does};
-use crate::attack::Sink;
+use crate::act::{self, Act, Does};
 use crate::compose;
 use crate::explorer::{Aim, Explorer, Here, Put};
 use crate::record::{Place, Record, Source};
 use crate::step::Step;
-use crate::way::{Acting, Unforced};
+use crate::way::Way;
 use renderer_base::{Text, json};
 use renderer_page::{Asked, Sent};
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
-/// A request of a record that left the page's code on a path of which every step is the page's own, with a value in each part that an attacker
-/// chooses. Nobody was sent it.
+/// A request of a record that left the page's code on a path that an attacker led and of which every other step is the page's own, or the person's on
+/// their page, with a value in each part that the attacker chooses. Nobody was sent it.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Attacked {
     pub record: u32,
@@ -28,57 +27,82 @@ type Parts = Vec<(String, String)>;
 
 #[derive(Default)]
 pub(crate) struct Attacks {
-    /// The requests that the page makes with nothing of an attacker's, as [`compose::own`] has them. The same with its address in them, as who counts
-    /// visits is told, are no one's but its own.
-    own: HashSet<String>,
-    /// Those that an attacker chooses no part of, until the visit came to where it stands: it may make them too.
-    waiting: Vec<(String, Attacked)>,
-    stated: HashSet<u32>,
+    /// The records that the page asks for by itself, and those that it asks for as the person alone does something there.
+    by_default: HashSet<u32>,
+    by_person: HashSet<u32>,
+    /// Those that an attacker had it ask for, and whether the person did something for that too: of each kind one run is enough.
+    led: HashSet<(u32, bool)>,
+    /// Their runs, until the visit came to where it stands: it may ask for them too.
+    waiting: Vec<Attacked>,
     /// Those that a path goes to with a value for each part.
     filled: HashSet<(String, Parts)>,
 }
 
-/// RFC 9110 §9.2.1 Safe Methods.
-fn is_safe(method: &str) -> bool {
-    matches!(method, "GET" | "HEAD" | "OPTIONS" | "TRACE")
+/// Who has a path take its way, where nothing on it had to be given.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Lead {
+    /// Nobody did anything but open the page as it is.
+    Default,
+    /// An attacker opened it otherwise, or posted to it. The person may have done something there too.
+    Attacker,
+    /// The person alone did something on their page.
+    Person,
+}
+
+impl Way {
+    /// Whether the person did something on it.
+    fn is_of_person(&self) -> bool {
+        let is_theirs = |act: &Act| matches!(act.does, Does::Click(..) | Does::Fill(..));
+        self.acts.iter().any(is_theirs)
+    }
 }
 
 impl Explorer<'_> {
-    /// Whether a request of the path says what an attacker chooses, or what the page asks for without one. That of the person's own visit is not
-    /// looked at: see `Explorer::record`.
-    pub(crate) fn may_be_attacked(&self, here: &Here, method: &str) -> bool {
-        let is_free = self.person.is_none() && here.attack().is_none() && !here.is_made_again();
-        let path = here.way.unforced().filter(|_| is_free);
-        let set = path.as_ref().and_then(Unforced::attack);
-        set.is_some_and(|set| !set.is_empty() || !is_safe(method))
+    /// None where something had to be given, and of the person's own visit, which is not looked at: see `Explorer::record`.
+    pub(crate) fn led_by(&self, here: &Here) -> Option<Lead> {
+        if self.person.is_some() || here.attack().is_some() || here.is_made_again() {
+            return None;
+        }
+        let path = here.way.unforced()?;
+        let set = path.attack()?;
+        let is_posted = |act: &Act| matches!(act.does, Does::Post(_));
+        Some(if !set.is_empty() || here.way.acts.iter().any(is_posted) {
+            Lead::Attacker
+        } else if here.way.has_acts() {
+            Lead::Person
+        } else {
+            Lead::Default
+        })
+    }
+
+    /// The page asks for it with nothing of an attacker's.
+    pub(crate) fn asked_unled(&mut self, here: &Here, asked: Asked, by_person: bool) {
+        let number = self.number_of(here, asked);
+        let known = match by_person {
+            true => &mut self.attacks_on.by_person,
+            false => &mut self.attacks_on.by_default,
+        };
+        let number = number.filter(|number| known.insert(*number));
+        self.unled.extend(number.map(|number| (number, by_person)));
     }
 
     /// The path comes to this request, which was recorded. A part that the attacker left out is given a value first, on a path of its own.
     pub(crate) fn attacked(&mut self, here: &Here, asked: Asked, sent: Sent) {
-        let record = self.states_again(here, asked);
-        let own = compose::own(&record);
-        let path = here.way.unforced().expect("it may be attacked");
-        let Some(finding) = self.finding(&path, Sink::Request) else {
-            self.attacks_on.own.insert(own);
-            return;
+        let (of, has_person) = (&self.attacks_on, here.way.is_of_person());
+        let is_known = |number: &u32| {
+            let is_led = |has_person| of.led.contains(&(*number, has_person));
+            of.by_default.contains(number)
+                || is_led(false)
+                || has_person && (is_led(true) || of.by_person.contains(number))
         };
-        let parts = self.chosen(&record);
-        let is_posted =
-            matches!(here.way.acts.last(), Some(act) if matches!(act.does, Does::Post(_)));
-        // While it loads by an address of theirs, or as a listener has their message.
-        let is_for_them = match here.way.acts.is_empty() {
-            true => !here.way.is_loaded(),
-            false => is_posted && here.way.acting != Acting::Over,
-        };
-        if parts.is_empty() && (is_safe(&sent.method) || !is_for_them) {
-            return;
-        }
         let number = self.number_of(here, asked);
-        let Some(number) = number.filter(|number| !self.attacks_on.stated.contains(number)) else {
+        let Some(number) = number.filter(|number| !is_known(number)) else {
             return;
         };
+        let record = self.states_again(here, asked);
         if let Some((source, text)) = full(&record) {
-            if self.attacks_on.filled.insert((own, parts)) {
+            let of = (compose::own(&record), self.chosen(&record));
+            if self.attacks_on.filled.insert(of) {
                 let way = Rc::new(here.way.clone());
                 let put = Put::Source(self.store.name(&source), text);
                 let item = self.puts_in(Some(put), way.clone(), way.clone(), Aim::fill(&way));
@@ -86,30 +110,29 @@ impl Explorer<'_> {
             }
             return;
         }
-        let run = Attacked {
+        let path = here.way.unforced().expect("nothing had to be given");
+        let set = path.attack().expect("an attacker led the path");
+        let (_, steps) = self.brought_about(&path, &set);
+        self.attacks_on.led.insert((number, has_person));
+        self.attacks_on.waiting.push(Attacked {
             record: number,
-            steps: finding.steps,
+            steps,
             sent,
-        };
-        if parts.is_empty() && here.way.acts.is_empty() {
-            self.attacks_on.waiting.push((own, run));
-        } else {
-            self.attacks_on.stated.insert(number);
-            self.attacked.push(run);
-        }
+        });
         self.tells_attacked();
     }
 
-    /// Once the visit stands, what waited and the page does not ask for by itself is an attacker's.
+    /// Once the visit stands, what waited and the page did not ask for by itself is an attacker's.
     pub(crate) fn tells_attacked(&mut self) {
         if !self.has_stood {
             return;
         }
-        for (own, run) in std::mem::take(&mut self.attacks_on.waiting) {
-            if !self.attacks_on.own.contains(&own) && self.attacks_on.stated.insert(run.record) {
-                self.attacked.push(run);
-            }
-        }
+        let all = std::mem::take(&mut self.attacks_on.waiting);
+        let by_default = &self.attacks_on.by_default;
+        let theirs = all
+            .into_iter()
+            .filter(|run| !by_default.contains(&run.record));
+        self.attacked.extend(theirs);
     }
 
     fn chosen(&self, record: &Record) -> Parts {

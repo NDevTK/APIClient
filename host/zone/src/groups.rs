@@ -8,10 +8,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use crate::egress_url::origin_serialization;
 use apiclient_view::endpoint::{GroupKey, GroupParam, GroupRow, Operation, Part, RequestKind};
 use apiclient_view::identity::Identity;
-use apiclient_view::surface::{ApiRow, Provenance, RecordClass};
+use apiclient_view::surface::{ApiRow, Provenance};
 use apiclient_view::unknown::Unknown;
 use url::Url;
 
+use crate::forms::{Form, Unled};
 use crate::splits::{self, Splits};
 use crate::template::{self, Piece};
 
@@ -19,16 +20,16 @@ use crate::template::{self, Piece};
 const SHOWN_VALUES: usize = 4;
 
 /// A record, by its partition and identity.
-type Member = (String, Identity);
+pub type Member = (String, Identity);
 
 /// What a group keeps of one of its records.
 #[derive(Debug)]
 struct Held {
     kind: RequestKind,
     provenance: Provenance,
-    security: bool,
     /// The values it holds at each param, in the template's order.
     values: Vec<Vec<String>>,
+    form: Form,
 }
 
 /// One endpoint's records.
@@ -55,12 +56,13 @@ pub struct Groups {
     joined: HashMap<GroupKey, GroupKey>,
 }
 
-/// What a change moved: each group's row, None where it holds no record any more, and each of the page's addresses with
-/// the group that takes it now.
+/// What a change moved: each group's row, None where it holds no record any more, each of the page's addresses with the
+/// group that takes it now, and whether each record there that an attacker brought about is reachable.
 #[derive(Debug, Default)]
 pub struct Moved {
     pub groups: Vec<(GroupKey, Option<GroupRow>)>,
     pub observed: Vec<(GroupKey, Option<GroupKey>)>,
+    pub reachable: Vec<(Member, bool)>,
 }
 
 fn shape(k: &GroupKey) -> Shape {
@@ -235,8 +237,8 @@ impl Groups {
             let held = Held {
                 kind: a.kind,
                 provenance: a.provenance,
-                security: a.class == RecordClass::SecurityApi,
                 values: values.clone(),
+                form: Form::of(a),
             };
             g.records.insert(member.clone(), held);
             touched.insert(key);
@@ -308,6 +310,7 @@ impl Groups {
         observed: Vec<(GroupKey, Option<GroupKey>)>,
         splits: &Splits,
     ) -> Moved {
+        let reachable = self.reachable(&touched);
         let groups = touched.into_iter().map(|k| {
             let row = self.groups.get(&k).map(|g| row(g, splits.of(&k)));
             (k, row)
@@ -315,7 +318,34 @@ impl Groups {
         Moved {
             groups: groups.collect(),
             observed,
+            reachable,
         }
+    }
+
+    /// Whether each record of these groups that an attacker brought about is one of a request that the page does not make by itself. One that states
+    /// several operations is where one of them is.
+    fn reachable(&self, touched: &BTreeSet<GroupKey>) -> Vec<(Member, bool)> {
+        let held = touched.iter().filter_map(|key| self.groups.get(key));
+        let led =
+            held.flat_map(|group| group.records.iter().filter(|(_, held)| held.form.is_led()));
+        let led: BTreeSet<&Member> = led.map(|(member, _)| member).collect();
+        let mut unled: HashMap<(&GroupKey, &str), Unled<'_>> = HashMap::new();
+        let mut is_reachable = |member: &'_ Member| {
+            let mut all = self.of[member].iter();
+            all.any(|key| {
+                let records = &self.groups[key].records;
+                let (own, _) = self.of.get_key_value(member).expect("it has groups");
+                let unled = unled.entry((key, &own.0)).or_insert_with(|| {
+                    let mut all = Unled::default();
+                    let page = records.iter().filter(|(of, _)| of.0 == own.0);
+                    page.for_each(|(_, held)| all.add(&held.form));
+                    all
+                });
+                records[member].form.is_reachable(unled)
+            })
+        };
+        let judged = led.into_iter().map(|of| (of.clone(), is_reachable(of)));
+        judged.collect()
     }
 
     /// The closest group that takes `address`: its own key's, else one of its operation before one that states none, and
@@ -439,7 +469,6 @@ fn row(g: &Group, split: Vec<usize>) -> GroupRow {
             grade(Provenance::Derived),
             grade(Provenance::Forced),
         ],
-        security: records.values().filter(|h| h.security).count(),
         params: params.collect(),
         observed: g.observed.iter().cloned().collect(),
         split,

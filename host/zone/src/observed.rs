@@ -13,9 +13,10 @@ use apiclient_view::endpoint::{
 use apiclient_view::surface::{Body, BodyContent, Domain, Example, Location, Param, Provenance};
 use url::Url;
 
+use crate::json_fields::Way;
 use crate::operation::Stated;
 use crate::splits::Splits;
-use crate::{operation, sent_body, template};
+use crate::{json_fields, operation, sent_body, template};
 
 /// How many earlier values of a param or a body leaf a request keeps beside its last one: what a reader is shown, a
 /// placeholder no measurement stands behind.
@@ -134,17 +135,11 @@ impl Place {
 /// Where a value stands in a request: a param's name, or a body leaf's under the names that hold it.
 type Slot = (Place, Vec<String>);
 
-/// Each node of `c` with its place, the items of one array sharing one.
-fn places(c: &Composed) -> Vec<Slot> {
-    let mut path: Vec<String> = Vec::new();
-    c.nodes
-        .iter()
-        .map(|n| {
-            path.truncate(n.depth);
-            path.push(n.name.as_ref().map(|m| m.text.clone()).unwrap_or_default());
-            (Place::Body, path.clone())
-        })
-        .collect()
+/// Each node of `c` with its place, the items of one array sharing one. None for a field that is not set.
+fn places(c: &Composed) -> Vec<Option<Slot>> {
+    let all = c.nodes.iter().zip(json_fields::ways(&c.nodes));
+    let place = |(node, way)| (!json_fields::is_unset(node)).then_some((Place::Body, way));
+    all.map(place).collect()
 }
 
 fn composed(b: &mut Option<Body>) -> Option<&mut Composed> {
@@ -298,6 +293,36 @@ impl Endpoint {
         &self.documents[k]
     }
 
+    /// Has the lists of its bodies read by their places that `known` has. Those of them that are now. What a field had before is not known where its
+    /// list was read otherwise.
+    pub fn lays(&mut self, known: &BTreeSet<Way>) -> BTreeSet<Way> {
+        let mut all = BTreeSet::new();
+        for (request, (shape, values)) in self.row.requests.iter_mut().zip(&mut self.held) {
+            let Some(body) = composed(&mut request.body) else {
+                continue;
+            };
+            if json_fields::lays(body, known) {
+                shape.slots.retain(|of| of.0 != Place::Body);
+                values.retain(|of, _| of.0 != Place::Body);
+                let at = places(body);
+                for (node, slot) in body.nodes.iter_mut().zip(at) {
+                    let Some(slot) = slot else { continue };
+                    if let NodeValue::Leaf(leaf) = &mut node.value {
+                        leaf.others.clear();
+                        let text = leaf.spans.iter().filter_map(|of| of.text.as_deref());
+                        values
+                            .entry(slot.clone())
+                            .or_default()
+                            .push_back(text.collect());
+                    }
+                    shape.slots.insert(slot);
+                }
+            }
+            all.extend(json_fields::laid(&body.nodes));
+        }
+        all
+    }
+
     /// Exchanges of this endpoint, whose last sent `body` with `beside` others; whether no earlier one had its shape.
     pub fn add(&mut self, new: &Kept, mut body: Option<Body>, beside: usize) -> bool {
         let x = new.exchange.clone();
@@ -319,7 +344,11 @@ impl Endpoint {
                 .iter()
                 .map(|(n, _)| n.to_ascii_lowercase())
                 .collect(),
-            slots: params.iter().map(named).chain(at.iter().cloned()).collect(),
+            slots: params
+                .iter()
+                .map(named)
+                .chain(at.iter().flatten().cloned())
+                .collect(),
         };
         let known = self.held.iter().position(|(s, _)| *s == shape);
         let k = known.unwrap_or_else(|| {
@@ -356,8 +385,9 @@ impl Endpoint {
             .collect();
         if let Some(c) = composed(&mut body) {
             for (n, slot) in c.nodes.iter().zip(&at) {
-                if let NodeValue::Leaf(leaf) = &n.value {
-                    let text = leaf.spans[0].text.clone();
+                if let (NodeValue::Leaf(leaf), Some(slot)) = (&n.value, slot) {
+                    let text = leaf.spans.iter().map(|of| of.text.as_deref());
+                    let text: Option<String> = text.collect();
                     now.push((slot.clone(), text.expect("a sent leaf states its text")));
                 }
             }
@@ -369,7 +399,7 @@ impl Endpoint {
         }
         if let Some(c) = composed(&mut body) {
             for (n, slot) in c.nodes.iter_mut().zip(&at) {
-                if let NodeValue::Leaf(leaf) = &mut n.value {
+                if let (NodeValue::Leaf(leaf), Some(slot)) = (&mut n.value, slot) {
                     leaf.others.clone_from(&before[slot]);
                 }
             }

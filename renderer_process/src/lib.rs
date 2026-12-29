@@ -18,6 +18,7 @@ mod visit;
 
 use ::raster::spare as raster_memory;
 use apiclient_messages::fonts::{File, Shared as SharedFont};
+use apiclient_messages::records::Long;
 use apiclient_messages::visit::Input as Given;
 use apiclient_messages::{Document as Number, Reader, Str, ToHost, ToRenderer, frame};
 use apiclient_sandbox::socket::Inbox;
@@ -517,6 +518,9 @@ fn solves(
                     of.texts.before(long).for_each(&mut say_long);
                 }
                 // Behind the records, which they name.
+                for (record, by_person) in of.unled() {
+                    say_long(Some(Long::Unled { record, by_person }));
+                }
                 let attacked = of.attacked();
                 attacked
                     .iter()

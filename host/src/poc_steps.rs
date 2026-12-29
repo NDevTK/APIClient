@@ -7,8 +7,6 @@ use apiclient_view::attack::{Act, Data, Frame, Gesture, Place, Step};
 use apiclient_view::surface::{FindingRow, Row};
 use url::Url;
 
-use crate::row_parts;
-
 /// Who performs a step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Actor {
@@ -227,10 +225,7 @@ pub fn to_open(row: &Row) -> Option<(String, Option<String>)> {
     match row {
         Row::Finding(f) => address_to_open(f).map(|address| (address.to_owned(), None)),
         Row::Api(a) => {
-            let run = a
-                .attacked
-                .as_ref()
-                .filter(|_| row_parts::attack(a).is_some())?;
+            let run = a.reached()?;
             let address = opened_address(&run.steps)?;
             let own = Url::parse(address, None)?.origin().to_string() == a.partition;
             let sends = (!a.safe_method).then(|| format!("{} {}", run.method, run.url));

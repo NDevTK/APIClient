@@ -452,6 +452,28 @@ setTimeout(() => fetch('says?' + Object.values(counts)), 4000);
     assert!(numbers(says).iter().all(|n| *n > 10.0), "{says}");
 }
 
+/// A frame that has let the other tasks go before it comes at its beat where there are none, however near that is.
+#[test]
+fn a_frame_may_be_due_almost_at_once() {
+    const FRAME: f64 = 1000.0 / 60.0;
+    let store = renderer_page::asked_store();
+    let mut page = seen(
+        &store,
+        "<!doctype html><script>
+requestAnimationFrame(function frame() { for (let i = 0; i < 20000; i++); fetch('frame'); requestAnimationFrame(frame); });
+</script>",
+    );
+    let mut frames = 0;
+    for beat in 1..2000 {
+        page.clock(f64::from(beat) * FRAME - 0.02);
+        page.turn(RATE);
+        page.clock(f64::from(beat) * FRAME + 1.0);
+        page.turn(RATE);
+        frames += asks(&mut page).len();
+    }
+    assert!(frames > 20, "{frames}");
+}
+
 /// Finds nothing but its address.
 struct At(&'static str);
 
