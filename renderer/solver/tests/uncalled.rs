@@ -242,7 +242,8 @@ fn a_script_that_is_on_its_way_goes_first() {
 fn what_a_call_loads_is_called() {
     let markup = "<!doctype html><script>const load = async () => { return await import('/far.js'); }; const other = id => fetch('near/' + id);</script>";
     // It has more than one turn, and each begins with the world forked.
-    let far = "let n; for (n = 0; n < 30000; n++); const send = id => fetch('/far/' + id); export { send };";
+    let far =
+        "let n; for (n = 0; n < 30000; n++); const send = () => fetch('/far/1'); export { send };";
     let all = asked_behind(markup, far);
     let has_called = all.iter().any(|(_, url)| url.contains("/far/"));
     assert!(has_called, "{all:?}");
@@ -470,6 +471,10 @@ fn a_hole_has_what_may_stand_there() {
             tables: () => fetch('tables'),
             find: (q, limit) => fetch('rows?q=' + q + (limit === undefined ? '' : '&limit=' + limit)),
             sorts: (page, { order = 'desc' }) => fetch(`rows?order=${order}`),
+            rewind: (year, refresh, zone) => send('graphql', { variables: { year, refresh, zone },
+                query: 'query Rewind($year: Int!, $refresh: Boolean, $zone: String) { rewind(year: $year) { id } }' }),
+            starts: () => { fetch('log?aid=a7', { headers: { 'X-Api-Key': 'k7' } }); fetch('ping?aid=a7&n=1'); fetch('pong?n=2'); },
+            track: (aid, n, key) => fetch(`track?aid=${aid}&n=${n}`, { headers: { 'X-Api-Key': key } }),
             touch: () => { if (window.none) client.push(7, { method: 'PATCH' }); },
         };
         window.client = { push: (id, options) => fetch('push/' + id, { method: options.method }) };";
@@ -524,11 +529,16 @@ fn a_hole_has_what_may_stand_there() {
         "folders/{}/update: My folder (as in POST folders/new)",
         "folders/{}/update: folder-id (listed by GET folders/)",
         "folders/{}/update: parent-id (of the server)",
+        "graphql: 1 (made up)",
+        "graphql: text (made up, or left out)",
+        "graphql: true (made up, or left out)",
         "push/{}: PATCH (a call of push)",
         "rows?order={}: desc (as in GET rows, or left out)",
         "rows?q={}&limit={}: 1 (made up, or left out)",
         "rows?q={}&limit={}: text (made up)",
         "table/{}: table-id (listed by GET tables)",
+        "track?aid={}&n={}: a7 (as in GET log)",
+        "track?aid={}&n={}: k7 (as in GET log)",
         "users/invite: admin (as in POST users/invite)",
         "users/invite: name@example.com (made up)",
     ];
@@ -602,6 +612,24 @@ fn a_list_of_any_length_is_one_request() {
     let expected = ["things/", "things/{}", "things/{},{}"];
     let expected = expected.map(|of| format!("a function: GET {of}"));
     assert_eq!(records(script), expected);
+}
+
+/// An object that nobody gave has a text of its own where it is made one, and its JSON is not known, be it that nothing was asked of its members.
+#[test]
+fn an_object_that_nobody_gave_is_not_known_as_a_text() {
+    let script = "const is = v => Object.prototype.toString.call(v) === '[object Object]';
+        const text = v => encodeURIComponent(is(v) ? JSON.stringify(v) : v);
+        window.api = {
+            task: id => fetch('task/' + encodeURIComponent(id.toString())),
+            user: user => user && fetch('users?user=' + text(user) + '&of=' + text({ a: 1 }) + '&no=' + text({})),
+            all: ids => fetch('all/' + ids.join()),
+        };";
+    let all = [
+        "all: GET all/{}",
+        "task: GET task/{}",
+        "user: GET users?user={}&of=%7B%22a%22%3A1%7D&no=%7B%7D",
+    ];
+    assert_eq!(records(script), all);
 }
 
 /// A method that is a member of what nobody gave is not known, whatever the page does with its letters, and what the page has where there is none is.

@@ -945,7 +945,8 @@ fn builtin_tag(object: &Object) -> &'static str {
 
 fn to_text_quickly(call: &mut Call<'_, '_>) -> Option<Value> {
     let r = call.this.as_object()?;
-    if call.mem.get(r).is(Class::Proxy) {
+    // An object that nobody gave has another text where this is its own method: see `Interpreter::is_text_of_given`.
+    if matches!(call.mem.get(r).class(), Class::Proxy | Class::Json) {
         return None;
     }
     let key = Key::Name(Name::TO_STRING_TAG);
