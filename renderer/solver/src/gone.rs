@@ -81,9 +81,8 @@ impl Gone {
     }
 
     /// The path that was asked is made again up to the question, where the side parts from it as it did before.
-    fn of_side(side: &Side) -> Gone {
+    pub fn of_side(side: &Side) -> Gone {
         let of = &side.from;
-        of.let_go();
         Gone {
             start: Start::of(of, of.all_texts()),
             replay: Replay::of(of),
@@ -137,7 +136,10 @@ impl Item {
     pub fn let_go(&mut self) {
         match std::mem::replace(self, Item::None) {
             Item::World(path) => *self = Item::Gone(Gone::of_path(*path).into()),
-            Item::Side(side) => *self = Item::Gone(Gone::of_side(&side).into()),
+            Item::Side(side) => {
+                side.from.let_last_go();
+                *self = Item::Gone(Gone::of_side(&side).into());
+            }
             Item::Seek(mut seek) => {
                 seek.let_go();
                 *self = Item::Seek(seek);

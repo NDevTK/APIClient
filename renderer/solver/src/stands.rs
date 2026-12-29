@@ -261,7 +261,7 @@ pub(crate) fn knows(way: &Way, values: &Values<'_>, name: Name) -> Knows {
                 let text = match is_equal {
                     true => Some(with.clone()),
                     // A number on that side of it.
-                    false => wanted.literal().flatten(),
+                    false => wanted.literal(false).flatten(),
                 };
                 let found = text.and_then(|text| scalar(&text.to_string()));
                 of.asked = asked(found).or(of.asked);

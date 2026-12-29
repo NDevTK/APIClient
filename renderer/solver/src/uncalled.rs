@@ -9,7 +9,7 @@ use crate::queue::{Arm, Queue, To};
 use crate::sources::Source;
 use crate::stand::Stand;
 use crate::tally::{AGAIN, ELSEWHERE, HOLDS, IN_PLACE, INSIDE, Stage, Tally, names_at};
-use crate::way::Way;
+use crate::way::{Makes, Way};
 use renderer_base::{Text, json};
 use renderer_content::code::{Compare, Op};
 use renderer_content::tree::FunctionKind;
@@ -375,7 +375,7 @@ impl Explorer<'_> {
     pub(crate) fn finds_uncalled(&mut self, here: &mut Here, stands: Stands) {
         let is_loaded = stands == Stands::Over || self.pages.is_loaded(&self.world);
         let is_inside = here.way.called().is_some_and(|of| of.inside.is_some());
-        if !self.calls_uncalled || !here.way.is_new || !is_loaded || is_inside {
+        if !self.calls_uncalled || here.way.makes.is_empty() || !is_loaded || is_inside {
             return;
         }
         if here.is_visits() {
@@ -406,15 +406,20 @@ impl Explorer<'_> {
         if stands == Stands::Between && self.pages.has_workers(&mut self.world) {
             return;
         }
-        here.way.is_new = false;
+        let makes = std::mem::take(&mut here.way.makes);
         // Its first scripts are there, and there is more to do than what they go on with.
         self.has_stood |= here.is_visits();
         self.tells_attacked();
+        // Many paths part from one that calls a function, as at each round of a loop, and what each has behind the call is as long as that one was.
+        if from > 0 && !makes.iter().any(|code| self.is_unknown(code)) {
+            return;
+        }
         let is_wanted = |code: u32| self.is_unknown(code);
         let (found, looked) = closures(&self.world, from, is_wanted);
-        // As much work of others lies between two walks as twice what this one was.
-        if from == 0 {
-            self.walks_at = self.worked + 2 * looked as u64 / LOOKS;
+        // As much work of others lies between two walks as twice what this one was. What one of a call made it paid for itself.
+        match from {
+            0 => self.walks_at = self.worked + 2 * looked as u64 / LOOKS,
+            _ => self.walked += looked as u64,
         }
         if found.is_empty() {
             return;
@@ -447,6 +452,17 @@ impl Explorer<'_> {
             !matches!(kind, Script | Module | Eval | Fields | Statics)
         };
         !self.is_called(code) && !self.known.contains(&code) && is_function()
+    }
+
+    /// The path ran on, and these are functions that it made.
+    pub(crate) fn has_made(&mut self, here: &mut Here) {
+        let made = std::mem::take(self.pages.interpreter.made.get_mut());
+        for code in made {
+            match self.is_unknown(code) {
+                true => here.way.makes.push(code),
+                false => drop(self.pages.interpreter.known.insert(code, ())),
+            }
+        }
     }
 
     /// These were found in the world of this base.
@@ -786,6 +802,7 @@ impl Explorer<'_> {
             return false;
         };
         here.way.placed = self.world.now();
+        here.way.makes = Makes::default();
         let inside = called.inside.as_ref().map(|of| of.0);
         self.pages.call(&mut self.world, &of, called.source, inside);
         here.way.requests.sets_aside();

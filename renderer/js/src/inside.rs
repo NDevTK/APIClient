@@ -40,7 +40,7 @@ pub fn member(interpreter: &mut Interpreter<'_>, mem: &mut Mem, of: Value, name:
     };
     let key = Key::Name(name);
     let own = interpreter.own(mem, object, key).map(|own| own.value);
-    let value = own.or_else(|| Spot::lacks(mem, object, key));
+    let value = own.or_else(|| Spot::lacks(interpreter.store, mem, object, key));
     value.unwrap_or(Value::UNDEFINED)
 }
 
