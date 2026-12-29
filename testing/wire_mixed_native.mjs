@@ -34,6 +34,7 @@ const INNER = ${JSON.stringify(Object.fromEntries(['srcdoc', 'data', 'blob', 'al
 (async () => {
   for (const [k, from] of [['img', H], ['own', 'http://a.test:PORT/'], ['loop', IP], ['around', AROUND], ['far', FAR], ['local', 'http://localhost:PORT/'], ['name', 'http://printer.local:PORT/']]) el('img', 'image_' + k + '.png', (e) => { e.src = from + 'image_' + k + '.png'; });
   el('img', 'image_set.png', (e) => { e.srcset = H + 'image_set.png'; });
+  el('img', 'image_secure_set.png', (e) => { e.srcset = SECURE + 'image_secure_set.png'; });
   el('img', 'image_both.png', (e) => { e.srcset = H + 'image_both.png 1x'; e.src = H + 'image_other.png'; });
   el('img', 'image_cors.png', (e) => { e.crossOrigin = ''; e.src = H + 'image_cors.png'; });
   el('img', 'image_led.png', (e) => { e.src = led('image_led.png'); });

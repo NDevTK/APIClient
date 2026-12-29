@@ -133,7 +133,7 @@ impl Requests {
             return Asks::Unsaid;
         };
         self.last += 1;
-        let is_image = ask.sent.destination == For::Image;
+        let is_image = ask.sent.destination.is_image();
         let image = is_image.then(|| fragment_of(&ask.sent.address).to_owned());
         let open = Open {
             document: page,

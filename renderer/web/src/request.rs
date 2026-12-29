@@ -1528,6 +1528,13 @@ pub enum Destination {
     Kept,
 }
 
+impl Destination {
+    /// Whether its answer is a picture, and not the file.
+    pub fn is_image(self) -> bool {
+        matches!(self, Destination::Image | Destination::ImageSet)
+    }
+}
+
 /// Who asks, of those that are one document to who sends it: HTML §10.2.4 Processing model, steps "set up a worker environment settings
 /// object", for a worker whose script does not come over the network.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
