@@ -656,14 +656,11 @@ impl Styles {
             return parsed.clone();
         }
         let quirks = self.environment.quirks;
-        let zc = renderer_base::zz::cpu();
         let parsed = match &key.1 {
             Text::Latin1(units) => read(store, Property(property), &units[..], quirks),
             Text::Units(units) => read(store, Property(property), &units[..], quirks),
         };
         self.parsed.insert(key, parsed.clone());
-        renderer_base::zz::add(60, 1.0);
-        renderer_base::zz::add(61, renderer_base::zz::cpu() - zc);
         parsed
     }
 }

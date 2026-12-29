@@ -1480,7 +1480,6 @@ impl<'s> Explorer<'s> {
             }
             match rest {
                 Rest::Full | Rest::Script(Script::Full) => {
-                    let _zs = renderer_base::zz::scope(7);
                     self.world.collect();
                     if !self.has_room(&here) {
                         gap = Some(NO_ROOM);
@@ -1523,7 +1522,6 @@ impl<'s> Explorer<'s> {
                     self.called.insert(code);
                     // Residual: the function is compiled in one go. A compiler that rests is an item of the queue once the
                     // scheduler orders it; until then a function of megabytes holds every world up when it is first called.
-                    let _zc = renderer_base::zz::scope(11);
                     if let Err(what) = renderer_js::make(self.store, code, u32::MAX >> 1) {
                         gap = Some(what);
                         break Pages::thrown(&self.world);
@@ -1536,7 +1534,6 @@ impl<'s> Explorer<'s> {
                     here.way.is_new = true;
                     self.compiles(&here, &entry, &text, given);
                     let quantum = u32::MAX >> 1;
-                    let _zc = renderer_base::zz::scope(11);
                     let read = renderer_js::read(self.store, &mut self.world, text, entry, quantum);
                     if let Err(what) = read {
                         gap = Some(what);

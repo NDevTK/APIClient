@@ -175,7 +175,6 @@ pub fn resized(s: &mut Step<'_, '_>) -> Next {
             }
             let all_of = s.mem.get(rendering::of(s.interpreter, s.mem)).sizes;
             let observers = watched::observers(s.mem, all_of);
-            let (zc, mut zn) = (renderer_base::zz::cpu(), 0);
             let observations: Vec<Value> = observers
                 .iter()
                 .flat_map(|of| targets(s.mem, *of).all(s.mem))
@@ -200,15 +199,8 @@ pub fn resized(s: &mut Step<'_, '_>) -> Next {
                 if is_active {
                     shallowest = shallowest.min(depth);
                 }
-                zn += 1;
                 set(s.mem, of, IS_ACTIVE, Value::boolean(is_active));
             }
-            renderer_base::zz::say(&format!(
-                "Q at {:.0} ms {:.2} observations {}",
-                renderer_base::zz::now(),
-                renderer_base::zz::cpu() - zc,
-                zn
-            ));
             if shallowest == u32::MAX {
                 return match is_skipped {
                     true => undelivered(s),

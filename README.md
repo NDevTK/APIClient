@@ -20,7 +20,8 @@ until you allow it for that origin. `SECURITY.md` has the full model.
 
 Each page has a tab on top, with its title: **+** or Ctrl+T opens one, its cross, the middle button or Ctrl+W closes it,
 Ctrl+Tab goes to the next, and you can drag it to another place. A link opens in one behind with Ctrl or the middle button.
-Below stand back, forward, reload or stop, and the address, which you can type in. The count at the right of the address, or
+Below stand back, forward, reload or stop, and the address, which you can type in. The label before the address, or Ctrl+Shift+L,
+takes words and a colour of yours for that exact origin, which stand before its address from then on. The count at the right of the address, or
 F12, closes and opens the solver panel, which fills in while the run goes on; drag its left edge to make it wider. The page
 stands beside it and takes clicks, the wheel and the keys, once you have clicked in it: select, copy and paste, find words with
 Ctrl+F, zoom with Ctrl and +, - or the wheel, the menu of the second button, downloads, and the shortcuts of Chrome. Of images it draws PNG, JPEG, GIF,
@@ -47,7 +48,7 @@ the victim has to do, such as a click, is written out for you to do by hand, and
 test. Its first lines say whether the attack has fired, what no run asked the server and where the file has to be hosted.
 
 Not built yet: a value for each field of a request that the page never sent (many say "no value known"), lists in a
-page's editors, dragging, full screen, sound, printing, the system's own choice of files on Windows and macOS, the places that attacker input reached without a proof, the events that others can cause, and a view of the worlds a run forked.
+page's editors, dragging, sound, printing, the system's own choice of files on Windows and macOS, the places that attacker input reached without a proof, the events that others can cause, and a view of the worlds a run forked.
 
 ## Running a downloaded build
 

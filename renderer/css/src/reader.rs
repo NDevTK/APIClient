@@ -45,8 +45,8 @@ struct Place {
 enum Frame {
     /// A definition, which goes back there.
     Called(u32),
-    /// A function or brackets, closed by that token.
-    Open(u32),
+    /// A function or brackets, closed by that token, and how many other ways there were before it.
+    Open(u32, u32),
     /// The parts of a choice that were read, a bit each.
     Choice(u32),
 }
@@ -273,7 +273,8 @@ impl Reader {
                     return Went::Back;
                 };
                 self.log.push(Event::Function(name));
-                self.push(Frame::Open(token.link.min(self.span.end)));
+                let ways = self.others.len() as u32;
+                self.push(Frame::Open(token.link.min(self.span.end), ways));
                 self.place.at = at + 1;
             }
             Step::OpenSquare => {
@@ -281,16 +282,20 @@ impl Reader {
                     return Went::Back;
                 };
                 self.log.push(Event::Names);
-                self.push(Frame::Open(token.link.min(self.span.end)));
+                let ways = self.others.len() as u32;
+                self.push(Frame::Open(token.link.min(self.span.end), ways));
                 self.place.at = at + 1;
             }
             Step::Leave => {
-                let Some((Frame::Open(end), around)) = self.frame() else {
+                let Some((Frame::Open(end, ways), around)) = self.frame() else {
                     unreachable!("a definition closes what it opened")
                 };
                 if at != end {
                     return Went::Back;
                 }
+                // Whatever else is read of it goes to the same token, so none of that has what is behind it fit. `linear()` with n points can be
+                // read in 2^n ways.
+                self.others.truncate(ways as usize);
                 self.log.push(Event::Ends);
                 self.place.frame = around;
                 self.place.at = (at + 1).min(self.span.end);
@@ -381,7 +386,7 @@ impl Reader {
         work: &mut Work,
     ) -> Poll<Option<u32>> {
         if matches!(basic, Basic::SizeSum | Basic::BasisSum) {
-            let Some((Frame::Open(end), _)) = self.frame() else {
+            let Some((Frame::Open(end, _), _)) = self.frame() else {
                 unreachable!("calc-size() is open")
             };
             let size = basic == Basic::SizeSum;
@@ -587,7 +592,7 @@ impl Reader {
                 .filter(|word| grammar.colors.binary_search(word).is_ok())
                 .map(Item::Keyword),
             (Basic::AnyValue, _) => {
-                let Some((Frame::Open(end), _)) = self.frame() else {
+                let Some((Frame::Open(end, _), _)) = self.frame() else {
                     unreachable!("it stands in a function")
                 };
                 let place = token.start as usize..text.tokens[end as usize - 1].end as usize;

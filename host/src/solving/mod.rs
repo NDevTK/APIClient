@@ -14,6 +14,7 @@ mod composing;
 mod exchange;
 mod fit;
 mod frames;
+mod full_screen;
 mod history;
 mod left;
 mod opaque_bodies;
@@ -2124,7 +2125,7 @@ impl Solving {
 
     /// The document of a tab has such a window from now on, and what is in its frames is seen where that is.
     pub fn window(&mut self, root: Root, window: Window) {
-        let is_hidden = window.is_hidden;
+        let of_tab = (window.is_hidden, window.is_full);
         let tab = self.tab_of(root);
         self.tells(
             root.0,
@@ -2139,9 +2140,10 @@ impl Solving {
         let mut others = Vec::new();
         for (of, page) in &mut self.pages {
             for (document, shown) in &mut page.roots {
-                if self.windows.tab_of(*of, shown.window) == tab
-                    && std::mem::replace(&mut shown.sizes.is_hidden, is_hidden) != is_hidden
-                {
+                let sizes = &mut shown.sizes;
+                let is_other = (sizes.is_hidden, sizes.is_full) != of_tab;
+                if is_other && self.windows.tab_of(*of, shown.window) == tab {
+                    (sizes.is_hidden, sizes.is_full) = of_tab;
                     others.push((*of, *document, shown.sizes.clone()));
                 }
             }
