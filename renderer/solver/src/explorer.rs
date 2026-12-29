@@ -12,7 +12,7 @@ use crate::compose::{Composed, Recipe};
 use crate::fact::{Fact, Held, Learned, Outside, Said, Step, Wanted, said};
 use crate::gone::{Gone, Laned};
 use crate::kept::{Kept, Visitor};
-use crate::network::{Given, Left, MADE, Made, Marks, Network, Requests, Then};
+use crate::network::{Ahead, Given, Left, MADE, Made, Marks, Network, Requests, Then};
 use crate::person::Person;
 use crate::pictures::Pictures;
 use crate::plan::Plan;
@@ -82,7 +82,7 @@ struct Begun {
 }
 
 /// The work of a piece of a text that is read between two looks at what else there is to do. The path paid for the text as it asked.
-const READS: u32 = 8_192;
+pub(crate) const READS: u32 = 8_192;
 
 impl Waiting {
     /// A path that goes on from where it stands, and seeks the other answers of what it is asked from now on.
@@ -524,6 +524,10 @@ pub struct Explorer<'s> {
     pub(crate) worked: u64,
     pub(crate) walked: u64,
     pub(crate) queue: Queue,
+    /// The scripts that came to the visit and are read before its page has them: see [`Explorer::reads_ahead`].
+    pub(crate) ahead: VecDeque<Ahead>,
+    /// The work that these have before the next turn of the page, which is as much as its last one took.
+    pub(crate) ahead_first: u64,
     pub(crate) again: VecDeque<Box<Seek>>,
     /// See `Visit::is_apart`, and whether the page reads the name of its window.
     pub(crate) is_apart: bool,
@@ -707,6 +711,8 @@ impl<'s> Explorer<'s> {
             walked: 0,
             marked: 0,
             queue: Queue::default(),
+            ahead: VecDeque::new(),
+            ahead_first: 0,
             again: VecDeque::new(),
             is_apart: visit.is_apart,
             reads_name: false,
@@ -895,8 +901,15 @@ impl<'s> Explorer<'s> {
         if self.is_full() {
             return Waits::Full;
         }
+        if self.reads_ahead() {
+            return Waits::New;
+        }
         if self.begun.is_outside {
-            return Waits::Answers;
+            self.ahead_first = u64::from(READS);
+            return match self.ahead.is_empty() {
+                true => Waits::Answers,
+                false => Waits::New,
+            };
         }
         let next = match self.begun.path.take() {
             Some(path) => Some(Turn::Of(Item::World(path))),
@@ -926,6 +939,7 @@ impl<'s> Explorer<'s> {
             }
         }
         self.spent = work.charged() + std::mem::take(&mut self.copied);
+        self.ahead_first = self.spent.max(u64::from(READS));
         self.checks_walks();
         self.listens.extend(self.pages.listens());
         if self.begun.path.is_some() {
