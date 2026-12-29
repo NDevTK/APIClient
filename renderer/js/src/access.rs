@@ -140,10 +140,7 @@ impl Interpreter<'_> {
 
     /// ECMAScript §13.4 Update Expressions: the number or the BigInt `a` with `by` added, which is 1 or -1.
     pub fn increase(&mut self, mem: &mut Mem, a: Value, by: i8) -> Slow<Value> {
-        let one = match operate::kind(a) {
-            Kind::BigInt(_) => crate::bigint::of_int(mem, i64::from(by)),
-            _ => Value::int(i32::from(by)),
-        };
+        let one = crate::convert::one_of(mem, a, by);
         // What `a` was converted to is no text.
         self.math(mem, Math::Add, a, one)
             .map_err(|fault| self.leave_with(mem, fault))
