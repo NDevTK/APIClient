@@ -19,16 +19,22 @@ def chain(again,end):
     return out[::-1]
 A,B=chain(False,target),chain(True,replay)
 for n,c in (('A',A),('B',B)): print(n,len(c),'runs from',c[0]['a'] if c else None,[ (r['a'],r['b'],r['rest'],r['q']) for r in c][:4])
-skip=re.compile(r'interpret\.rs')
-a=[w for r in A for w in r['w'] if not skip.search(w[2])]; b=[w for r in B for w in r['w'] if not skip.search(w[2])]
-lo=max(A[0]['a'] if A else 0,B[0]['a'] if B else 0)
-a=[w for w in a if w[0]>=lo]; b=[w for w in b if w[0]>=lo]
-i=0
-d=0
-for i,(x,y) in enumerate(zip(a,b)):
-    if x[1:]!=y[1:] or x[0]-y[0]!=d:
-        print('differ at',i); 
-        for n,l in (('A',a),('B',b)):
-            for w in l[max(0,i-6):i+10]: print(n,*w)
-        break
-else: print('no difference in',len(a),len(b)); print(a[-3:],b[-3:])
+skip=re.compile(r'renderer/js/src/interpret\.rs|renderer/compile|regexp/src/(syntax|emit|program|parse)|string_domain|renderer/solver')
+def all_of(c): return [w for r in c for w in r['w'] if not skip.search(w[2]) and w[1]>0]
+a,b=all_of(A),all_of(B)
+lo=max(A[0]['a'],B[0]['a']); a=[w for w in a if w[0]>=lo]; b=[w for w in b if w[0]>=lo]
+i=j=0; d=0; n=0
+import itertools
+while i<len(a) and j<len(b) and n<12:
+    x,y=a[i],b[j]
+    if x[1:]==y[1:]:
+        if x[0]-y[0]!=d:
+            print('shift',d,'->',x[0]-y[0],'at A',x,'B',y,'| before',a[i-3:i]); d=x[0]-y[0]; n+=1
+        i+=1;j+=1; continue
+    k=next((k for k in range(1,3000) if a[i+k:i+k+4] and [w[1:] for w in a[i+k:i+k+4]]==[w[1:] for w in b[j:j+4]]),None)
+    m=next((k for k in range(1,3000) if b[j+k:j+k+4] and [w[1:] for w in b[j+k:j+k+4]]==[w[1:] for w in a[i:i+4]]),None)
+    n+=1
+    if k: print('A has more',k,a[i:i+min(k,4)],'| before',a[i-3:i]); i+=k
+    elif m: print('B has more',m,b[j:j+min(m,4)],'| before',b[j-3:j]); j+=m
+    else: print('lost',x,y); break
+print('ends',i,len(a),j,len(b),'d',d)
