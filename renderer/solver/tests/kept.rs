@@ -2,7 +2,7 @@
 
 use renderer_page::Visit;
 use renderer_solver::record::Record;
-use renderer_solver::{Answer, Came, Explorer, Reply, Waits};
+use renderer_solver::{Came, Explorer, Waits};
 
 const ADDRESS: &str = "https://a.test/p/";
 
@@ -218,57 +218,4 @@ fn who_renews_a_session_for_ever_has_few_turns() {
         beside < alone * 5 / 2,
         "{beside} units of work, and {alone} alone"
     );
-}
-
-/// Who signed in differs from the visit where the server refuses that first: what the page did before is not done again for them.
-#[test]
-fn who_is_refused_first_is_let_in_beside() {
-    let store = renderer_page::asked_store();
-    let markup = "<!doctype html><body><script>localStorage.getItem('theme'); let work = 0; for (let i = 0; i < 40000; i++) work += i;
-        fetch('me').then(r => r.ok ? r.json() : Promise.reject()).then(me => { fetch('of/' + (me.name ? 'one' : 'none')) }, () => { fetch('sign-in') })</script>";
-    let visit = [("location.href", ADDRESS), ("window.name", "")];
-    let mut explorer = Explorer::new(&store, markup, &Visit::of(&visit));
-    let (mut work, mut page) = (0, 0);
-    let is_there = |explorer: &Explorer<'_>| {
-        let mut runs = explorer.records.iter().flat_map(|of| &of.address);
-        runs.any(|run| {
-            run.text
-                .as_deref()
-                .is_some_and(|text| text.ends_with("of/one"))
-        })
-    };
-    while !is_there(&explorer) {
-        explorer.turn(1000);
-        work += explorer.spent();
-        assert!(work < 10_000_000, "nobody was let in");
-        for ask in explorer.asks() {
-            if page == 0 {
-                page = work;
-            }
-            let answer = Answer::Reply(Reply {
-                status: 401,
-                ..Reply::default()
-            });
-            let is_sent = !ask.marks.forced && !ask.marks.pinned;
-            let came = if is_sent {
-                Came::Answer { answer, took: 5.0 }
-            } else {
-                Came::Unsent
-            };
-            explorer.came(ask.number, came);
-        }
-    }
-    assert!(work < 3 * page / 2, "{work} units for a page of {page}");
-}
-
-/// A visit that never ends what it does, or that waits for its clock for ever, keeps nobody waiting who has something in the storage.
-#[test]
-fn a_page_that_never_rests_has_its_visitor() {
-    let ticks = "setInterval(() => { window.n = (window.n || 0) + 1; }, 10);";
-    let turns = "const turn = () => Promise.resolve().then(turn); turn();";
-    for goes_on in [ticks, turns] {
-        let script = format!("if (localStorage.getItem('token')) fetch('mine'); {goes_on}");
-        let work = work_until(&script, "mine");
-        assert!(work < 1_000_000, "{work} units: {goes_on}");
-    }
 }

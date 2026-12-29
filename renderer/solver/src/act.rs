@@ -2,7 +2,6 @@
 //! and the person clicks, or fills fields and sends them. A path that stands goes on in one other for each such act, in the order that all paths have. None is ever cut off.
 
 use crate::explorer::{Explorer, Here, Item, Waiting};
-use crate::kept::Visitor;
 use crate::queue::{Arm, Rank, To};
 use crate::stand::Stand;
 use crate::step::{ATTACKER, Key, Step};
@@ -418,7 +417,6 @@ impl Explorer<'_> {
             }
         }
         self.has_stood |= here.is_visits();
-        self.kept.has_stood |= here.rank.visitors.is_some_and(Visitor::leads);
         self.tells_attacked();
         let all = self.taken(here);
         here.way.takes(&all);
