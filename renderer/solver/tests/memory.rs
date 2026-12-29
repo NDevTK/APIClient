@@ -45,7 +45,7 @@ fn a_page_with_more_paths_than_memory_ends_with_what_was_found() {
     let asks = (0..60).map(|i| format!("if (unknown('h{i}', '') === 'a') n++;"));
     let source: String = asks.collect();
     let markup = format!("<script>var n = 0; {source} print(n);</script>");
-    let mut explorer = Explorer::within(3 << 25, &store, &markup, &Visit::of(&[]));
+    let mut explorer = Explorer::within(1 << 25, &store, &markup, &Visit::of(&[]));
     explorer.calls_uncalled = false;
     let mut turns = 0;
     while explorer.turn(1000) != Waits::Full {
@@ -105,4 +105,40 @@ fn a_limit_that_falls_takes_worlds_first() {
     assert_eq!((short, full), (free.clone(), 0));
     let (stopped, full) = run(&[(3000, 1 << 20), (3010, 8 << 30)]);
     assert_eq!((stopped, full), (free, 10));
+}
+
+/// What the page did before it asked anything is not done again for each of those that parted behind that.
+#[test]
+fn a_world_is_made_again_from_the_last_station_on_its_way() {
+    let store = renderer_page::asked_store();
+    let arms = (0..20).map(|i| format!("if (unknown('h{i}', '') === 'a') {{ var own = new Array(400000).fill({i}); for (n = 0; n < 60000; n++); throw print(own[7]); }}"));
+    let arms: String = arms.collect();
+    let markup = format!(
+        "<script>var kept = []; for (var n = 0; n < 1000000; n++) if (n % 100 === 0) kept.push(n); {arms}</script>"
+    );
+    let run = |limit: Option<usize>| {
+        let mut explorer = Explorer::new(&store, &markup, &Visit::of(&[]));
+        explorer.calls_uncalled = false;
+        let mut work = 0;
+        while !explorer.ended.iter().any(|end| end.is_visits) {
+            explorer.turn(1000);
+            work += explorer.spent();
+        }
+        limit.into_iter().for_each(|most| explorer.limit(most));
+        while !matches!(explorer.turn(1000), Waits::Nothing | Waits::Again(4..)) {}
+        let mut ends: Vec<_> = explorer
+            .ended
+            .iter()
+            .map(|end| end.printed.join(" "))
+            .collect();
+        ends.sort();
+        (ends, explorer.counts.again, work)
+    };
+    let (free, again, _) = run(None);
+    assert_eq!((free.len(), again), (21, 0));
+    let (short, again, page) = run(Some(6 << 24));
+    println!("{again} units again, the page did {page} before it asked");
+    assert_eq!(short, free);
+    // Each of the twenty would do all that the page did.
+    assert!(again > 0 && again < page * 5);
 }

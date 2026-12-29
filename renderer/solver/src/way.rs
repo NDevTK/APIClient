@@ -3,9 +3,10 @@
 use crate::act::Act;
 use crate::compose::Composing;
 use crate::fact::{Fact, Held, Learned, Step, Wanted, digest};
-use crate::network::{Made, Requests};
+use crate::network::{Made, Open, Requests};
 use crate::shared::Shared;
 use crate::sources::{Read, Source, Sources};
+use crate::station::Station;
 use crate::step;
 use crate::table::Table;
 use crate::trail::Trail;
@@ -40,6 +41,15 @@ impl Later {
         texts.set(source.0, held);
         let left = texts.len() - way.sources.texts().len();
         Later { texts, left }
+    }
+
+    /// The same for a path that goes on from there, where it read so many sources already.
+    pub fn from(&self, read: u32) -> Later {
+        let left = self.texts.len() - read;
+        Later {
+            texts: self.texts.clone(),
+            left,
+        }
     }
 
     pub fn get(&self, source: Name) -> Option<&Text> {
@@ -145,6 +155,55 @@ pub(crate) struct Way {
     pub missed: Option<&'static str>,
     /// Whether it is there to make a request again, and how far it is.
     pub composing: Composing,
+    /// The last on its way: see station.rs.
+    pub station: Option<Rc<Station>>,
+}
+
+/// What a path is before its first step: what it is to find, what is to be done to it, and what it is of.
+pub(crate) struct Start {
+    later: Later,
+    due: Shared<Act>,
+    page: Option<Open>,
+    marks: Trail<Mark>,
+    lacks: Table<()>,
+    station: Option<Rc<Station>>,
+    is_kept: bool,
+    is_led: bool,
+}
+
+impl Start {
+    /// One that is to find these texts, and is due the acts of `way`.
+    pub fn of(way: &Way, later: Later) -> Start {
+        Start {
+            later,
+            due: way.all_acts(0),
+            page: way.requests.page(),
+            marks: way.marks.clone(),
+            lacks: way.lacks.clone(),
+            station: way.station.clone(),
+            is_kept: way.is_kept,
+            is_led: way.is_led,
+        }
+    }
+
+    pub fn way(self) -> Way {
+        Way {
+            marks: self.marks,
+            later: self.later,
+            due: self.due,
+            requests: Requests::start(self.page),
+            is_kept: self.is_kept,
+            is_led: self.is_led,
+            lacks: self.lacks,
+            station: self.station,
+            ..Way::default()
+        }
+    }
+
+    /// See [`Way::is_replaced`].
+    pub fn is_replaced(&self) -> bool {
+        self.marks.iter().any(|mark| mark.get())
+    }
 }
 
 impl Way {
@@ -334,15 +393,20 @@ impl Way {
 
     /// The path before its first step, which is to find these texts, and is due the acts of `self`.
     pub fn start(&self, later: Later) -> Way {
+        Start::of(self, later).way()
+    }
+
+    /// A path at its start, as [`Way::start`] gives it, where it stood at this station on its way, `there`.
+    pub fn starts_at(&self, there: &Way, station: Rc<Station>) -> Way {
         Way {
             marks: self.marks.clone(),
-            later,
-            due: self.all_acts(0),
-            requests: self.requests.start(),
+            later: self.later.from(there.sources.texts().len()),
+            due: self.due.iter().skip(there.acts.len()).cloned().collect(),
             is_kept: self.is_kept,
             is_led: self.is_led,
             lacks: self.lacks.clone(),
-            ..Way::default()
+            station: Some(station),
+            ..there.clone()
         }
     }
 
