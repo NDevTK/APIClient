@@ -84,7 +84,7 @@ use crate::record_detail::COPY_FORMS;
 use crate::record_list::Copied;
 use crate::screen::{Act, Page, Shown, TabShown};
 use crate::search_engine::SearchEngine;
-use crate::send_form::Asks;
+use crate::send_form;
 use crate::session_store::{self, SessionStore};
 use crate::site::Site;
 use crate::site_store::{Asks, Kept, SiteStore};
@@ -4241,6 +4241,8 @@ impl Session {
             return;
         }
         let solver = self.solver(at);
+        let solved = self.tabs[self.tabs.active(at)].solved;
+        let done = solved.map(|(page, _)| (self.solving.number(page), solver == Solver::Done));
         let view = self.views.get_mut(&at).expect("just seen");
         let tab = self.tabs.active(at);
         let page = self.tabs[tab].history.current_url();
@@ -4249,7 +4251,7 @@ impl Session {
             &mut self.zone,
             &self.speakers,
             page,
-            solver,
+            (solver, done),
         );
         if let Some(copied) = view.panel.take_copied() {
             (view.copied, view.changed) = (Some(copied), true);
@@ -4259,7 +4261,7 @@ impl Session {
         while let Some(asks) = view.panel.take_asks() {
             view.changed = true;
             match asks {
-                Asks::Composes(of, set, renewed) => {
+                send_form::Asks::Composes(of, set, renewed) => {
                     let zone = &mut self.zone;
                     let cookies = |document: &DocumentRecord| {
                         let site = Site::of_origin(document.origin());
@@ -4268,7 +4270,7 @@ impl Session {
                     let number = self.solving.composes(&of, &set, &renewed, cookies);
                     view.panel.composes(number);
                 }
-                Asks::Stops(of, number) => self.solving.stops_composing(&of, number),
+                send_form::Asks::Stops(of, number) => self.solving.stops_composing(&of, number),
             }
         }
         for (n, leaving) in view.panel.take_sends() {

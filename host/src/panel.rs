@@ -178,7 +178,7 @@ impl PanelView {
         zone: &mut ZoneFetch,
         speakers: &[Speaker],
         page: Option<&str>,
-        solver: Solver,
+        (solver, done): (Solver, Option<(u64, bool)>),
     ) -> bool {
         let answers: Vec<Answer> = self.link.answers.try_iter().collect();
         let mut turned = std::mem::replace(&mut self.solver, solver) != solver;
@@ -186,6 +186,9 @@ impl PanelView {
             turned |= self.answered_send(zone, answer)
                 || self.answered_open(answer)
                 || self.answered(zone, answer);
+        }
+        if let Some((page, is_done)) = done {
+            self.api.is_done(page, is_done);
         }
         turned |= self.api.goes();
         self.api.open_form(store);
@@ -658,7 +661,7 @@ mod tests {
                     &mut zone,
                     &[],
                     Some("https://a.test/"),
-                    Solver::Done,
+                    (Solver::Done, None),
                 );
                 panel.state(&store, &mut zone, &speakers)
             };

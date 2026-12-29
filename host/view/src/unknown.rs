@@ -2,6 +2,13 @@
 
 use std::collections::HashSet;
 
+/// What the renderer's name of a source has before it: the status of a reply, of which that is the name; a parameter of the page's query, where
+/// the source is told by that; and a field, of what a person writes there or chooses.
+pub const STATUS: &str = "status of ";
+pub const PARAMETER: &str = "location.search?";
+pub const TYPED: &str = "typed in ";
+pub const CHOSEN: &str = "chosen in ";
+
 /// What a value has of the units that it was made of.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum How {
@@ -58,6 +65,26 @@ impl Unknown {
         names
             .all(|name| name == Some(first))
             .then_some(first.as_str())
+    }
+
+    /// What the first of its sources is, in one word, if there is one for it.
+    pub fn word(&self) -> Option<&str> {
+        let name = &self.reads.first()?.source[..];
+        let is_plain = |name: &&str| !name.is_empty() && !name.contains(char::is_whitespace);
+        let held = ["localStorage.", "sessionStorage.", PARAMETER, TYPED, CHOSEN];
+        let mut held = held.iter().filter_map(|of| name.strip_prefix(of));
+        held.find(is_plain).or(match name {
+            "location.hash" => Some("hash"),
+            "location.search" => Some("query"),
+            "location.pathname" => Some("path"),
+            name if name.starts_with("location.") => Some("address"),
+            "document.referrer" => Some("referrer"),
+            "document.cookie" => Some("cookie"),
+            "window.name" => Some("name"),
+            name if name.starts_with("message ") => Some("message"),
+            name if name.starts_with(STATUS) => Some("status"),
+            _ => None,
+        })
     }
 
     /// The names of its sources, in braces: what stands for it in an address that is shown whole, and in the identity of its record.
