@@ -30,6 +30,7 @@ pub fn lie(asked: &Asked, sandbox: Flags) -> Option<&'static str> {
     let is_named = match asked.destination {
         Destination::Script
         | Destination::Image
+        | Destination::ImageSet
         | Destination::Style
         | Destination::Font
         | Destination::Json
@@ -68,6 +69,7 @@ pub fn lie(asked: &Asked, sandbox: Flags) -> Option<&'static str> {
         }
         Destination::Script
         | Destination::Image
+        | Destination::ImageSet
         | Destination::Style
         | Destination::Font
         | Destination::Track
@@ -122,6 +124,7 @@ pub fn uses_opaque(destination: &Destination) -> bool {
         destination,
         Destination::Script
             | Destination::Image
+            | Destination::ImageSet
             | Destination::Style
             | Destination::Audio
             | Destination::Video
