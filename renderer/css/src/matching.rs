@@ -141,6 +141,9 @@ impl Matching<'_> {
     fn has_id(self, r: Ref<Node>, id: QName, name: Name) -> bool {
         let value = Attributes::find(self.mem, node::attributes(self.mem, r), id);
         value.is_some_and(|v| {
+            if let Some(own) = self.named(v) {
+                return own == name;
+            }
             let v = self.told(v);
             let is = self.is_named(&self.units(v, self.store.text(name).len()), name);
             self.is_or_may(v, Test::Equals, name, is)
@@ -151,6 +154,9 @@ impl Matching<'_> {
         let class = QName::plain(Name::CLASS);
         let value = Attributes::find(self.mem, node::attributes(self.mem, r), class);
         value.is_some_and(|v| {
+            if let Some(words) = self.named(v) {
+                return self.has_word(words, name);
+            }
             let v = self.told(v);
             let units = self.units(v, self.store.text(name).len());
             let mut words = units.split(|unit| is_space(*unit));
@@ -287,30 +293,97 @@ impl Matching<'_> {
         }
     }
 
+    /// Whether an element's attribute has the name that a selector asks for.
+    fn is_called(self, element: QName, name: QName, of: &Attribute) -> bool {
+        if matches!(of.space, Prefix::Implied(_) | Prefix::None) && name.space() == Space::None {
+            // §6.4: in no namespace, and not in the default one.
+            let in_html = self.html && element.is_html();
+            return name.local() == of.name
+                || of.name != of.lower
+                    && self.is_cased(element, name.local(), [of.name, of.lower])
+                || self.html && !in_html && self.is_folded(name.local(), of.lower);
+        }
+        let own = name.local_name(self.store);
+        let is = own == of.name || self.is_cased(element, own, [of.name, of.lower]);
+        let space = match &of.space {
+            Prefix::Implied(_) => &Prefix::None,
+            space => space,
+        };
+        is && self.is_in(name, space)
+    }
+
+    /// Whether an attribute's value is compared without its case.
+    fn folds(self, element: QName, of: &Attribute) -> bool {
+        of.insensitive || of.in_html && self.html && element.is_html()
+    }
+
     /// §6 Attribute selectors.
     fn has_attribute(self, r: Ref<Node>, of: &Attribute) -> bool {
         let element = self.mem.get(r).name();
-        let in_html = self.html && element.is_html();
-        let is = |name: QName| {
-            if matches!(of.space, Prefix::Implied(_) | Prefix::None) && name.space() == Space::None
-            {
-                // §6.4: in no namespace, and not in the default one.
-                return name.local() == of.name
-                    || of.name != of.lower
-                        && self.is_cased(element, name.local(), [of.name, of.lower])
-                    || self.html && !in_html && self.is_folded(name.local(), of.lower);
-            }
-            let own = name.local_name(self.store);
-            let is = own == of.name || self.is_cased(element, own, [of.name, of.lower]);
-            let space = match &of.space {
-                Prefix::Implied(_) => &Prefix::None,
-                space => space,
-            };
-            is && self.is_in(name, space)
-        };
-        let folds = of.insensitive || of.in_html && in_html;
+        let folds = self.folds(element, of);
         let mut all = Attributes::all(self.mem, node::attributes(self.mem, r));
-        all.any(|(name, value)| is(name) && self.has_value(value, of, folds))
+        all.any(|(name, value)| {
+            self.is_called(element, name, of) && self.has_value(value, of, folds)
+        })
+    }
+
+    /// Whether a selector of the list may match the element, by what can be read off it in one look: its tag, and those of its attributes
+    /// whose value stands there as a name. False is the answer; behind true a `Matcher` finds it. No question of a path is asked.
+    pub fn may(self, list: ListId, r: Ref<Node>) -> bool {
+        let of = |complex: &Complex| {
+            let parts = self.selectors.parts(*complex).iter();
+            let mut subject = parts.take_while(|part| !matches!(part, Simple::Combinator(_)));
+            subject.all(|part| self.may_be(r, *part))
+        };
+        self.is_host(r) || self.selectors.of(list).iter().any(of)
+    }
+
+    fn may_be(self, r: Ref<Node>, part: Simple) -> bool {
+        let element = self.mem.get(r).name();
+        let mut all = Attributes::all(self.mem, node::attributes(self.mem, r));
+        let mut own = |name: Name| all.find(|own| own.0 == QName::plain(name)).map(|own| own.1);
+        match part {
+            Simple::Tag(tag) => {
+                element.local() == tag && element.is_html() || self.is_tag(element, tag)
+            }
+            Simple::Id(id) => {
+                own(Name::ID).is_some_and(|value| self.named(value).is_none_or(|is| is == id))
+            }
+            Simple::Class(class) => own(Name::CLASS).is_some_and(|value| {
+                let words = self.named(value);
+                words.is_none_or(|words| self.has_word(words, class))
+            }),
+            Simple::Attribute(at) => {
+                let of = &self.selectors.attributes[at as usize];
+                let is_whole = of.test == Test::Equals && !self.folds(element, of);
+                all.any(|(name, value)| {
+                    let whole = value.as_name().map(Name).filter(|_| is_whole);
+                    whole.is_none_or(|whole| *self.store.text(whole) == of.value)
+                        && self.is_called(element, name, of)
+                })
+            }
+            _ => true,
+        }
+    }
+
+    /// The name that the value of an id or a class is, where it stands there as one and is compared as it is.
+    fn named(self, value: Value) -> Option<Name> {
+        value.as_name().map(Name).filter(|_| !self.quirks)
+    }
+
+    /// Whether a name, read as words with spaces between them, has one that is another name.
+    fn has_word(self, words: Name, name: Name) -> bool {
+        match (self.store.text(words), self.store.text(name)) {
+            (Text::Latin1(words), Text::Latin1(name)) => {
+                let mut words = words.split(|unit| is_space(u16::from(*unit)));
+                words.any(|word| *word == **name)
+            }
+            (Text::Units(words), name) => {
+                let mut words = words.split(|unit| is_space(*unit));
+                words.any(|word| word.len() == name.len() && name.units().eq(word.iter().copied()))
+            }
+            (Text::Latin1(_), Text::Units(_)) => false,
+        }
     }
 
     fn has_value(self, value: Value, of: &Attribute, folds: bool) -> bool {

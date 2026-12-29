@@ -383,6 +383,10 @@ impl<'a> Asking<'a> {
             html: self.html,
             quirks: self.quirks,
         };
+        self.charged += 1;
+        if !of.may(self.query.list, r) {
+            return false;
+        }
         let mut matcher = Matcher::list(of, self.query.list, r);
         loop {
             let mut work = Work::new(u32::MAX);

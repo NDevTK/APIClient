@@ -476,6 +476,7 @@ pub struct Web {
     pub serialize: Machine,
     pub rejects: u32,
     pub animates: u32,
+    pub observable_array: crate::observable_array::Traps,
     /// `history::traverse` and `history::tells`, and those of `navigation`.
     pub traverse: Machine,
     pub entered: Machine,
@@ -1295,6 +1296,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let animates = function(crate::smil::heard);
     let reads_named = function(named::read_named);
     let writes_named = function(named::write_named);
+    let observable_array = crate::observable_array::traps(&mut tables);
     let parse_address = machine(&mut tables, "parse_address", 5, url_record::parse);
     let encode = machine(&mut tables, "encode", 0, url_record::encode);
     let divide = machine(&mut tables, "divide", 4, search_params::divide);
@@ -1893,6 +1895,7 @@ pub fn tables(is_asked: bool) -> Tables {
         serialize,
         rejects,
         animates,
+        observable_array,
         traverse,
         entered,
         goes,
