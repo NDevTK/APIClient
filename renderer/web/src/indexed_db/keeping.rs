@@ -635,24 +635,21 @@ fn takes(interpreter: &Interpreter<'_>, mem: &mut Mem, of: Ref<Database>, commit
         }
     }
     for said in &commit.stores {
-        let store = numbered(mem, said.number).unwrap_or_else(|| {
-            let records = Records::new(mem);
-            let (new, store) = mem.make::<ObjectStore>(0);
-            (store.number, store.database, store.records) = (said.number, of, records);
-            (store.name, store.path) = (Value::HOLE, Value::NULL);
-            let stores = std::mem::take(&mut mem.edit(of).stores).push(mem, value_of(new));
-            mem.edit(of).stores = stores;
-            new
-        });
+        let store = match numbered(mem, said.number) {
+            Some(known) => known,
+            // Another renderer says so, whose word is not to be relied on: what has no name is no store.
+            None if said.head.is_none() => continue,
+            None => {
+                let records = Records::new(mem);
+                let (new, store) = mem.make::<ObjectStore>(0);
+                (store.number, store.database, store.records) = (said.number, of, records);
+                let stores = std::mem::take(&mut mem.edit(of).stores).push(mem, value_of(new));
+                mem.edit(of).stores = stores;
+                new
+            }
+        };
         store_takes(interpreter.store, mem, store, said);
     }
-    debug_assert!(
-        mem.get(of)
-            .stores
-            .iter(mem)
-            .all(|of| mem.get(of_value::<ObjectStore>(of)).name != Value::HOLE),
-        "a store that is new comes with its head"
-    );
 }
 
 fn path_of(mem: &mut Mem, path: &Path) -> Value {

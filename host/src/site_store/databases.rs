@@ -204,6 +204,13 @@ impl Databases {
             let file = std::fs::OpenOptions::new().write(true).open(&path)?;
             file.set_len(read as u64)?;
         }
+        if state.version == 0 {
+            // It says nothing: somebody changed it.
+            self.all.remove(at);
+            self.names(files)?;
+            std::fs::remove_file(&path)?;
+            return Ok(state.whole());
+        }
         (one.place, one.bytes) = (Some(records.place()), read as u64);
         let is_behind = one.of.version != state.version;
         one.of.version = state.version;

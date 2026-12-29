@@ -1026,6 +1026,44 @@ mod tests {
         assert_eq!(names(&mut dir.disk()), [(b, 1)]);
     }
 
+    /// What stands in the profile is input as any other: a file that somebody changed opens no more, and what it had is gone.
+    #[test]
+    fn a_database_whose_files_were_changed_is_none() {
+        let dir = Dir::new("databases-changed");
+        let (a, b) = (
+            Bytes::new(&b"a"[..]).unwrap(),
+            Bytes::new(&b"b"[..]).unwrap(),
+        );
+        let mut disk = dir.disk();
+        for name in [&a, &b] {
+            let of = commit(1, true, 1, b"one");
+            assert_eq!(disk.keeps_database(KEY, name, &of), Came::IsKept);
+        }
+        disk.settles();
+        let changes = |file: &str| {
+            let path = dir.0.join("1").join(file);
+            let mut bytes = std::fs::read(&path).unwrap();
+            bytes[9] ^= 1;
+            std::fs::write(&path, bytes).unwrap();
+        };
+        changes("D1");
+        let mut disk = dir.disk();
+        assert_eq!(disk.lists_databases(KEY).len(), 2);
+        assert_eq!(kept(&mut disk, KEY, &a), (0, Vec::new()));
+        assert_eq!(kept(&mut disk, KEY, &b), (1, vec![(1, b"one".to_vec())]));
+        assert_eq!(disk.lists_databases(KEY).len(), 1);
+        assert_eq!(
+            disk.keeps_database(KEY, &a, &commit(2, true, 1, b"new")),
+            Came::IsKept
+        );
+        assert_eq!(kept(&mut disk, KEY, &a), (2, vec![(1, b"new".to_vec())]));
+        disk.settles();
+        changes("Databases");
+        let mut disk = dir.disk();
+        assert!(disk.lists_databases(KEY).is_empty());
+        assert_eq!(kept(&mut disk, KEY, &b), (0, Vec::new()));
+    }
+
     /// The bytes are those of the files, whatever the page says of them, and count for the key that the zone has of its document.
     #[test]
     fn what_a_database_keeps_counts_for_its_site() {

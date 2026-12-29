@@ -39,10 +39,11 @@ const shown = (tag, of) => new Promise((r) => { const e = document.createElement
 } catch (e) { said.push(['threw', String(e)]); } await fetch('/told', { method: 'POST', body: JSON.stringify(said) }); })();</script>`;
 
 async function told(run) {
-  let all = [];
+  let all = [], last = 'nothing';
   const over = new Promise((is) => { all = is; });
   const server = createServer((req, res) => {
     const path = decodeURIComponent(req.url.split('?')[0].slice(1)), sends = (type, body, { status = 200, ...more } = {}) => res.writeHead(status, { ...(type ? { 'content-type': type } : {}), 'cache-control': 'no-store', ...more }).end(body);
+    last = `${req.headers.host} ${decodeURIComponent(req.url)}`;
     if (req.headers.host.startsWith('b.') && FILES[path]) return sends(...FILES[path]);
     if (path === '') return sends('text/html', PAGE);
     if (path === 'worker.js') return sends('text/javascript', WORKER);
@@ -54,6 +55,8 @@ async function told(run) {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const profile = mkdtempSync(join(tmpdir(), 'opaque-')), browser = run(profile, `http://a.localhost:${server.address().port}/`);
   const ended = new Promise((r) => browser.on('close', r));
+  // Nobody else reads what the browser says, and it waits for that.
+  browser.stderr.resume();
   const said = await Promise.race([over, ended.then(() => []), new Promise((r) => setTimeout(r, 90000, []))]);
   browser.kill('SIGTERM');
   const late = killsLate(browser, 20000);
@@ -62,15 +65,16 @@ async function told(run) {
   server.closeAllConnections();
   server.close();
   await removeProfile(profile);
-  return new Map(said);
+  return [new Map(said), last];
 }
 
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^https?_proxy$/i.test(k))), stdio = ['ignore', 'ignore', 'pipe'];
-const chrome = await told((profile, address) => spawn(args.chrome, ['--headless', '--no-sandbox', '--no-first-run', '--no-proxy-server', `--user-data-dir=${profile}`, '--host-resolver-rules=MAP * 127.0.0.1', address], { stdio, env }));
-const ours = await told((profile, address) => spawn(args.host, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', '--seed', address], { stdio, env }));
+const [chrome] = await told((profile, address) => spawn(args.chrome, ['--headless', '--no-sandbox', '--no-first-run', '--no-proxy-server', `--user-data-dir=${profile}`, '--host-resolver-rules=MAP * 127.0.0.1', address], { stdio, env }));
+const [ours, last] = await told((profile, address) => spawn(args.host, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', '--seed', address], { stdio, env }));
 const rows = [...new Set([...chrome.keys(), ...ours.keys()])].map((what) => {
   const [want, got] = [chrome, ours].map((of) => of.get(what));
   return [what, want === got, want === got ? want : `Chrome ${want}, host ${got}`];
 });
 rows.push(['Chrome said something of each', chrome.size === 9 * Object.keys(FILES).length, `${chrome.size} lines`]);
+rows.push(['the page came to its end', ours.size === chrome.size, `the server heard of ${last} last`]);
 report(rows);
