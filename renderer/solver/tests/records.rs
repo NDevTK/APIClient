@@ -491,6 +491,7 @@ fn a_time_makes_no_other_request() {
         "go(n => fetch('gen?' + new URLSearchParams({ at: new Date(1e12 + n).toISOString(), action: 'load' })))",
         "go(n => fetch('gen', { method: 'POST', body: JSON.stringify({ action: 'load', id: btoa('x' + n), seq: n }) }))",
         "const d = document.createElement('div'); d.innerHTML = '<a data-id=x1></a><a data-id=x2></a>'; go(n => fetch('gen?id=' + d.children[n].dataset.id))",
+        "go(n => fetch('gen?of=' + (n ? name + name.toUpperCase() : name)))",
         "go(n => fetch('gen?of=' + (n ? 'pre.' : '') + name + '.' + Date.now()))",
         "const late = () => 'qz'; go(n => { fetch('gen?v=' + String.fromCharCode(113, 122)); late() })",
         "go(n => fetch('gen', { method: 'POST', body: JSON.stringify({ all: Array(n + 1).fill({ at: n }) }) }))",

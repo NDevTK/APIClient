@@ -19,14 +19,16 @@ use url::percent;
 /// Any arguments of a function that nothing in the page was seen to call.
 const ARGUMENTS: &str = "arguments";
 
+type Sources = BTreeSet<(String, Option<String>)>;
+
 /// What a part of a text is told by.
-#[derive(PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Hash)]
 enum Mark {
     Is(String),
     /// Put together on the path.
     Made,
     /// The names of its sources, and the places in those that are JSON.
-    Of(Vec<(String, Option<String>)>),
+    Of(Sources),
 }
 
 /// A unit of a text that the page has of itself, or all of a run that is from elsewhere, by its place in `Alike::from`.
@@ -50,7 +52,7 @@ pub(crate) struct Alike<'s> {
     /// The names of the record's sources.
     names: Vec<String>,
     /// The sources of a run, and whether its text has a `?`.
-    from: Vec<(Vec<(String, Option<String>)>, bool)>,
+    from: Vec<(Sources, bool)>,
     said: BTreeSet<u64>,
 }
 
@@ -313,9 +315,11 @@ impl<'s> Alike<'s> {
     fn marked(&mut self, way: u64, units: &[Unit], by: By) {
         let mut marks = self.marks(units, by);
         if by != By::Units && marks.len() > 1 {
-            marks.retain(|mark| matches!(mark, Mark::Of(_)));
-            marks.sort_unstable();
-            marks.dedup();
+            let from = marks.into_iter().flat_map(|mark| match mark {
+                Mark::Of(from) => from,
+                Mark::Is(_) | Mark::Made => BTreeSet::new(),
+            });
+            marks = vec![Mark::Of(from.collect())];
         }
         self.said.insert(within(way, marks));
     }
