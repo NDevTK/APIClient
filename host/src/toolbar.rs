@@ -7,7 +7,7 @@ use url::Url;
 
 use crate::edit_line::{EditLine, Field};
 use crate::lettering::{Sheet, Type, plain};
-use crate::page_view::Place;
+use crate::own_text::{OwnTexts, Writer};
 use crate::record_row::counted;
 use crate::screen::{Above, Act, BLUE, CHOSEN, FAINT, INK, MUTED, PAPER, RED, Shown, TabShown};
 use crate::zoom_levels::Zooms;
@@ -68,30 +68,12 @@ pub fn tab_at(width: u32, scale: f64, x: f64, count: usize) -> usize {
     (at.max(0.0) as usize).min(count.saturating_sub(1))
 }
 
-/// Where the title stands in a window so many pixels wide, on the tab at a place among so many.
-pub fn title(width: u32, scale: f64, of: (usize, usize)) -> Place {
-    let [left, right] = tab((f64::from(width) / scale) as f32, of);
-    let px = |of: f32| (f64::from(of) * scale).round().max(0.0) as u32;
-    let sides = [px(left + BESIDE[0]), px(right - BESIDE[1])];
-    let heights = [px(ABOVE), px(STRIP_HEIGHT)];
-    Place {
-        left: sides[0],
-        top: heights[0],
-        width: sides[1].saturating_sub(sides[0]),
-        height: heights[1] - heights[0],
-    }
-}
-
-/// How large a title's letters are, in window pixels.
-pub fn letters(scale: f64) -> f32 {
-    TITLE * scale as f32
-}
-
 /// Where an act on them asks something, the last one uppermost.
 pub type Places = Vec<(Rect, Act)>;
 
 struct Bar<'s> {
     sheet: &'s mut Sheet,
+    texts: &'s mut OwnTexts,
     places: Places,
     line: Option<EditLine>,
     scale: f32,
@@ -143,9 +125,11 @@ pub fn lay_out(
     width: u32,
     scale: f64,
     sheet: &mut Sheet,
+    texts: &mut OwnTexts,
 ) -> (Places, Option<EditLine>) {
     let mut bar = Bar {
         sheet,
+        texts,
         places: Vec::new(),
         line: None,
         scale: scale as f32,
@@ -237,20 +221,21 @@ impl Bar<'_> {
         }
         let address = of.address.as_ref().map_or("", Url::as_str);
         let title = match (&of.title[..], address) {
-            _ if of.line.is_some() => return,
             ("", "") => "New tab",
             ("", address) => address,
             (title, _) => title,
         };
         let own = self.of(TITLE);
         let room = to - left - BESIDE[0] - BESIDE[1];
-        let title = own.cut(title, room.max(0.0) * self.scale);
-        let at = [
-            (left + BESIDE[0]) * self.scale,
-            own.baseline(area.top, area.bottom),
-        ];
+        let from = (left + BESIDE[0]) * self.scale;
+        let within = Rect {
+            left: from,
+            right: from + room.max(0.0) * self.scale,
+            ..area
+        };
         let ink = if is_front { INK } else { MUTED };
-        self.sheet.text(own, at, &title, ink);
+        let texts = &mut *self.texts;
+        texts.says((self.sheet, own), Writer::Page, within, (title, ink));
     }
 
     /// A page with a corner turned down.
@@ -475,7 +460,13 @@ impl Bar<'_> {
         }
         let parts = parts(shown.front_tab().address.as_ref());
         let edit = shown.editing.as_ref().ok_or(&parts[..]);
-        let line = EditLine::draw(Field::Address, (self.sheet, self.scale), own, within, edit);
+        let line = EditLine::draw(
+            Field::Address,
+            (self.sheet, self.texts),
+            (own, self.scale),
+            within,
+            edit,
+        );
         self.line = Some(line);
         let baseline = own.baseline(area.top, area.bottom);
         let is_empty = shown.editing.as_ref().is_some_and(|of| of.text.is_empty());
@@ -501,7 +492,11 @@ fn has(findings: usize, requests: usize, is_early: bool) -> String {
     format!("{findings} proven \u{B7} {requests}{ends}")
 }
 
-/// An address with its host, which says whose the page is, darker than the rest.
+/// An address with its host, which says whose the page is, darker than the rest: ASCII alone, as the URL Standard writes it, so that the
+/// browser's own faces draw all of it.
+///
+/// Residual. Not covered: the letters of a host and of a path in another script. The next diff builds: Chromium's IDNSpoofChecker, which says
+/// where such a host is shown, and both by own_text.rs. Absence shows as: `xn--` and percent signs where Chrome has the letters.
 fn parts(address: Option<&Url>) -> [(&str, u32); 3] {
     let host = address.and_then(|url| Some((url.front(), url.host_str()?)));
     let (from, to) = host.map_or((0, 0), |(front, _)| {
