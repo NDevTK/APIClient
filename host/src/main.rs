@@ -37,6 +37,7 @@ mod history_page;
 mod history_store;
 mod hover;
 mod lettering;
+mod local_storage;
 mod marker;
 mod navigation_controller;
 mod opener_policy;
@@ -71,6 +72,7 @@ mod send_form;
 mod session;
 mod session_store;
 mod site;
+mod site_data_page;
 mod site_store;
 mod solving;
 mod suggestions;
@@ -90,6 +92,7 @@ use apiclient_window::Behind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use apiclient_cookies::{CookieStore, cookie_process};
 use apiclient_fonts::{FontTable, font_process};
 use apiclient_net::NetProcess;
 use apiclient_sandbox::Refused;
@@ -149,6 +152,9 @@ fn main() {
     apiclient_sandbox::enter_reaper_if_requested();
     if std::env::args().nth(1).as_deref() == Some(font_process::SWITCH) {
         font_process::main(&std::env::args().collect::<Vec<_>>());
+    }
+    if std::env::args().nth(1).as_deref() == Some(cookie_process::SWITCH) {
+        cookie_process::main(&std::env::args().collect::<Vec<_>>());
     }
     apiclient_check::install();
     if has("--sandbox-selftest") {
@@ -423,7 +429,11 @@ fn host_main(
     };
     let net = net.unwrap_or_else(|r| refused(&r));
     // The person's egress grants, which the zone states before any request is judged.
-    let zone = fetch::ZoneFetch::new(grant_store::GrantStore::open(&profile.egress_grants()));
+    let grants = grant_store::GrantStore::open(&profile.egress_grants());
+    // The system asks nobody for a key where there is no window.
+    let cookies = (profile.cookies(), profile.cookie_key());
+    let cookies = CookieStore::start(cookies, has("--restore-last-session"), link.is_some());
+    let zone = fetch::ZoneFetch::new(grants, cookies);
     let fonts = font_service::FontService::start(profile.font_list(), pump.waker());
     // `--download-dir`, a test switch, names where files go in place of the person's own directory for them.
     let downloads = option("--download-dir").map(PathBuf::from);
@@ -437,7 +447,9 @@ fn host_main(
     let markers = marker::MarkerStore::at(&profile.markers());
     let kept = (zooms, visited, windows, engine, permissions, markers);
     let sites = site_store::SiteStore::start(profile.site_storage(), pump.waker());
-    let mut session = Session::new(pump, net, zone, store, (fonts, sites), downloads, kept);
+    let local = local_storage::LocalStorage::at(profile.local_storage());
+    let own = (fonts, sites, local);
+    let mut session = Session::new(pump, net, zone, store, own, downloads, kept);
     // A test switch: pages run as the person has them and nothing solves them (testing/wpt).
     if has("--disable-solver") {
         session.disable_solver();

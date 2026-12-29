@@ -50,6 +50,19 @@ name = "apiclient-compression"
 version = "0.0.0"
 
 [[package]]
+name = "apiclient-cookies"
+version = "0.0.0"
+dependencies = [
+ "apiclient-check",
+ "apiclient-messages",
+ "apiclient-sandbox",
+ "cookie_jar",
+ "crypto",
+ "libc",
+ "public_suffix",
+]
+
+[[package]]
 name = "apiclient-fonts"
 version = "0.0.0"
 dependencies = [
@@ -66,6 +79,7 @@ name = "apiclient-host"
 version = "0.0.0"
 dependencies = [
  "apiclient-check",
+ "apiclient-cookies",
  "apiclient-fonts",
  "apiclient-messages",
  "apiclient-net",
