@@ -6,16 +6,21 @@ use crate::explorer::{Explorer, Here, Waiting};
 use crate::in_place::{Ground, InPlace, name_of};
 use crate::inside::{Asked, Inside};
 use crate::queue::{Arm, Queue, To};
+use crate::readers::Readers;
 use crate::sources::Source;
 use crate::stand::Stand;
-use crate::tally::{AGAIN, ELSEWHERE, HOLDS, IN_PLACE, INSIDE, Stage, Tally, names_at};
+use crate::tally::{
+    AGAIN, ELSEWHERE, HOLDS, IN_PLACE, INSIDE, READS, Stage, Tally, names_at, read_of,
+};
 use crate::way::Way;
 use renderer_base::{Text, json};
 use renderer_content::code::{Compare, Op};
 use renderer_content::tree::FunctionKind;
 use renderer_heap::{Ref, Value};
 use renderer_js::closures::{Closure, closures};
+use renderer_js::inside::values_of;
 use renderer_js::interpret;
+use renderer_js::object::ObjectValue;
 use renderer_js::property::Key;
 use renderer_js::spot::{self, ARGUMENTS, SCOPE, Sort, Spot, is_of_code};
 use renderer_js::store::{Name, Store};
@@ -103,6 +108,8 @@ pub(crate) enum For {
     NamesAgain(usize),
     /// Nobody made it, and it calls one that sent what it was given: see `inside.rs`.
     Inside,
+    /// It reads what one reads that led to a request, by the kind that says what: see `readers.rs`.
+    Reads(usize),
     /// It stands behind, or before, one whose call led to a request, with so many between them that led to none.
     Beside { misses: u32, is_behind: bool },
 }
@@ -130,6 +137,7 @@ pub(crate) struct Uncalled {
     pub naming: HashMap<u32, HashMap<u32, bool>>,
     pub in_place: InPlace,
     pub inside: Inside,
+    pub readers: Readers,
     /// Where one that led to a request has another beside it: how many led to none on the way there.
     beside: BTreeSet<(u32, Place, bool)>,
 }
@@ -163,6 +171,7 @@ impl For {
             For::Elsewhere => ELSEWHERE,
             For::Again => AGAIN,
             For::Inside => INSIDE,
+            For::Reads(kind) => kind,
         }
     }
 }
@@ -213,6 +222,9 @@ impl Uncalled {
         let holds = self.holds.first().map(|(_, place)| (For::Holds, *place));
         let elsewhere = self.in_place.next();
         let inside = self.inside.next().map(|place| (For::Inside, place));
+        let waits = |place: &Place| matches!(self.all[place], Of::Waits(_));
+        let reads = self.readers.next(waits, tally);
+        let reads = reads.map(|(kind, place)| (For::Reads(kind), place));
         let value =
             |(why, place): &(For, Place)| tally.value(Stage::of(self.kind(*why, *place), false, 0));
         let all = itself
@@ -221,18 +233,33 @@ impl Uncalled {
             .chain(holds)
             .chain(beside)
             .chain(elsewhere)
-            .chain(inside);
+            .chain(inside)
+            .chain(reads);
         all.max_by(|a, b| value(a).total_cmp(&value(b)))
     }
 
     /// What is counted of its calls: those of one that names an address by themselves, whatever they are made for.
     pub fn kind(&self, why: For, place: Place) -> usize {
         match is_naming(&self.naming, place) {
-            _ if why.is_again() || why == For::Inside => why.kind(),
+            _ if why.is_again() || matches!(why, For::Inside | For::Reads(_)) => why.kind(),
             Some(true) => names_at(self.found_at[&place], false),
             Some(false) => HOLDS,
             None => why.kind(),
         }
+    }
+
+    /// The kinds that its call is one of beside that, and which of all says how it goes on: the one of which most is expected.
+    pub fn kinds_of_call(&self, why: For, place: Place, tally: &Tally) -> (usize, Rc<[usize]>) {
+        let kind = self.kind(why, place);
+        let value = |kind: &usize| tally.value(Stage::of(*kind, false, 1));
+        let all = self.readers.ways(place).chain([kind]);
+        let best = all.max_by(|a, b| value(a).total_cmp(&value(b)));
+        let any = read_of(kind).map(|_| READS + kind % 2);
+        let also = self.readers.kinds(place).chain([kind]).chain(any);
+        (
+            best.expect("there is one"),
+            BTreeSet::from_iter(also).into_iter().collect(),
+        )
     }
 
     /// Looks at the one next to the place in its script, with so many between it and one that led to a request: it is to be called, or it goes on
@@ -262,8 +289,9 @@ impl Uncalled {
                         has_passed,
                     },
                 )) if reason.is_nearer(*why) => {
+                    let is_reader = matches!(why, For::Reads(_));
                     (*why, *has_passed) = (reason, false);
-                    if is_naming(&self.naming, *place).is_none() {
+                    if is_naming(&self.naming, *place).is_none() && !is_reader {
                         queue.is_of_kind(*arm, reason.kind());
                     }
                     return;
@@ -454,12 +482,22 @@ impl Explorer<'_> {
         self.reads_callers(&found, base);
         let mut has_futile = false;
         let mut places: Vec<(Place, u32)> = Vec::new();
+        let mut read = Vec::new();
         for closure in found {
             self.known.insert(closure.code);
             let (source, number) = self.store.source_of(closure.code);
             let from = source.tree.functions[number as usize].from;
             let place = (source.first_code, from);
             places.push((place, number));
+            let names = self.uncalled.readers.names(source);
+            let names = &names[number as usize];
+            let values = [0, 1].map(|how| {
+                let names = values_of(self.store, &self.world.mem, closure.function, names.of(how));
+                let object = (how == 0).then_some(closure.this);
+                let all = names.into_iter().chain(object);
+                all.filter(|v| v.as_object().is_some()).collect()
+            });
+            read.push((place, number.reverse_bits(), values));
             let name = name_of(self.store, &self.world.mem, &closure);
             let waits = Waits {
                 closure,
@@ -485,6 +523,10 @@ impl Explorer<'_> {
                 None => &mut self.uncalled.spread,
             };
             all.insert((number.reverse_bits(), place));
+        }
+        for (place, spread, values) in read {
+            let tally = &self.queue.tally;
+            self.uncalled.readers.waits(place, spread, values, tally);
         }
         if has_futile {
             self.leaves_out();
@@ -617,7 +659,8 @@ impl Explorer<'_> {
     }
 
     /// The path came to a request. Where it has a call of which no path did, that is what the function is there for.
-    pub(crate) fn has_asked(&mut self, here: &Here) {
+    /// `is_new`: no path had asked for that.
+    pub(crate) fn has_asked(&mut self, here: &Here, is_new: bool) {
         let Some(place) = here.way.called().map(|called| called.place) else {
             return;
         };
@@ -628,17 +671,18 @@ impl Explorer<'_> {
         if let Some((code, _)) = &called.inside {
             self.uncalled.inside.alone.remove(code);
             let arm = self.queue.arm(called.to());
-            self.queue.has_asked(arm);
+            self.queue.has_asked(arm, is_new);
             return self.waits_to_call();
         }
         // Without that one it would not be there.
-        if let Some(stage) = called.by {
+        if let Some(stage) = called.by.filter(|_| is_new) {
             self.queue.tally.counts_request(stage);
         }
         self.uncalled.in_place.has_asked(called);
+        self.uncalled.readers.has_asked(place);
         let to = called.to();
         let arm = self.queue.arm(to);
-        self.queue.has_asked(arm);
+        self.queue.has_asked(arm, is_new);
         for is_behind in [false, true] {
             self.uncalled
                 .looks_beside(&mut self.queue, place, 0, is_behind);
