@@ -23,7 +23,6 @@ use crate::spot;
 use crate::store::{ACCESSOR, CONFIGURABLE, DICTIONARY, HIDDEN, Name, ShapeId, Store, WRITABLE};
 use crate::text;
 use crate::unknown::{self, Path, Question, as_unknown};
-use crate::ways::Ways;
 use renderer_base::{Text, Work};
 use renderer_content::code::{Code, Compare, Math, Op, Reg, SPREADS, cell};
 use renderer_content::source::Entry;
@@ -147,7 +146,6 @@ pub type Later = fn(&mut Interpreter<'_>, &mut Mem, Ref<Realm>, (Machine, Value)
 pub struct Interpreter<'s> {
     pub store: &'s Store,
     seen: Vec<Seen>,
-    pub ways: Ways,
     /// The shapes that new objects begin with: an object without keys, a function that constructs, an array, the
     /// `prototype` of a function, a method, a class, the result of an iterator, and a built-in.
     pub roots: [ShapeId; 8],
@@ -183,10 +181,6 @@ pub struct Interpreter<'s> {
     pub real: f64,
     /// What the draws of a new path begin with.
     pub seed: u64,
-    /// What is left of the run's work while a built-in runs that takes one step: see `Interpreter::spend`.
-    pub room: i64,
-    /// Whether each built-in that may take one step runs as its machine all the same, by which a test compares the two.
-    pub by_machines: bool,
     /// The function whose next call a run rests at, as at the first one of any: its number, or -1 for none.
     pub meets: i64,
 }
@@ -250,9 +244,6 @@ impl<'s> Interpreter<'s> {
             real: f64::NEG_INFINITY,
             seed: 0,
             meets: -1,
-            room: 0,
-            by_machines: false,
-            ways: Ways::new(),
         }
     }
 
@@ -439,21 +430,6 @@ impl<'s> Interpreter<'s> {
     #[inline(never)]
     pub fn get_at(&mut self, mem: &mut Mem, from: Ref<Object>, name: Name, site: usize) -> Got {
         let shape = mem.get(from).shape();
-        if let Some(got) = self.ways.find(mem, from, name) {
-            if let Some(way) = self.ways.to_value(shape, name) {
-                let [first, second] = way.above;
-                self.seen[site] = Seen {
-                    shape,
-                    how: [How::Own, How::First, How::Second][usize::from(way.climbs)],
-                    cell: way.cell,
-                    first: first.0,
-                    first_shape: first.1,
-                    second: second.0,
-                    second_shape: second.1,
-                };
-            }
-            return got;
-        }
         let (mut at, mut depth) = (from, 0);
         let mut first = (Ref::NONE, NO_SHAPE);
         // An object whose keys lie in a map says nothing by its shape.
@@ -482,10 +458,6 @@ impl<'s> Interpreter<'s> {
                 return Got::Ask(question);
             }
             if let Some(property) = self.own(mem, at, Key::Name(name)) {
-                if let Place::Cell(cell) = property.place {
-                    let found = Some((cell, property.is_accessor()));
-                    self.ways.note(mem, (from, name), depth, found);
-                }
                 if let (Place::Entry(_, position), 0) = (property.place, depth) {
                     self.seen[site] = Seen {
                         how: How::Entry,
@@ -511,10 +483,7 @@ impl<'s> Interpreter<'s> {
             }
             match above.some() {
                 Some(above) => at = above,
-                None => {
-                    self.ways.note(mem, (from, name), depth, None);
-                    return Got::Absent;
-                }
+                None => return Got::Absent,
             }
             depth += 1;
         }
@@ -678,7 +647,7 @@ impl<'s> Interpreter<'s> {
                 match stack.is_deep() {
                     true => Leave::Throw(self.too_deep(mem)),
                     false => {
-                        let leave = self.invoke(mem, stack, work, call);
+                        let leave = self.invoke(mem, stack, call);
                         if matches!(leave, Leave::Frames) && mem.full() {
                             return Rest::Full;
                         }
@@ -963,42 +932,12 @@ impl<'s> Interpreter<'s> {
         frame[machine::cell::INTO as usize] = Value::int(machine::OWN as i32);
     }
 
-    /// Does what the function on top of the stack leaves for as `run` does it, as far as a function stands there again. Nothing then, or what `run`
-    /// has to do.
-    #[inline(never)]
-    fn settles(
-        &mut self,
-        mem: &mut Mem,
-        stack: &mut Stack,
-        work: &mut Work,
-        mut leave: Leave,
-    ) -> Option<Leave> {
-        loop {
-            leave = match leave {
-                Leave::Call(machine, given) if !stack.is_deep() => {
-                    self.push_machine(mem, stack, machine, &given);
-                    Leave::Frames
-                }
-                Leave::Invoke(call) if !stack.is_deep() => self.invoke(mem, stack, work, call),
-                Leave::Frames => Leave::Frames,
-                leave => return Some(leave),
-            };
-            while let Leave::Frames = leave {
-                if mem.full() {
-                    return Some(Leave::Rest(Rest::Full));
-                }
-                let machine = stack.frame()[machine::cell::MACHINE as usize].as_int();
-                leave = self.drive(mem, stack, work, Machine::of(machine?));
-            }
-        }
-    }
-
     /// Runs the function on top of the stack and those it calls, until something else has to be done.
     fn execute(&mut self, mem: &mut Mem, stack: &mut Stack, work: &mut Work) -> Leave {
-        let mut realm = self.realm;
+        let realm = self.realm;
         let store = self.store;
         // Counted here and charged at the end, so that the count stays in a register of the machine.
-        let mut begun = work.left();
+        let begun = work.left();
         let mut left = begun;
         let mut code: &Code = store.code(running(mem, stack.frame()));
         let mut frame: &mut [Value; FRAME] = stack.frame();
@@ -1014,25 +953,9 @@ impl<'s> Interpreter<'s> {
                 break Ok(Leave::Throw($value))
             };
         }
-        // Goes on once another did this for the instruction.
-        macro_rules! settle {
-            ($leave:expr) => {{
-                frame[cell::PC as usize] = Value::int(pc as i32);
-                work.charge((begun - left) as u64);
-                let leave = $leave;
-                if let Some(leave) = self.settles(mem, stack, work, leave) {
-                    return leave;
-                }
-                (realm, begun) = (self.realm, work.left());
-                (left, frame) = (begun, stack.frame());
-                code = store.code(running(mem, frame));
-                pc = resting(frame);
-                continue;
-            }};
-        }
         macro_rules! machine {
             ($machine:expr, $given:expr) => {
-                settle!(Leave::Call($machine, operands($given)))
+                break Ok(Leave::Call($machine, operands($given)))
             };
         }
         macro_rules! type_error {
@@ -1136,12 +1059,12 @@ impl<'s> Interpreter<'s> {
             ($from:expr, $count:expr, $this:expr, $new_target:expr) => {{
                 let first = $from as usize + 2;
                 let arguments = Args::of_slice(mem, &frame[first..first + $count as usize]);
-                settle!(Leave::Invoke(Invoke {
+                break Ok(Leave::Invoke(Invoke {
                     callee: at!($from),
                     this: $this,
                     new_target: $new_target,
                     arguments,
-                }))
+                }));
             }};
         }
 
@@ -1294,13 +1217,7 @@ impl<'s> Interpreter<'s> {
                         None => machine!(Machine::In, [key, of]),
                     }
                 }
-                Op::InstanceOf { to, a, b } => {
-                    self.room = left;
-                    match self.is_instance(mem, at!(a), at!(b)) {
-                        Some(is) => (at!(to), left) = (Value::boolean(is), self.room),
-                        None => machine!(Machine::InstanceOf, [at!(a), at!(b)]),
-                    }
-                }
+                Op::InstanceOf { a, b, .. } => machine!(Machine::InstanceOf, [at!(a), at!(b)]),
 
                 Op::Jump { at } => pc = at as usize,
                 Op::JumpTrue { a, at } => {
@@ -2044,9 +1961,7 @@ impl<'s> Interpreter<'s> {
                         let first = from as usize + 1;
                         let given = &frame[first..first + 1 + count as usize];
                         let undefined = Value::UNDEFINED;
-                        self.room = left;
                         let made = self.run_native(mem, r, given[0], undefined, &given[1..]);
-                        left = self.room;
                         if !self.wants_place.get().is_none() {
                             at!(cell::PC) = Value::int(pc as i32);
                             self.place_of_step(mem, stack);
@@ -2054,22 +1969,7 @@ impl<'s> Interpreter<'s> {
                         }
                         match made {
                             Ok(Some(value)) => at!(to) = value,
-                            Ok(None) => {
-                                let given = &frame[first + 1..][..count as usize];
-                                let (given, this) = (Args::of_slice(mem, given), at!(first));
-                                at!(cell::PC) = Value::int(pc as i32);
-                                let is_deep = stack.is_deep();
-                                frame = stack.frame();
-                                if is_deep {
-                                    invoke!(from, count, this, undefined);
-                                }
-                                settle!({
-                                    let mut buffer = Vec::new();
-                                    let given = given.slice(mem, &mut buffer);
-                                    self.push_native(mem, stack, r, this, undefined, given);
-                                    Leave::Frames
-                                })
-                            }
+                            Ok(None) => invoke!(from, count, at!(from + 1), Value::UNDEFINED),
                             Err(stop) => break Ok(stop.leave()),
                         }
                         made!();

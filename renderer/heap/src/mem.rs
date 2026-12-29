@@ -22,8 +22,8 @@ pub(crate) const PLACES: u64 = WORDS as u64;
 /// Places a world can hand out: a handle has 48 bits, 2 PiB made on one path, a floor of the machine.
 const HANDLES_END: u64 = 1 << 48;
 
-/// Blocks whose address a thread remembers: a megabyte of records.
-const WAYS: usize = if cfg!(miri) { 16 } else { 16384 };
+/// Blocks whose address a thread remembers.
+const WAYS: usize = if cfg!(miri) { 16 } else { 512 };
 /// The same for what goes over bytes, which has addresses of its own: it reads far more blocks than records lie in.
 const BYTE_WAYS: usize = if cfg!(miri) { 16 } else { 2048 };
 /// Bits of a remembered block's tag below its number: that it may be written, that it is packed, and above those which
@@ -68,13 +68,10 @@ struct Near {
 
 const NONE: Near = Near { tag: 0, at: null() };
 
-/// Copies of packed blocks that a run of the world has.
-const COPIES: usize = if cfg!(miri) { 16 } else { 512 };
-
 /// Reads of a packed block after which it is worth a whole copy.
 const HOT: usize = 8;
 
-/// Whole copies of the packed blocks that this run of the world reads much, so many at most. A copy
+/// Whole copies of the packed blocks that this run of the world reads much, no more than blocks are remembered. A copy
 /// is written once a run, before anything refers into it.
 #[derive(Default)]
 struct Copies {
@@ -262,7 +259,7 @@ impl Mem {
     fn copy(&self, unit: u32) -> Option<&[AtomicU64]> {
         let Copies { blocks, used } = &self.copies;
         let blocks = blocks.get_or_init(|| {
-            (0..COPIES)
+            (0..WAYS)
                 .map(|_| [const { AtomicU64::new(0) }; WORDS])
                 .collect()
         });
