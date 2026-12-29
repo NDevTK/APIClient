@@ -854,7 +854,9 @@ impl<'s> Explorer<'s> {
         let mut work = Work::new(self.begun.left);
         match next {
             None | Some(Turn::Visitor) => {}
-            Some(Turn::Of(Item::Side(_))) => unreachable!("it was opened"),
+            Some(Turn::Of(Item::Side(_) | Item::Gone(_) | Item::None)) => {
+                unreachable!("it was opened")
+            }
             Some(Turn::Of(Item::World(waiting)))
                 if waiting.stand.way.is_replaced(self.marked)
                     || self.is_done(waiting.aim.as_ref()) => {}
@@ -877,7 +879,11 @@ impl<'s> Explorer<'s> {
         }
         let spent = std::mem::take(&mut self.begun).spent + self.spent;
         let asked = std::mem::take(&mut self.asked_new);
-        if !self.had_visit {
+        if std::mem::take(&mut self.is_way_back) {
+            // It is nobody's turn: the one that comes back has that behind it.
+            self.counts.again += spent;
+            self.others = self.others.saturating_sub(1);
+        } else if !self.had_visit {
             self.queue.charge(spent + BESIDE, asked);
         } else if let Some(had) = &mut self.idles {
             *had += spent + BESIDE;
@@ -933,69 +939,15 @@ impl<'s> Explorer<'s> {
             Some(Turn::Visitor) => self.kept.take().map(Item::World).map(Turn::Of),
             next => next,
         };
-<<<<<<< 405d74acca580ab1d02b2ccccd8e8b073649580a
-        match next {
-            Some(Turn::Of(Item::Side(side))) if side.from.is_replaced(self.marked) => None,
-            Some(Turn::Of(Item::Side(side))) => self.opens(*side).map(Turn::Of),
-            next => next,
-=======
         let next = match next {
             Some(Turn::Of(Item::Gone(gone))) if gone.start.is_replaced() => None,
             Some(Turn::Of(Item::Gone(gone))) => Some(Turn::Of(Item::World(gone.stands().into()))),
             next => next,
         };
-        let next = match next {
+        match next {
             Some(Turn::Of(Item::Side(side))) if side.from.is_replaced(self.marked) => None,
             Some(Turn::Of(Item::Side(side))) => self.opens(*side).map(Turn::Of),
             next => next,
-        };
-        match next {
-            None | Some(Turn::Visitor) => {}
-            Some(Turn::Of(Item::Side(_) | Item::Gone(_) | Item::None)) => {
-                unreachable!("it was opened")
-            }
-            Some(Turn::Of(Item::World(waiting)))
-                if waiting.stand.way.is_replaced(self.marked)
-                    || self.is_done(waiting.aim.as_ref()) => {}
-            Some(Turn::Of(Item::Seek(seek)))
-                if seek.of.is_replaced(self.marked) || self.is_done(Some(&seek.aim)) => {}
-            Some(Turn::Of(Item::World(waiting))) => self.run(waiting, &mut work),
-            Some(Turn::Of(Item::Seek(seek))) => self.search(seek, &mut work),
-            Some(Turn::Of(Item::Attack(attack))) => self.seek_attack(*attack),
-            Some(Turn::Call) => {
-                if let Some(path) = self.calls_next() {
-                    self.run(path, &mut work);
-                }
-            }
-        }
-        self.spent = work.charged();
-        if std::mem::take(&mut self.is_way_back) {
-            self.counts.again += self.spent;
-        }
-        let asked = std::mem::take(&mut self.asked_new);
-        self.checks_walks();
-        if !self.had_visit {
-            self.queue.charge(self.price(), asked);
-        } else if let Some(had) = &mut self.idles {
-            *had += self.spent + BESIDE;
-        }
-        self.listens.extend(self.pages.listens());
-        if let Some(waits) = self.person_waits() {
-            return waits;
-        }
-        match (self.queue.acts(), self.again.front()) {
-            _ if self.visit.is_some() || self.kept.waits() || !self.composing.is_empty() => {
-                Waits::New
-            }
-            // The first act of a path is as much a part of the page as its scripts are.
-            (Some(..2), _) => Waits::New,
-            (Some(acts), _) => Waits::Acts(acts - 1),
-            _ if self.awaits() || !self.outside.is_empty() => {
-                self.goes_on_at().map_or(Waits::Answers, Waits::Time)
-            }
-            (None, Some(seek)) => Waits::Again(seek.aim.led),
-            (None, None) => Waits::Nothing,
->>>>>>> 3e5c48a4e54c3311b2cd8be183811784fcbc34dc
         }
     }
 
@@ -1475,6 +1427,10 @@ impl<'s> Explorer<'s> {
 
     /// The turn is over.
     fn rested(root: Root, mut here: Here, work: &Work) -> Box<Waiting> {
+        if here.is_made_again() {
+            // Its place is that of the turn which it comes back for.
+            return Self::parted(root, here, work);
+        }
         let (way, rank) = (&here.way, &mut here.rank);
         rank.had_turn(here.brings, here.ticks);
         rank.goes_on = way.acting != Acting::Over;
@@ -1554,12 +1510,9 @@ impl<'s> Explorer<'s> {
         } = *waiting;
         let mut here = self.stand(stand, from, others, aim);
         here.rank = rank;
-<<<<<<< 405d74acca580ab1d02b2ccccd8e8b073649580a
-        let mut asked = std::mem::take(&mut self.begun.asked);
-=======
         self.leaves_station(&mut here);
         self.is_way_back = here.is_made_again();
->>>>>>> 3e5c48a4e54c3311b2cd8be183811784fcbc34dc
+        let mut asked = std::mem::take(&mut self.begun.asked);
         self.pages.interpreter.printed = std::mem::take(&mut here.way.printed);
         #[cfg(debug_assertions)]
         if self.forgets && !self.begun.is_on {
@@ -2227,7 +2180,7 @@ impl<'s> Explorer<'s> {
             self.tells(answer);
             return Forked::Settled;
         }
-        let from = Self::parted(here, other.as_ref());
+        let from = Self::asked_beside(here, other.as_ref());
         let mut again = None;
         if here.aim.as_ref().is_some_and(|aim| aim.question == number) {
             let mut aim = here.aim.take().expect("just seen");
@@ -2296,7 +2249,7 @@ impl<'s> Explorer<'s> {
     }
 
     /// The path as it is asked what another goes on from with the other answer, by which that learns this.
-    fn parted(here: &mut Here, other: Option<&Learned>) -> Rc<Way> {
+    fn asked_beside(here: &mut Here, other: Option<&Learned>) -> Rc<Way> {
         // The first plan of the other side asks it.
         if let Some(Learned::Text(fact)) = other
             && let Some(source) = fact.sources().next().and_then(|of| here.way.source(of))
@@ -2319,7 +2272,7 @@ impl<'s> Explorer<'s> {
         likely: Option<bool>,
         last: Option<Learned>,
     ) {
-        let from = Self::parted(here, last.as_ref());
+        let from = Self::asked_beside(here, last.as_ref());
         let (world, printed) = (&mut self.world, &self.pages.interpreter.printed);
         self.queue.comes_by(question, |rank| {
             let side = Side {
@@ -2345,7 +2298,7 @@ impl<'s> Explorer<'s> {
         rank: Rank,
     ) {
         let side = Side {
-            from: Self::parted(here, last.as_ref()),
+            from: Self::asked_beside(here, last.as_ref()),
             printed: std::mem::take(&mut self.pages.interpreter.printed),
             root: self.leave(),
             answer,
