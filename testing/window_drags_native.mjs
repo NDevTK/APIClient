@@ -96,6 +96,7 @@ async function drives({ opens, does, names }) {
     all[name] = [];
     for (const step of CASES[name][1]) {
       said = [];
+      const began = Date.now();
       await does(step);
       await nap(250);
       // What comes of files is said late where the machine has much to do.
@@ -104,6 +105,8 @@ async function drives({ opens, does, names }) {
       const own = (line) => (line.startsWith('page') ? 0 : 1);
       const lines = said.toSorted((a, b) => own(a[1]) - own(b[1]) || a[0] - b[0]).map(([, line]) => line.replace(/a\.test:\d+/, 'a.test'));
       all[name].push([JSON.stringify(step), lines]);
+      for (const [t, line] of said.toSorted((a, b) => a[0] - b[0])) console.log(`RAW ${names.includes('gives_up') ? 'host' : 'chrome'} ${name} ${JSON.stringify(step)} ${Math.round(t - began)} ${line.slice(0, 90)}`);
+      if (!said.length) console.log(`RAW ${names.includes('gives_up') ? 'host' : 'chrome'} ${name} ${JSON.stringify(step)} nothing`);
     }
   }
   server.close();
