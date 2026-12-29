@@ -414,7 +414,9 @@ impl Interpreter<'_> {
             Class::Proxy => unreachable!("a proxy's own properties are its handler's to say"),
             _ => {}
         }
-        if let Some(property) = self.own_open(mem, r, key) {
+        if mem.get(r).shape() == DICTIONARY
+            && let Some(property) = self.own_open(mem, r, key)
+        {
             return Some(property);
         }
         match key {
@@ -499,7 +501,16 @@ impl Interpreter<'_> {
     }
 
     /// What the path is asked before the object says whether it has a property of this key.
+    #[inline]
     pub fn asks_name(&self, mem: &Mem, r: Ref<Object>, key: Key) -> Option<Question> {
+        let object = mem.get(r);
+        if object.shape() != DICTIONARY && !object.is(Class::Text) {
+            return None;
+        }
+        self.asks_open(mem, r, key)
+    }
+
+    fn asks_open(&self, mem: &Mem, r: Ref<Object>, key: Key) -> Option<Question> {
         if let (Key::Index(index), Class::Text) = (key, mem.get(r).class()) {
             let question = reaches(mem.get(r).own_cell(1), index);
             return unknown::fixed(self.store, mem, question)
@@ -613,6 +624,9 @@ impl Interpreter<'_> {
 
     /// ECMAScript §10.1.8.1 OrdinaryGet ( O, P, Receiver ) up to what has to be called.
     pub fn get(&mut self, mem: &mut Mem, from: Ref<Object>, key: Key) -> Got {
+        if let Some(value) = self.own_quickly(mem, from, key) {
+            return Got::Value(value);
+        }
         if let Key::Name(name) = key
             && let Some(got) = self.ways.find(mem, from, name)
         {
@@ -653,6 +667,35 @@ impl Interpreter<'_> {
                 }
             }
             climbs += 1;
+        }
+    }
+
+    /// The value of an element or of the length of an object that has them in a row, where nothing else may answer for it.
+    #[inline]
+    fn own_quickly(&self, mem: &mut Mem, r: Ref<Object>, key: Key) -> Option<Value> {
+        let object = mem.get(r);
+        // A name that the path does not know may be this one.
+        if object.shape() == DICTIONARY {
+            return None;
+        }
+        match (object.class(), key) {
+            (Class::Array, Key::Index(index)) => {
+                let list = *mem.get(array_elements(object)).list;
+                list.get(mem, index).filter(|v| *v != Value::HOLE)
+            }
+            (Class::Array, Key::Name(Name::LENGTH)) => {
+                let elements = mem.get(array_elements(object));
+                let length = Value::number(f64::from(elements.length));
+                elements.spot.is_none().then_some(length)
+            }
+            (Class::Arguments, Key::Index(index)) => {
+                let own = self.own_element(mem, r, index)?;
+                (!own.is_accessor()).then_some(own.value)
+            }
+            (Class::TypedArray, Key::Index(index)) => {
+                typed_array::element(self.store, mem, r, index.into())
+            }
+            _ => None,
         }
     }
 
