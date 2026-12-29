@@ -548,7 +548,7 @@ pub struct Session {
     waiting: BTreeMap<FetchId, Then>,
     /// Of these, what documents asked for that are over, each with when it is given up at the latest: see `gives_up_written`.
     orphans: BTreeMap<FetchId, Instant>,
-    /// The sites behind the password that are open for no page any more, but for what those sent as they went, and until when at most.
+    /// The sites behind the password that the person left, which wait for the answers to what their pages sent as they went, and until when at most.
     lingers: BTreeMap<String, Instant>,
     /// The navigations that wait for the first bytes of a body, by its send.
     heads: BTreeMap<u64, Head>,
@@ -4182,7 +4182,7 @@ impl Session {
         };
         let mut data = SiteData::of(cookies, stored, how);
         for site in self.zone.protected.all() {
-            data.is_protected(site, self.zone.protected.is_locked(site));
+            data.is_protected(site, self.zone.protected.is_shut(site));
         }
         self.site_data = Some(data);
         let is_shown = |(id, tab): (TabId, &Tab)| {
