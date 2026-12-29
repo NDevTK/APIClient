@@ -249,6 +249,34 @@ fn what_a_call_loads_is_called() {
     assert!(has_called, "{all:?}");
 }
 
+/// A page is not looked through again right behind the last time, for the work that this is beside that of others: where there is none it is.
+#[test]
+fn what_comes_as_the_page_was_just_looked_through_is_called() {
+    let script = "const all = []; for (let i = 0; i < 60000; i++) all.push({ i });
+        setTimeout(() => fetch('a').then(r => { window.api = { send: () => fetch('behind') }; }), 100);";
+    let store = renderer_page::asked_store();
+    let markup = format!("<!doctype html><script>{script}</script>");
+    let mut explorer = Explorer::new(&store, &markup, &Visit::of(&[("location.href", ADDRESS)]));
+    let mut all = Vec::new();
+    for _ in 0..3000 {
+        let waits = explorer.turn(1000);
+        let asks = explorer.asks();
+        if asks.is_empty() && matches!(waits, Waits::Nothing) {
+            break;
+        }
+        for ask in asks {
+            all.push(ask.sent.address.replace(ADDRESS, ""));
+            let answer = Answer::Reply(Reply {
+                status: 200,
+                url: ask.sent.address.clone(),
+                ..Reply::default()
+            });
+            explorer.came(ask.number, Came::Answer { answer, took: 1.0 });
+        }
+    }
+    assert_eq!(all, ["a", "behind"]);
+}
+
 /// A text that is tried for an arm which has none may lead a call to wait for what the page asked before it, of which no answer came yet.
 #[test]
 fn a_call_that_waits_for_the_page_s_request_is_over() {
