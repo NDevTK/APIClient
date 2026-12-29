@@ -13,7 +13,7 @@ use crate::others::{self, Does, PortGoes};
 use crate::platform;
 use crate::remote;
 use crate::service_workers;
-use crate::target::{self, OUTSIDE};
+use crate::target::OUTSIDE;
 use crate::tasks;
 use crate::window;
 use crate::worker;
@@ -209,8 +209,7 @@ pub fn deliver(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// A message of a page of another origin comes to the window. `A` and `B`: the names of the sources that the message and the origin of who
-/// sent it are, and `C`: an origin that may be. What a page posts is held as the JSON text that spells it. Neither is read where nobody listens any
-/// more, so a path that has read them has a message that somebody heard.
+/// sent it are, and `C`: an origin that may be. What a page posts is held as the JSON text that spells it.
 ///
 /// Residual: `source` is null, where it is the window of who sent it. The diff that has windows of other agents gives it. It shows as a
 /// handler that throws where it answers with `event.source.postMessage()`. What no JSON spells, as undefined or a Map, is not sent.
@@ -219,11 +218,6 @@ pub fn from_outside(s: &mut Step<'_, '_>) -> Next {
     const ORIGIN: usize = OWN + 1;
     match s.stage() {
         0 => {
-            let kind = s.interpreter.store.name("message");
-            let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
-            if !target::has(s.interpreter, s.mem, global, kind) {
-                return Next::Return(Value::UNDEFINED);
-            }
             let empty = Value::name(s.interpreter.store.name("\"\"").0);
             s.run(Machine::ReadSource, [s.at(A), empty], DATA, 1)
         }
