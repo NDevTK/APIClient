@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod act;
+mod alike;
 mod attack;
 mod attacked;
 mod breakout;
