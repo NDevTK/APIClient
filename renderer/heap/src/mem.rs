@@ -105,11 +105,11 @@ pub struct Mem {
     /// Which of all it is.
     number: u64,
     /// The run of a world that is on, and the last one of all. A world that comes back has its own again: see [`Seen`].
-    now: u64,
+    this_run: u64,
     runs: u64,
     /// The least run whose addresses are still those that it remembered.
     since: u64,
-    /// `now` above `MAY_WRITE`, as far as it has room: the tag of a writable block without its number.
+    /// `this_run` above `MAY_WRITE`, as far as it has room: the tag of a writable block without its number.
     run: u64,
     /// The next place handed out, its address, and the places left behind it in its block, which are zero. The address
     /// is null while the block may be shared.
@@ -173,7 +173,7 @@ impl Mem {
             near_bytes: Box::new([const { Cell::new(NONE) }; BYTE_WAYS]),
             copies: Copies::default(),
             number: MEMS.fetch_add(1, Relaxed),
-            now: 1,
+            this_run: 1,
             runs: 1,
             since: 1,
             run: ONE_RUN | MAY_WRITE,
@@ -196,7 +196,7 @@ impl Mem {
     pub(crate) fn forget(&mut self) {
         self.copies.used.set(0);
         self.begin_run();
-        self.since = self.now;
+        self.since = self.this_run;
     }
 
     /// What is remembered from here on is of a run of its own.
@@ -213,8 +213,8 @@ impl Mem {
     }
 
     fn goes_on(&mut self, run: u64) {
-        self.now = run;
-        self.run = run % RUNS * ONE_RUN | MAY_WRITE;
+        self.this_run = run;
+        self.run = (run % RUNS * ONE_RUN) | MAY_WRITE;
         self.at = null();
         self.left = 0;
         self.leaf = None;
@@ -749,7 +749,7 @@ impl Mem {
     pub(crate) fn hand_over(&mut self) -> (Table, Seen) {
         let seen = Seen {
             number: self.number,
-            run: self.now,
+            run: self.this_run,
         };
         (std::mem::take(&mut self.table), seen)
     }
