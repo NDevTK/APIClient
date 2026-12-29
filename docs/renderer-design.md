@@ -536,7 +536,7 @@ whether it hears `fetch`; and the caches. The jobs of a scope (register, update,
 
 **The caches.** What stands in them, but the bodies, a path asks for as it first needs it, and has in its own world from then on, and it is told of
 each change of another before anything that this one says later. So one algorithm finds an entry, on every path. A change, and a body that a script
-wants, is a request to the zone that never leaves (`Destination::Kept`): a change holds once it is answered. So the solver's unforced path has the
+wants, is a request to the zone that never leaves (`Destination::Own`): a change holds once it is answered. So the solver's unforced path has the
 visit's answers as it has all others, and the change of another path is not made and stays in its world.
 - A put of a server's reply names the request that the zone answered with it. Its address, type, status and headers are those of the zone's
   record of that answer, so no renderer keeps words of its own as those of a server. The bytes are the renderer's, which could read them.
