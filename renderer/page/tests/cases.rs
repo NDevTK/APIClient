@@ -2044,6 +2044,11 @@ fn an_image_that_a_policy_blocks_in_one_document_loads_in_another() {
 }
 
 #[test]
+fn a_box_around_a_picture_that_is_a_share_of_it_is_as_wide_as_in_chrome() {
+    check("shares-of-pictures");
+}
+
+#[test]
 fn images_of_drawings_load_as_in_chrome() {
     check("svg-image");
 }
