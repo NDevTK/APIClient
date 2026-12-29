@@ -597,19 +597,19 @@ impl Queue {
     }
 
     fn lane_of(&self, item: &Item) -> Of {
-        let call = item.rank().call;
+        let (call, of) = (item.rank().call, item.lane());
         let kind = match call {
             _ if item.is_attack() => Kind::Attack,
             _ if item.rank().only_ticks() => return (0, Kind::Timer, item.rank().ticks.ilog2()),
             Some(arm) if self.calls.contains_key(&arm) => Kind::Call,
             Some(_) => Kind::Called,
-            None if item.is_visits_with_acts() => Kind::Act,
-            None if item.has_items() => Kind::Items,
+            None if of.is_visits_with_acts => Kind::Act,
+            None if of.has_items => Kind::Items,
             None => Kind::Path,
         };
         // A call that nobody made is no act of somebody, and what comes of it is there for that alone.
         let is_calls = matches!(kind, Kind::Call | Kind::Called);
-        (item.steps() - usize::from(is_calls), kind, item.repeats())
+        (of.steps - usize::from(is_calls), kind, of.repeats)
     }
 
     pub fn arm(&mut self, to: To) -> Arm {
@@ -627,7 +627,7 @@ impl Queue {
         let least = lanes.next().map(|((acts, ..), _)| *acts);
         least
             .into_iter()
-            .chain(self.owed.iter().map(Item::steps))
+            .chain(self.owed.iter().map(|item| item.lane().steps))
             .min()
     }
 
@@ -756,15 +756,14 @@ impl Queue {
             let mut all: Vec<_> = lane.waiting.iter_mut().collect();
             all.sort_unstable_by_key(|(number, _)| Reverse(**number));
             for (_, item) in all {
-                item.let_go();
-                if has_room() {
+                if item.let_go() && has_room() {
                     return true;
                 }
             }
         }
-        self.owed.iter_mut().rev().any(|item| {
-            item.let_go();
-            has_room()
-        })
+        self.owed
+            .iter_mut()
+            .rev()
+            .any(|item| item.let_go() && has_room())
     }
 }

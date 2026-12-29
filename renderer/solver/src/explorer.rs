@@ -10,6 +10,7 @@ use crate::attack::{Attack, Finding, Sites};
 use crate::attacked::{Attacked, Attacks};
 use crate::compose::{Composed, Recipe};
 use crate::fact::{Fact, Held, Learned, Outside, Said, Step, Wanted, said};
+use crate::gone::{Gone, Laned};
 use crate::kept::{Kept, Visitor};
 use crate::network::{Given, Left, MADE, Made, Marks, Network, Requests, Then};
 use crate::person::Person;
@@ -195,21 +196,13 @@ pub(crate) struct Seek {
 /// The other side of a question, as it is until its first turn: what the rest is made of again. Most of them wait for long.
 pub(crate) struct Side {
     /// The path that was asked, as it was then, and its world there.
-    from: Rc<Way>,
-    root: Option<Root>,
+    pub from: Rc<Way>,
+    root: Root,
     printed: Vec<String>,
-    answer: bool,
+    pub answer: bool,
     likely: Option<bool>,
     last: Option<Learned>,
-    rank: Rank,
-}
-
-impl Side {
-    /// Lets the worlds go that are kept for it.
-    pub fn let_go(&mut self) {
-        self.from.let_go();
-        self.root = None;
-    }
+    pub rank: Rank,
 }
 
 /// What is left to be sought for a fact: plans for one of its sources, the last first, and the sources that none was made for yet. A text
@@ -227,46 +220,32 @@ pub(crate) enum Item {
     Seek(Box<Seek>),
     /// Its next text is to be sought.
     Attack(Box<Attack>),
+    /// A path or a side without what it was made of.
+    Gone(Box<Gone>),
+    /// What stands in the place of one while that goes.
+    None,
 }
 
 impl Item {
-    /// How many acts its path has, those included that it is due, and made up replies: see [`Way::count_steps`].
-    pub fn steps(&self) -> usize {
+    pub fn lane(&self) -> Laned {
         match self {
-            Item::World(path) => path.stand.way.count_steps(),
-            Item::Side(side) => side.from.count_steps(),
-            Item::Seek(seek) => seek.of.count_steps(),
-            Item::Attack(attack) => attack.count_acts(),
-        }
-    }
-
-    /// See [`Way::repeats`].
-    pub fn repeats(&self) -> u32 {
-        match self {
-            Item::World(path) => path.stand.way.repeats,
-            Item::Side(side) => side.from.repeats,
-            Item::Seek(seek) => seek.of.repeats,
-            Item::Attack(_) => 0,
-        }
-    }
-
-    /// Whether its path is the visit's until the first act on it, and goes on from there with what is there.
-    pub fn is_visits_with_acts(&self) -> bool {
-        let Item::World(path) = self else {
-            return false;
-        };
-        let way = &path.stand.way;
-        let is_visits = way.given() == 0 && way.sources.count_changed() == 0;
-        is_visits && way.made.len() == 0 && way.has_acts()
-    }
-
-    /// Whether its path found an item in the storage that the visit has not.
-    pub fn has_items(&self) -> bool {
-        match self {
-            Item::World(path) => path.stand.way.has_items(),
-            Item::Side(side) => side.from.has_items(),
-            Item::Seek(seek) => seek.of.has_items(),
-            Item::Attack(_) => false,
+            Item::World(path) => Laned::of(&path.stand.way),
+            Item::Side(side) => Laned {
+                is_visits_with_acts: false,
+                ..Laned::of(&side.from)
+            },
+            Item::Seek(seek) => Laned {
+                is_visits_with_acts: false,
+                ..Laned::of(&seek.of)
+            },
+            Item::Attack(attack) => Laned {
+                steps: attack.count_acts(),
+                repeats: 0,
+                is_visits_with_acts: false,
+                has_items: false,
+            },
+            Item::Gone(gone) => gone.lane,
+            Item::None => unreachable!("it is there but while it goes"),
         }
     }
 
@@ -275,6 +254,8 @@ impl Item {
         let aim = match self {
             Item::World(path) => path.aim.as_ref(),
             Item::Side(_) => return false,
+            Item::Gone(gone) => gone.aim.as_deref(),
+            Item::None => unreachable!("it is there but while it goes"),
             Item::Seek(seek) => Some(&seek.aim),
             Item::Attack(_) => return true,
         };
@@ -287,6 +268,8 @@ impl Item {
             Item::Side(side) => &side.rank,
             Item::Seek(seek) => &seek.aim.rank,
             Item::Attack(attack) => &attack.rank,
+            Item::Gone(gone) => &gone.rank,
+            Item::None => unreachable!("it is there but while it goes"),
         }
     }
 
@@ -296,6 +279,8 @@ impl Item {
             Item::Side(side) => &mut side.rank,
             Item::Seek(seek) => &mut seek.aim.rank,
             Item::Attack(attack) => &mut attack.rank,
+            Item::Gone(gone) => &mut gone.rank,
+            Item::None => unreachable!("it is there but while it goes"),
         }
     }
 }
@@ -851,13 +836,20 @@ impl<'s> Explorer<'s> {
             next => next,
         };
         let next = match next {
+            Some(Turn::Of(Item::Gone(gone))) if gone.start.is_replaced() => None,
+            Some(Turn::Of(Item::Gone(gone))) => Some(Turn::Of(Item::World(gone.stands().into()))),
+            next => next,
+        };
+        let next = match next {
             Some(Turn::Of(Item::Side(side))) if side.from.is_replaced(self.marked) => None,
             Some(Turn::Of(Item::Side(side))) => self.opens(*side).map(Turn::Of),
             next => next,
         };
         match next {
             None | Some(Turn::Visitor) => {}
-            Some(Turn::Of(Item::Side(_))) => unreachable!("it was opened"),
+            Some(Turn::Of(Item::Side(_) | Item::Gone(_) | Item::None)) => {
+                unreachable!("it was opened")
+            }
             Some(Turn::Of(Item::World(waiting)))
                 if waiting.stand.way.is_replaced(self.marked)
                     || self.is_done(waiting.aim.as_ref()) => {}
@@ -2072,7 +2064,13 @@ impl<'s> Explorer<'s> {
                 self.tells(answer);
                 return Forked::Settled;
             }
+            let parts = replay.parts.clone();
             here.replay = None;
+            if let Some((answer, rank)) = parts {
+                let other = fact(answer);
+                self.parts_again(here, answer, likely, other, rank);
+                return Forked::Anew;
+            }
         }
         let given = self.is_given(here, question);
         let beside = (here.rank.visitors.map(Visitor::beside))
@@ -2087,17 +2085,7 @@ impl<'s> Explorer<'s> {
             self.tells(answer);
             return Forked::Settled;
         }
-        // The first plan of the other side asks it.
-        if let Some(Learned::Text(fact)) = &other
-            && let Some(source) = fact.sources().next().and_then(|of| here.way.source(of))
-        {
-            source.asked(&here.way.sources);
-        }
-        // Both are about the same values.
-        for held in other.iter().flat_map(Learned::held) {
-            here.way.know(held);
-        }
-        let from = Rc::new(here.way.clone());
+        let from = Self::parted(here, other.as_ref());
         let mut again = None;
         if here.aim.as_ref().is_some_and(|aim| aim.question == number) {
             let mut aim = here.aim.take().expect("just seen");
@@ -2148,7 +2136,7 @@ impl<'s> Explorer<'s> {
             let rank = here.rank.behind(arm_of(!answer), &arm);
             let side = Side {
                 from,
-                root: Some(self.world.fork()),
+                root: self.world.fork(),
                 printed: self.pages.interpreter.printed.clone(),
                 answer: !answer,
                 likely,
@@ -2163,6 +2151,42 @@ impl<'s> Explorer<'s> {
             true => Forked::Parted,
             false => Forked::Settled,
         }
+    }
+
+    /// The path as it is asked what another goes on from with the other answer, by which that learns this.
+    fn parted(here: &mut Here, other: Option<&Learned>) -> Rc<Way> {
+        // The first plan of the other side asks it.
+        if let Some(Learned::Text(fact)) = other
+            && let Some(source) = fact.sources().next().and_then(|of| here.way.source(of))
+        {
+            source.asked(&here.way.sources);
+        }
+        // Both are about the same values.
+        for held in other.into_iter().flat_map(Learned::held) {
+            here.way.know(held);
+        }
+        Rc::new(here.way.clone())
+    }
+
+    /// The path was made again for the other side of the question that it is asked, which has its turn now.
+    fn parts_again(
+        &mut self,
+        here: &mut Here,
+        answer: bool,
+        likely: Option<bool>,
+        last: Option<Learned>,
+        rank: Rank,
+    ) {
+        let side = Side {
+            from: Self::parted(here, last.as_ref()),
+            printed: std::mem::take(&mut self.pages.interpreter.printed),
+            root: self.leave(),
+            answer,
+            likely,
+            last,
+            rank,
+        };
+        self.queue.put_first(Item::Side(side.into()));
     }
 
     /// Tells the page the answer that the path goes on with.
@@ -2185,10 +2209,7 @@ impl<'s> Explorer<'s> {
         let arm = Rc::new(from.with(answer, likely, last.clone()));
         let mut way = (*arm).clone();
         way.printed = printed;
-        let stand = match root {
-            Some(root) => Stand::beside(root, way, answer),
-            None => Stand::gone(way),
-        };
+        let stand = Stand::beside(root, way, answer);
         let mut aim = Self::arm(&from, stand, answer, rank.clone());
         aim.first = last.as_ref().map(|last| {
             let (path, arm, last) = (from.clone(), arm.clone(), last.clone());

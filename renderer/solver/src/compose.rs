@@ -219,7 +219,7 @@ impl Explorer<'_> {
             answers: way.answers().clone(),
             told: way.told().clone(),
             given: way.requests.given.clone(),
-            begins: way.requests.start(),
+            begins: Requests::start(way.requests.page()),
             open: way.requests.open_ones().map(|(id, _)| id).collect(),
             acts: way.acts.clone(),
             replies: (record.sources.iter())
