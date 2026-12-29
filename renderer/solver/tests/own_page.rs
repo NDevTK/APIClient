@@ -115,6 +115,73 @@ fn it_holds_what_it_is_given() {
     assert!(page.threw.is_empty());
 }
 
+/// The link under the pointer stays where it is as others come above it, in a list that is shorter than the window too, and what is pressed then is that one.
+#[test]
+fn what_is_under_the_pointer_stays_there() {
+    let store = renderer_page::asked_store();
+    let sources = [
+        ("location.href", "https://panel.invalid/"),
+        ("window.name", ""),
+    ];
+    let visit = Visit {
+        is_plain: true,
+        window: Window {
+            view: [300, 200],
+            ..Window::default()
+        },
+        ..Visit::of(&sources)
+    };
+    let own = "<!doctype html><style>body { margin: 0 } a { display: block; height: 50px }</style><body><div id=list></div>";
+    let mut page = Explorer::new(&store, own, &visit);
+    let faces = Shared::default();
+    page.measures_with(Box::new(faces.clone()));
+    page.paints_with(faces);
+    let mut at = 0.0;
+    runs(&mut page, &mut at);
+    let content = |at, drops, rows: &[&str]| Input::Content {
+        edits: vec![Edit {
+            of: "list".to_owned(),
+            at,
+            drops,
+            puts: rows
+                .iter()
+                .map(|of| format!("<a href='#{of}'></a>"))
+                .collect(),
+        }],
+        seen: String::new(),
+    };
+    page.does(at, content(0, 0, &["one", "two"]));
+    runs(&mut page, &mut at);
+    let [down, up] = click([10.0, 60.0]);
+    let Input::Pointer(window, pressed) = &down else {
+        unreachable!()
+    };
+    let comes = Pointer {
+        act: Act::Move,
+        buttons: 0,
+        ..pressed.clone()
+    };
+    let comes = Input::Pointer(*window, comes);
+    page.does(at, comes);
+    runs(&mut page, &mut at);
+    // Two come above, and the one under the pointer is written anew.
+    page.does(at, content(0, 2, &["new", "newer", "one", "two"]));
+    let picture = runs(&mut page, &mut at).expect("others came");
+    assert_eq!(picture.scrolled, [0, 100]);
+    for act in [down, up] {
+        page.does(at, act);
+    }
+    runs(&mut page, &mut at);
+    let went = page.did.drain(..).find_map(|(_, did)| match did {
+        Did::Here(Noted {
+            what: Happened::Entry { address, .. },
+            ..
+        }) => Some(address),
+        _ => None,
+    });
+    assert_eq!(went.as_deref(), Some("https://panel.invalid/#two"));
+}
+
 /// As in Chrome 159, whose window of this size shows the same place.
 #[test]
 fn a_picture_fits_the_window_until_it_is_clicked() {

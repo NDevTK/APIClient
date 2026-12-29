@@ -51,10 +51,12 @@ holds('the solver has the request that the page did not make', await until(() =>
 // Nobody clicks on what is not there yet.
 await until(async () => !await isBare([780, TOP + 10, 1000, TOP + 32]));
 click([890, TOP + 20]);
-holds('the list has rows', await until(async () => !await isBare([780, TOP + 120, 1380, TOP + 340])));
+/* The page's own request stands first, by itself at times: the one that is meant is the second. */
+const SECOND = [780, TOP + 220, 1380, TOP + 520];
+holds('the list has both requests', await until(async () => !await isBare(SECOND)));
 click([950, TOP + 66]);
-put(...type('pay'));
-holds('the filter leaves the request alone', await until(async () => await isBare([780, TOP + 220, 1380, TOP + 520]) && !await isBare([780, TOP + 130, 1380, TOP + 170])));
+put(...type('/api/pay'));
+holds('the filter leaves the one with this address', await until(async () => await isBare(SECOND) && !await isBare([780, TOP + 130, 1380, TOP + 170])));
 click([950, TOP + 151]);
 const button = [762, TOP + 100, 1384, TOP + 145];
 const opens = await first(BLUE, 20, button);
