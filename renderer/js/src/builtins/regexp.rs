@@ -2,16 +2,17 @@
 
 use crate::assumed::Assumed;
 use crate::builtins::text::substitution;
-use crate::builtins::{Call, ConstantOf, Native, Role, Stop, now, steps, tag};
+use crate::builtins::{Call, ConstantOf, Home, Native, Role, Stop, now, quick, steps, tag};
 use crate::convert::Unary;
+use crate::interpret::Interpreter;
 use crate::machine::native::{A, B, CALLEE, NEW_TARGET, OWN, THIS};
 use crate::machine::{self, Machine, Next, Step, flatten};
 use crate::matching::{self, Matching};
 use crate::need;
-use crate::object::{Class, Object, ObjectValue, Row, tag};
+use crate::object::{Class, Object, ObjectValue, Row, function, tag};
 use crate::operate;
 use crate::pattern;
-use crate::property::Key;
+use crate::property::{Got, Key, Put};
 use crate::reads::piece;
 use crate::realm::Intrinsic::*;
 use crate::spot::Sort;
@@ -33,12 +34,23 @@ pub const NATIVES: &[Native] = &[
         _ => array_of(s, OWN),
     })
     .is(RegexpExec),
-    steps(RegexpPrototype, "test", 1, 1, |s| match s.stage() {
-        0 if s.at(THIS).as_object().is_none() => incompatible(s, "test"),
-        0 => s.text_of(A, 1),
-        1 => s.run(Machine::RegexpTest, [s.at(THIS), s.at(A)], OWN, 2),
-        _ => Next::Return(s.at(OWN)),
-    }),
+    quick(
+        RegexpPrototype,
+        "test",
+        1,
+        |call| {
+            let r = regexp_of(call.mem, call.this)?;
+            let found = call.interpreter.found_now(call.mem, r, call.argument(0))?;
+            Some(Value::boolean(found != Value::NULL))
+        },
+        1,
+        |s| match s.stage() {
+            0 if s.at(THIS).as_object().is_none() => incompatible(s, "test"),
+            0 => s.text_of(A, 1),
+            1 => s.run(Machine::RegexpTest, [s.at(THIS), s.at(A)], OWN, 2),
+            _ => Next::Return(s.at(OWN)),
+        },
+    ),
     steps(RegexpPrototype, "toString", 0, 2, |s| match s.stage() {
         0 if s.at(THIS).as_object().is_none() => incompatible(s, "toString"),
         0 => s.get_name(s.at(THIS), Name::SOURCE, OWN, 1),
@@ -91,35 +103,7 @@ pub const NATIVES: &[Native] = &[
     }),
     flag("sticky", |call| has(call, "sticky", Flags::STICKY)),
     // §22.2.6.4 get RegExp.prototype.flags.
-    steps(RegexpPrototype, "flags", 0, 2, |s| {
-        const FLAGS: [(Name, &str); 8] = [
-            (Name::HAS_INDICES, "d"),
-            (Name::GLOBAL, "g"),
-            (Name::IGNORE_CASE, "i"),
-            (Name::MULTILINE, "m"),
-            (Name::DOT_ALL, "s"),
-            (Name::UNICODE, "u"),
-            (Name::UNICODE_SETS, "v"),
-            (Name::STICKY, "y"),
-        ];
-        let stage = s.stage() as usize;
-        if stage == 0 {
-            if s.at(THIS).as_object().is_none() {
-                return incompatible(s, "flags");
-            }
-            s.set(OWN, Value::name(Name::EMPTY.0));
-        } else if need!(s.truth(s.at(OWN + 1))) {
-            let letter = text::of_str(s.mem, FLAGS[stage - 1].1);
-            let all = s.at(OWN);
-            let all = need!(s.join(all, letter));
-            s.set(OWN, all);
-        }
-        match FLAGS.get(stage) {
-            Some((name, _)) => s.get_name(s.at(THIS), *name, OWN + 1, stage as i32 + 1),
-            None => Next::Return(s.at(OWN)),
-        }
-    })
-    .getter(),
+    quick(RegexpPrototype, "flags", 0, flags_quickly, 2, flags).getter(),
     now(RegexpPrototype, "source", 0, |call| {
         if is_prototype(call) {
             return Ok(call.text("(?:)"));
@@ -195,6 +179,63 @@ const fn unmoved(name: &'static str) -> Native {
 
 const fn last(name: &'static str, run: super::Now) -> Native {
     now(RegexpConstructor, name, 0, run).getter()
+}
+
+/// The properties that `flags` reads in this order, by their names and what each says of a pattern.
+const FLAGS: [(Name, &str, Flags, &str); 8] = [
+    (Name::HAS_INDICES, "hasIndices", Flags::HAS_INDICES, "d"),
+    (Name::GLOBAL, "global", Flags::GLOBAL, "g"),
+    (Name::IGNORE_CASE, "ignoreCase", Flags::IGNORE_CASE, "i"),
+    (Name::MULTILINE, "multiline", Flags::MULTILINE, "m"),
+    (Name::DOT_ALL, "dotAll", Flags::DOT_ALL, "s"),
+    (Name::UNICODE, "unicode", Flags::UNICODE, "u"),
+    (Name::UNICODE_SETS, "unicodeSets", Flags::UNICODE_SETS, "v"),
+    (Name::STICKY, "sticky", Flags::STICKY, "y"),
+];
+
+/// §22.2.6.4 get RegExp.prototype.flags.
+fn flags(s: &mut Step<'_, '_>) -> Next {
+    let stage = s.stage() as usize;
+    if stage == 0 {
+        if s.at(THIS).as_object().is_none() {
+            return incompatible(s, "flags");
+        }
+        s.set(OWN, Value::name(Name::EMPTY.0));
+    } else if need!(s.truth(s.at(OWN + 1))) {
+        let letter = text::of_str(s.mem, FLAGS[stage - 1].3);
+        let all = s.at(OWN);
+        let all = need!(s.join(all, letter));
+        s.set(OWN, all);
+    }
+    match FLAGS.get(stage) {
+        Some((name, ..)) => s.get_name(s.at(THIS), *name, OWN + 1, stage as i32 + 1),
+        None => Next::Return(s.at(OWN)),
+    }
+}
+
+/// The same where each flag has the getter that the prototype was made with.
+fn flags_quickly(call: &mut Call<'_, '_>) -> Option<Value> {
+    let r = regexp_of(call.mem, call.this)?;
+    let store = call.interpreter.store;
+    let of = program(store, pattern_id(call.mem, r)).flags;
+    let mut all = String::new();
+    for (name, text, flag, letter) in FLAGS {
+        let Got::Getter(getter) = call.interpreter.get(call.mem, r, Key::Name(name)) else {
+            return None;
+        };
+        let getter = getter.as_object().map(|r| call.mem.get(r));
+        let getter = getter.filter(|getter| getter.is(Class::Native))?;
+        let number = getter.own_cell(function::CODE).as_int();
+        let number = number.expect("a built-in has its number") as u32;
+        let native = store.tables.native(number);
+        if native.home != RegexpPrototype as Home || native.name != text {
+            return None;
+        }
+        if of.has(flag) {
+            all += letter;
+        }
+    }
+    call.interpreter.spend(0).then(|| call.text(&all))
 }
 
 fn incompatible(s: &mut Step<'_, '_>, name: &str) -> Next {
@@ -563,19 +604,67 @@ pub fn builtin_exec(s: &mut Step<'_, '_>) -> Next {
             } else {
                 end
             };
-            for v in [s.at(B), Value::int(id as i32)] {
-                Row::push(s.mem, found, v);
-            }
-            let (realm, found) = (s.interpreter.realm, s.row(FOUND));
             let text = s.at(B);
-            let of = s.mem.edit(realm);
-            (of.last_match, of.last_input) = (found, text);
+            s.interpreter.keep_match(s.mem, found, text, id);
             if moves {
                 return s.put(r, LAST, end, 4);
             }
             s.to(4)
         }
         _ => Next::Return(s.at(FOUND)),
+    }
+}
+
+impl Interpreter<'_> {
+    /// A pattern was found so in the text, which the constructor's properties say until another is.
+    fn keep_match(&mut self, mem: &mut Mem, found: Ref<Row>, text: Value, id: u32) {
+        for v in [text, Value::int(id as i32)] {
+            Row::push(mem, found, v);
+        }
+        let of = mem.edit(self.realm);
+        (of.last_match, of.last_input) = (found, text);
+    }
+
+    /// `exec` in one step, where the RegExp has the engine's own, its place is an index that may be written, the text is known and in one piece and
+    /// the look is short.
+    fn found_now(&mut self, mem: &mut Mem, r: Ref<Object>, v: Value) -> Option<Value> {
+        const MOST: i64 = 512;
+        const LAST: Key = Key::Name(Name::LAST_INDEX);
+        let store = self.store;
+        if self.by_machines || !text::is_text(v) || text::in_pieces(store, mem, v).is_some() {
+            return None;
+        }
+        let exec = self.get(mem, r, Key::Name(Name::EXEC));
+        let last = self.own(mem, r, LAST)?;
+        if !self.is_intrinsic(mem, exec, RegexpExec) || !last.has(WRITABLE) {
+            return None;
+        }
+        let id = pattern_id(mem, r);
+        let program = program(store, id);
+        let moves = program.flags.has(Flags::GLOBAL) || program.flags.has(Flags::STICKY);
+        let last = u32::try_from(last.value.as_int()?).ok()?;
+        let at = if moves { last } else { 0 };
+        let is_inside = at <= text::len(store, mem, v);
+        let most = self.room.clamp(0, MOST) as u32;
+        let (found, cost) = match is_inside {
+            true => matching::in_step(store, mem, program, (v, at), most)?,
+            false => (None, 0),
+        };
+        if !self.spend(cost) {
+            return None;
+        }
+        let end = found.as_ref().map_or(Value::int(0), |found| found[1]);
+        if moves {
+            let put = self.put(mem, r, LAST, end, Value::object(r));
+            debug_assert!(matches!(put, Put::Done), "a place that may be written");
+        }
+        let Some(found) = found else {
+            return Some(Value::NULL);
+        };
+        let found = List::default().extend(mem, found);
+        let found = Row::of(mem, found);
+        self.keep_match(mem, found, v, id);
+        Some(Row::value(found))
     }
 }
 
@@ -586,7 +675,16 @@ pub fn exec(s: &mut Step<'_, '_>) -> Next {
     const NOW: usize = OWN;
     let of = s.at(A);
     match s.stage() {
-        0 => s.get_name(of, Name::EXEC, NOW, 1),
+        0 => {
+            let (r, text) = (regexp_of(s.mem, of), s.at(B));
+            let found = s
+                .interpreter
+                .with_room(s.work, |interpreter| interpreter.found_now(s.mem, r?, text));
+            if let Some(found) = found {
+                return Next::Return(found);
+            }
+            s.get_name(of, Name::EXEC, NOW, 1)
+        }
         1 => {
             let exec = s.at(NOW);
             let own = exec == Value::object(s.interpreter.intrinsic(s.mem, RegexpExec));
