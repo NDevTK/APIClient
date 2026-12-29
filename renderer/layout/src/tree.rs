@@ -340,9 +340,17 @@ pub struct ShownId {
 pub struct Made(Arc<Vec<Shown>>, Arc<Vec<Ref<Node>>>);
 
 impl Made {
-    /// Whether it was made no other time.
+    /// Whether both say the same, be it that they were made apart.
     pub fn is(&self, other: &Made) -> bool {
-        Arc::ptr_eq(&self.0, &other.0) && Arc::ptr_eq(&self.1, &other.1)
+        let is_one = |(own, other): (&Shown, &Shown)| {
+            own.style.as_ref().map(Arc::as_ptr) == other.style.as_ref().map(Arc::as_ptr)
+                && (own.of, own.number) == (other.of, other.number)
+                && own.kids == other.kids
+                && own.drawn == other.drawn
+        };
+        let is_shown = Arc::ptr_eq(&self.0, &other.0)
+            || self.0.len() == other.0.len() && self.0.iter().zip(&*other.0).all(is_one);
+        is_shown && (Arc::ptr_eq(&self.1, &other.1) || self.1 == other.1)
     }
 }
 
