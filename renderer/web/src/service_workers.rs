@@ -2,13 +2,14 @@
 //! all documents of the storage key: a realm asks once which there are, as it first needs that, and is told what becomes of them (`changed`), each
 //! as a task. So what an object says is what the events before it said. What a script does to them is `acts`, and what a worker itself has `scope`.
 //!
-//! Residual. Not covered: static routes, and the managers of a registration for pushes, syncs, notifications, payments and background fetches. The next
-//! diff builds: the routes. Absence shows as: a worker whose `install` event has no `addRoutes()`.
+//! Residual. Not covered: the managers of a registration for pushes, syncs, notifications, payments and background fetches. The next diff builds: the
+//! PushManager. Absence shows as: a page that finds no `pushManager` at its registration, and offers no word of news.
 
 pub mod acts;
 pub mod client;
 pub mod does;
 pub mod fetch_event;
+pub mod routes;
 pub mod scope;
 
 pub use does::{Change, Does, Done, Event, Registration, Runs, Says};
