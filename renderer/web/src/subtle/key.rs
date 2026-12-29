@@ -90,6 +90,8 @@ impl Key {
 
     /// How many slots tell a key from another.
     pub const SLOTS: usize = 7;
+    /// Which of them has the bytes.
+    pub const BYTES: usize = 2;
 
     /// §13.5 Structured serialization: its slots, those that it has not as undefined.
     pub fn slots(self, mem: &Mem) -> [Value; Key::SLOTS] {

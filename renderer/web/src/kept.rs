@@ -426,6 +426,12 @@ impl<'a> Read<'a> {
         Some(row)
     }
 
+    /// Those of a value that has bytes.
+    fn held(&mut self) -> Option<&'a [u8]> {
+        let [kind] = self.take::<1>()?;
+        (kind == byte::BYTES).then(|| self.row()).flatten()
+    }
+
     fn take<const N: usize>(&mut self) -> Option<[u8; N]> {
         let (first, rest) = self.bytes.split_first_chunk::<N>()?;
         self.bytes = rest;
@@ -681,8 +687,7 @@ fn begun(
                 Value::UNDEFINED => None,
                 most => Some(whole(most)?),
             };
-            let row = from.take::<1>().filter(|[kind]| *kind == byte::BYTES);
-            let row = row.and_then(|_| from.row())?;
+            let row = from.held()?;
             let length = u32::try_from(row.len()).ok()?;
             if most.is_some_and(|most| most < length) {
                 return None;
@@ -711,8 +716,16 @@ fn begun(
         }
         Mark::Key => {
             let mut slots = [Value::HOLE; CryptoKey::SLOTS];
-            for slot in &mut slots {
-                *slot = from.value(mem)?;
+            for (i, slot) in slots.iter_mut().enumerate() {
+                *slot = match i {
+                    CryptoKey::BYTES => {
+                        let row = from.held()?;
+                        let bytes = Bytes::of(mem, u32::try_from(row.len()).ok()?, None);
+                        Bytes::set_row(mem, bytes, 0, row);
+                        Value::handle::<{ tag::STATE }, _>(bytes)
+                    }
+                    _ => from.value(mem)?,
+                };
             }
             let key = CryptoKey::of_slots(mem, slots)?;
             return key.object(interpreter, mem).as_object();

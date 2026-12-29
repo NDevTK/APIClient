@@ -62,9 +62,9 @@ say('one behind the other', end, JSON.stringify(await second)); say('and then', 
 // One that only reads beside it, and one of another store.
 t = db.transaction('log'); const read = over(t); say('reads beside', JSON.stringify(await has("const t = db.transaction('log'); return await asked(t.objectStore('log').count());")), await read);
 // An upgrade waits for the worker's connection.
-db.close(); setTimeout(() => has("db.close(); return 'closed';").then((of) => say('the worker', JSON.stringify(of))), 300);
+db.close(); const closed = new Promise((r) => setTimeout(() => has("db.close(); return 'closed';").then(r), 300));
 db = await opens('kept', 3, (db, t) => { say('names', [...db.objectStoreNames], [...t.objectStore('people').indexNames]); db.deleteObjectStore('any'); const s = t.objectStore('people'); s.deleteIndex('both'); s.createIndex('id', 'id'); s.index('name').name = 'called'; t.objectStore('log').name = 'lines'; db.createObjectStore('later'); }, hears);
-await shows('upgraded', db); say('the worker', JSON.stringify(await has("db = await opens('kept', undefined, undefined, hears); db.onversionchange = () => { hears('closes'); db.close(); }; const said = await all(db); return said;")));
+say('the worker', JSON.stringify(await closed)); await shows('upgraded', db); say('the worker', JSON.stringify(await has("db = await opens('kept', undefined, undefined, hears); db.onversionchange = () => { hears('closes'); db.close(); }; const said = await all(db); return said;")));
 say('of an old one', await opens('kept', 2).catch((e) => e.name + ' ' + e.message));
 // An upgrade that is taken back.
 db.close(); say('taken back', await opens('kept', 4, (db, t) => { db.createObjectStore('never'); t.objectStore('lines').clear(); t.abort(); }, hears).catch((e) => e.name + ' ' + e.message));
