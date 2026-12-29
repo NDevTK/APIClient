@@ -1364,6 +1364,11 @@ fn scroll_bars_are_pressed_and_dragged_as_in_chrome() {
 }
 
 #[test]
+fn a_query_that_is_asked_again_finds_what_chrome_finds() {
+    check("queries-again");
+}
+
+#[test]
 fn a_select_is_chosen_in_as_in_chrome() {
     check("select-keys");
     check("list-acts");
