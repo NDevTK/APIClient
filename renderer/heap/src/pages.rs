@@ -58,7 +58,7 @@ struct Page {
 }
 
 /// The first block of a page is so far behind that.
-const HEAD: usize = size_of::<Page>().next_multiple_of(ALIGN);
+const HEAD: usize = size_of::<Page>().next_multiple_of(LINE);
 /// How many places there are for it, and how far they are apart, a line of the processor's caches. Were it at the same place in all pages, few
 /// of them would be in a cache at once.
 const PLACES: usize = 32;
@@ -114,10 +114,12 @@ static REGIONS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize:
 /// Whether a block for this is of a page, and which size it has there.
 #[inline(always)]
 pub fn size_of_block(layout: Layout) -> Option<usize> {
-    if layout.size() > MOST - ZONE || layout.align() > ALIGN {
+    if layout.size() > MOST - ZONE || layout.align() > LINE {
         return None;
     }
-    let last = (layout.size() + ZONE).max(1) - 1;
+    // Those of more than 512 bytes begin at a multiple of `LINE`.
+    let least = if layout.align() > ALIGN { 513 } else { 1 };
+    let last = (layout.size() + ZONE).max(least) - 1;
     Some(if last < 512 {
         last / 16
     } else {
@@ -737,6 +739,7 @@ mod tests {
 
     #[test]
     fn each_size_has_the_least_block_that_holds_it() {
+        let _alone = alone();
         for size in 1..=MOST - ZONE {
             let of = size_of_block(layout(size)).expect("it is of a page");
             assert!(bytes(of) >= size + ZONE && bytes(of).is_multiple_of(ALIGN));
@@ -744,8 +747,18 @@ mod tests {
         }
         assert_eq!(size_of_block(layout(MOST - ZONE)), Some(SIZES - 1));
         assert_eq!(size_of_block(layout(MOST - ZONE + 1)), None);
-        let wide = Layout::from_size_align(64, 32).expect("a layout");
-        assert_eq!(size_of_block(wide), None);
+        let of = |size, align| Layout::from_size_align(size, align).expect("a layout");
+        assert_eq!(size_of_block(of(64, 128)), None);
+        for size in [64, 4096] {
+            let at: Vec<*mut u8> = (0..40)
+                // SAFETY: it has a size.
+                .map(|_| unsafe { Counting.alloc(of(size, LINE)) })
+                .collect();
+            assert!(at.iter().all(|at| at.addr().is_multiple_of(LINE)));
+            // SAFETY: each was given with this layout.
+            at.iter()
+                .for_each(|at| unsafe { Counting.dealloc(*at, of(size, LINE)) });
+        }
     }
 
     #[test]
