@@ -25,7 +25,7 @@ use renderer_paint::{
 use renderer_web::animation::moving;
 use renderer_web::boxes::{self, View};
 use renderer_web::editing::{composition, frame_selection, text_finder};
-use renderer_web::image::Images;
+use renderer_web::image::{self, Images};
 use renderer_web::select::Answers;
 use renderer_web::sheets::Styled;
 use renderer_web::{
@@ -260,6 +260,7 @@ impl One {
         let store = interpreter.store;
         let frames = mem.get(mem.get(tasks::of(interpreter, mem)).frames);
         let images = Images::of(interpreter, mem);
+        let pictures = image::pictures(mem, mem.get(window::window(interpreter, mem)));
         // Not the empty one that a frame begins with.
         let is_around =
             || !frames::is_initial(interpreter, mem) && scheme::is_around(interpreter, mem);
@@ -345,7 +346,7 @@ impl One {
                 image: &|address: &str, by_cors| {
                     boxes::image(store, mem, images, (address, by_cors))
                 },
-                pictured: frames.pictured,
+                pictured: pictures,
                 pictures: &|of| reads.as_ref()?.glyph(of),
                 look: &|r, part| boxes::look(store, mem, r, part),
                 laid: Laid {
@@ -462,9 +463,13 @@ fn mix(all: u32, own: u32) -> u32 {
 
 /// The same as `Pages::shows` but for how often the page's own document changed or something in it was scrolled, and for the wheel.
 fn beside(interpreter: &Interpreter<'_>, mem: &Mem) -> Shows {
-    let frames = mem.get(mem.get(tasks::of(interpreter, mem)).frames);
-    let drawn = mem.get(window::site(interpreter, mem)).drawn;
-    let own = [0, 0, drawn, frames.pictured];
+    let window = mem.get(window::window(interpreter, mem));
+    let own = [
+        0,
+        0,
+        mem.get(window.site).drawn,
+        image::pictures(mem, window),
+    ];
     let inner = frames::documents(interpreter, mem).into_iter();
     let all = inner.fold(own, |all, (document, [scrolled, drawn, pictured])| {
         [

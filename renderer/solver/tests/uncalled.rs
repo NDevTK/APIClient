@@ -4,7 +4,7 @@
 mod ahem;
 
 use renderer_solver::record::{Record, Run, Runs};
-use renderer_solver::{Answer, Came, Explorer, Visit, Waits};
+use renderer_solver::{Answer, Came, Explorer, Reply, Visit, Waits};
 
 const ADDRESS: &str = "https://a.test/p/";
 
@@ -183,6 +183,69 @@ fn one_that_asks_leads_to_those_beside_it() {
     }
     let called = explorer.called.len();
     assert!(called < 1500, "{called} of 4,030 functions were called");
+}
+
+/// The turn in which each address is asked for that has `/far`, where a call loads this module and nothing else is answered.
+fn asked_behind(markup: &str, far: &str) -> Vec<(u32, String)> {
+    let store = renderer_page::asked_store();
+    let visit = [("location.href", ADDRESS), ("window.name", "")];
+    let mut explorer = Explorer::new(&store, markup, &Visit::of(&visit));
+    let mut all = Vec::new();
+    for turn in 0..4000 {
+        explorer.turn(1000);
+        for ask in explorer.asks() {
+            let url = ask.sent.address.clone();
+            let reply = || Reply {
+                status: 200,
+                body: far.into(),
+                url: url.clone(),
+                headers: vec![("content-type".to_owned(), "text/javascript".to_owned())],
+                ..Reply::default()
+            };
+            let came = match url.ends_with("/far.js") {
+                true => Came::Answer {
+                    answer: Answer::Reply(reply()),
+                    took: 1.0,
+                },
+                false => Came::Unsent,
+            };
+            explorer.came(ask.number, came);
+            if url.contains("/far") {
+                all.push((turn, url));
+            }
+        }
+    }
+    all
+}
+
+/// A path that asked for a script which no other had goes on until that has run: what it brings is code that nobody knew.
+#[test]
+fn a_script_that_is_on_its_way_goes_first() {
+    let other =
+        |i| format!("id => {{ let n; for (n = 0; n < 700; n++); fetch('near/{i}/' + id); }}");
+    let others: Vec<String> = (0..600).map(other).collect();
+    let markup = format!(
+        "<!doctype html><script>const load = async () => {{ await import('/far.js'); }}; const kept = [{}];</script>",
+        others.join(",\n")
+    );
+    let far = "let n; for (n = 0; n < 30000; n++); fetch('/far/');";
+    let all = asked_behind(&markup, far);
+    let [(loaded, _), (ran, _)] = &all[..] else {
+        panic!("{all:?}");
+    };
+    // It has every other turn, and needs some 240.
+    assert!(ran - loaded < 1000, "{all:?}");
+}
+
+/// A function that a call loads stands in the page's table of modules, which is older than the call, and is called as one of the page's own is.
+#[test]
+fn what_a_call_loads_is_called() {
+    let markup = "<!doctype html><script>const load = async () => { return await import('/far.js'); }; const other = id => fetch('near/' + id);</script>";
+    // It has more than one turn, and each begins with the world forked.
+    let far = "let n; for (n = 0; n < 30000; n++); const send = id => fetch('/far/' + id); export { send };";
+    let all = asked_behind(markup, far);
+    let has_called = all.iter().any(|(_, url)| url.contains("/far/"));
+    assert!(has_called, "{all:?}");
 }
 
 /// A text that is tried for an arm which has none may lead a call to wait for what the page asked before it, of which no answer came yet.
@@ -555,6 +618,32 @@ fn a_method_that_nobody_gave_is_not_known() {
         "opens: {} one/{}",
     ];
     assert_eq!(records(script), all);
+}
+
+/// What a page writes in the place of an object that JSON has no text for is no value of what nobody gave, by whatever it takes that for a window.
+#[test]
+fn an_argument_is_no_window_in_a_message() {
+    let of_window = [
+        "o && o.document && o.location && o.alert && o.setInterval",
+        "o && o.window === o",
+    ];
+    for of_window in of_window {
+        let script = format!("const isWindow = o => {of_window};
+            const write = (key, value) => isWindow(value) ? '$WINDOW' : value && value.$evalAsync && value.$watch ? '$SCOPE' : value;
+            window.api = {{ send(of, next) {{
+                fetch('offer?next=' + JSON.stringify(next, write), {{ method: 'POST', body: JSON.stringify({{ zip: of.zip, kind: 'a' }}, write) }}); }} }};");
+        let all = all_parts(&script);
+        assert!(!all.is_empty(), "{of_window}");
+        for part in all.iter().flatten() {
+            let names = ["$", "document", "window"];
+            assert!(!names.iter().any(|name| part.contains(name)), "{all:?}");
+        }
+        let [zip, next] = [r#"{"zip":{},"kind":"a"}"#, "offer?next={}"];
+        assert!(
+            all.iter().any(|of| of[1].ends_with(next) && of[2] == zip),
+            "{all:?}"
+        );
+    }
 }
 
 /// What a function that nobody called makes a text of is one, or what has a text of its own, and no object whose text says nothing.

@@ -89,6 +89,11 @@ impl Profile {
         self.dir.join("Isolated Sites")
     }
 
+    /// The sites that are behind the person's password (protected_sites.rs).
+    pub fn protected_sites(&self) -> PathBuf {
+        self.dir.join("Protected Sites")
+    }
+
     /// What the person writes before the address of an origin (marker.rs).
     pub fn markers(&self) -> PathBuf {
         self.dir.join("Markers")

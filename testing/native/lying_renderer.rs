@@ -1101,6 +1101,13 @@ fn lies(own: &str) -> Vec<Lie> {
         ("does something to databases", does_to_databases()),
         ("asks for locks", asks_for_locks()),
         (
+            "loads a script by a POST",
+            crosses(&own(""), &json, |of| {
+                *of.destination = Destination::Script;
+                post(of);
+            }),
+        ),
+        (
             "asks without a method, and goes on for longer than the zone reads at once",
             asks_and_says(&own("behind")),
         ),
@@ -1219,6 +1226,9 @@ fn renderer() -> ! {
     }
     if let Some(own) = address.strip_suffix("/fills") {
         fills_the_jar(&mut channel, reader, own);
+    }
+    if let Some(own) = address.strip_suffix("/scripts") {
+        loads_scripts(&mut channel, reader, own, is_visits);
     }
     if let Some(own) = address.strip_suffix("/spells") {
         spells_its_address(&mut channel, reader, own);
@@ -2772,6 +2782,84 @@ fn has_few_renderers(programs: &Programs, path: &str, most: usize) -> Result<(),
         .ok_or(format!("{path}: {live} renderers behind {loads} loads"))
 }
 
+/// A solver's renderer that asks for a script and an image, both with cookies and both on a forced path, as the visit's does for an image of its own.
+fn loads_scripts(
+    channel: &mut Channel,
+    mut reader: Reader<ToRenderer>,
+    own: &str,
+    is_visits: bool,
+) -> ! {
+    let asks = |request, path: &str, of| {
+        with(ask(request, &format!("{own}/{path}")), |message| {
+            let ToHost::Ask {
+                way,
+                credentials,
+                destination,
+                ..
+            } = message
+            else {
+                unreachable!("it was just made");
+            };
+            way.forced = !is_visits;
+            *credentials = Credentials::Include;
+            *destination = of;
+        })
+    };
+    let all = match is_visits {
+        true => vec![asks(1, "of-visit", Destination::Image)],
+        false => vec![
+            asks(1, "behind", Destination::Image),
+            asks(2, "script?with=a-query", Destination::Script),
+        ],
+    };
+    let all: Vec<u8> = all.iter().flat_map(frame).collect();
+    channel.write_all(&all).expect("the zone hears");
+    loop {
+        next(channel, &mut reader, |_| false);
+    }
+}
+
+/// The script leaves, without the cookie that it was asked for with, and nothing else of a forced path does.
+fn a_solver_has_scripts_without_cookies(programs: &Programs) -> Result<(), String> {
+    let has = Has {
+        solver: true,
+        ..Has::default()
+    };
+    let cookies = Arc::new(Mutex::new(Vec::new()));
+    let seen = cookies.clone();
+    let server: Server = Arc::new(move |asked: &Asked| {
+        let mut headers = asked.headers.iter();
+        let has_one = headers.any(|(name, _)| name == "cookie");
+        seen.lock()
+            .expect("no thread ended")
+            .push((asked.path.clone(), has_one));
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nSet-Cookie: a=1\r\nContent-Length: 0\r\n\r\n";
+        Sends {
+            bytes: head.into(),
+            closes: false,
+        }
+    });
+    let mut host = Host::start(programs, "scripts", server, "/scripts", has);
+    let mut missing = vec!["/of-visit", "/script?with=a-query"];
+    while !missing.is_empty() {
+        match host.next(Duration::from_secs(60)) {
+            Some(Seen::Asked(path)) => missing.retain(|of| *of != path),
+            Some(Seen::Said(_)) => {}
+            seen => return Err(host.states(format!("{seen:?} before {missing:?}"))),
+        }
+    }
+    // It asked for the image first.
+    while host.next(Duration::from_millis(200)).is_some() {}
+    host.stop()?;
+    let cookies = cookies.lock().expect("no thread ended");
+    let has_one = |path: &str| cookies.iter().find(|of| of.0 == path).map(|of| of.1);
+    let all = ["/of-visit", "/script?with=a-query", "/behind"].map(has_one);
+    match all {
+        [Some(true), Some(false), None] => Ok(()),
+        all => Err(format!("which had a cookie: {all:?}")),
+    }
+}
+
 fn main() {
     if is_renderer() {
         renderer();
@@ -2845,6 +2933,11 @@ fn main() {
     }
     if let Err(why) = spells_as_the_zone(&programs) {
         failed.push(format!("a page that spells its address: {why}"));
+    }
+    if let Err(why) = a_solver_has_scripts_without_cookies(&programs) {
+        failed.push(format!(
+            "a solver that asks for a script with cookies: {why}"
+        ));
     }
     failed.iter().for_each(|why| println!("FAIL {why}"));
     println!(

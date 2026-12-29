@@ -19,7 +19,7 @@ on:
         default: "500"
 
 concurrency:
-  group: apps-${{ inputs.ref }}-${{ inputs.app }}
+  group: apps
   cancel-in-progress: false
 
 permissions:
@@ -37,6 +37,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || github.sha }}
+          fetch-depth: 0
       - name: Build
         shell: bash
         run: |
@@ -61,12 +62,26 @@ jobs:
             return "${PIPESTATUS[0]}"
           }
           { echo "# $APP at $(git rev-parse HEAD)"; echo; echo '```'; } > "$RUNNER_TEMP/table"
-          said="$RUNNER_TEMP/apps/$APP/said.txt"
-          export W_LO=6660000 W_HI=6697337
-          timeout -s INT 420 node testing/apps.mjs --explore target/corpus/examples/explore --dir "$RUNNER_TEMP/apps" --memory 650 --seed 0 --at "40,$MILLIONS" "$APP" > "$RUNNER_TEMP/out" 2>&1 || true
-          { grep "M:" "$RUNNER_TEMP/out" | cut -c1-210; grep -a "^a page that ran" "$said" | cut -c1-400; } >> "$RUNNER_TEMP/table" || true
-          python3 wcmp.py "$said" $((6697337 - 60)) 6697273 'code: 5954, at: 39' >> "$RUNNER_TEMP/table" 2>&1 || true
-          (cd "$RUNNER_TEMP/apps/$APP" && tar -czf "$RUNNER_TEMP/said.tar.gz" said.txt) || true
+          one() { # <name>
+            for app in $APP; do
+              for seed in 0 1 2; do
+                d="$RUNNER_TEMP/a-$1-$seed"; mkdir -p "$d"
+                node testing/apps.mjs --explore "$RUNNER_TEMP/x-$1" --dir "$d" --memory 1500 --seed $seed --at 100,200 $app > "$d/out-$app" 2>&1 || echo "$app $seed $1 ended with $?" >> "$RUNNER_TEMP/r-$1"
+                grep "M:" "$d/out-$app" | cut -c1-330 | sed "s/^/$app $seed $1/" >> "$RUNNER_TEMP/r-$1" || true
+                f="$d/$app/said.txt"
+                grep -a "panicked\|^it ended\|MB of memory\|units of work to come\|functions called\|files asked" "$f" | cut -c1-200 | sed "s/^/$app $seed $1 S /" >> "$RUNNER_TEMP/r-$1" || true
+                rm -f "$f"
+              done
+            done
+          }
+          for of in b:60c5b4b4f0a5f98d97f1749dc0e613209b2b9d6d m:c09992e3eb t:9dd99d69532a46a62c3fc726e30121c7ff215d2d; do
+            git worktree add -q "$RUNNER_TEMP/w-${of%%:*}" "${of#*:}"
+            (cd "$RUNNER_TEMP/w-${of%%:*}" && CARGO_TARGET_DIR="$RUNNER_TEMP/target" cargo build --locked --profile corpus -p renderer-solver --example explore 2>&1 | tail -1)
+            cp "$RUNNER_TEMP/target/corpus/examples/explore" "$RUNNER_TEMP/x-${of%%:*}"
+          done
+          one b & one m & one t & wait
+          cat "$RUNNER_TEMP"/r-* | sort -k1,1 -k2,2 -k3,3 -s >> "$RUNNER_TEMP/table"
+          (cd "$RUNNER_TEMP" && tar -czf said.tar.gz r-*) || true
           echo '```' >> "$RUNNER_TEMP/table"
           mv "$RUNNER_TEMP/table" "$RUNNER_TEMP/result/apps-$APP.md"
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/result/apps-$APP.md"

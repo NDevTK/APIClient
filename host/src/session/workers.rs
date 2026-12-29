@@ -162,6 +162,14 @@ impl Serving {
         self.all.clears_keys(is_its);
     }
 
+    /// The site of these storage keys locks, or was just opened: what is known of their workers is what the profile says when it is asked next. What
+    /// it was asked before comes to nothing.
+    pub fn forgets(&mut self, is_its: impl Fn(&str) -> bool) {
+        let unread = self.unread.keys().filter(|key| is_its(key));
+        self.gone.extend(unread.cloned());
+        self.all.forgets_keys(is_its);
+    }
+
     pub(super) fn id_of(&mut self, client: Client) -> String {
         let id = self.ids.entry(client).or_insert_with(|| {
             let [a, b] = [solving::random(), solving::random()];
@@ -952,9 +960,13 @@ impl Session {
                 ..Opens::at(document.url())?
             })
         };
-        let opens = opens().filter(|_| platform::commit_room() > RESERVE);
+        let room = platform::commit_room();
+        let opens = opens().filter(|_| room > RESERVE);
         let of = (document, site);
-        self.solving.begins_service(&self.pump, at, of, opens)
+        let script = self.serving.all.digest(at);
+        let room = room.saturating_sub(RESERVE);
+        self.solving
+            .begins_service(&self.pump, (at, script), of, opens, room)
     }
 
     pub(super) fn loses(&mut self, at: &At) {

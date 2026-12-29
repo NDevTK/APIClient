@@ -523,6 +523,11 @@ impl Explorer<'_> {
             self.says(here, asked, says, sent);
             return true;
         }
+        if asked.purpose == Use::Window {
+            // Behind a click that only a path makes, so no visit has its window open.
+            self.leaves_to(here, asked, &sent);
+            return true;
+        }
         let names = matches!(
             sent.destination,
             Destination::Style
@@ -579,6 +584,7 @@ impl Explorer<'_> {
         let marks = Marks::of(&here.way);
         let name = self.without_query(&sent);
         let behind = Behind::of(asked.purpose, sent.mode);
+        let is_script = sent.destination == Destination::Script;
         let at = self.pages.time_of(&self.world, asked.id);
         let since = self.since();
         // A document that a frame has by itself, as `srcdoc` and `data:` say it, is nothing of a server's, nor is what a page keeps.
@@ -611,6 +617,7 @@ impl Explorer<'_> {
             }
             self.asked_new += u64::from(is_new && is_of_a_script(asked.purpose));
             here.brings |= is_new;
+            here.rank.loads |= is_new && is_script;
         }
         if let Some(entry) = entry {
             if names {
@@ -734,18 +741,26 @@ impl Explorer<'_> {
         true
     }
 
+    /// Says the request of a navigation, whose answer the page hears nothing of. Whether the path is there for all it does, and not for one request.
+    fn leaves_to(&mut self, here: &mut Here, asked: Asked, sent: &Sent) -> bool {
+        if here.way.composing.of.is_some() {
+            self.comes_to(here, asked);
+            return false;
+        }
+        if leaves(sent) && !here.is_made_again() {
+            self.assumes(here);
+            here.brings |= self.record(here, asked, None);
+        }
+        true
+    }
+
     /// The page goes to another document. The path goes on as long as it has work, as a page does until the other one is there.
     pub(crate) fn leaves(&mut self, here: &mut Here, to: Leaves, is_visit: bool) {
         let left = match to {
             Leaves::To(asked) => {
                 let sent = self.pages.sent(&self.world, asked);
-                if here.way.composing.of.is_some() {
-                    self.comes_to(here, asked);
+                if !self.leaves_to(here, asked, &sent) {
                     return;
-                }
-                if leaves(&sent) && !here.is_made_again() {
-                    self.assumes(here);
-                    here.brings |= self.record(here, asked, None);
                 }
                 Left::To {
                     sent: Box::new(sent),

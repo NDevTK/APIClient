@@ -57,6 +57,7 @@ pub use renderer_web::root::{Around, Flags, Inherited};
 use renderer_web::script::{self, Prepared, Prepares};
 pub use renderer_web::search_params::name_in;
 pub use renderer_web::service_workers;
+use renderer_web::service_workers::made::{self, Made};
 pub use renderer_web::shared_worker;
 use renderer_web::sheets::{self, Beside};
 pub use renderer_web::simple_dialog::Kind as Asks;
@@ -718,6 +719,19 @@ impl<'s> Pages<'s> {
         let machine = web(self.store).message;
         self.at_top(world, |interpreter, mem| {
             tasks::queue(interpreter, mem, machine, given)
+        });
+        self.waits_again(world);
+    }
+
+    /// What the service worker that the page is there for has a listener for, of what a path has it hear by itself.
+    pub fn serves(&mut self, world: &mut World) -> Vec<Made> {
+        self.at_top(world, made::heard)
+    }
+
+    /// The worker hears one of these: that of this number, whose sources have the names of `made::sources`.
+    pub fn makes(&mut self, world: &mut World, of: Made, number: u32) {
+        self.at_top(world, |interpreter, mem| {
+            made::makes(interpreter, mem, of, number)
         });
         self.waits_again(world);
     }

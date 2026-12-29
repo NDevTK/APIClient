@@ -13,6 +13,7 @@ mod frame;
 mod kinds;
 pub mod locks;
 pub mod own;
+pub mod password;
 pub mod picture;
 pub mod ports;
 pub mod records;

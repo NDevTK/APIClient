@@ -1,7 +1,7 @@
 //! Explores a saved document as the solver does and says how its paths ended:
 //! `explore <file> [name=text]... [@<list>] [^<directory>] [+<memory>] [%<cookie>]... [!<gone>] [~<seed>] [visit] [json] [<work>]`, with the sources and the list of `visit`, and as much work in
 //! millions of units, in turns as long as the product's. What the list does not name fails, and what is only a forced path's does not leave.
-//! With a directory, the document's origin serves the files of that to every path, or with `visit` to the visit alone, and refuses whatever else the visit asks for with a 401.
+//! With a directory, the document's origin serves the files of that to every path, or with `visit` to the visit and of its scripts to every path, and refuses whatever else the visit asks for with a 401.
 //! What comes of a request comes behind some work, as in the product, and of two that are asked one after the other the second may come first: in
 //! another order with another seed. A turn is longer by as many units as the number of the seed, so that each path stands elsewhere where another goes on.
 //! The memory is in megabytes, and a cookie is as `Set-Cookie` has it. `json` has each record as a line of JSON: the work until it, of each run of its method, address, headers and body what it says
@@ -308,7 +308,7 @@ fn main() {
     let mut asked = BTreeSet::new();
     let (mut ended, mut thrown) = (0, 0);
     let (mut taken, mut done, mut count, mut times) = (0, 0, 0, 0);
-    let mut end = "the work that it was given is done"; let mut mark = 0;
+    let mut end = "the work that it was given is done";
     while done < most {
         taken += 1;
         if gone.is_some_and(|each| done >= each * (times + 1)) {
@@ -319,9 +319,6 @@ fn main() {
         }
         let waits = explorer.turn(QUANTUM + late.seed as u32);
         done += explorer.spent();
-        if done >= mark { mark = done + 5_000_000;
-            let hwm = std::fs::read_to_string("/proc/self/status").unwrap(); let rss: Vec<_> = hwm.lines().filter(|l| l.starts_with("VmHWM") || l.starts_with("VmRSS")).map(|l| l.split_whitespace().nth(1).unwrap().parse::<u64>().unwrap() >> 10).collect();
-            println!("TIME {} M, {} again, counted {} heap {} rss {rss:?}, {}; {}", done / 1_000_000, explorer.counts.again / 1_000_000, renderer_heap::taken() >> 20, explorer.heap_taken() >> 20, explorer.says_queue(), renderer_solver::says_room()); }
         let asks = explorer.asks();
         let mut is_idle = asks.is_empty()
             && matches!(
@@ -357,8 +354,12 @@ fn main() {
                     ask.sent.destination,
                     Destination::Audio | Destination::Video
                 );
-            let is_sent =
-                !ask.marks.forced && !ask.marks.pinned || file.is_some() && !is_visits_alone;
+            let is_script = matches!(
+                ask.sent.destination,
+                Destination::Script | Destination::Worker | Destination::SharedWorker
+            );
+            let is_sent = !ask.marks.forced && !ask.marks.pinned
+                || file.is_some() && (is_script || !is_visits_alone);
             let answer = match file {
                 _ if is_shown => Answer::Failed,
                 Some(file) => {
@@ -434,7 +435,5 @@ fn main() {
     println!("it ended as {end}");
     let again = explorer.counts.again;
     println!("{again} units of work to come back to worlds that had gone");
-    let hwm = std::fs::read_to_string("/proc/self/status").unwrap(); let hwm = hwm.lines().find(|l| l.starts_with("VmHWM")).unwrap().to_owned();
-    println!("MEMORY {} MB counted at the end, {} of the heap, {hwm}; {}", renderer_heap::taken() >> 20, explorer.heap_taken() >> 20, explorer.says_queue());
     println!("{count} records, {done} work");
 }

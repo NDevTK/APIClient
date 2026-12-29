@@ -18,6 +18,7 @@ use crate::warm::{Behind, Warm};
 use crate::way::Way;
 use renderer_base::hash::Seeded;
 use renderer_js::store::Name;
+use renderer_page::service_workers::made::Made;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::rc::Rc;
@@ -63,6 +64,8 @@ pub(crate) enum To {
     Question((u32, u32), bool),
     /// Where the page takes a message, in this round of acts: one that is loaded further does something else.
     Message(u32),
+    /// Where a service worker has a listener for this.
+    Serve(Made, u32),
     /// Where it takes a click, on an element of this kind.
     Click(Name, u32),
     /// Where it has fields that a person fills, and then clicks a button of this kind, or presses Enter in one of this kind.
@@ -95,6 +98,8 @@ pub(crate) struct Rank {
     pub brought: bool,
     /// In how many turns in a row it went on by its own clock, or by one more answer to the same request, and came to nothing new.
     pub ticks: u32,
+    /// It asked for a script that no path had asked for, and has not come to rest behind that.
+    pub loads: bool,
     /// The arm of the call on its path that nothing in the page made.
     pub call: Option<Arm>,
     /// How many questions its path was asked.
@@ -106,7 +111,7 @@ pub(crate) struct Rank {
     pub turns: u32,
     /// When it was put here first.
     came: Option<u64>,
-    /// It is in what the page does at an act of others: when that began, and how many turns it had.
+    /// It is in what the page does at an act of others, or in what loads a new script: when that began, and how many turns it had.
     pub goes_on: bool,
     began: Option<u64>,
     acted: u32,
@@ -702,7 +707,7 @@ impl Queue {
         for (to, arm) in &self.numbers {
             let of = match to {
                 To::Question(..) => &mut all[0],
-                To::Message(_) | To::Click(..) | To::Fill(..) => &mut all[1],
+                To::Message(_) | To::Serve(..) | To::Click(..) | To::Fill(..) => &mut all[1],
                 To::Site(_)
                 | To::Reply(_)
                 | To::Item(_)
@@ -867,12 +872,6 @@ impl Queue {
         self.sides_of(question).next().is_some()
     }
 
-    pub fn says(&self) -> String {
-        let mut n = [0; 5];
-        for item in self.lanes.values().flat_map(|lane| lane.waiting.values()) { n[match item { Item::World(_) => 0, Item::Side(_) => 1, Item::Seek(_) => 2, Item::Attack(_) => 3, _ => 4 }] += 1; }
-        format!("{n:?} of paths, sides, searches, attacks, gone; {} opened", OPENED.get())
-    }
-
     /// Lets the worlds go of those that wait, those first that have their turn last, until there is room.
     pub fn let_go(&mut self, mut has_room: impl FnMut() -> bool) -> bool {
         // Each lane has its share of the work, so the last of the longest waits longest.
@@ -903,5 +902,3 @@ impl Queue {
             })
     }
 }
-
-thread_local! { pub(crate) static OPENED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }

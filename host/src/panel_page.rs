@@ -53,6 +53,11 @@ impl PanelPage {
     /// Its process ended.
     pub fn ended(&mut self) {
         self.own.ended();
+        self.forgets();
+    }
+
+    /// Nothing of the states before the next one stays here, and their links ask nothing.
+    pub fn forgets(&mut self) {
         self.given.clear();
         self.rows.clear();
     }

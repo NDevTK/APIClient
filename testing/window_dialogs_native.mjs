@@ -52,7 +52,7 @@ let count = 0;
 /* What the person does, and the page that stands before them then, darker where a dialog does. */
 const step = (what, acts, page, asks = false) => {
   const file = join(dir, `${count++}.ppm`);
-  lines.push(...[acts].flat(), 'wait 900', `picture ${file}`);
+  lines.push(`says ${what.replaceAll(' ', '-')}`, ...[acts].flat(), 'wait 900', `picture ${file}`);
   rows.push([what, file, page, asks]);
 };
 const click = (x, y) => [`move ${x} ${y}`, 'press', 'release'];

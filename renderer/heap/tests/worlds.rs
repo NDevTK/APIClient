@@ -901,7 +901,7 @@ fn each_record_that_a_world_reaches_is_shown_once() {
     assert_eq!((shown, count), (expected, 133));
 }
 
-/// Of those made since a moment also what a record of before names by now, though a world that stands beside this one shares that record.
+/// Of those made since a moment also what a record of before names by now, though the world was forked once more since.
 #[test]
 fn each_record_made_since_is_shown() {
     let heap = Heap::new(&[Kind::of::<Node>()], 1 << 30);
@@ -912,19 +912,19 @@ fn each_record_made_since_is_shown() {
     world.set_anchor(top);
     let beside = world.fork();
     let from = world.now();
-    for count in [1, 2, 3] {
+    for count in [1, 2] {
         let (r, node) = world.mem.make::<Node>(0);
         node.count = count;
-        if count < 3 {
-            let to = world.mem.edit(if count == 1 { old } else { top });
-            to.right = Value::handle::<NODE, _>(r);
-        }
+        let to = world.mem.edit(if count == 1 { old } else { top });
+        to.right = Value::handle::<NODE, _>(r);
     }
     let shown = |world: &World, from| {
         let mut shown = Vec::new();
         world.each_since::<Node>(from, &mut |_, node| shown.push(node.count));
         shown
     };
+    assert_eq!(shown(&world, from), [1, 2]);
+    drop(world.fork());
     assert_eq!(shown(&world, from), [1, 2]);
     assert_eq!(shown(&world, 0), [0, 0, 1, 2]);
     let mine = world.switch(beside);

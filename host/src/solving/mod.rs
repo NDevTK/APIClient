@@ -2628,7 +2628,8 @@ impl Solving {
         let is_done = solver.is_some_and(Worker::is_done);
         let done = solver.map(|solver| solver.done);
         heard.done = done.filter(|_| is_done && !page.is_told);
-        page.is_told = is_done;
+        let is_ended = solver.is_none_or(|solver| solver.state == State::Ends);
+        page.is_told = is_done || is_ended && page.is_told;
         page.lets_go(zone);
         let is_over = page.visit.as_ref().is_none_or(|of| of.state == State::Ends);
         let is_gone = page.visit.is_none() && page.solver.is_none();
@@ -3780,19 +3781,25 @@ impl Solving {
         part(all, live, has_shown.then_some(Some(page) == shown))
     }
 
-    /// Ends the solver of the page that the person sees where its paths take all the memory that there is for it.
-    pub fn end_full(&mut self, shown: Option<PageId>, room: u64) {
+    /// Where the paths of the page that the person sees take all the memory that there is for them, one of the solvers beside it ends, the oldest first, and its
+    /// own where there is none. Whether room comes back, as with `end_one`.
+    pub fn end_full(&mut self, shown: Option<PageId>, room: u64) -> bool {
         let is_full = |of: &Worker| of.state == State::Rests(Waits::Memory);
         let solver = shown.and_then(|id| self.pages.get(&id)?.solver.as_ref());
         let Some((id, solver)) = shown.zip(solver.filter(|of| is_full(of))) else {
-            return;
+            return false;
         };
-        if !solver.goes_on_with(self.part_of(id, shown, room), true) {
-            let page = self.pages.get_mut(&id).expect("just seen");
-            let solver = page.solver.as_mut().expect("just seen");
-            page.full = Some(solver.holds);
-            solver.end();
+        if solver.goes_on_with(self.part_of(id, shown, room), true) {
+            return false;
         }
+        if self.solvers().any(|(of, _)| of != id) {
+            return self.end_one(shown);
+        }
+        let page = self.pages.get_mut(&id).expect("just seen");
+        let solver = page.solver.as_mut().expect("just seen");
+        page.full = Some(solver.holds);
+        solver.end();
+        true
     }
 
     /// Has the solvers that rest and nobody sees give back what they have beyond their part, which one has that stands still, or waits for a moment
@@ -3842,6 +3849,8 @@ impl Solving {
             },
             _ => match page.and_then(|page| page.full) {
                 Some(memory) => Standing::Full(memory),
+                // It was ended once it had nothing left.
+                None if page.is_some_and(|page| page.is_told) => Standing::Done,
                 None => Standing::Gone,
             },
         }
@@ -3852,6 +3861,21 @@ impl Solving {
         let page = self.pages.get(&id);
         let visit = page.and_then(|page| page.visit.as_ref());
         visit.is_some_and(|visit| visit.state != State::Ends)
+    }
+
+    /// Whether a visit goes on that is a page of the site of this host, or is in one. A shared worker or a service worker is no page: the person sees
+    /// none of it, and it may go on for long.
+    pub fn visits_site(&self, host: &str) -> bool {
+        let mut pages = self.pages.iter();
+        pages.any(|(id, page)| page.is_heard() && page.is_at(host) && !self.is_workers(*id))
+    }
+
+    /// Ends each renderer of those pages. What the zone has of a page goes with the last of them.
+    pub fn ends_site(&mut self, host: &str) {
+        for page in self.pages.values_mut().filter(|page| page.is_at(host)) {
+            page.visit.iter_mut().for_each(Worker::end);
+            page.solver.iter_mut().for_each(Worker::stop);
+        }
     }
 
     /// Ends the solvers that have nothing left, but for that of the page that is shown, which the person may yet ask for more. Of the pages that
@@ -3964,6 +3988,14 @@ fn is_heard_of_hidden(event: &Event) -> bool {
 }
 
 impl Visited {
+    /// Whether it is of the site of this host, or in a page of that.
+    fn is_at(&self, host: &str) -> bool {
+        let own = Site::of_origin(self.document.origin());
+        let shown = self.roots.values().map(|of| &of.site);
+        let mut all = shown.chain([&own, &self.top_level_site]);
+        all.any(|site| site.host() == Some(host))
+    }
+
     /// Whether its visit goes on.
     fn is_heard(&self) -> bool {
         let visit = self.visit.as_ref();

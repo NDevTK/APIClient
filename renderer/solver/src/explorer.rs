@@ -19,6 +19,7 @@ use crate::plan::Plan;
 use crate::queue::{BESIDE, Queue, Rank, To, Turn};
 use crate::record::{self, Better, Record};
 use crate::recorder::Recorder;
+use crate::shorter::Asks;
 use crate::sources::{Read, Source};
 use crate::stand::{Parts, Replay, Stand, drifts};
 use crate::stands::{self, Examples};
@@ -123,6 +124,8 @@ pub(crate) struct Aim {
     fills: Option<u32>,
     /// How many made up replies the path had that it is led after.
     pub made: u32,
+    /// The path is to ask for this with fewer steps, and nothing else.
+    pub asks: Option<Asks>,
 }
 
 impl Seek {
@@ -152,6 +155,17 @@ impl Aim {
             attack: Some(attack),
             fills: None,
             made: 0,
+            asks: None,
+        }
+    }
+
+    /// To ask for something with fewer steps.
+    pub fn to_ask(asks: Asks, rank: Rank) -> Aim {
+        Aim {
+            asks: Some(asks),
+            fills: None,
+            rank,
+            ..Aim::fill(&Way::default())
         }
     }
 
@@ -172,6 +186,7 @@ impl Aim {
             rank: Rank::default(),
             fills: Some(of.questions()),
             made: of.made.len(),
+            asks: None,
         }
     }
 
@@ -510,6 +525,8 @@ pub struct Explorer<'s> {
     reads_name: bool,
     /// Whether a message was posted to the page.
     pub(crate) has_posted: bool,
+    /// The scope of the service worker that is solved, if one is.
+    pub(crate) scope: Option<String>,
     /// Whether the person clicked.
     pub(crate) has_clicked: bool,
     pub(crate) has_filled: bool,
@@ -689,6 +706,7 @@ impl<'s> Explorer<'s> {
             is_apart: visit.is_apart,
             reads_name: false,
             has_posted: false,
+            scope: visit.runs.map(|runs| runs.registration.scope.clone()),
             has_clicked: false,
             has_filled: false,
             unreached: BTreeSet::new(),
@@ -777,6 +795,7 @@ impl<'s> Explorer<'s> {
             let waits = |what| format!("{what} had no turn yet, and the page hears it");
             match &kind[..] {
                 "message" if self.is_apart => Some(format!("{APART}: a message to the page")),
+                "message" if self.scope.is_some() => None,
                 "message" => (!self.has_posted).then(|| waits("a message of another page")),
                 kind if CLICKS.contains(&kind) => {
                     (!self.has_clicked).then(|| waits("a click of the person"))
@@ -864,9 +883,6 @@ impl<'s> Explorer<'s> {
         self.is_short = is_over(self);
         self.is_short
     }
-
-    pub fn heap_taken(&self) -> usize { self.heap.taken() }
-    pub fn says_queue(&self) -> String { self.queue.says() }
 
     /// Takes the next in turn on by as much work. What still waits.
     pub fn turn(&mut self, quantum: u32) -> Waits {
@@ -1006,8 +1022,11 @@ impl<'s> Explorer<'s> {
     }
 
     fn is_done(&self, aim: Option<&Aim>) -> bool {
-        let attack = aim.and_then(|aim| aim.attack.as_ref());
-        attack.is_some_and(|attack| self.is_moot(attack))
+        let Some(aim) = aim else {
+            return false;
+        };
+        aim.attack.as_ref().is_some_and(|of| self.is_moot(of))
+            || aim.asks.is_some_and(|of| self.attacks_on.is_moot(&of))
     }
 
     /// Puts a search where it waits.
@@ -1096,6 +1115,10 @@ impl<'s> Explorer<'s> {
     /// What goes on in its place.
     fn given(&mut self, aim: &mut Aim) -> Option<Item> {
         if let Some(attack) = aim.attack.take() {
+            // The longer one stays as it was told.
+            if attack.shorter.is_some() {
+                return None;
+            }
             return Some(Item::Attack(attack.next(false).into()));
         }
         let arm = aim.arm.take()?;
@@ -1506,7 +1529,8 @@ impl<'s> Explorer<'s> {
         }
         let (way, rank) = (&here.way, &mut here.rank);
         rank.had_turn(here.brings, here.ticks);
-        rank.goes_on = way.acting != Acting::Over;
+        // Half a script brings nothing, as half an act does.
+        rank.goes_on = way.acting != Acting::Over || rank.loads;
         // One that is led to an arm is there for that until it came.
         if here.aim.is_none() {
             rank.asked = way.questions();
@@ -1643,22 +1667,10 @@ impl<'s> Explorer<'s> {
             } else if is_as_visits {
                 drop(self.pages.happened(&mut self.world));
             }
-            {
-                use std::sync::OnceLock; static W: OnceLock<(u64, u64)> = OnceLock::new();
-                let (lo, hi) = *W.get_or_init(|| { let of = |n: &str| std::env::var(n).ok().and_then(|v| v.parse().ok()).unwrap_or(0); (of("W_LO"), of("W_HI")) });
-                if hi > 0 {
-                    let end = here.way.work + work.charged() - counted;
-                    let all = renderer_base::LOG.with(|log| std::mem::take(&mut *log.borrow_mut()));
-                    if here.way.work <= hi {
-                        println!("WRUN again {} of {} q {} {} to {end} {rest:?} MOMENT {} {} due {:?} did {:?}", here.is_made_again(), here.way.acts.len(), here.way.questions(), here.way.work, self.pages.begun(&self.world), here.way.stood, here.way.due.first().map(|of| of.at), here.way.acts.last().map(|of| of.at));
-                        for (c, units, at) in all { let cum = here.way.work + c.saturating_sub(counted); if cum >= lo && cum <= hi { println!("W {cum} {units} {}:{}", at.file(), at.line()); } }
-                    }
-                }
-                renderer_base::LOGS.set(hi > 0);
-            }
             here.way.work += work.charged() - counted;
             counted = work.charged();
             here.way.acting = here.way.acting.behind(&rest);
+            here.rank.loads &= !matches!(rest, Rest::Waits { requests: 0, .. } | Rest::Done);
             if is_visit && here.brings {
                 self.brought = here.way.work;
                 self.idles = None;
@@ -2444,7 +2456,6 @@ impl<'s> Explorer<'s> {
 
     /// What has the first turn of a side: the search for a text that leads there, or the side itself with its answer given.
     fn opens(&mut self, side: Side) -> Option<Item> {
-        crate::queue::OPENED.set(crate::queue::OPENED.get() + 1);
         let Side {
             from,
             root,
@@ -2498,6 +2509,7 @@ impl<'s> Explorer<'s> {
             rank,
             question: from.questions(),
             made: from.made.len(),
+            asks: None,
             before: from.answers().clone(),
             answer,
             free: from.given() == 0,
