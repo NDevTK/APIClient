@@ -19,7 +19,7 @@ use crate::sheets::{self, Styled};
 use crate::shown;
 use crate::state::States;
 use crate::tree::is_connected;
-use crate::{image, platform, rendering, svg_files, window};
+use crate::{image, intersection, platform, rendering, svg_files, window};
 use renderer_base::Work;
 use renderer_css::containers;
 use renderer_css::counter_style::CounterStyles;
@@ -1126,7 +1126,7 @@ pub fn keep(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, to: 
     let zoom = window::sizes(interpreter, mem).zoom;
     let [left, top] = to.map(LayoutUnit::pixels);
     let to = [left, top, zoom].map(Value::number);
-    rendering::cross_again(interpreter, mem);
+    intersection::is_scrolled(interpreter, mem);
     let frames = rendering::of(interpreter, mem);
     let frames = mem.edit(frames);
     frames.scrolled = frames.scrolled.wrapping_add(1);
