@@ -121,6 +121,7 @@ fn stays(request: u32, words: &[u8], is_heard: bool) -> Vec<Act> {
 
 /// What it has service workers do, of which it is none and has none, at this address.
 fn serves(script: &str, far: &str) -> Vec<Act> {
+    use apiclient_messages::routes::{Condition, Route, Source};
     use service_workers::{Does, Kind, ViaCache};
     let address = |of: &str| Str::new(of).expect("short");
     let registers = |script: &str, scope: &str| Does::Registers {
@@ -130,6 +131,10 @@ fn serves(script: &str, far: &str) -> Vec<Act> {
         via_cache: ViaCache::Imports,
     };
     let client = || Str::new("x").expect("short");
+    let route = Route {
+        condition: List::new(vec![Condition::Not, Condition::Or { count: 9 }]).expect("two"),
+        source: Source::Cache { name: Str::cut("") },
+    };
     let all = [
         Does::Finds,
         registers(far, script),
@@ -157,6 +162,9 @@ fn serves(script: &str, far: &str) -> Vec<Act> {
         Does::Navigates {
             client: client(),
             address: address(far),
+        },
+        Does::Routes {
+            routes: List::new(vec![route]).expect("one"),
         },
     ];
     asks_own(all.map(|does| Own::Workers { does }).into())
@@ -2081,7 +2089,6 @@ fn asks_by_itself(
                 is_awaited: false,
                 memory: 0,
                 done: 0,
-                again: 0,
             };
             channel.write_all(&frame(&rests)).expect("the zone hears");
         }
@@ -2672,7 +2679,6 @@ fn goes_round(
                 is_awaited: false,
                 memory: 0,
                 done: 0,
-                again: 0,
             };
             channel.write_all(&frame(&rests)).expect("the zone hears");
         }

@@ -188,15 +188,9 @@ impl<'s> Interpreter<'s> {
                         call.callee = known;
                         continue;
                     }
-                    if !call.constructs() && spot::is_given_fetch(self.store, mem, call.callee) {
-                        Assumed::Given.mark(mem, self.path);
-                        call.callee = self.global(mem, self.path, self.store.name("fetch"));
-                        call.this = Value::UNDEFINED;
-                        continue;
-                    }
                     if call.constructs()
                         || self.is_of_page(mem, call.callee)
-                        || spot::may_be_function(self.store, mem, call.callee)
+                        || spot::is_of_scope(self.store, mem, call.callee)
                     {
                         let row = call.arguments.row(mem);
                         let given = [call.callee, call.this, call.new_target, row];
@@ -257,7 +251,7 @@ impl<'s> Interpreter<'s> {
                     let given = [call.callee, call.this, call.new_target, row];
                     return Leave::Call(Machine::ProxyCall, operands(given));
                 }
-                Class::Json if spot::may_be_function(self.store, mem, call.callee) => {
+                Class::Json if spot::is_of_scope(self.store, mem, call.callee) => {
                     let row = call.arguments.row(mem);
                     let given = [call.callee, call.this, call.new_target, row];
                     return Leave::Call(Machine::CallUnknown, operands(given));
@@ -1060,11 +1054,11 @@ pub const WHOSE: &str = "whose";
 /// Calls an unknown whose example is a function of the page, or makes an object by one: the path is asked whether it is that function. The
 /// function, `this`, new.target and a `Row` of the arguments.
 ///
-/// One that [`spot::may_be_function`] is the page's own that has its name, where the host says one, and else gives a member `()` of it, which is
-/// sought as all else there is. It is taken to do nothing then, and to give the same at each call with the same first word.
+/// One that stands in the scopes around a function that nobody made is the page's own that has its name, where the host says one, and else gives
+/// a member `()` of it, which is sought as all else there is. It is taken to do nothing then, and to give the same at each call.
 pub fn call_of_page(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
-        0 if spot::may_be_function(s.interpreter.store, s.mem, s.at(A)) => {
+        0 if spot::is_of_scope(s.interpreter.store, s.mem, s.at(A)) => {
             let whose = Value::name(s.interpreter.store.name(WHOSE).0);
             return s.run(Machine::Host, [whose, s.at(A)], OWN, 1);
         }
@@ -1080,21 +1074,7 @@ pub fn call_of_page(s: &mut Step<'_, '_>) -> Next {
                     arguments: Args::of_row(s.mem, s.at(D)),
                 });
             }
-            // `get('page')` gives another value than `get('sort')`.
-            let first = s.mem.get(Row::at(s.at(D))).cells.get(s.mem, 0);
-            let first = first
-                .and_then(|v| v.as_name())
-                .map(|name| s.interpreter.store.text(Name(name)).to_string());
-            let is_word = |text: &String| {
-                !text.is_empty()
-                    && text
-                        .chars()
-                        .all(|c| c.is_alphanumeric() || "-_.".contains(c))
-            };
-            let gives = s
-                .interpreter
-                .store
-                .name(&format!("({})", first.filter(is_word).unwrap_or_default()));
+            let gives = s.interpreter.store.name("()");
             return s.get_name(s.at(A), gives, OWN, 2);
         }
         2 => return Next::Return(s.at(OWN)),

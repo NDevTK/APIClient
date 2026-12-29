@@ -236,8 +236,6 @@ choice! {
             memory: u64,
             /// How much work the document did since it was committed, of which `Solve` gives it so much at once.
             done: u64,
-            /// How much of that went into making paths again whose worlds had gone.
-            again: u64,
         } = 3,
         /// The renderer ends at a check of its own, which it states with its place.
         Crashed {

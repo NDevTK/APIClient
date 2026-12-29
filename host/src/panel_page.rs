@@ -292,8 +292,7 @@ fn tabs(page: &mut Page, state: &PanelState) {
         Solver::Done => Some(("done", "the solver is done")),
         Solver::Stopped => Some(("stopped", "the solver stopped")),
         Solver::Paused => Some(("stopped", "the solver is paused")),
-        Solver::Stands => Some(("stopped", "the solver waits")),
-        Solver::Full(_) => Some(("stopped", "solver out of memory")),
+        Solver::Full => Some(("stopped", "solver out of memory")),
     };
     if let Some((class, says)) = says {
         put!(
@@ -305,19 +304,12 @@ fn tabs(page: &mut Page, state: &PanelState) {
 }
 
 /// Why the solver ended before it had run what it could reach, if it did.
-fn ended(solver: Solver) -> Option<String> {
+fn ended(solver: Solver) -> Option<&'static str> {
     match solver {
         Solver::None | Solver::Running | Solver::Done => None,
-        Solver::Stopped => Some("The solver\u{2019}s engine ended before it was done.".to_owned()),
-        Solver::Paused => Some("The solver gave its memory back before it was done.".to_owned()),
-        Solver::Stands => Some(
-            "The solver stands still: it has too little memory while you are at another tab."
-                .to_owned(),
-        ),
-        Solver::Full(memory) => Some(format!(
-            "The solver ran out of memory at {} before it was done.",
-            crate::downloads::size(memory)
-        )),
+        Solver::Stopped => Some("The solver\u{2019}s engine ended before it was done."),
+        Solver::Paused => Some("The solver gave its memory back before it was done."),
+        Solver::Full => Some("The solver ran out of memory before it was done."),
     }
 }
 
@@ -333,8 +325,7 @@ fn up_to_there(state: &PanelState) -> String {
         count(Tab::Api, "request", "requests"),
     ];
     let more = match state.solver {
-        Solver::Full(_) => "There may be more.",
-        Solver::Stands => "It goes on as you come here.",
+        Solver::Full => "There may be more.",
         _ => "There may be more: reload to try again.",
     };
     format!("Up to there: {}. {more}", found.join(", "))
@@ -730,10 +721,10 @@ fn empty(panel: &PanelState) -> String {
         (_, Solver::None) => "There is no page in this tab yet.",
         (Tab::Findings, Solver::Running) => "Nothing proven yet. The solver is still looking.",
         (Tab::Api, Solver::Running) => "No request found yet. The solver is still looking.",
-        (Tab::Findings, Solver::Stopped | Solver::Paused | Solver::Stands | Solver::Full(_)) => {
+        (Tab::Findings, Solver::Stopped | Solver::Paused | Solver::Full) => {
             "Nothing was proven up to there. That does not make the page safe."
         }
-        (Tab::Api, Solver::Stopped | Solver::Paused | Solver::Stands | Solver::Full(_)) => {
+        (Tab::Api, Solver::Stopped | Solver::Paused | Solver::Full) => {
             "No request was found up to there."
         }
         (Tab::Findings, Solver::Done) => {
@@ -947,8 +938,7 @@ mod tests {
         for (solver, why) in [
             (Solver::Stopped, "engine ended"),
             (Solver::Paused, "gave its memory back"),
-            (Solver::Stands, "stands still"),
-            (Solver::Full(5 << 29), "ran out of memory at 2.5 GB"),
+            (Solver::Full, "ran out of memory"),
         ] {
             state.solver = solver;
             let of = markup(&state);

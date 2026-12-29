@@ -12,7 +12,6 @@ mod callers;
 mod compose;
 mod explorer;
 mod fact;
-mod gone;
 mod in_place;
 mod inside;
 mod kept;
@@ -29,7 +28,6 @@ mod shared;
 mod sources;
 mod stand;
 mod stands;
-mod station;
 mod step;
 mod structure;
 mod table;
@@ -37,7 +35,6 @@ mod tally;
 mod trail;
 mod uncalled;
 mod units;
-mod warm;
 mod way;
 
 pub use attack::{Finding, Sink};
@@ -57,10 +54,8 @@ pub use renderer_page::{
     Act, Aim, Answer, Area, Around, Asks, Became, Bounds, Browser, Choice, Client, Clip, Comes,
     Copied, Destination, Disposition, Edit, Ends, Entry, File, Filter, Flags, Framing, Goes,
     Happened, Heard, Hints, How, Images, Inherited, Keys, Load, Navigated, NavigationType, Noted,
-    Own, Permits, Permitted, Pointer, Post, Reply, Says, Sent, Sizes, Steps, TextPiece, Timing,
-    Visit, Wants, Weighs, Window, fragment_of, others, picker,
+    Own, Permits, Permitted, Pointer, Post, Reply, Routed, Says, Sent, Sizes, Steps, TextPiece,
+    Timing, Visit, Wants, Weighs, Window, fragment_of, others, picker,
 };
 pub use renderer_page::{caches, databases, locks};
 pub use step::{Key, Step};
-
-pub use stand::says_room;

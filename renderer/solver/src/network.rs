@@ -250,9 +250,6 @@ pub(crate) struct Requests {
     page: Option<Open>,
     /// Those of which it knows that they did not leave.
     unsent: Trail<Open>,
-    /// The last moment until which an agent computed while no answer came: none that is known later has one before it, or a path that is made again
-    /// would have it sooner than this one had.
-    passed: Option<f64>,
     pub given: Trail<Given>,
     pub count: u32,
 }
@@ -297,7 +294,11 @@ impl Network {
             heard: 0,
             behind: Behind::Nothing,
         };
-        Requests::start(Some(page))
+        Requests {
+            page: Some(page),
+            ..Requests::default()
+        }
+        .start()
     }
 
     /// The place of the entry for the request of a path, which asks at this moment and behind so many acts. Without them, none is asked that nobody asked yet.
@@ -842,7 +843,6 @@ impl Explorer<'_> {
             false => had.or_else(|| self.next_answer(here)),
         };
         let Some(given) = next.filter(|given| given.at <= until) else {
-            here.way.requests.passed = Some(until);
             return;
         };
         match had {
@@ -857,7 +857,7 @@ impl Explorer<'_> {
         let is_composing = here.way.composing.of.is_some();
         let of = &mut here.way.requests;
         let entries = &self.network.entries;
-        let (mut unsent, passed) = (of.unsent.clone(), of.passed);
+        let mut unsent = of.unsent.clone();
         let mut next: Option<Given> = None;
         of.open.retain(|open| {
             let of = &entries[open.entry as usize];
@@ -865,7 +865,6 @@ impl Explorer<'_> {
                 let now = self.pages.time_of(&self.world, open.id);
                 let came = open.at + took;
                 let at = came.max(now);
-                let at = passed.map_or(at, |passed| at.max(passed.next_up()));
                 if next.is_none_or(|next| came < next.came) {
                     let is_none = false;
                     next = Some(Given {
@@ -1167,17 +1166,12 @@ impl Network {
 
 impl Requests {
     /// What the same path knew as it began.
-    /// `page`: see [`Requests::page`].
-    pub fn start(page: Option<Open>) -> Requests {
+    pub fn start(&self) -> Requests {
         Requests {
-            page,
-            open: page.into_iter().collect(),
+            page: self.page,
+            open: self.page.into_iter().collect(),
             ..Requests::default()
         }
-    }
-
-    pub fn page(&self) -> Option<Open> {
-        self.page
     }
 
     /// Whether the request of this number may have an answer to come.

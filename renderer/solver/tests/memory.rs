@@ -2,7 +2,7 @@
 
 use renderer_heap::{Counting, taken};
 use renderer_page::Visit;
-use renderer_solver::{Answer, Came, Explorer, Reply, Waits};
+use renderer_solver::{Explorer, Waits};
 
 #[global_allocator]
 static MEMORY: Counting = Counting;
@@ -45,7 +45,7 @@ fn a_page_with_more_paths_than_memory_ends_with_what_was_found() {
     let asks = (0..60).map(|i| format!("if (unknown('h{i}', '') === 'a') n++;"));
     let source: String = asks.collect();
     let markup = format!("<script>var n = 0; {source} print(n);</script>");
-    let mut explorer = Explorer::within(1 << 25, &store, &markup, &Visit::of(&[]));
+    let mut explorer = Explorer::within(3 << 25, &store, &markup, &Visit::of(&[]));
     explorer.calls_uncalled = false;
     let mut turns = 0;
     while explorer.turn(1000) != Waits::Full {
@@ -105,145 +105,4 @@ fn a_limit_that_falls_takes_worlds_first() {
     assert_eq!((short, full), (free.clone(), 0));
     let (stopped, full) = run(&[(3000, 1 << 20), (3010, 8 << 30)]);
     assert_eq!((stopped, full), (free, 10));
-}
-
-/// What the page did before it asked anything is not done again for each of those that parted behind that.
-#[test]
-fn a_world_is_made_again_from_the_last_station_on_its_way() {
-    let store = renderer_page::asked_store();
-    let arms = (0..20).map(|i| format!("if (unknown('h{i}', '') === 'a') {{ var own = new Array(400000).fill({i}); for (n = 0; n < 60000; n++); throw print(own[7]); }}"));
-    let arms: String = arms.collect();
-    let markup = format!(
-        "<script>var kept = []; for (var n = 0; n < 1000000; n++) if (n % 100 === 0) kept.push(n); {arms}</script>"
-    );
-    let run = |limit: Option<usize>| {
-        let mut explorer = Explorer::new(&store, &markup, &Visit::of(&[]));
-        explorer.calls_uncalled = false;
-        let mut work = 0;
-        while !explorer.ended.iter().any(|end| end.is_visits) {
-            explorer.turn(1000);
-            work += explorer.spent();
-        }
-        limit.into_iter().for_each(|most| explorer.limit(most));
-        while !matches!(explorer.turn(1000), Waits::Nothing | Waits::Again(4..)) {}
-        let mut ends: Vec<_> = explorer
-            .ended
-            .iter()
-            .map(|end| end.printed.join(" "))
-            .collect();
-        ends.sort();
-        (ends, explorer.counts.again, work)
-    };
-    let (free, again, _) = run(None);
-    assert_eq!((free.len(), again), (21, 0));
-    let (short, again, page) = run(Some(6 << 24));
-    println!("{again} units again, the page did {page} before it asked");
-    assert_eq!(short, free);
-    // Each of the twenty would do all that the page did.
-    assert!(again > 0 && again < page * 5);
-}
-
-/// The sides of questions that lie apart, each with a world of its own, come to the same requests though nearly all of them went and were made again.
-#[test]
-fn what_went_comes_to_the_same() {
-    let store = renderer_page::asked_store();
-    let asks = (0..6).map(|i| {
-        format!("if (unknown('h{i}', '') === 'a{i}') of.push({i}); for (n = 0; n < 3000; n++) all[n % 5000 + {i}] = n;")
-    });
-    let asks: String = asks.collect();
-    let markup =
-        format!("<script>var n, all = [], of = []; {asks} fetch('/of?' + of.join());</script>");
-    let run = |limit: Option<usize>| {
-        let mut explorer = Explorer::new(
-            &store,
-            &markup,
-            &Visit::of(&[("location.href", "https://a.test/")]),
-        );
-        explorer.calls_uncalled = false;
-        let mut turns = 0;
-        loop {
-            turns += 1;
-            if let Some(most) = limit.filter(|_| turns % 500 == 0) {
-                explorer.limit(1);
-                explorer.limit(most);
-            }
-            let waits = explorer.turn(1000);
-            let asks = explorer.asks();
-            if asks.is_empty() && matches!(waits, Waits::Nothing | Waits::Again(4..)) {
-                break;
-            }
-            for ask in asks {
-                explorer.came(ask.number, Came::Unsent);
-            }
-        }
-        let mut all: Vec<_> = explorer
-            .records
-            .iter()
-            .map(|of| format!("{:?}", of.address))
-            .collect();
-        all.sort();
-        (all, explorer.counts.again)
-    };
-    let (free, again) = run(None);
-    assert_eq!((free.len(), again), (1 << 6, 0));
-    let (short, again) = run(Some(1 << 30));
-    println!("{again} units again");
-    assert!(again > 0);
-    assert_eq!(short, free);
-}
-
-/// A reply that comes while a worker computes has its moment behind what the worker did by then, and has it again where the page is made again: a build
-/// with asserts compares how much was done at each question.
-#[test]
-fn a_reply_that_came_while_a_worker_computed_comes_so_again() {
-    let store = renderer_page::asked_store();
-    let worker = "onmessage = () => { let n; for (n = 0; n < 800000; n++); postMessage(n); };";
-    let markup = format!(
-        "<script>var count = 0, worker = new Worker('data:text/javascript,' + encodeURIComponent(`{worker}`)); worker.onmessage = () => count++;
-            worker.postMessage(1);
-            fetch('/late').then(() => {{ if (unknown('h', '') === 'a') print('a', count); else print('b', count); }});</script>"
-    );
-    let run = |is_short: bool| {
-        let mut explorer = Explorer::new(
-            &store,
-            &markup,
-            &Visit::of(&[("location.href", "https://a.test/")]),
-        );
-        let (mut late, mut turns) = (None, 0);
-        loop {
-            turns += 1;
-            let waits = explorer.turn(1000);
-            late = late.or(explorer
-                .asks()
-                .into_iter()
-                .find(|ask| ask.sent.address.ends_with("/late")));
-            if turns == 440 {
-                let ask = late.take().expect("the page asks for it");
-                let answer = Answer::Reply(Reply {
-                    status: 200,
-                    body: b"late".to_vec(),
-                    ..Reply::default()
-                });
-                explorer.came(ask.number, Came::Answer { answer, took: 1.0 });
-            }
-            if is_short && turns > 440 && turns % 2 == 0 {
-                explorer.limit(1);
-                explorer.limit(1 << 33);
-            }
-            if turns > 440 && matches!(waits, Waits::Nothing | Waits::Again(4..)) {
-                break;
-            }
-            assert!(turns < 20_000, "it ends");
-        }
-        let ends = explorer.ended.iter().map(|end| end.printed.join(" "));
-        let mut ends: Vec<_> = ends.collect();
-        ends.sort();
-        ends.dedup();
-        (ends, explorer.counts.again)
-    };
-    let (free, _) = run(false);
-    let (short, again) = run(true);
-    println!("{free:?}, {again} units again");
-    assert!(again > 0);
-    assert_eq!(short, free);
 }

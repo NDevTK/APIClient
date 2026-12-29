@@ -234,9 +234,17 @@ impl Fact {
 
     /// Whether no text of any source has the answer, since the page's own units that the text begins with decide it.
     pub fn is_refuted(&self) -> bool {
-        let answer = |begins: &Text| self.test.decided_by(begins);
-        let begins = begins_with(&self.steps);
-        begins.is_some_and(|begins| answer(&begins).is_some_and(|answer| answer != self.yes))
+        let is_whole = |step: &Step| {
+            matches!(
+                step,
+                Step::Known(_) | Step::Of(_) | Step::Made(_) | Step::Join
+            )
+        };
+        let Some(Step::Known(begins)) = self.steps.first() else {
+            return false;
+        };
+        let answer = || self.test.decided_by(begins);
+        self.steps.iter().all(is_whole) && answer().is_some_and(|answer| answer != self.yes)
     }
 
     /// That what the steps make has this text there, which is sought and no page asked.
@@ -282,48 +290,6 @@ impl Fact {
         (self.yes, &self.test, self.pattern, &self.steps).hash(&mut hasher);
         hasher.finish()
     }
-}
-
-/// The page's own units that what the steps make begins with whatever the sources hold, if there are any.
-fn begins_with(steps: &[Step]) -> Option<Text> {
-    // Of each text so far those units, and whether they are all that it has.
-    let mut texts: Vec<(Vec<u16>, bool)> = Vec::new();
-    for step in steps {
-        let next = match step {
-            Step::Known(text) => (text.units().collect(), true),
-            Step::Of(_) | Step::Made(_) => (Vec::new(), false),
-            Step::Join => {
-                let (right, left) = (texts.pop()?, texts.pop()?);
-                match left {
-                    (begins, true) => ([begins, right.0].concat(), right.1),
-                    left => left,
-                }
-            }
-            Step::Cut(cutting) => {
-                let (begins, is_all) = texts.pop()?;
-                match is_all {
-                    true => {
-                        let (from, count) = cutting.of(&begins);
-                        (
-                            begins[from as usize..(from + count) as usize].to_vec(),
-                            true,
-                        )
-                    }
-                    false => {
-                        let (begins, is_all) = cutting.beginning(&begins);
-                        (begins.to_vec(), is_all)
-                    }
-                }
-            }
-            Step::Decode { .. } => {
-                texts.pop()?;
-                (Vec::new(), false)
-            }
-        };
-        texts.push(next);
-    }
-    let (begins, _) = texts.pop()?;
-    (!begins.is_empty()).then(|| Text::from_units(&begins))
 }
 
 /// The digest of what a source was asked, with one more question behind those that had this digest.
