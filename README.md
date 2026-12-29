@@ -65,6 +65,7 @@ cd apiclient-linux-x64
 
 Ubuntu 23.10 and later restrict what the browser's sandbox is built on, so it says so and does not start. Allow this directory's programs once,
 as Ubuntu allows Chrome: `sudo bash apparmor/install.sh "$PWD/*"`. A minimal system may have to add `libxkbcommon-x11-0`.
+`./menu/install.sh` puts the browser with its icon in the desktop's menu, and among the browsers that the system can open links with.
 
 **Windows.** Extract the file, open PowerShell in its directory, clear the mark of a downloaded file once, and start it:
 

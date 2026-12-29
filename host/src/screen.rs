@@ -4,6 +4,7 @@
 
 use std::cell::RefCell;
 
+use apiclient_window::Frame;
 use raster::path::{Area, Rect};
 
 use url::Url;
@@ -22,6 +23,7 @@ use crate::suggestions;
 use crate::tab_strip_model::TabId;
 use crate::text_edit::TextEdit;
 use crate::toolbar;
+use crate::window_frame;
 use crate::zoom_levels::Zooms;
 
 /// What the window shows.
@@ -198,6 +200,8 @@ pub struct Parts {
     /// The first pixel of the panel's edge, and how wide that is. The page ends before it, and the panel begins behind it.
     edge: u32,
     line: u32,
+    /// Who draws the window's frame.
+    pub frame: Frame,
 }
 
 impl Parts {
@@ -216,12 +220,15 @@ impl Parts {
             top: toolbar::height(above, scale).min(height),
             edge: edge.saturating_sub(line),
             line,
+            frame: Frame::default(),
         }
     }
 
     /// The place among so many tabs that the pointer is over there, or beside which of the outer ones.
     pub fn tab_at(self, x: f64, count: usize) -> usize {
-        toolbar::tab_at(self.width, self.scale, x, count)
+        let buttons = toolbar::buttons(self.frame, self.scale);
+        let width = self.width.saturating_sub(buttons);
+        toolbar::tab_at(width, self.scale, x, count)
     }
 
     /// The page's area.
@@ -258,9 +265,7 @@ impl Parts {
 /// The window laid out.
 pub struct Screen {
     parts: Parts,
-    /// The places of the toolbar.
-    bar: toolbar::Places,
-    address: Option<EditLine>,
+    bar: toolbar::Laid,
     sheet: Sheet,
     dialog: Option<page_dialog::Layout>,
     downloads: Option<download_box::Layout>,
@@ -275,11 +280,11 @@ impl Screen {
     /// `pointer`: where that is, in the window's pixels.
     pub fn of(shown: &Shown, parts: Parts, pointer: (f64, f64), texts: &mut OwnTexts) -> Screen {
         let mut sheet = Sheet::default();
-        let (bar, address) = toolbar::lay_out(shown, parts.width, parts.scale, &mut sheet, texts);
+        let whole = (parts.width, parts.frame);
+        let bar = toolbar::lay_out(shown, whole, parts.scale, &mut sheet, texts);
         let mut screen = Screen {
             parts,
             bar,
-            address,
             sheet,
             dialog: None,
             downloads: None,
@@ -304,7 +309,7 @@ impl Screen {
             width: page.width.saturating_sub(beside),
             ..page
         };
-        let mut bar = screen.bar.iter();
+        let mut bar = screen.bar.places.iter();
         let below = bar.find(|(_, act)| *act == Act::Address);
         let suggestions = shown.suggestions.as_ref().zip(below);
         screen.suggestions = suggestions
@@ -379,12 +384,20 @@ impl Screen {
             Some(Part::Cross) => return Some(Act::DialogCloses),
             None => {}
         }
-        let holds = |area: &Rect| {
-            (f64::from(area.left)..f64::from(area.right)).contains(&x)
-                && (f64::from(area.top)..f64::from(area.bottom)).contains(&y)
-        };
-        let on = self.bar.iter().rfind(|(area, _)| holds(area));
+        let places = &self.bar.places;
+        let on = places.iter().rfind(|(area, _)| holds(area, (x, y)));
         on.map(|(_, act)| *act)
+    }
+
+    /// What of the window's own frame is there.
+    pub fn frame_at(&self, at: (f64, f64)) -> Option<window_frame::Part> {
+        let frame = &self.bar.frame;
+        let on = frame.iter().rfind(|(area, _)| holds(area, at));
+        let part = on.map(|(_, part)| *part)?;
+        match part {
+            window_frame::Part::Grip if self.at(at).is_some() => None,
+            part => Some(part),
+        }
     }
 
     /// The line that the person writes in at this window pixel.
@@ -400,7 +413,7 @@ impl Screen {
     fn lines(&self) -> impl Iterator<Item = &EditLine> {
         let dialog = self.dialog.iter().flat_map(|of| &of.lines);
         let find = self.find.iter().filter_map(|of| of.line.as_ref());
-        self.address.iter().chain(find).chain(dialog)
+        self.bar.line.iter().chain(find).chain(dialog)
     }
 
     /// Which char of its text is there.
@@ -468,6 +481,11 @@ impl Screen {
         });
         target.copy_from_slice(pixels);
     }
+}
+
+fn holds(area: &Rect, (x, y): (f64, f64)) -> bool {
+    (f64::from(area.left)..f64::from(area.right)).contains(&x)
+        && (f64::from(area.top)..f64::from(area.bottom)).contains(&y)
 }
 
 fn area(of: Place) -> Rect {
