@@ -28,6 +28,7 @@ use renderer_css::matching::Elements;
 use renderer_css::numeric::Unit;
 use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::pseudo::State;
+use renderer_css::recalc::Told;
 use renderer_css::resolved::{self, Resolved, Used};
 use renderer_css::resolver::Said;
 use renderer_css::style::Style;
@@ -126,6 +127,8 @@ pub struct Making {
     is_between: AtomicBool,
     /// All was asked for that they want.
     asked: AtomicBool,
+    /// See `Making::placed`.
+    placed: Mutex<Arc<()>>,
     /// Where they stand, as they were scrolled when a point of the window was asked for last, among those of others, by this.
     places: Recent,
     this: Arc<()>,
@@ -174,10 +177,13 @@ impl Making {
         let layouts = kept.get_or_insert_default().clone();
         let places = held(&layouts).places.clone();
         let before = before.filter(|before| Arc::ptr_eq(&before.layouts, &layouts));
+        let is_done = before.is_some_and(Making::is_done);
         let boxes = before.and_then(|before| match &*held(&before.stage) {
             Some(Stage::Done(_, boxes)) => Some(boxes.clone()),
             _ => held(&before.before).clone(),
         });
+        let placed = before.filter(|_| is_done);
+        let placed = placed.map_or_else(Arc::default, |before| held(&before.placed).clone());
         Making {
             layouts,
             stage: Mutex::default(),
@@ -185,6 +191,7 @@ impl Making {
             by_examples: AtomicBool::new(false),
             is_between: AtomicBool::new(false),
             asked: AtomicBool::new(false),
+            placed: Mutex::new(placed),
             places,
             this: Arc::default(),
         }
@@ -212,10 +219,14 @@ impl Making {
                         break Poll::Pending;
                     };
                     let mut before = held(&self.before);
+                    let mut stand = false;
                     *before = before.take().zip(told).map(|(mut boxes, told)| {
-                        boxes.changed(store, mem, &told);
+                        stand = boxes.changed(source, &mut layouts.contents, &told);
                         boxes
                     });
+                    if !stand {
+                        *held(&self.placed) = Arc::default();
+                    }
                     match tree::root(mem, document) {
                         Some(root) => {
                             let builder = Builder::new(mem, root, before.clone());
@@ -285,7 +296,7 @@ impl Making {
                         break Poll::Pending;
                     };
                     let Asked { of, id, size } = rests.asked;
-                    boxes.changed_in((store, mem), of, told.as_deref());
+                    boxes.changed_in((store, mem), of, told.map(Told::all).as_deref());
                     let inside = Builder::inside(mem, boxes, of, id, size);
                     Stage::Boxes(Box::new(inside), Some(rests))
                 }
@@ -404,6 +415,11 @@ impl Making {
     /// What stands for these boxes and for no others, however long it is kept.
     pub fn this(&self) -> Weak<()> {
         Arc::downgrade(&self.this)
+    }
+
+    /// The same for these and for others that stand where they do, each as large, whose styles alone are others.
+    pub fn placed(&self) -> Weak<()> {
+        Arc::downgrade(&held(&self.placed))
     }
 
     /// Whether they are made, and by nothing that the path has not settled.

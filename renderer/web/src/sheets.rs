@@ -32,7 +32,7 @@ use renderer_css::media::Media;
 use renderer_css::motion;
 use renderer_css::numeric::Unit;
 use renderer_css::pseudo::Element as Pseudo;
-use renderer_css::recalc::{Moved, Past};
+use renderer_css::recalc::{Moved, Past, Told};
 use renderer_css::resolver::{Maker, Resolver, Said};
 use renderer_css::rules::{InLayer, Rules, Used};
 use renderer_css::scheme::Schemes;
@@ -1597,7 +1597,7 @@ impl Styled {
     }
 
     /// `Resolver::take_told`, once all changes are followed up.
-    pub fn told(&self, answers: &Answers<'_>, work: &mut Work) -> Poll<Option<Vec<Ref<Node>>>> {
+    pub fn told(&self, answers: &Answers<'_>, work: &mut Work) -> Poll<Option<Told>> {
         let (mut resolver, mut maker) = (held(&self.resolver), held(&self.maker));
         let of = self.matching(answers);
         let step = resolver.follow(&mut maker, &self.scopes, of, work);

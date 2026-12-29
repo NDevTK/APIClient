@@ -61,6 +61,10 @@ pub fn change(page: &mut Page, random: &mut Random, outside: &mut Vec<Ref<Node>>
                 ("disabled", &[""][..]),
                 ("title", &["t", "u"][..]),
                 ("style", &["top: 1px", "font-size: 2em", "--v1: 7"][..]),
+                (
+                    "style",
+                    &["color: red", "opacity: 0.5; color: blue", ""][..],
+                ),
             ]);
             let value = text::of_str(mem, random.of(values));
             let name = QName::plain(store.name(name));
