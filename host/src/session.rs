@@ -5704,6 +5704,7 @@ impl Session {
                 }
             }
             PersonAct::Closes => self.window_closes(at),
+            PersonAct::Away => self.locks_all(),
             PersonAct::Display(display) => view.display = Some(display),
             PersonAct::Areas(sizes) => view.areas = sizes,
             PersonAct::Follows(asked) => view.full.follows(asked),

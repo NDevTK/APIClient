@@ -11,7 +11,7 @@
 //!   look <x> <y> <width> <height> | changed   from now on, state each change of the picture there | until one came: `@CAME <ms>` from the `look` on
 //!   picture <file>                       the window as it is now, kept as a binary PPM
 //!   clipboard | copied <text> | unframed   from now on, the system's in place of its own | another program puts this there | no frame is the system's
-//!   permits <origin> <name> granted | denied | prompt   what they allow that site from now on, by the permission's name
+//!   permits <origin> <name> granted | denied | prompt | away   what they allow that site from now on | the screen locks, or the machine sleeps
 //!   drawn | says <word> | close   until the page is there as it is now, with images and frames | `@SAYS <word>` on stderr, behind all above | its close button
 
 use std::collections::{BTreeMap, VecDeque};
@@ -128,6 +128,7 @@ fn parse(script: &str) -> Result<Vec<Act>, String> {
                 let files = f[1..].iter().map(std::path::PathBuf::from);
                 acts.push(Act::Input(Input::Files(files.collect())));
             }
+            ("away", 1) => acts.push(Act::Input(Input::Away)),
             ("fall", 1) => acts.push(Act::Input(Input::Falls)),
             ("wheel", 3) => {
                 acts.push(Act::Input(Input::Wheel {
@@ -211,7 +212,7 @@ fn modified(mut input: Input, down: &mut Modifiers) -> Input {
         Input::Wheel { delta, modifiers } => {
             (*delta, *modifiers) = (crate::way_of(*delta, *down), *down);
         }
-        Input::Came | Input::Left | Input::Files(_) | Input::Falls => {}
+        Input::Came | Input::Left | Input::Files(_) | Input::Falls | Input::Away => {}
         Input::Key(key) => key.modifiers = *down,
     }
     input
