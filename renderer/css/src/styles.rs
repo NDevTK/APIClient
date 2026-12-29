@@ -132,6 +132,43 @@ fn ids() -> &'static Ids {
     })
 }
 
+/// Whether no other computed value of an element goes by that of the longhand, nor what else its style says of it.
+pub(crate) fn is_apart(at: u16) -> bool {
+    static ALL: OnceLock<HashSet<u16>> = OnceLock::new();
+    const NAMES: [&str; 28] = [
+        "opacity",
+        "transform",
+        "translate",
+        "rotate",
+        "scale",
+        "filter",
+        "backdrop-filter",
+        "clip-path",
+        "offset-distance",
+        "background-color",
+        "box-shadow",
+        "fill",
+        "stroke",
+        "stroke-dashoffset",
+        "top",
+        "right",
+        "bottom",
+        "left",
+        "width",
+        "height",
+        "min-width",
+        "min-height",
+        "max-width",
+        "max-height",
+        "margin-top",
+        "margin-right",
+        "margin-bottom",
+        "margin-left",
+    ];
+    let all = ALL.get_or_init(|| NAMES.into_iter().map(longhand).collect());
+    all.contains(&at)
+}
+
 /// The custom properties that are registered.
 pub type Registry = HashMap<Name, Registered, Seeded>;
 
@@ -153,6 +190,8 @@ pub struct On<'a> {
     pub kind: Kind,
     /// What transitions declare are the values that the element had, which stay as they are.
     pub is_past: bool,
+    /// `Style::is_styled` where something moves over the style that says it: Chrome 159 draws a control by what the page set, and not by what moves.
+    pub is_styled: Option<bool>,
 }
 
 /// An element that is there: its style, that of the root of its tree and the sizes of the containers around it.
@@ -346,6 +385,45 @@ impl Styles {
         own.as_deref() == value.as_ref()
     }
 
+    /// The style of an element with these declarations over all that made it, each of a longhand that `is_apart`.
+    pub(crate) fn over(
+        &mut self,
+        store: &Store,
+        on: &On<'_>,
+        style: &Style,
+        all: &[Declared<'_>],
+    ) -> Style {
+        let mut cascade = std::mem::take(&mut self.cascade);
+        cascade.run(all);
+        let own = (&*style.variables, &*style.alone);
+        let given = self.given(store, on, (all, &cascade), &cascade.set, own);
+        let initial = self.initial.clone();
+        let around = (on.around.unwrap_or(&initial), (&*initial, on.root));
+        let mut making = Making::new(&self.environment, all, around.0, around.1, on);
+        making.rows = std::array::from_fn(|row| Err(&style.rows[row]));
+        making.has_font = true;
+        making.context = Context {
+            size: pixels(style, ids().font_size),
+            line: line(style),
+            dark: style.is_dark,
+            zoom: style.zoom,
+            vertical: word_of(style.get(ids().writing_mode)) != "horizontal-tb",
+            ..making.context
+        };
+        let mut new = style.clone();
+        for (longhand, one) in &given {
+            debug_assert!(is_apart(*longhand), "another value may go by this one");
+            making.set(*longhand, one);
+        }
+        for (row, made) in making.rows.into_iter().enumerate() {
+            if let Ok(made) = made {
+                new.rows[row] = self.rows.put(row, made);
+            }
+        }
+        self.cascade = cascade;
+        new
+    }
+
     pub fn initial(&self) -> &Arc<Style> {
         &self.initial
     }
@@ -479,7 +557,7 @@ impl Styles {
             };
             all[of as usize].origin == Origin::Author && ids.look[usize::from(*longhand)]
         };
-        style.is_styled = given.iter().any(sets);
+        style.is_styled = on.is_styled.unwrap_or_else(|| given.iter().any(sets));
         style.takes = takes.get()
             || given.iter().any(|(longhand, one)| {
                 let is_told = matches!(making.items(one).1, [Item::Keyword(kw::INHERIT)]);

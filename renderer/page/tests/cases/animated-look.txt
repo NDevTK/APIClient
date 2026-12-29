@@ -1,0 +1,13 @@
+# Google Chrome for Testing 159.0.8154.112
+as it is normal
+with a background of its own 40px
+one that the attribute has 40px
+animated normal
+animated over its own 40px
+a border animated normal
+a script animates it normal
+a script animates over its own 40px
+on the way to its own 40px
+on the way to another 40px
+on the way from its own normal
+its own is given back normal
