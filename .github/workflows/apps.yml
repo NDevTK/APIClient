@@ -62,12 +62,12 @@ jobs:
           }
           said="$RUNNER_TEMP/apps/$APP/said.txt"
           { echo "# $APP at $(git rev-parse HEAD)"; echo; echo '```'; } > "$RUNNER_TEMP/table"
-          run --seed 0,1 --at "40,100,250,$MILLIONS" >> "$RUNNER_TEMP/table" || rc=$?
-          grep -a -m1 -A2 panicked "$said" >> "$RUNNER_TEMP/table" || true
+          for w in 10000 1000 500 250; do
+            echo "MEMORY $w MB" >> "$RUNNER_TEMP/table"
+            node testing/apps.mjs --explore target/corpus/examples/explore --dir "$RUNNER_TEMP/apps" --memory $w --seed 0 --at "40,$MILLIONS" "$APP" 2>&1 | grep "M:\|ended\|units" | cut -c1-210 >> "$RUNNER_TEMP/table" || rc=$?
+            grep -a "panicked\|to come back\|^MEMORY" -A1 "$said" | tail -6 | cut -c1-300 >> "$RUNNER_TEMP/table" || true
+          done
           gzip -c "$said" > "$RUNNER_TEMP/said.txt.gz"
-          echo "With its worlds made again:" >> "$RUNNER_TEMP/table"
-          run --at 100 --gone 27 >> "$RUNNER_TEMP/table" || rc=$?
-          grep -a -m1 -A2 panicked "$said" >> "$RUNNER_TEMP/table" || true
           echo '```' >> "$RUNNER_TEMP/table"
           mv "$RUNNER_TEMP/table" "$RUNNER_TEMP/result/apps-$APP.md"
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/result/apps-$APP.md"

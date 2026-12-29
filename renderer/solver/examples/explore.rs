@@ -418,5 +418,7 @@ fn main() {
     println!("it ended as {end}");
     let again = explorer.counts.again;
     println!("{again} units of work to come back to worlds that had gone");
+    let hwm = std::fs::read_to_string("/proc/self/status").unwrap(); let hwm = hwm.lines().find(|l| l.starts_with("VmHWM")).unwrap().to_owned();
+    println!("MEMORY {} MB counted at the end, {} of the heap, {hwm}; {}", renderer_heap::taken() >> 20, explorer.heap_taken() >> 20, explorer.says_queue());
     println!("{count} records, {done} work");
 }
