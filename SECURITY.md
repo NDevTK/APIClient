@@ -108,7 +108,8 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
 - It is open until its last tab closes, the person locks it or the browser ends. Its workers do not hold it open. Then its
   renderers, solvers and workers end, and the zone lets go of their records, the replies, the storage, what servers were given as a name and a password,
   the downloads that are over and each connection that rests, with all TLS sessions (`host/src/session/locking.rs`). A download that still comes goes on,
-  and what came is the person's file. The history and the last session never have a page of it, but for the address of its first page where a tab stood on
+  and what came is the person's file. For what its pages sent as they went (`sendBeacon`, `keepalive`) the site waits up to 30 seconds with that where its
+  last tab closed: its keys are there until then, but whoever goes there is asked for the password, and with that it locks at once. The history and the last session never have a page of it, but for the address of its first page where a tab stood on
   one.
 - What it leaves in the open, for whoever has the system's key: that the site is behind the password and isolated, whose each sealed block is, how large it
   is and when it was used, what the person decided about the site, and while a tab has it the address of its first page. What the disk itself has yet of

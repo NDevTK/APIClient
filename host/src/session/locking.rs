@@ -157,14 +157,19 @@ impl Session {
             self.was_tried(tried, answer);
         }
         let open: Vec<String> = self.zone.protected.open().map(str::to_owned).collect();
+        self.lingers.retain(|site, _| open.contains(site));
         for site in open {
-            if self.is_in_use(&site) {
-                self.lingers.remove(&site);
-                continue;
-            }
-            let until = *self.lingers.entry(site.clone()).or_insert(now + LINGERS);
-            if until <= now || !self.is_asked_yet(&site) {
+            // Whoever goes there again is told that it is locked, and so it is then.
+            let is_in_use = self.is_in_use(&site);
+            let is_over = match self.lingers.get(&site) {
+                Some(until) => is_in_use || *until <= now,
+                None => false,
+            };
+            if is_over || !is_in_use && !self.is_asked_yet(&site) {
                 self.locks(&site);
+            } else if !is_in_use && !self.lingers.contains_key(&site) {
+                self.zone.protected.is_left(&site);
+                self.lingers.insert(site, now + LINGERS);
             }
         }
         self.lingers.values().min().copied()
@@ -276,7 +281,7 @@ impl Session {
 
     /// What the site keeps goes behind this, which has the stores free of its lock first where it is open.
     pub(super) fn removes_protection(&mut self, host: &str) {
-        if self.zone.protected.is_locked(host) || self.frees(host).is_err() {
+        if self.zone.protected.is_shut(host) || self.frees(host).is_err() {
             self.is_protected_no_more(host);
         }
     }

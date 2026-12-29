@@ -37,13 +37,17 @@ const PAGES = {
 };
 /* Its worker has something to do for as long as its server likes. */
 const WORKER = 'oninstall = (e) => e.waitUntil(caches.open("c").then((c) => c.put("/kept", new Response("secret-3")))); onmessage = (e) => e.waitUntil(fetch("/never"));';
+let holdsBack = null;
 const server = createServer((req, res) => {
   const { pathname, search } = new URL(req.url, 'http://a.test');
   if (pathname === '/told') { told.push(decodeURIComponent(search.slice(1))); return res.writeHead(204).end(); }
   if (req.headers.host.startsWith('bank.localhost') && !['/favicon.ico', '/worker'].includes(pathname)) asked.push(`${pathname} ${/kept=[^;]*/.exec(req.headers.cookie)?.[0] ?? ''}`);
   if (pathname === '/never') return undefined;
   /* What the page sends as it goes: its answer comes late, and sets a cookie. */
-  if (pathname === '/leaves') return setTimeout(() => res.writeHead(204, { 'set-cookie': 'late=secret-4; Max-Age=9999' }).end(), 700);
+  if (pathname === '/leaves') {
+    if (holdsBack) return holdsBack.push(res);
+    return setTimeout(() => res.writeHead(204, { 'set-cookie': 'late=secret-4; Max-Age=9999' }).end(), 700);
+  }
   if (pathname === '/leads') return res.writeHead(302, { location: at('bank', '/account') }).end();
   if (pathname === '/worker') return res.writeHead(200, { 'content-type': 'text/javascript' }).end(WORKER);
   const set = pathname === '/account' && !req.headers.cookie?.includes('kept') ? { 'set-cookie': 'kept=secret-2; Max-Age=9999' } : {};
@@ -192,6 +196,25 @@ await nap(1500);
 holds('asks for nothing', '', asked.join('; '));
 first.acts(type('open'), ENTER);
 holds('the right one opens it', ALL, await comes(told, ALL));
+
+/* The person leaves it, its last word has no answer yet, and somebody goes there again. */
+holdsBack = [];
+asked.length = 0;
+const locks = first.text().split('@LOCKS').length, words = first.text().split('@LOCKED').length;
+first.acts(go(at('other', '/other')));
+for (const end = Date.now() + 10000; !holdsBack.length && Date.now() < end;) await nap(50);
+await nap(1500);
+holds('it is not shut while its last word has no answer', 0, first.text().split('@LOCKS').length - locks);
+told.length = asked.length = 0;
+first.acts(go(at('bank', '/account')));
+holds('but whoever goes there is asked for the password', true, await first.says('@LOCKED', words));
+holds('and it is shut then', true, await first.says('@LOCKS', locks));
+await nap(1200);
+holds('with nothing asked for', '', asked.join('; '));
+holdsBack.splice(0).forEach((res) => res.destroy());
+holdsBack = null;
+first.acts(type('open'), ENTER);
+holds('and opens again by the password', ALL, await comes(told, ALL));
 
 /* The browser is killed while it is open. */
 const NAMES = NAMED.replace('Site ', 'Session, Site ');

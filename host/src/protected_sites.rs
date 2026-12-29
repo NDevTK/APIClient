@@ -40,6 +40,8 @@ pub struct ProtectedSites {
     /// By the registrable domain or the address, each with whether it was isolated before.
     all: BTreeMap<String, bool>,
     open: BTreeSet<String>,
+    /// Those of them that the person left, and that are open yet for what their pages sent as they went.
+    left: BTreeSet<String>,
 }
 
 fn words(text: &str) -> Option<[u32; 8]> {
@@ -93,6 +95,7 @@ impl ProtectedSites {
             known,
             all,
             open: BTreeSet::new(),
+            left: BTreeSet::new(),
         }
     }
 
@@ -102,6 +105,7 @@ impl ProtectedSites {
             known: None,
             all: BTreeMap::new(),
             open: BTreeSet::new(),
+            left: BTreeSet::new(),
         }
     }
 
@@ -119,7 +123,21 @@ impl ProtectedSites {
 
     /// Whether nothing may go there now.
     pub fn is_locked(&self, site: &str) -> bool {
+        self.is_shut(site) || self.left.contains(site)
+    }
+
+    /// Whether what it keeps is shut too, and its keys are nowhere.
+    pub fn is_shut(&self, site: &str) -> bool {
         self.has(site) && !self.open.contains(site)
+    }
+
+    /// The person left it: whoever goes there from now on is asked for the password, though it is not shut yet.
+    pub fn is_left(&mut self, site: &str) {
+        debug_assert!(
+            self.open.contains(site),
+            "nobody was in a site that is shut"
+        );
+        self.left.insert(site.to_owned());
     }
 
     pub fn open(&self) -> impl Iterator<Item = &str> {
@@ -192,12 +210,13 @@ impl ProtectedSites {
 
     pub fn closes(&mut self, site: &str) {
         self.open.remove(site);
+        self.left.remove(site);
     }
 
     /// The site is behind no password any more. Whether it was isolated before it was, or none where it was behind none. With the last one the password
     /// goes.
     pub fn frees(&mut self, site: &str) -> Option<bool> {
-        self.open.remove(site);
+        self.closes(site);
         let was_isolated = self.all.remove(site)?;
         if self.all.is_empty() {
             self.known = None;
@@ -249,8 +268,13 @@ mod tests {
         assert_eq!(again.check, Some([7; 8]));
         all.opens(bank);
         assert!(!all.is_locked(bank));
+        all.is_left(bank);
+        assert!(all.is_locked(bank) && !all.is_shut(bank));
         all.closes(bank);
-        assert!(all.is_locked(bank));
+        assert!(all.is_locked(bank) && all.is_shut(bank));
+        all.opens(bank);
+        assert!(!all.is_locked(bank));
+        all.closes(bank);
         assert_eq!(all.frees(shop), Some(true));
         assert!(all.has_password());
         assert_eq!(all.frees(bank), Some(false));
