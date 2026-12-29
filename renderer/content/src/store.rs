@@ -11,7 +11,8 @@ use renderer_base::hash::Seeded;
 use renderer_base::{Shelf, Text};
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
-use std::hash::{Hash, Hasher};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// The number of a name: a text, or with the highest bit set a symbol. A key of a property is one or the other.
@@ -545,6 +546,26 @@ struct Indexes {
     /// The texts and the numbers that are constants of the codes that were made, a number by its bits.
     written: HashSet<Name>,
     numbers: HashSet<u64>,
+    /// The digests of each `name=value` that stands whole in a constant, or in an address in the markup, and of the values that
+    /// the markup has for a script or a form.
+    pairs: HashSet<u64>,
+    in_markup: HashSet<u64>,
+}
+
+fn digest(text: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The digests of the pairs of a query, or a part of one, that the text has.
+fn pairs(text: &str) -> Vec<u64> {
+    let pairs = text.split(['?', '&', '#']);
+    let has_value = |pair: &&str| {
+        pair.split_once('=')
+            .is_some_and(|(_, value)| !value.is_empty())
+    };
+    pairs.filter(has_value).map(digest).collect()
 }
 
 pub struct Store {
@@ -553,6 +574,8 @@ pub struct Store {
     sources: Shelf<Source>,
     codes: Shelf<Code>,
     indexes: Mutex<Indexes>,
+    /// Whether the constants are asked for, so that `pairs` and `in_markup` are kept.
+    is_asked: AtomicBool,
 }
 
 impl Default for Store {
@@ -569,6 +592,7 @@ impl Store {
             sources: Shelf::new(),
             codes: Shelf::new(),
             indexes: Mutex::default(),
+            is_asked: AtomicBool::new(false),
         };
         for (i, text) in KNOWN.iter().enumerate() {
             assert_eq!(
@@ -763,6 +787,10 @@ impl Store {
             .expect("2^32 property sites");
         let own = code.constants.iter();
         let names = own.clone().filter_map(|of| of.as_name().map(Name));
+        if self.is_asked.load(Ordering::Relaxed) {
+            let texts = names.clone().map(|name| self.text(name).to_string());
+            indexes.pairs.extend(texts.flat_map(|text| pairs(&text)));
+        }
         indexes.written.extend(names);
         // A whole number may stand in the instruction.
         let whole = code.ops.iter().filter_map(|op| match op {
@@ -786,6 +814,31 @@ impl Store {
     /// The same of a number or its negation.
     pub fn is_written_number(&self, number: f64) -> bool {
         self.indexes().numbers.contains(&number.abs().to_bits())
+    }
+
+    /// Keeps from now on what [`Store::is_written_pair`] and [`Store::is_in_markup`] answer by.
+    pub fn asks_constants(&self) {
+        self.is_asked.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_asked_constants(&self) -> bool {
+        self.is_asked.load(Ordering::Relaxed)
+    }
+
+    /// An attribute of the page's markup, of which a script or a form may take the value.
+    pub fn put_markup(&self, text: &str) {
+        let mut indexes = self.indexes();
+        indexes.in_markup.insert(digest(text));
+        indexes.pairs.extend(pairs(text));
+    }
+
+    /// Whether `name=value` of a query stands so in a text that a function that was called has, or the markup.
+    pub fn is_written_pair(&self, pair: &str) -> bool {
+        self.indexes().pairs.contains(&digest(pair))
+    }
+
+    pub fn is_in_markup(&self, text: &str) -> bool {
+        self.indexes().in_markup.contains(&digest(text))
     }
 
     #[inline]

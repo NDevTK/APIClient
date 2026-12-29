@@ -6,6 +6,7 @@ use crate::inert;
 use crate::kinds::{self, FORMATTING, IMPLIED, IMPLIED_THOROUGHLY, SCOPE, TABLE_SCOPE, TEMPLATE};
 use crate::state::{Mode, Step, flag};
 use crate::unit::{LF, REPLACEMENT, Unit, is_space};
+use renderer_base::Text;
 use renderer_content::store::Name;
 use renderer_dom::custom::{self, Agent, Definition, Walk};
 use renderer_dom::{
@@ -677,7 +678,27 @@ impl Step<'_> {
         }
     }
 
+    /// Tells the store what a script or a form may take of the token's attributes, for who asks which texts the page has of itself.
+    fn tells_constants(&self) {
+        let mut values = self.token_values();
+        while let (Some(name), Some(value)) = (values.next(), values.next()) {
+            let name = QName::of_value(name).map(|name| self.store.text(name.local()));
+            let is_its = |name: &Text| {
+                let is_data = "data-".encode_utf16().eq(name.units().take(5));
+                let all = ["value", "href", "src", "action", "formaction"];
+                is_data || all.iter().any(|of| name.is(of))
+            };
+            if name.is_some_and(is_its) {
+                self.store
+                    .put_markup(&text::whole(self.store, self.mem, value).to_string());
+            }
+        }
+    }
+
     fn all_attributes(&mut self, space: Space, shared: bool) -> Ref<Attributes> {
+        if self.store.is_asked_constants() {
+            self.tells_constants();
+        }
         if space != Space::Html {
             let adjusted: Vec<Value> = self
                 .token_values()

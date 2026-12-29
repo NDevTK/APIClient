@@ -334,18 +334,6 @@ fn is_whole(source: &SourceOf, (from, to): (u32, u32)) -> bool {
     }
 }
 
-/// The shape of a text without the numbers of the messages that its unknowns are read from.
-fn of_any_message(shape: &str) -> String {
-    const BEGINS: &str = "{message ";
-    let mut parts = shape.split(BEGINS);
-    let mut out = parts.next().unwrap_or_default().to_owned();
-    for part in parts {
-        out.push_str(BEGINS);
-        out.push_str(part.trim_start_matches(|c: char| c.is_ascii_digit()));
-    }
-    out
-}
-
 /// What the parameter of the page's query is called that the place is in, where the source is the query: `a` and `b` in `?a=1&b=2`.
 fn parameter_at(source: &SourceOf, place: &Place) -> Option<String> {
     let held = source
@@ -718,18 +706,8 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>, told
     let is_same = resolved
         .as_ref()
         .map(|url| url.origin().to_string() == page.partition);
-    let shape = spelled(&whole_address);
-    let (spelled_method, body_shape) = (method.spelled(), spelled(&body_spans));
-    // Which message of its path a part came by is no part of what the request is.
-    let [address_shape, body_shape] = [&shape, &body_shape].map(|of| of_any_message(of));
-    let mut names: Vec<&[u8]> = record.headers.iter().map(|of| of.name.as_bytes()).collect();
-    names.sort_unstable();
-    let mut fields: Vec<&[u8]> = vec![
-        spelled_method.as_bytes(),
-        address_shape.as_bytes(),
-        body_shape.as_bytes(),
-    ];
-    fields.extend(names);
+    let alike = record.alike.to_be_bytes();
+    let mut fields: Vec<&[u8]> = vec![&alike];
     // Another example of a record is known by its texts too.
     let texts: Vec<&[u8]> = runs
         .iter()
@@ -747,7 +725,6 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>, told
         _ if record.is_page => RequestKind::Page,
         _ => RequestKind::Call,
     };
-    fields.extend(record.is_page.then_some(&b"page"[..]));
     let mut row = ApiRow {
         partition: page.partition.to_owned(),
         identity: identity(Kind::Endpoint, &fields),
@@ -1166,6 +1143,7 @@ mod tests {
         let one = |run: Run| List::new(vec![run]).unwrap();
         let record_of = |given: u32| Record {
             number: 0,
+            alike: 0,
             example_of: None,
             asked: None,
             sources: List::new(vec![SourceOf {
@@ -1243,14 +1221,6 @@ mod tests {
         assert!(!is_theirs(&[(0, 2), (3, 4)]));
         assert!(is_theirs(&[(1, 2), (3, 4)]));
         assert!(is_theirs(&[(0, 2)]));
-    }
-
-    #[test]
-    fn a_request_is_one_whichever_message_it_is_for() {
-        let of = |shape: &str| of_any_message(shape);
-        assert_eq!(of("/users/{message 12.id}"), of("/users/{message 1.id}"));
-        assert_ne!(of("/users/{message 1.id}"), of("/users/{message 1.name}"));
-        assert_eq!(of("/12{reply 1 to GET /a}"), "/12{reply 1 to GET /a}");
     }
 
     fn finding_at(page: &str, address: &str, is_for_own_site: bool) -> Option<FindingRow> {

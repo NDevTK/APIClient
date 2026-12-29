@@ -602,6 +602,11 @@ fn reach(l: &mut Lines, a: &ApiRow) {
     l.heading("When the page sends it");
     if a.is_default {
         l.field("", "The page sends this by itself when it is opened");
+    } else if a.is_persons {
+        l.field(
+            "",
+            "The page sends this once the person clicks or types there",
+        );
     }
     l.field("found", plain_words::provenance(a.provenance));
     if a.is_cut {
