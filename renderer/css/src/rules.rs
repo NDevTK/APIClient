@@ -193,6 +193,8 @@ pub struct Placed {
     pub layer: u16,
     /// The `@container` rule that it stands in, by its place in the `RuleSet::conditions` of its set and one more, or 0.
     pub within: u32,
+    /// It declares `content`. What `all` says of it is the initial value, or that of another rule.
+    pub has_content: bool,
 }
 
 /// The rules of all sheets of a tree, in the order in which they appear. They lie in a few sets, each of sheets that stand in a row, so where

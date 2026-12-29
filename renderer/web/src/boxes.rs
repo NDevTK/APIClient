@@ -456,9 +456,8 @@ impl Source for Sized<'_> {
     }
 
     fn pseudo(&mut self, element: Ref<Node>, pseudo: Pseudo) -> Option<Arc<Style>> {
-        // css-pseudo-4 §4.1 Generated Content Pseudo-elements: these are there by their `content` alone, which no element has without a rule.
         let is_generated = matches!(pseudo, Pseudo::Before | Pseudo::After);
-        if is_generated && !self.styled.has_pseudo(element, pseudo) {
+        if is_generated && !self.styled.has_content(element, pseudo) {
             return None;
         }
         let work = &mut Work::new(u32::MAX);

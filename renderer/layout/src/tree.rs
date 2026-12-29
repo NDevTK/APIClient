@@ -2006,8 +2006,11 @@ impl Builder {
         let Some(style) = source.pseudo(element, pseudo) else {
             return;
         };
+        if matches!(word(&style, "content"), "none" | "normal") {
+            return;
+        }
         let styled = contents.styles.of(source.store(), &style);
-        if styled.own.outer == Outer::None || matches!(word(&style, "content"), "none" | "normal") {
+        if styled.own.outer == Outer::None {
             return;
         }
         let (level, begun) = (self.depth(), self.counters.begin());
