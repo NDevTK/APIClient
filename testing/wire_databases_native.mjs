@@ -135,7 +135,7 @@ const isOpen = (profile) => {
   const files = readdirSync(dir, { recursive: true, withFileTypes: true }).filter((of) => of.isFile());
   return files.some((of) => ['new', 'people'].some((word) => readFileSync(join(of.parentPath, of.name)).includes(Buffer.from(word, 'utf16le'))));
 };
-const [ours, ends, open] = await told((profile, address) => spawn(args.host, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', '--seed', address], { stdio: ['ignore', 'ignore', 'pipe'], env }), isOpen);
+const [ours, ends, open] = await told((profile, address) => spawn(args.host, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', '--disable-solver', '--seed', address], { stdio: ['ignore', 'ignore', 'pipe'], env }), isOpen);
 const rows = [...new Set([...chrome.keys(), ...ours.keys()])].map((what) => {
   const [want, got] = [chrome, ours].map((of) => of.get(what));
   return [what, want === got, want === got ? want : `Chrome ${want}, host ${got}`];

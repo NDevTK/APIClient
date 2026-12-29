@@ -32,17 +32,14 @@ use apiclient_sandbox::platform;
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_seal::profile_files::{ProfileFiles, Standing, StoreFile};
 use apiclient_view::attack::{Gesture, Place, Step};
-use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
-use apiclient_view::surface::{
-    ApiRow, BROWSER, BodyContent, Construct, Param, RefusedRow, RefusedWitness, Row, RowKey,
-};
+use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part, Sender};
+use apiclient_view::surface::{ApiRow, BROWSER, BodyContent, Construct, Param, Row, RowKey};
 use apiclient_view::unknown::{Unknown, spelled};
 use apiclient_window::clipboard::{self, Contents, Markup, Selection, Stamp};
 use apiclient_window::{
     Composes, Cursor, CursorIcon, Display, Key, Modifiers, Rect, Spec, Windows,
 };
 use apiclient_zone::chrome_request::{self, CacheMode};
-use apiclient_zone::egress_url::origin_serialization;
 use apiclient_zone::followed_chromium;
 use apiclient_zone::groups;
 use apiclient_zone::json_fields;
@@ -554,8 +551,6 @@ pub struct Session {
     heads: BTreeMap<u64, Head>,
     /// The documents that a record was seen in, which the person's send may speak as.
     speakers: Vec<Speaker>,
-    /// The zone's revision of the refused requests that the store has.
-    refused_seen: u64,
     /// `ZoneFetch::cookies_taken` as the documents were told of them last.
     cookies_told: u64,
     /// What of a page had the keys of the person when that was last seen: see `sees_hearer`.
@@ -965,7 +960,6 @@ impl Session {
             lingers: BTreeMap::new(),
             heads: BTreeMap::new(),
             speakers: Vec::new(),
-            refused_seen: 0,
             cookies_told: 0,
             hearer: None,
             typed: VecDeque::new(),
@@ -3987,13 +3981,6 @@ impl Session {
             let word = if is_allowed { "allowed" } else { "blocked" };
             all.has(&origin.to_string(), format!("{what} {word}"));
         }
-        let (granted, standing) = self.zone.granted();
-        for (origin, name, values) in granted {
-            all.has(
-                &origin,
-                format!("granted there: {name} {}", values.join(" or ")),
-            );
-        }
         for (origin, count) in self.store.splits().all() {
             let more = if count == 1 { "" } else { "s" };
             all.has(origin, format!("{count} address part{more} split"));
@@ -4008,7 +3995,6 @@ impl Session {
         for (what, standing) in [
             ("markers", self.markers.standing()),
             ("permissions", self.permissions.standing()),
-            ("what the solver may send", standing),
             ("split address parts", self.splits_file.standing()),
             ("zoom", self.zooms.standing()),
         ] {
@@ -4035,7 +4021,6 @@ impl Session {
             self.permissions.forgets(&origin, Permission::ClipboardRead);
             self.is_permitted_anew(&origin);
         }
-        self.zone.revokes(name);
         self.store.forgets_splits(Some(name));
         self.keeps_splits();
         self.zooms.forgets(name);
@@ -4057,7 +4042,6 @@ impl Session {
         for origin in permitted {
             self.is_permitted_anew(&origin);
         }
-        self.zone.revokes_all(&keys);
         self.store.forgets_splits(None);
         self.keeps_splits();
         self.splits_file.clears(&keys);
@@ -5400,7 +5384,6 @@ impl Session {
     /// Brings what the zone recorded since the last fold to the store.
     fn fold(&mut self) {
         fold_passive(&mut self.store, &mut self.zone, &mut self.speakers);
-        fold_refused(&mut self.store, &self.zone, &mut self.refused_seen);
         for message in self.zone.cookies.news() {
             (self.store).lacks(BROWSER, Construct { message }, true, false);
         }
@@ -5443,6 +5426,8 @@ impl Session {
         let solver = self.solver(at);
         let solved = self.tabs[self.tabs.active(at)].solved;
         let done = solved.map(|(page, _)| (self.solving.number(page), solver == Solver::Done));
+        let spent = solved.map(|(page, _)| self.solving.fetched(page));
+        let spent = spent.filter(|of| of.is_spent);
         let view = self.views.get_mut(&at).expect("just seen");
         let tab = self.tabs.active(at);
         let page = self.tabs[tab].history.current_url();
@@ -5451,7 +5436,7 @@ impl Session {
             &mut self.zone,
             &self.speakers,
             page,
-            (solver, done),
+            (solver, spent, done),
         );
         if let Some(copied) = view.panel.take_copied() {
             (view.copied, view.changed) = (Some(copied), true);
@@ -6958,44 +6943,14 @@ fn hints(of: &followed_chromium::Hints) -> Option<Hints> {
     })
 }
 
-/// The requests the zone's egress decision refused that changed after revision `*seen`, recorded or restated in
-/// `store` as refused rows, each keyed by the zone's order of its first refusal.
-fn fold_refused(store: &mut RecordStore, zone: &ZoneFetch, seen: &mut u64) {
-    for (seq, s) in zone.refused_since(*seen) {
-        let url =
-            Url::parse(&s.url, None).expect("the zone's egress decision parsed the URL it refused");
-        store.refused(RefusedRow {
-            seq,
-            method: s.method.clone(),
-            url: s.url.clone(),
-            origin: origin_serialization(&url),
-            signal: s.signal.to_owned(),
-            value: s.value.to_owned(),
-            sightings: s.sightings,
-            witnesses: s
-                .witnesses
-                .iter()
-                .map(|w| RefusedWitness {
-                    fetch: w.fetch.number(),
-                    leg: w.leg.to_owned(),
-                    redirect: w.redirect,
-                    destination: w.destination.name().to_owned(),
-                    requester: w
-                        .requester
-                        .as_ref()
-                        .map(|d| (d.url().to_owned(), serialized_origin(d.origin()))),
-                    signals: w.signals(),
-                })
-                .collect(),
-        });
-    }
-    *seen = zone.refused_revision();
-}
-
-/// The person's world's exchanges the zone recorded since the last fold, added to `store`'s observed rows beside the
+/// The exchanges the zone recorded since the last fold: whose each was, and the visit's added to `store`'s observed rows beside the
 /// solver's rows, each request of a shape its endpoint had not seen as one `[host] @OBSERVED <json>` line.
 fn fold_passive(store: &mut RecordStore, zone: &mut ZoneFetch, speakers: &mut Vec<Speaker>) {
     for s in zone.take_passive() {
+        store.is_sent(&s.exchange, s.by, s.at);
+        if s.by != Sender::Page {
+            continue;
+        }
         let speaker = s.sender.as_ref().and_then(sender);
         let document = speaker.map(|d| numbered(speakers, d));
         for key in store.observed(s.exchange, document) {
@@ -7008,7 +6963,7 @@ fn fold_passive(store: &mut RecordStore, zone: &mut ZoneFetch, speakers: &mut Ve
                 .expect("a new shape is the last request");
             let status = match &r.outcome {
                 ObservedOutcome::Answered { status, .. } => Some(*status),
-                ObservedOutcome::NetworkError(_) | ObservedOutcome::Declined(_) => None,
+                ObservedOutcome::NetworkError(_) => None,
             };
             eprintln!(
                 "[host] @OBSERVED {}",
