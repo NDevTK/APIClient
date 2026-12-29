@@ -1,5 +1,5 @@
 // The question whether a site may read the clipboard, in a window with no screen: what answers it and what does not, whose the answer is, and that it is
-// there after the browser's next start. What the pages say to the server is what their scripts got; Chrome 159 was asked the same by hand.
+// there after the browser's next start; and the box of the site, where the person takes it back and removes what the site keeps. What the pages say to the server is what their scripts got; Chrome 159 was asked the same by hand.
 // `--pictures <dir>` keeps what the window showed, as PPM files.
 //
 //   node testing/window_permission_native.mjs --host <apiclient-host> [--pictures <dir>]
@@ -25,6 +25,8 @@ const state = () => navigator.permissions.query({ name: 'clipboard-read' }).then
 navigator.permissions.query({ name: 'clipboard-read' }).then((of) => { of.onchange = () => tell('changes to ' + of.state); });
 onclick = async () => { const all = [asks(), asks()]; tell('asks at ' + await state()); tell((await Promise.all(all)).join(' and ') + ' at ' + await state()); };
 addEventListener('paste', async () => tell('pastes and ' + await asks()));
+onstorage = () => tell('keeps ' + localStorage.length);
+if ('${name}' === 'later') localStorage.own = 1;
 tell('ready at ' + document.hasFocus());</script>`;
 const server = createServer((req, res) => {
   let body = '';
@@ -72,7 +74,7 @@ const ALLOW = click(LEFT - 42, LINE), BLOCK = click(LEFT - 84 - 10 - 42, LINE), 
 // The button at the left end of the address.
 const SITE = click(137, MIDDLE);
 const key = (name, code, number) => `key ${name} ${code} ${number}`;
-const ENTER = key('Enter', 'Enter', 13), ESCAPE = key('Escape', 'Escape', 27), TAB = key('Tab', 'Tab', 9);
+const ENTER = key('Enter', 'Enter', 13), ESCAPE = key('Escape', 'Escape', 27), TAB = key('Tab', 'Tab', 9), DOWN = key('ArrowDown', 'ArrowDown', 40), PRESS = 'key \\s Space 32 \\s';
 const opens = async (address) => { put(go(address)); await until(() => told.some((of) => of.includes('ready'))); await nap(300); told = []; };
 const asks = async () => { put(page); await until(() => told.some((of) => of.includes('asks at'))); };
 
@@ -134,18 +136,36 @@ put('copied of-later', 'drawn', page);
 await expects('the next start of the browser knows it still', 'later has of-later and has of-later at granted');
 put(SITE);
 await nap(900); await picture();
+put(PRESS);
+await expects('the button at the address shows a box whose first row takes it back', 'later changes to prompt');
 put(ENTER);
-await expects('the button at the address takes it back', 'later changes to prompt');
+await nap(300);
 await asks();
 await nap(700);
 put(BLOCK);
 await expects('so that the person is asked again', 'later Read permission denied. and Read permission denied. at denied');
-put(SITE);
+put(command(key('i', 'KeyI', 73)));
 await nap(900); await picture();
 put(ESCAPE);
 await nap(300);
 put(page);
 await expects('and nothing is taken back by closing what it shows', 'later Read permission denied. and Read permission denied. at denied');
+put(SITE);
+await nap(900);
+put(PRESS);
+await expects('a site that is blocked is asked for again too', 'later changes to prompt');
+put(PRESS);
+await expects('and one that has to ask is blocked before it does', 'later changes to denied');
+put(DOWN, DOWN, DOWN, PRESS);
+await nap(700); await picture();
+const KEPT = 'later keeps 0';
+row('the last row asks before it removes what the site keeps', !told.includes(KEPT));
+put(key('ArrowUp', 'ArrowUp', 38), DOWN, PRESS);
+await nap(700);
+row('and asks anew once a key left it', !told.includes(KEPT));
+put(PRESS);
+await expects('a second press removes it', KEPT);
+await nap(300); await picture();
 put('close');
 const stop = setTimeout(() => host.kill('SIGKILL'), 10000);
 await ended;

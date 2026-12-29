@@ -149,6 +149,8 @@ pub enum Act {
     EndsLine(Option<u32>),
     /// Acts in the bar that finds words.
     Find(find_bar::Part),
+    /// None: the press is on nothing of the browser's own, over which a dialog stands.
+    Beside,
     /// Answers the dialog over the page, by OK or not.
     Answers(bool),
     /// The person writes into this one of its fields.

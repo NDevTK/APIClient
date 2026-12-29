@@ -3,7 +3,7 @@
 //! on the page's tab its colour. No page hears of one, and the process that draws letters which the browser's own faces lack is the one of the
 //! person's own words (own_text.rs).
 //!
-//! Residual. Not covered: the other places where the browser names an origin, which are its questions and the solver panel. The next diffs build:
+//! Residual. Not covered: the other places where the browser names an origin, which are the questions of pages and the solver panel. The next diffs build:
 //! the marker in page_dialog.rs beside the title, and in the panel's rows from `MarkerStore::of`. Absence shows as: an origin there without the
 //! marker that its address has.
 

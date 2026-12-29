@@ -132,9 +132,12 @@ await comes(told, (of) => of.startsWith('again '));
 const list = ['down Shift ShiftLeft 16', ...command('key Delete Delete 46'), 'up Shift ShiftLeft 16'];
 removes.acts(list);
 await nap(2500);
-/* Behind the ways to the other two lists a link takes all away, once it asked, and the next what the first site has. That is taken first. */
-const TABS = ['key Tab Tab 9', 'key Tab Tab 9', 'key Tab Tab 9'], ENTER = 'key Enter Enter 13';
-removes.acts([...TABS, 'key Tab Tab 9', ENTER]);
+/* Behind the ways to the other two lists a link takes all away, once it asked, and the next what the first site has, once that asked. That is taken first. */
+const TABS = ['key Tab Tab 9', 'key Tab Tab 9', 'key Tab Tab 9'], ENTER = 'key Enter Enter 13', FIRST = [...TABS, 'key Tab Tab 9', ENTER, 'wait 1500'];
+removes.acts([...FIRST, 'move 10 400', 'press', 'release', 'wait 800', ...FIRST]);
+await nap(6500);
+holds('what a site keeps does not go by one press, nor by another behind a press beside it', 0, told.filter((of) => of.startsWith('heard ')).length);
+removes.acts(FIRST);
 holds('the open page hears that all of its site is gone', 'heard null {}', await comes(told, (of) => of.startsWith('heard ')));
 await nap(1000);
 /* Another site, which the list has not. */
