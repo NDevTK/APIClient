@@ -89,17 +89,19 @@ pub fn map_of(whole: &[u64; WORDS], state: u32) -> u32 {
 
 /// The heads in the words of a whole block of records: each record's first place, kind and size.
 pub fn heads(whole: &[u64; WORDS]) -> impl Iterator<Item = (usize, u8, usize)> {
-    let mut at = 0;
-    std::iter::from_fn(move || {
-        let head = Head::of(*whole.get(at)?);
-        if head.places == 0 {
-            return None;
-        }
-        let found = (at, head.kind, head.places as usize);
-        at += head.places as usize;
-        assert!(at <= WORDS, "a record's size reaches past its block");
-        Some(found)
-    })
+    std::iter::successors(head(whole, 0), |(at, _, places)| head(whole, at + places))
+}
+
+/// The one at a place where a record ends or the block begins, or none behind the last.
+#[inline]
+pub fn head(whole: &[u64; WORDS], at: usize) -> Option<(usize, u8, usize)> {
+    let head = Head::of(*whole.get(at)?);
+    let places = head.places as usize;
+    assert!(
+        at + places <= WORDS,
+        "a record's size reaches past its block"
+    );
+    (places != 0).then_some((at, head.kind, places))
 }
 
 /// A new unit with the whole block `whole` in packed form, or none if it is no smaller.
