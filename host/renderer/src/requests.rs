@@ -3,6 +3,7 @@
 
 use crate::Broken;
 use apiclient_messages::caches::Does;
+use apiclient_messages::databases;
 use apiclient_messages::service_workers::{Does as Serves, Registration};
 use apiclient_messages::streams::{Comes as Said, Ends, Wants};
 use apiclient_messages::timing::Load;
@@ -46,6 +47,8 @@ pub struct Asked {
     pub kept: Option<Does>,
     /// The same of its service workers.
     pub serves: Option<Serves>,
+    /// The same of its databases.
+    pub databases: Option<databases::Does>,
     pub wants: Wants,
 }
 
@@ -150,6 +153,7 @@ impl Asking {
                 body: bytes.map(|_| Vec::new()),
                 kept: None,
                 serves: None,
+                databases: None,
                 wants,
             },
             guards,
@@ -211,6 +215,11 @@ impl Asking {
             let does = Does::of(&self.asked.body.take().unwrap_or_default());
             let does = does.map_err(|_| Broken::Request(self.asked.request))?;
             self.asked.kept = Some(does);
+        }
+        if self.asked.destination == Destination::Databases {
+            let does = databases::Does::of(&self.asked.body.take().unwrap_or_default());
+            let does = does.map_err(|_| Broken::Request(self.asked.request))?;
+            self.asked.databases = Some(does);
         }
         if self.asked.destination == Destination::Serves {
             let does = Serves::of(&self.asked.body.take().unwrap_or_default());
