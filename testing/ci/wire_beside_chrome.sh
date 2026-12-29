@@ -14,6 +14,7 @@ names=(
   wire_caches
   wire_clear_site_data
   wire_clusters
+  wire_databases
   wire_events
   wire_frame_goes
   wire_frames
