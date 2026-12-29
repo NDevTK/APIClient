@@ -5,8 +5,8 @@
 //! diffs build: the first frame that a video shows as its picture, and the corners of a picture through the element's matrix. Absence shows
 //! as: a page whose largest thing is a video, for which a text is named.
 
-use crate::boxes::{self, View};
-use crate::image::{self, Painted};
+use crate::boxes::View;
+use crate::image::{self, Images, Painted};
 use crate::intersection::{Clips, Sides, common, sides};
 use crate::member::{Built, does, thread, to_json_of};
 use crate::performance;
@@ -185,7 +185,7 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
     let of = |at| node::of_value(fresh.get(s.mem, at).expect("one of them"));
     let all: Vec<Ref<Node>> = (from..end).map(of).collect();
     let store = s.interpreter.store;
-    let images = boxes::images(s.interpreter, s.mem);
+    let images = Images::of(s.interpreter, s.mem);
     let key = thread(s.interpreter).image;
     let found = need!(view::asked_with_faces(s, document, |view, advances| {
         let mut looking = Looking {
@@ -253,7 +253,7 @@ impl Looking<'_> {
         &mut self,
         store: &Store,
         r: Ref<Node>,
-        (key, images): (Name, Ref<Map>),
+        (key, images): (Name, Images),
         advances: Advances<'_>,
     ) {
         let (view, window, mem) = (self.view, self.window, self.view.mem());

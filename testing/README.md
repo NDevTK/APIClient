@@ -110,7 +110,7 @@ when each part of its loads was done and how large they were. `wire_websocket_na
 `wire_events_native` its event streams, its cache modes and the requests that it gives up, `wire_pieces_native` what it sees of itself and of
 replies as they come, `wire_reports_native` what its documents report of themselves and when, `wire_scripts_native` what its modules and its workers ask for and see, `wire_frames_native` what documents of
 other origins in its frames find and ask for, `wire_frame_goes_native` where such documents go and have others go, `wire_clusters_native` how
-those of one origin reach each other, `wire_ports_native` what comes to the MessagePorts that they send each other, `frame_acts_native`
+those of one origin reach each other, `wire_images_native` which of them has an image that both ask for, `wire_ports_native` what comes to the MessagePorts that they send each other, `frame_acts_native`
 where the focus and the keys go among them, and of those of the window, which `testing/window_tests.mjs` runs, `window_openers_native` what a page and the windows that it opens find of each other, by clicks in a
 window without a screen, `window_history_native` where Back and Forward lead in a page with frames and what each document finds of the one history,
 and on Linux `frame_pictures_native` the pixels of the window that shows them and what each hears of

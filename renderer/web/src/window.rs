@@ -96,6 +96,8 @@ record! {
         pub root: Ref<Root>,
         /// `document.fonts`, once a script asked for it.
         pub fonts: Ref<FaceSet>,
+        /// The images that its document asked for: see `image::listed`.
+        pub images: Ref<Map>,
         /// Of `visit::Browser`: the user agent, the platform, and the languages with a space between two.
                 pub browser: [Value; 3],
         /// Of `visit::Hints`: see `browser::hints`.
