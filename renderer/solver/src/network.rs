@@ -381,6 +381,30 @@ impl Explorer<'_> {
         if let Came::Answer { took, .. } = &mut came {
             *took = self.took(number, *took);
         }
+        let how = match &came {
+            Came::Unsent => "unsent".to_owned(),
+            Came::Answer {
+                answer: Answer::Reply(r),
+                ..
+            } => format!("{} {}", r.status, r.body.len()),
+            Came::Answer {
+                answer: Answer::Failed,
+                ..
+            } => "FAILED".to_owned(),
+            _ => "other".to_owned(),
+        };
+        let address = self.network.entries[number as usize].sent.address.clone();
+        self.came_all.push(format!(
+            "{number} {how} {}",
+            address
+                .chars()
+                .rev()
+                .take(24)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<String>()
+        ));
         let of = &mut self.network.entries[number as usize];
         assert!(of.came.is_none(), "request {number} was answered twice");
         let is_answered = matches!(came, Came::Answer { .. });
@@ -442,6 +466,10 @@ impl Explorer<'_> {
 
     /// The next piece of the text of a document that comes in pieces, or its end, so many milliseconds after the page began.
     pub fn reads(&mut self, text: TextPiece<&str>, at: f64) {
+        self.pieces.push(match &text {
+            TextPiece::Text(t) => format!("{}@{at}", t.len()),
+            _ => format!("end@{at}"),
+        });
         let text = text.map(|text| self.store.name(text));
         let first = self.network.entries.first();
         let first = first.map(|of| of.sent.destination);

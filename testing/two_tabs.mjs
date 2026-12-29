@@ -28,7 +28,7 @@ for (let run = 0; run < 90; run++) {
 const host = spawn(join(resolve(programs), 'apiclient-host'), ['--user-data-dir', join(profile, 'profile'), '--scripted-window', '-', `--window-size=${W},800`, '--seed', at.directus], { stdio: ['pipe', 'ignore', 'pipe'] });
 host.stdin.on('error', () => {}); host.stdin.write(script.join('\n') + '\n');
 const began = Date.now(), t = () => ((Date.now() - began) / 1000).toFixed(0);
-host.stderr.on('data', (d) => { for (const line of String(d).split('\n')) if (/@SAYS|@SOLVER|@E |@PAUSED|panicked|crash/i.test(line)) console.log(t(), line.slice(0, 600)); });
+host.stderr.on('data', (d) => { for (const line of String(d).split('\n')) if (/@SAYS|@SOLVER|@THREW|@E |@PAUSED|panicked|crash/i.test(line)) console.log(t(), line.slice(0, 600)); });
 const every = setInterval(() => {
   const all = [];
   for (const pid of readdirSync('/proc').filter((of) => /^\d+$/.test(of))) try {
