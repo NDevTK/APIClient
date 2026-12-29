@@ -671,10 +671,10 @@ fn body_of(fields: &Fields, sample: &Text) -> String {
 /// element shows as a frame as well.
 fn directives(mem: &Mem, r: Ref<Request>) -> &'static [&'static str] {
     use Use::{
-        Async, Backdrop, Beacon, BlockingStyle, Blocks, Databases, Deferred, Drawing, Events,
-        Exchange, Fetch, Font, Frame, FrameLoads, Image, Import, Imported, JsonModule, Kept,
-        LazyImage, Media, Module, Navigation, Ordered, Pauses, Prefetch, RenderBlockingStyle,
-        Report, Says, Serves, Shown, Socket, Style, StyleModule, TextModule, Track, Worker,
+        Async, Backdrop, Beacon, BlockingStyle, Blocks, Deferred, Drawing, Events, Exchange, Fetch,
+        Font, Frame, FrameLoads, Image, Import, Imported, JsonModule, Kept, LazyImage, Media,
+        Module, Navigation, Ordered, Pauses, Prefetch, RenderBlockingStyle, Report, Says, Serves,
+        Shown, Socket, Style, StyleModule, TextModule, Track, Worker,
     };
     let of = mem.get(r);
     match of.purpose() {
@@ -691,7 +691,7 @@ fn directives(mem: &Mem, r: Ref<Request>) -> &'static [&'static str] {
         Prefetch => &["default-src"],
         Frame if is_plugin(mem, of.element) => &["object-src", "frame-src"],
         Frame => &["frame-src"],
-        Navigation | FrameLoads | Shown | Says | Report | Kept | Serves | Databases => &[],
+        Navigation | FrameLoads | Shown | Says | Report | Kept | Serves => &[],
     }
 }
 

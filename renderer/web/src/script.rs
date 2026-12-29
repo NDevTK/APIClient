@@ -148,7 +148,7 @@ fn is_open(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, source: V
     text::whole(store, mem, trusted) != text::whole(store, mem, source)
 }
 
-/// HTML §4.12.1.1 "prepare the script element" in a document that runs none: it is "already started" all the same, so that it
+/// HTML §4.12.1.1 "prepare the script element" by the parser of a document that runs none: it is "already started" all the same, so that it
 /// runs nowhere that a page puts it later.
 pub fn passes(store: &Store, mem: &mut Mem, r: Ref<Node>) {
     let has_text = child_text(store, mem, r).is_ok_and(|text| text::len(store, mem, text) > 0);
@@ -169,11 +169,7 @@ pub fn prepare(
     let by_parser = by == Prepares::Parser;
     let store: &Store = interpreter.store;
     let of = |mem: &Mem, name| attribute_of(interpreter, mem, r, name);
-    if mem.get(r).has(node_flag::STARTED) {
-        return Prepared::Nothing;
-    }
-    if !node::runs_scripts(mem, mem.get(r).owner()) {
-        passes(store, mem, r);
+    if mem.get(r).has(node_flag::STARTED) || !node::runs_scripts(mem, mem.get(r).owner()) {
         return Prepared::Nothing;
     }
     let is_async = of(mem, "async").is_some();

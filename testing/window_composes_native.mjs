@@ -44,7 +44,7 @@ const server = createServer((req, res) => {
   });
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
-const { put, click, places, isBare, first, text, close } = panelWindow(args.host, `http://127.0.0.1:${server.address().port}/`);
+const { put, click, places, isBare, first, text, shows, close } = panelWindow(args.host, `http://127.0.0.1:${server.address().port}/`);
 const rows = [];
 const holds = (name, is, said = '') => { rows.push(!!is); console.log(`  ${is ? 'PASS' : 'FAIL'} ${name}${is ? '' : ` (${said || 'it does not'})`}`); };
 holds('the solver has the request that the page did not make', await until(() => /@RECORD [^\n]*\/api\/pay/.test(text()), 60000));
@@ -64,6 +64,7 @@ if (opens) click(opens);
 let seen = [];
 const fields = await until(async () => { seen = await places(FIELD, 8); return seen.length >= 6 && seen; });
 holds('the form has a field for each value', fields, `${JSON.stringify(seen)}, and the button that is meant first is at ${JSON.stringify(await first(BLUE, 20, button))}, pressed at ${JSON.stringify(opens)}`);
+if (!fields) console.log(await shows());
 if (fields) {
   click(fields[3]);
   put('key End End 35', ...Array(8).fill('key Backspace Backspace 8'), ...type('25'), 'key Enter Enter 13');

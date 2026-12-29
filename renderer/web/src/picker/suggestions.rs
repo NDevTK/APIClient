@@ -3,14 +3,12 @@
 
 use super::escaped;
 use crate::state::States;
-use crate::tree::is_connected;
 use crate::visit::Keys;
 use renderer_dom::node::Node;
 use renderer_dom::{Kind, Tree};
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_js::store::Store;
 use renderer_js::text;
-use std::collections::{HashMap, HashSet};
 
 record! {
     /// How it stands.
@@ -51,48 +49,17 @@ fn offered(states: States<'_>, list: Ref<Node>) -> impl Iterator<Item = (String,
     both.filter(|(value, _)| !value.is_empty())
 }
 
-/// Whether an element is a field that names a list, be there one or not.
-pub fn may_take(states: States<'_>, field: Ref<Node>) -> bool {
-    const KINDS: [&str; 6] = ["text", "search", "url", "tel", "email", "number"];
-    states.is_input(field, &KINDS) && states.has(field, "list")
-}
-
 /// HTMLInputElement::HasValidDataListOptions: whether a field has some, by which it has the arrow.
+///
+/// Residual. Not covered: a list whose options come behind the field's boxes. The next diff builds what Blink's DataListChanged does, by
+/// which the fields of a list are laid out again as its options change. Absence shows as: such a field without its arrow.
 pub fn takes(states: States<'_>, field: Ref<Node>) -> bool {
-    let list = states
-        .suggestions(field)
-        .filter(|_| may_take(states, field));
-    list.is_some_and(|list| offered(states, list).next().is_some())
-}
-
-/// HTMLInputElement::ListAttributeTargetChanged: which of these fields has an arrow now that had none, or the other way round. Each stands with whether it
-/// had one, and those that the document has no more are taken out.
-pub fn turned(states: States<'_>, fields: &mut Vec<(Ref<Node>, bool)>) -> Vec<Ref<Node>> {
-    let mem = states.mem;
-    fields.retain(|(field, _)| mem.stands(*field) && is_connected(mem, *field));
-    let mut lists: HashMap<(Ref<Node>, String), bool> = HashMap::new();
-    let roots: HashSet<Ref<Node>> = fields
-        .iter()
-        .map(|(field, _)| states.root(*field))
-        .collect();
-    for root in roots {
-        let elements = { states.tree(root) }.filter(|r| mem.get(*r).is_a(Kind::Element));
-        for (r, id) in elements.filter_map(|r| Some((r, states.text(r, "id")?))) {
-            // The first of an id is the one that a field names, whatever it is.
-            let is_one = || states.is_one(r, &["datalist"]) && offered(states, r).next().is_some();
-            lists.entry((root, id)).or_insert_with(is_one);
-        }
-    }
-    let mut turned = Vec::new();
-    for (field, had) in fields {
-        let list = states.text(*field, "list").unwrap_or_default();
-        let key = (states.root(*field), list);
-        let has = may_take(states, *field) && lists.get(&key).copied().unwrap_or(false);
-        if std::mem::replace(had, has) != has {
-            turned.push(*field);
-        }
-    }
-    turned
+    const KINDS: [&str; 6] = ["text", "search", "url", "tel", "email", "number"];
+    states.is_input(field, &KINDS)
+        && states.has(field, "list")
+        && states
+            .suggestions(field)
+            .is_some_and(|list| offered(states, list).next().is_some())
 }
 
 /// Whether the person may have them there now.

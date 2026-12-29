@@ -15,64 +15,31 @@ public static class Hand {
   [StructLayout(LayoutKind.Sequential)] struct Rect { public int left, top, right, bottom; }
   delegate bool Each(IntPtr window, IntPtr more);
   [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint count, Input[] all, int size);
-  [StructLayout(LayoutKind.Sequential)] struct Point { public int x, y; }
-  [DllImport("user32.dll")] static extern bool GetCursorPos(out Point at);
-  [DllImport("user32.dll")] static extern int GetSystemMetrics(int of);
-  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point at);
-  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, uint which);
-  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Rect of);
-  [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr said);
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder into, int most);
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder into, int most);
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr more);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
   [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr window, out Rect of);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+  [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr window);
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint one, uint other, bool joins);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr LoadKeyboardLayout(string name, uint flags);
   [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint thread);
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
   static void Sends(Input of) { if (SendInput(1, new[] { of }, Marshal.SizeOf(typeof(Input))) != 1) throw new Exception("SendInput: " + Marshal.GetLastWin32Error()); }
   static void Moves(uint flags, uint data) { var of = new Input(); of.of.mouse.flags = flags; of.of.mouse.data = data; Sends(of); }
-  static void Types(int scan, int flags, bool is_down) { var of = new Input(); of.type = 1; of.of.key.scan = (ushort)scan; of.of.key.flags = 8u | (uint)flags | (is_down ? 0u : 2u); Sends(of); }
-  // One event of the device for one way, as a mouse has it: the whole desktop is 65536 wide and high for it.
-  static void Goes(int x, int y) {
-    var at = new[] { x, y }; var of = new Input(); of.of.mouse.flags = 0xC001;
-    for (int k = 0; k < 2; k++) { long from = GetSystemMetrics(76 + k), size = GetSystemMetrics(78 + k); at[k] = (int)(((at[k] - from) * 65536 + size - 1) / size); }
-    of.of.mouse.x = at[0]; of.of.mouse.y = at[1]; Sends(of);
-    Point now; GetCursorPos(out now);
-    for (int i = 0; i < 20 && (now.x != x || now.y != y); i++) { System.Threading.Thread.Sleep(5); GetCursorPos(out now); }
-    if (now.x != x || now.y != y) throw new Exception("the pointer is at " + now.x + "," + now.y + " and not at " + x + "," + y);
-  }
   static readonly uint[] DOWN = { 0, 2, 0x20, 8 }, UP = { 0, 4, 0x40, 0x10 };
-  // A press on the title bar of a window where nothing is over it. Whether there was such a place.
-  static bool Presses(IntPtr window) {
-    Rect of; if (!GetWindowRect(window, out of)) return false;
-    for (int y = Math.Max(of.top, 0) + 4; y < of.top + 60; y += 4) for (int x = of.right - 180; x > of.left + 20; x -= 20) {
-      Point at; at.x = x; at.y = y; IntPtr said;
-      if (GetAncestor(WindowFromPoint(at), 2) != window) continue;
-      if (SendMessageTimeout(window, 0x84, IntPtr.Zero, (IntPtr)((y << 16) | (x & 0xffff)), 2, 500, out said) == IntPtr.Zero || said != (IntPtr)2) continue;
-      Goes(x, y); System.Threading.Thread.Sleep(60); Moves(2, 0); System.Threading.Thread.Sleep(60); Moves(4, 0);
-      return true;
+  static bool Fronts(IntPtr window) {
+    for (int i = 0; i < 200 && GetForegroundWindow() != window; i++) {
+      // Who has the front may give it away, and so may a thread that shares its input.
+      uint of, own = GetCurrentThreadId(), front = GetWindowThreadProcessId(GetForegroundWindow(), out of);
+      AttachThreadInput(own, front, true); BringWindowToTop(window); SetForegroundWindow(window); AttachThreadInput(own, front, false);
+      System.Threading.Thread.Sleep(50);
     }
-    return false;
-  }
-  // Has a window come to the front as a person does: by its title bar, or by Alt and Tab, each time one window further, where others cover it. Windows lets no
-  // program do so by itself that had not the last input.
-  static string Fronts(Func<IntPtr, bool> is_it) {
-    var window = IntPtr.Zero;
-    for (int i = 0; i < 14; i++) {
-      window = Finds(is_it);
-      for (int k = 0; k < 12; k++) { if (window != IntPtr.Zero && GetForegroundWindow() == window) return "ok"; System.Threading.Thread.Sleep(50); }
-      if (window == IntPtr.Zero || Presses(window)) continue;
-      Types(0x38, 0, true);
-      for (int k = 0; k <= i % 5; k++) { Types(0x0f, 0, true); System.Threading.Thread.Sleep(30); Types(0x0f, 0, false); System.Threading.Thread.Sleep(80); }
-      Types(0x38, 0, false);
-    }
-    uint process; var front = GetForegroundWindow(); GetWindowThreadProcessId(front, out process);
-    var title = new StringBuilder(200); GetWindowText(front, title, 200); var kind = new StringBuilder(200); GetClassName(front, kind, 200);
-    return (window == IntPtr.Zero ? "it has no window" : "its window does not come") + ", and in front is '" + title + "' (" + kind + ") of process " + process;
+    return GetForegroundWindow() == window;
   }
   static IntPtr Finds(Func<IntPtr, bool> is_it) {
     var found = IntPtr.Zero;
@@ -83,18 +50,18 @@ public static class Hand {
     var n = new int[act.Length];
     for (int i = 1; i < act.Length; i++) int.TryParse(act[i], out n[i]);
     switch (act[0]) {
-      case "move": Goes(n[1], n[2]); return "ok";
+      case "move": SetCursorPos(n[1], n[2]); Moves(1, 0); return "ok";
       case "button":
         // X11 has a wheel's notches as buttons.
         if (n[1] > 3) { if (n[2] == 1) Moves(n[1] > 5 ? 0x1000u : 0x800u, (uint)(n[1] == 4 || n[1] == 7 ? 120 : -120)); }
         else Moves(n[2] == 1 ? DOWN[n[1]] : UP[n[1]], 0);
         return "ok";
       case "key": {
-        Types(n[1], n[2], n[3] == 1);
+        var of = new Input(); of.type = 1; of.of.key.scan = (ushort)n[1]; of.of.key.flags = 8u | (uint)n[2] | (n[3] == 1 ? 0u : 2u); Sends(of);
         return "ok";
       }
-      case "size": return Fronts(w => { Rect of; return GetClientRect(w, out of) && of.right == n[1] && of.bottom == n[2]; });
-      case "process": return Fronts(w => { uint of; GetWindowThreadProcessId(w, out of); return of == n[1]; });
+      case "size": return Fronts(Finds(w => { Rect of; return GetClientRect(w, out of) && of.right == n[1] && of.bottom == n[2]; })) ? "ok" : "none";
+      case "process": return Fronts(Finds(w => { uint of; GetWindowThreadProcessId(w, out of); return of == n[1]; })) ? "ok" : "none";
       case "layout": {
         uint of; var window = GetForegroundWindow(); var layout = LoadKeyboardLayout(act[1], 0);
         PostMessage(window, 0x50, IntPtr.Zero, layout);
@@ -157,8 +124,7 @@ export async function pointerOf(pid) {
   const asks = (line) => new Promise((r) => { waits.push(r); shell.stdin.write(`${line}\n`); });
   const does = async (line) => { const said = await asks(line); if (said !== 'ok') throw new Error(`${line}: ${said}`); };
   if (await asks(Buffer.from(CALLS).toString('base64')) !== 'ready') throw new Error('PowerShell has no hand');
-  const front = await asks(`process ${pid}`);
-  if (front !== 'ok') throw new Error(`the window of ${pid} is not in front: ${front}`);
+  if (await asks(`process ${pid}`) !== 'ok') throw new Error(`${pid} has no window in front`);
   return {
     env: {},
     move: (x, y) => does(`move ${Math.round(x)} ${Math.round(y)}`),

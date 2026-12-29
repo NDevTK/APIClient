@@ -1,7 +1,7 @@
 //! HTML §15.5 Widgets: the boxes that the browser has in a control, each with the style of a pseudo-element.
 
 use super::{Builder, Filled, How, Item, Open, ShownId, Source};
-use crate::fields::{self, Drawn, Field, Held, Part, Rows, Wide};
+use crate::fields::{self, Drawn, Field, Held, Part, Wide};
 use crate::lists;
 use crate::store::{BoxId, Contents, One};
 use crate::style::{BoxStyle, Inner, Length, Outer, Styled, TextStyle};
@@ -60,11 +60,6 @@ impl Builder {
         self.put_box(contents, new, &editor, inside, Ref::NONE);
         self.hold((source, contents), held);
         self.close_part((source, contents), Ref::NONE, None);
-        // It is no higher for its parts, which stand over its ends where they are.
-        let field = Field {
-            rows: Rows::Lines(1),
-            ..field
-        };
         self.close_part((source, contents), r, Some(field));
     }
 

@@ -63,8 +63,6 @@ async function told(run) {
   const address = `http://a.localhost:${server.address().port}/`, profile = mkdtempSync(join(tmpdir(), 'workers-kept-'));
   for (const [last, signal] of SESSIONS) {
     const browser = run(profile, address), ended = new Promise((r) => browser.on('close', (code, by) => r(by ?? String(code)))), wanted = `${session} ${last}`;
-    // Nobody else reads what the browser says, and it waits for that.
-    browser.stderr.resume();
     for (const end = Date.now() + 30000; !heard.has(wanted) && browser.exitCode === null && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
     // Chrome writes to its files a moment behind what it told the page.
     await new Promise((r) => setTimeout(r, 1000));

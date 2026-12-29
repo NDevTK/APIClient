@@ -50,6 +50,10 @@ pub fn dot6(v: Fixed) -> Dot6 {
     v >> 10
 }
 
+pub fn of_dot6(v: Dot6) -> Fixed {
+    v.wrapping_shl(10)
+}
+
 pub fn dot6_round(v: Dot6) -> i32 {
     v.wrapping_add(32) >> 6
 }

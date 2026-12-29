@@ -3,7 +3,6 @@
 //! A transaction has a list of its changes, a `Row` each, which are undone from the last on: §5.5 "all the changes made to the database
 //! by the transaction are reverted".
 
-use super::keeping::as_it_came;
 use super::key::{self, Range};
 use super::records::{Entry, Place, Records};
 use super::{
@@ -11,10 +10,9 @@ use super::{
     value_of,
 };
 use crate::member::web;
-use crate::{kept, platform};
+use crate::platform;
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
-use renderer_js::bytes::Bytes;
 use renderer_js::machine::{A, Next, OWN, Step};
 use renderer_js::object::{ObjectValue, Row};
 use renderer_js::store::Store;
@@ -89,29 +87,6 @@ pub enum Change {
     NamedIndex,
     /// The version of a database before.
     Version,
-}
-
-impl Change {
-    pub fn of(number: i32) -> Change {
-        use Change::*;
-        const ALL: [Change; 14] = [
-            Put,
-            Removed,
-            Cleared,
-            ClearedIndex,
-            Counted,
-            MadeStore,
-            DeletedStore,
-            MadeIndex,
-            DeletedIndex,
-            Filled,
-            Dropped,
-            NamedStore,
-            NamedIndex,
-            Version,
-        ];
-        ALL[usize::try_from(number).expect("a kind of change")]
-    }
 }
 
 pub fn note(
@@ -228,7 +203,7 @@ fn pairs(mem: &Mem, beside: Value) -> Vec<(Ref<Index>, Value)> {
 /// Takes the record with this key out of a store and out of its indexes.
 ///
 /// An index that was dropped keeps what it had, since that is there again where this is taken back.
-pub fn take_out(store: &Store, mem: &mut Mem, of: Ref<ObjectStore>, key: Value) -> Option<Entry> {
+fn take_out(store: &Store, mem: &mut Mem, of: Ref<ObjectStore>, key: Value) -> Option<Entry> {
     let records = mem.get(of).records;
     let at = Records::find(store, mem, records, key, Value::HOLE).ok()?;
     let entry = Records::get(mem, records, at).expect("it was found");
@@ -245,7 +220,7 @@ pub fn take_out(store: &Store, mem: &mut Mem, of: Ref<ObjectStore>, key: Value) 
 }
 
 /// Puts a record into a store that has none with this key, and into the indexes that it is said to be in.
-pub fn put_back(store: &Store, mem: &mut Mem, of: Ref<ObjectStore>, entry: Entry) {
+fn put_back(store: &Store, mem: &mut Mem, of: Ref<ObjectStore>, entry: Entry) {
     let records = mem.get(of).records;
     let at = Records::find(store, mem, records, entry.key, Value::HOLE);
     let at = at.expect_err("no record has the key");
@@ -383,20 +358,8 @@ pub fn operate(s: &mut Step<'_, '_>) -> Next {
 
 /// Copies a value that a store has: StructuredDeserialize, which nothing of the page takes part in.
 fn copy(s: &mut Step<'_, '_>, value: Value, into: usize, then: i32) -> Next {
-    if let Some(bytes) = as_it_came(value) {
-        let made = made_of(s, bytes);
-        return s.give(into, made, then);
-    }
     let given = [value, Value::int(0), Value::HOLE];
     s.run(web(s.interpreter.store).clone, given, into, then)
-}
-
-/// The value that these bytes say, or null where they say none.
-fn made_of(s: &mut Step<'_, '_>, bytes: Ref<Bytes>) -> Value {
-    let length = s.mem.get(bytes).length();
-    s.work.charge(u64::from(length / 8));
-    let bytes = Bytes::row(s.mem, bytes, 0, length);
-    kept::read(s.interpreter, s.mem, &bytes).unwrap_or(Value::NULL)
 }
 
 /// §6.6 Object store clear operation.
@@ -613,11 +576,7 @@ fn fill(s: &mut Step<'_, '_>, r: Ref<Request>, index: Ref<Index>) -> Next {
     };
     s.work.charge(4);
     if s.stage() == NEXT {
-        let value = match as_it_came(entry.value) {
-            Some(bytes) => made_of(s, bytes),
-            None => entry.value,
-        };
-        return key_in(s, index, value, FOUND, FOUND_IT);
+        return key_in(s, index, entry.value, FOUND, FOUND_IT);
     }
     let keys = keys_in(s.mem, index, s.at(FOUND));
     if is_taken(store, s.mem, index, &keys) {

@@ -7,7 +7,6 @@ use crate::network::Given;
 use crate::stand::Stand;
 use renderer_heap::Value;
 use renderer_page::caches::Change;
-use renderer_page::databases;
 use renderer_page::others::From;
 use renderer_page::service_workers;
 use renderer_page::service_workers::does::{Client, Worker};
@@ -211,11 +210,6 @@ pub enum Input {
     Caches {
         window: u32,
         change: Change,
-    },
-    /// The same of its databases.
-    Databases {
-        window: u32,
-        change: databases::Change,
     },
     /// See `Changed::Workers`, and the one behind it.
     Workers {
@@ -445,10 +439,6 @@ impl Input {
                 written: *written,
             },
             Input::Caches { window, change } => Changed::Caches {
-                window: *window,
-                change,
-            },
-            Input::Databases { window, change } => Changed::Databases {
                 window: *window,
                 change,
             },

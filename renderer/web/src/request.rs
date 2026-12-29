@@ -15,7 +15,6 @@ use crate::frames;
 use crate::headers::{Guard, Headers};
 use crate::image;
 use crate::imports;
-use crate::indexed_db::{self, keeping};
 use crate::links;
 use crate::load_timing;
 use crate::member::{Played, Thread, web};
@@ -205,8 +204,6 @@ pub enum Use {
     Kept,
     /// The same of what it does to its service workers: see `service_workers`.
     Serves,
-    /// The same of its databases: see `indexed_db`.
-    Databases,
 }
 
 /// What a page does with a socket that is open, or with any request ([`Says::Drops`]).
@@ -253,7 +250,7 @@ impl Use {
     }
 }
 
-const USES: [Use; 37] = [
+const USES: [Use; 36] = [
     Use::Blocks,
     Use::Deferred,
     Use::Async,
@@ -290,7 +287,6 @@ const USES: [Use; 37] = [
     Use::Imported,
     Use::Kept,
     Use::Serves,
-    Use::Databases,
 ];
 
 /// What record answers a request.
@@ -1279,24 +1275,6 @@ pub fn kept(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, done: &Do
     });
 }
 
-/// This came of what the page does to its databases by the request of this number.
-pub fn database_did(
-    interpreter: &mut Interpreter<'_>,
-    mem: &mut Mem,
-    id: u32,
-    done: &indexed_db::does::Done,
-) {
-    let r = by_number(interpreter, mem, id);
-    if mem.get(r).answer != Value::HOLE {
-        return;
-    }
-    answer(interpreter, mem, id, Value::TRUE);
-    let realm = mem.get(r).realm;
-    frames::within(interpreter, mem, realm, |interpreter, mem| {
-        keeping::did(interpreter, mem, r, done);
-    });
-}
-
 /// This came of what the page does to its service workers by the request of this number.
 pub fn served(
     interpreter: &mut Interpreter<'_>,
@@ -1480,13 +1458,6 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
             mem.edit(r).answer = answer;
             caches::answered(interpreter, mem, r, answer);
         }
-        Use::Databases => {
-            mem.edit(r).answer = answer;
-            // `database_did` has what came of it. Else who runs the page keeps no databases.
-            if answer != Value::TRUE {
-                keeping::did(interpreter, mem, r, &indexed_db::does::Done::Apart);
-            }
-        }
         Use::Serves => {
             mem.edit(r).answer = answer;
             // Nobody had anything to say of it.
@@ -1631,10 +1602,9 @@ pub enum Destination {
     SharedWorker,
     Report,
     ServiceWorker,
-    /// None: what they have is in `Sent::kept`, `Sent::serves` and `Sent::databases`.
+    /// None: what they have is in `Sent::kept` and `Sent::serves`.
     Kept,
     Serves,
-    Databases,
 }
 
 impl Destination {
@@ -1702,8 +1672,6 @@ pub struct Sent {
     /// What the page does to its caches, or to its service workers: no server is asked.
     pub kept: Option<Does>,
     pub serves: Option<service_workers::Does>,
-    /// What it asks of the databases of its storage key.
-    pub databases: Option<indexed_db::does::Does>,
     /// Of a service worker: the number of the event whose own request this is, sent beside it: Service Workers §3.6.
     pub ahead_of: Option<u32>,
     /// §2.2.5 "referrer", where a script named another than its document.
@@ -1781,7 +1749,6 @@ impl Sent {
             says: None,
             kept: None,
             serves: None,
-            databases: None,
             ahead_of: None,
             referrer: None,
             wants: Wants::Pieces,
@@ -1850,7 +1817,6 @@ impl Sent {
             is_prefetch: of.purpose() == Use::Prefetch,
             kept: caches::of_request(store, mem, r),
             serves: service_workers::acts::of_request(store, mem, r),
-            databases: keeping::of_request(interpreter, mem, r),
             ahead_of: of.ahead_of(),
             referrer: (of.purpose() == Use::Fetch)
                 .then_some(of.referrer)
@@ -1873,7 +1839,6 @@ impl Sent {
                 Use::Report => Destination::Report,
                 Use::Kept => Destination::Kept,
                 Use::Serves => Destination::Serves,
-                Use::Databases => Destination::Databases,
                 Use::Socket | Use::Says => Destination::Socket,
                 Use::Events => Destination::Events,
                 Use::Worker => worker::destination(mem, worker::for_whom(mem, r)),

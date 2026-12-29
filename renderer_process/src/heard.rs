@@ -91,8 +91,6 @@ pub struct Again {
     all: VecDeque<(u64, Word)>,
     /// What came to a question that this program has not asked yet.
     early: VecDeque<(Question, Hears)>,
-    /// How many questions this thread had asked when none of those was among them.
-    looked: usize,
     /// The last time of it.
     time: Option<f64>,
     /// What the last `Solve` gave: a document, work and memory.
@@ -245,7 +243,6 @@ impl Again {
         Again {
             all,
             early: VecDeque::new(),
-            looked: 0,
             time: None,
             given: None,
         }
@@ -295,12 +292,8 @@ impl Again {
     fn next(&mut self, waits: bool, done: u64) -> Option<Hears> {
         loop {
             let asked = |(question, word): &mut (Question, Hears)| to_who_asked(question, word);
-            let count = ASKS.with_borrow(|asks| asks.as_ref().map_or(0, |asks| asks.numbers.len()));
-            if count != self.looked {
-                if let Some(at) = self.early.iter_mut().position(asked) {
-                    return self.early.remove(at).map(|(_, word)| word);
-                }
-                self.looked = count;
+            if let Some(at) = self.early.iter_mut().position(asked) {
+                return self.early.remove(at).map(|(_, word)| word);
             }
             if waits
                 && !self.is_due()

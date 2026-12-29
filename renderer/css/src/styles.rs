@@ -30,7 +30,6 @@ use crate::zoom::Copy;
 use renderer_base::hash::Seeded;
 use renderer_base::{Text, Work};
 use renderer_content::store::{Name, Store};
-use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::task::Poll;
@@ -380,10 +379,9 @@ impl Styles {
         };
         // Longhands that are in a cycle with what they name.
         let mut invalid: Vec<u16> = Vec::new();
-        let takes = Cell::new(false);
         let (variables, alone) = loop {
             let (variables, alone, waits) =
-                self.variables(store, on, (parent, &takes), (all, cascade), &fonts);
+                self.variables(store, on, parent, (all, cascade), &fonts);
             if waits.is_empty() {
                 break (variables, alone);
             }
@@ -480,11 +478,10 @@ impl Styles {
             all[of as usize].origin == Origin::Author && ids.look[usize::from(*longhand)]
         };
         style.is_styled = given.iter().any(sets);
-        style.takes = takes.get()
-            || given.iter().any(|(longhand, one)| {
-                let is_told = matches!(making.items(one).1, [Item::Keyword(kw::INHERIT)]);
-                is_told && !LONGHANDS[usize::from(*longhand)].inherited
-            });
+        style.takes = given.iter().any(|(longhand, one)| {
+            let is_told = matches!(making.items(one).1, [Item::Keyword(kw::INHERIT)]);
+            is_told && !LONGHANDS[usize::from(*longhand)].inherited
+        });
         for (longhand, one) in &given {
             making.set(*longhand, one);
         }
@@ -572,7 +569,7 @@ impl Styles {
         &mut self,
         store: &Store,
         on: &On<'_>,
-        (parent, takes): (&Style, &Cell<bool>),
+        parent: &Style,
         (all, cascade): (&[Declared<'_>], &Cascade),
         fonts: &Fonts,
     ) -> (Arc<Variables>, Arc<Variables>, HashSet<Name, Seeded>) {
@@ -600,7 +597,6 @@ impl Styles {
             context: &context,
             is_known: fonts.is_known,
             in_cycle: &fonts.in_cycle,
-            takes,
         };
         let (own, waits) = customs.found(&mut |text| self.cut(store, text));
         let is_alone = |name: &Name| registered.get(name).is_some_and(|of| !of.inherits);

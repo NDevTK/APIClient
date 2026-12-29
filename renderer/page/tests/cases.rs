@@ -1339,16 +1339,6 @@ fn a_list_box_has_the_rows_that_it_has_in_chrome() {
 }
 
 #[test]
-fn a_month_that_is_left_is_a_value_of_which_the_page_hears() {
-    check("date-leaves");
-}
-
-#[test]
-fn what_a_script_selects_in_a_list_box_comes_into_view() {
-    check("list-setters");
-}
-
-#[test]
 fn scroll_bars_are_pressed_and_dragged_as_in_chrome() {
     check("scroll-bar-acts");
 }
@@ -1784,11 +1774,6 @@ fn streams_carry_bodies_as_in_chrome() {
 #[test]
 fn a_document_is_opened_again_as_in_chrome() {
     check("reopened");
-}
-
-#[test]
-fn a_script_that_was_prepared_in_a_document_without_a_window_runs_nowhere() {
-    check("scripts-apart");
 }
 
 #[test]

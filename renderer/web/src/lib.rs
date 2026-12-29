@@ -73,7 +73,7 @@ pub mod hyperlink;
 pub mod image;
 pub mod import_map;
 pub mod imports;
-pub mod indexed_db;
+mod indexed_db;
 mod inner_text;
 pub mod intersection;
 pub mod iterable;

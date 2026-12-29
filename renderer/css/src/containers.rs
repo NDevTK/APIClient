@@ -13,11 +13,10 @@ use crate::numeric::Unit;
 use crate::resolver::{Maker, Resolver};
 use crate::rules::{Found, Rules};
 use crate::scopes::{Scopes, heirs};
-use crate::sheet::{Rule, Sheet};
 use crate::style::{Computed, Style};
 use crate::styles::Near;
-use crate::value::Item;
-use renderer_base::{Text, Work};
+use crate::value::{Item, Values};
+use renderer_base::Work;
 use renderer_dom::{Node, shadow};
 use renderer_heap::Ref;
 use std::borrow::Cow;
@@ -28,64 +27,15 @@ use std::sync::Arc;
 /// The width and the height of a content box in pixels, along the axes that a container answers for.
 pub type Size = [Option<f64>; 2];
 
-/// Whether a text may have a unit that is relative to a container.
-pub(crate) fn names_unit(text: &Text) -> bool {
-    has(text, b"cq")
-}
-
-/// Whether a text has this word, which is in lower case, in whatever case.
-fn has(text: &Text, word: &[u8]) -> bool {
-    fn is_in<U: Copy + Into<u16>>(units: &[U], word: &[u8]) -> bool {
-        let is = |(unit, own): (&U, &u8)| {
-            let unit: u16 = (*unit).into();
-            unit == u16::from(*own) || unit == u16::from(own.to_ascii_uppercase())
-        };
-        units
-            .windows(word.len())
-            .any(|units| units.iter().zip(word).all(is))
-    }
-    match text {
-        Text::Latin1(units) => is_in(units, word),
-        Text::Units(units) => is_in(units, word),
-    }
-}
-
-/// What the style that a rule is part of may go by.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct May {
-    /// It stands in a condition of a container, or a value of it may have their units.
-    ask: bool,
-    /// A value of it names something else, which may have them.
-    name: bool,
-}
-
-impl May {
-    pub(crate) fn of(sheet: &Sheet, rule: &Rule, is_within: bool) -> May {
-        use Unit::{Cqb, Cqh, Cqi, Cqmax, Cqmin, Cqw};
-        let mut may = May {
-            ask: is_within,
-            name: false,
-        };
-        let own = rule.declarations.start as usize..rule.declarations.end as usize;
-        for item in (sheet.declarations[own].iter()).flat_map(|own| sheet.values.get(own.value)) {
-            match item {
-                Item::Numeric(unit, ..) | Item::Wide(unit, _) => {
-                    may.ask |= matches!(unit, Cqw | Cqh | Cqi | Cqb | Cqmin | Cqmax);
-                }
-                Item::Tokens(at) | Item::Shorthand(_, at) => {
-                    let text = &sheet.values.texts[*at as usize];
-                    may.ask |= names_unit(text) || has(text, b"attr(");
-                    may.name |= has(text, b"var(");
-                }
-                _ => {}
-            }
-        }
-        may
-    }
-
-    pub(crate) fn asks(self, style: &Style) -> bool {
-        self.ask || self.name && (style.variables.may_ask || style.alone.may_ask)
-    }
+/// Whether a value has a unit that is relative to a container.
+pub(crate) fn has_unit(values: &Values) -> bool {
+    use Unit::{Cqb, Cqh, Cqi, Cqmax, Cqmin, Cqw};
+    let is_one = |unit: &Unit| matches!(unit, Cqw | Cqh | Cqi | Cqb | Cqmin | Cqmax);
+    let has =
+        |item: &Item| matches!(item, Item::Numeric(unit, ..) | Item::Wide(unit, _) if is_one(unit));
+    // What is put together later says it in its text.
+    let names = |text: &renderer_base::Text| text.to_string().to_ascii_lowercase().contains("cq");
+    values.items.iter().any(has) || values.texts.iter().any(names)
 }
 
 /// §5.1 `container-type`: the axes along which the element is a container for size queries, if its box may be one.

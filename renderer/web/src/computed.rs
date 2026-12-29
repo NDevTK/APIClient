@@ -21,7 +21,7 @@ use renderer_css::block::Of;
 use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::resolved::{self, Resolved, Used};
 use renderer_css::style::Style;
-use renderer_dom::node::{Changes, Node};
+use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::raised;
 use renderer_dom::{Tree, shadow};
 use renderer_heap::{List, Mem, Ref, Value};
@@ -87,8 +87,11 @@ pub fn ready(s: &mut Step<'_, '_>, element: Ref<Node>) -> Early<Arc<Styled>> {
     frames::measures(s)?;
     animation::tick(s.interpreter, s.mem);
     let document = window::document(s.interpreter, s.mem);
+    let count = Changes::count(s.mem, document);
     let styled = sheets::styled(s.interpreter, s.mem);
-    if let Some(changes) = Changes::come(s.mem, document, false) {
+    let changes = count.wrapping_sub(node::styled(s.mem, document));
+    if changes != 0 {
+        node::set_styled(s.mem, document, count);
         s.work.charge(u64::from(changes) * CHANGE);
     }
     let answers = Answers::new(s.interpreter.store, s.mem);
