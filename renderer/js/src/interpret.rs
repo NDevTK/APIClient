@@ -1068,6 +1068,7 @@ impl<'s> Interpreter<'s> {
             }};
         }
 
+        renderer_base::zz::begins();
         // Why it rests, or what it rests before.
         let why = loop {
             if left <= 0 {
@@ -1076,6 +1077,7 @@ impl<'s> Interpreter<'s> {
             left -= 1;
             let op = code.ops[pc];
             pc += 1;
+            renderer_base::zz::op(Some(op));
             match op {
                 Op::Move { to, from } => at!(to) = at!(from),
                 Op::Int { to, value } => at!(to) = Value::int(value),
@@ -2126,6 +2128,7 @@ impl<'s> Interpreter<'s> {
                 | Op::Linked) => break Ok(Leave::Suspend(op)),
             }
         };
+        renderer_base::zz::op::<u8>(None);
         let leave = why.unwrap_or_else(|before| {
             // The instruction runs again, and is charged then.
             let again = Leave::Rest(match before {

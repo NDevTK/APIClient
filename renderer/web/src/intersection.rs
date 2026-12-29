@@ -516,6 +516,7 @@ const NEAR_FRAME: [f64; 2] = [2500.0; 2];
 /// HTML §2.5.7 "lazy load intersection observer": sends the requests of `Frames::lazy` whose elements came near. Where nothing measures a
 /// text there are no boxes, and all are sent.
 pub fn comes_near(s: &mut Step<'_, '_>) -> Next {
+    let _zs = renderer_base::zz::scope(6);
     let all_of = rendering::of(s.interpreter, s.mem);
     let mut waits = all(s.mem, *s.mem.get(all_of).lazy);
     waits.retain(|r| request::is_waited_for(s.mem, request::request(*r)));
@@ -579,6 +580,7 @@ pub fn is_scrolled(interpreter: &Interpreter<'_>, mem: &mut Mem) {
 
 /// §3.2.10 "run the update intersection observations steps", of a frame.
 pub fn crossed(s: &mut Step<'_, '_>) -> Next {
+    let _zs = renderer_base::zz::scope(6);
     if rendering::is_crossed(s.interpreter, s.mem) {
         return Next::Return(Value::UNDEFINED);
     }
@@ -643,6 +645,14 @@ pub fn crossed(s: &mut Step<'_, '_>) -> Next {
             });
         }
         thread(s.interpreter).looks.targets += targets.len();
+        renderer_base::zz::say(&format!(
+            "X at {:.0} cpu {:.2} targets {} of {count} known {} fresh {}",
+            renderer_base::zz::now(),
+            renderer_base::zz::cpu(),
+            targets.len(),
+            known.values().map(|of| of.len()).sum::<usize>(),
+            fresh.len()
+        ));
         let mut faces = thread(s.interpreter).faces.take();
         let found: Vec<Seen> = boxes::view(s.interpreter, s.mem, &styled, |view| {
             let of = |of: &Value| {
@@ -669,6 +679,11 @@ pub fn crossed(s: &mut Step<'_, '_>) -> Next {
             is_told = true;
         }
     }
+    renderer_base::zz::say(&format!(
+        "Y at {:.0} cpu {:.2}",
+        renderer_base::zz::now(),
+        renderer_base::zz::cpu()
+    ));
     if is_told && s.mem.get(all_of).is_told == 0 {
         s.mem.edit(all_of).is_told = 1;
         tasks::queue(s.interpreter, s.mem, web(s.interpreter.store).tells, []);
@@ -714,6 +729,7 @@ pub const ENTRY: &[Built] = &[
 
 /// §3.2.5 "notify intersection observers", a task.
 pub fn tells(s: &mut Step<'_, '_>) -> Next {
+    let _zs = renderer_base::zz::scope(6);
     /// The observers, how many had their turn, and what a callback gave.
     const ALL: usize = OWN;
     const DONE: usize = OWN + 1;

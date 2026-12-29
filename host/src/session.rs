@@ -526,6 +526,11 @@ impl View {
     fn is_through(&mut self, solving: &Solving) {
         let is_ready = self.panel_page.own.is_ready(solving);
         if let Some(given) = self.given.take_if(|_| is_ready) {
+            eprintln!(
+                "ZZ {:.0} through after {:.1}",
+                zz_now(),
+                given.elapsed().as_secs_f64() * 1e3
+            );
             self.took = given.elapsed();
         }
     }
@@ -542,8 +547,16 @@ impl View {
         let areas = (self.areas[1], self.scale());
         let is_due = self.is_panel_due && self.is_panel_open && !self.is_held;
         if is_due && self.panel_page.is_ready((pump, &mut *solving), areas) {
+            let zz = Instant::now();
             let state = self.panel.state(store, zone, speakers);
+            let zs = zz.elapsed();
             self.panel_page.show(solving, state);
+            eprintln!(
+                "ZZ {:.0} shows: state {:.1} show {:.1}",
+                zz_now(),
+                zs.as_secs_f64() * 1e3,
+                (zz.elapsed() - zs).as_secs_f64() * 1e3
+            );
             self.is_panel_due = false;
             self.given = Some(Instant::now());
         }
@@ -4923,9 +4936,15 @@ impl Session {
                 InPanel::Key(key) => {
                     view.changed = true;
                     // One that the panel has no use for scrolls its document.
-                    if !(key.pressed && view.panel.key(&key))
-                        && let (Some(page), Some(given)) = (page, keyed(&key))
-                    {
+                    let zz = Instant::now();
+                    let zk = key.pressed && view.panel.key(&key);
+                    eprintln!(
+                        "ZZ {:.0} key {} took {:.1}",
+                        zz_now(),
+                        key.key,
+                        zz.elapsed().as_secs_f64() * 1e3
+                    );
+                    if !zk && let (Some(page), Some(given)) = (page, keyed(&key)) {
                         if is_enter(&key) {
                             view.is_acted(page);
                         }
@@ -5572,4 +5591,9 @@ fn sender(sender: &SentBy) -> Option<Speaker> {
         top_level_site: sender.top_level_site.clone()?,
         place: "the page".to_owned(),
     })
+}
+
+fn zz_now() -> f64 {
+    static BEGAN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    BEGAN.get_or_init(Instant::now).elapsed().as_secs_f64() * 1e3
 }
