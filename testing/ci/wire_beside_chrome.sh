@@ -20,6 +20,7 @@ names=(
   wire_frames
   wire_h1
   wire_images
+  wire_locks
   wire_mixed
   wire_opaque
   wire_partitioned

@@ -10,6 +10,7 @@ mod hosts;
 
 use apiclient_messages::caches::{Does, Head, Kind, New, Of};
 use apiclient_messages::databases;
+use apiclient_messages::locks;
 use apiclient_messages::own::Own;
 use apiclient_messages::picture::{
     Area, Backdrop, Cut, Embed, Frame, Ground, Group, Layer, Number, Scroller, Step, Tile,
@@ -246,6 +247,29 @@ fn does_to_databases() -> Vec<Act> {
         comes_of_another(),
     ];
     asks_own(all.map(|does| Own::Databases { does }).into())
+}
+
+/// Locks that it asks for twice, shares as it steals, or gives back though it has none.
+fn asks_for_locks() -> Vec<Act> {
+    use locks::{Does, How};
+    let asks = |number, is_exclusive, how| Does::Asks {
+        number,
+        name: Bytes::new(*b"abc").expect("short"),
+        is_exclusive,
+        how,
+    };
+    let all = [
+        Does::Ends { number: 1 },
+        asks(1, true, How::Waits),
+        asks(1, false, How::Steals),
+        asks(2, false, How::Steals),
+        asks(3, true, How::IfFree),
+        Does::Lists,
+        Does::Ends { number: 1 },
+        Does::Ends { number: 2 },
+        Does::Ends { number: 2 },
+    ];
+    asks_own(all.map(|does| Own::Locks { does }).into())
 }
 
 /// A second database, whose name is half a unit.
@@ -1027,6 +1051,7 @@ fn lies(own: &str) -> Vec<Lie> {
             true,
             does_to_databases(),
         ),
+        ("asks for locks as it may not", true, asks_for_locks()),
         (
             "asks for its databases in words that nobody knows",
             false,
@@ -1052,6 +1077,7 @@ fn lies(own: &str) -> Vec<Lie> {
         ),
         ("wakes a service worker", speaks_as_a_service()),
         ("does something to databases", does_to_databases()),
+        ("asks for locks", asks_for_locks()),
     ];
     let of_visits = of_visits.into_iter().map(|(what, goes_on, acts)| Lie {
         what,
