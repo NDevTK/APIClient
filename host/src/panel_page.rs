@@ -15,6 +15,7 @@ use crate::panel_state::{
 };
 use crate::record_detail::{COPY_FORMS, Choices, DetailLine, Tone};
 use crate::record_row::marked;
+use crate::request_text::MADE_TEXT;
 use crate::solving::Solving;
 
 const ADDRESS: &str = "https://panel.invalid/";
@@ -482,11 +483,18 @@ fn fields(page: &mut Page, fields: &[Field]) {
                         false => Plain(&short(of)).to_string(),
                     });
                     let values: Vec<String> = values.collect();
-                    put!(page, " {}", values.join(" <i>|</i> "));
+                    let between = match field.is_list {
+                        true => "<i>,</i> ",
+                        false => " <i>|</i> ",
+                    };
+                    put!(page, " {}", values.join(between));
                     if field.more > 0 {
                         put!(page, " <i>+{}</i>", field.more);
                     }
                     put!(page, "</span>");
+                }
+                Some(example) if field.is_made && *example == MADE_TEXT => {
+                    put!(page, " <i>text</i></span>");
                 }
                 Some(example) if example.is_empty() => put!(page, " <i>empty</i></span>"),
                 Some(example) => put!(page, " {}</span>", Plain(&short(example))),
@@ -751,6 +759,7 @@ mod tests {
             is_left_out: false,
             values: Vec::new(),
             more: 0,
+            is_list: false,
         }];
         (state.filter, state.typing) = (bad.to_owned(), Some((bad.to_owned(), bad.to_owned())));
         let list = markup(&state);
@@ -787,6 +796,37 @@ mod tests {
             assert!(
                 of.contains("&lt;/a&gt;&lt;a href=&#39;#1-send&#39; onclick=x&gt;&quot;&amp;lt;")
             );
+        }
+    }
+
+    /// The items of a list are no choice, and a text that nobody has is no value.
+    #[test]
+    fn a_field_says_what_its_values_are() {
+        let field = |name: &str, example: &str, values: &[&str]| Field {
+            part: "body",
+            name: name.to_owned(),
+            example: Some(example.to_owned()),
+            is_attackers: false,
+            is_made: values.is_empty(),
+            is_open: false,
+            is_left_out: false,
+            values: values.iter().map(|of| (*of).to_owned()).collect(),
+            more: 0,
+            is_list: name == "tags",
+        };
+        let mut state = PanelState::of(Tab::Api, vec![request("/a")]);
+        state.rows[0].fields = vec![
+            field("tags", "new", &["new", "trial"]),
+            field("role", "guest", &["guest", "admin"]),
+            field("email", MADE_TEXT, &[]),
+        ];
+        let of = markup(&state);
+        for said in [
+            "<b>tags</b> new<i>,</i> trial<",
+            "<b>role</b> guest <i>|</i> admin<",
+            "<b>email</b> <i>text</i><",
+        ] {
+            assert!(of.contains(said), "{of}");
         }
     }
 
