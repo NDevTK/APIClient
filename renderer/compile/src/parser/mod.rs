@@ -23,7 +23,7 @@ use renderer_content::store::{Name, Store};
 use renderer_content::tree::{
     At, Declared, Function, FunctionKind, List, Meaning, Node, ScopeKind, Tree,
 };
-use renderer_regexp::Compiler as RegexpCompiler;
+use renderer_regexp::Checker;
 use statement::{For, Label};
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -104,7 +104,7 @@ pub struct Parser<U> {
     declaring: Vec<(u32, u32)>,
 
     parens: Vec<Paren>,
-    regexp: Option<(Name, Name, u32, RegexpCompiler)>,
+    regexp: Option<(Name, Name, u32, Checker)>,
 
     objects: Vec<OpenObject>,
     members: Vec<Member>,
@@ -674,11 +674,6 @@ impl<U: Unit> Parser<U> {
                 if no_in || !self.is_word(Name::IN) {
                     return self.unexpected(store);
                 }
-                Ok(())
-            }
-            Goal::LeftHandSide { calls } => {
-                let chain = false;
-                self.plan(&[Goal::Primary, Goal::Postfix { calls, chain }]);
                 Ok(())
             }
             Goal::Primary => self.primary(store),
