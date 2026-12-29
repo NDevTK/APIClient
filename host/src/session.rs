@@ -1453,7 +1453,7 @@ impl Session {
         let was = of.stands.replace(stands);
         if was
             .as_ref()
-            .is_some_and(|was| opener_policy::parts(was, (policy, origin)))
+            .is_some_and(|was| opener_policy::parts(was, &document.sent_on, (policy, origin)))
         {
             of.window = self.solving.parts(of.window);
         }

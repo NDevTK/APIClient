@@ -682,16 +682,18 @@ pub mod tests {
                 header("X-Token", "t"),
                 header("Access-Control-Expose-Headers", "x-other"),
             ],
-            url_list: vec![
+            url_list: [
                 "https://api.test/x".to_owned(),
                 "https://api.test/y".to_owned(),
-            ],
+            ]
+            .into(),
             body: b"body".to_vec(),
             stream: None,
             tainting,
             computed_type: String::new(),
             referrer: None,
             violates: Box::default(),
+            sent_on: Box::default(),
             is_posted: false,
             is_for_own_site: false,
             timing: crate::fetch_timing::FetchTiming::now(),
