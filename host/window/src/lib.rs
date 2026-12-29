@@ -173,12 +173,6 @@ pub enum Input {
     Files(Vec<std::path::PathBuf>),
     /// They let go of them where the pointer is.
     Falls,
-    /// The person leaves the machine, whose screen locks or which goes to sleep.
-    ///
-    /// Residual. Not covered: Linux and macOS, and a sleep that begins before this was heard. The next diff builds: `Lock` and `PrepareForSleep` of
-    /// logind over the system's bus, with its delay for the second, and NSWorkspace's notes. Absence shows as: a site behind a password that is open
-    /// still behind a lid that was closed there.
-    Away,
 }
 
 /// A key the person pressed or released, in the terms UI Events §3.5.1 Interface KeyboardEvent states it.
@@ -275,6 +269,8 @@ pub trait Shell {
     fn opened(&mut self, display: Display);
     /// The window was resized or moved, or its scale factor changed: the display it is now on.
     fn resized(&mut self, display: Display);
+    /// The window is as `Waker::fills_screen` asked, which `resized` said before where it has another size: once for each such asking.
+    fn followed(&mut self) {}
     /// The window's pixels, `width` by `height` `0x00RRGGBB` words, row-major. `has_last`: they are what this gave them last. Answers which
     /// parts are others now.
     fn paint(&mut self, target: &mut [u32], width: u32, height: u32, has_last: bool) -> Vec<Part>;

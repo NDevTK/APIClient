@@ -449,7 +449,7 @@ fn serves(
             Happened::Copies(clip) => *clipboard = held(clip),
             Happened::Chooses { number, .. } => *asked = number,
             Happened::ReadsClipboard(number) => read = Some(number),
-            Happened::Fills(is_on) => fills.push(is_on),
+            Happened::Fills(is_on, number) => fills.push((is_on, number)),
             _ => {}
         }
     }
@@ -462,10 +462,20 @@ fn serves(
         };
         pages.changed(world, &answer);
     }
-    for is_on in &fills {
+    for (is_on, number) in &fills {
+        if *number == 1 {
+            // It is taken from the document, which has none, before the answer to what that asked for since.
+            let taken = Changed::Fills {
+                window: 0,
+                is_on: false,
+                number: 0,
+            };
+            pages.changed(world, &taken);
+        }
         let answer = Changed::Fills {
             window: 0,
             is_on: *is_on,
+            number: *number,
         };
         pages.changed(world, &answer);
     }

@@ -25,28 +25,25 @@ const TELLS = 'const tells = (what) => fetch("/told?" + encodeURIComponent(what)
 /* Another site draws all that it can, and asks the locked one for what it can. */
 const PAGES = {
   '/account': `<title>account 4711</title><body><script>${TELLS} (async () => {
-    localStorage.left ??= "secret-1"; fetch("/balance"); new SharedWorker("/shared", { extendedLifetime: true }); const workers = navigator.serviceWorker, had = await workers.getRegistration();
+    localStorage.left ??= "secret-1"; fetch("/balance"); const workers = navigator.serviceWorker, had = await workers.getRegistration();
     if (!had) await workers.register("/worker"); const { active } = await workers.ready; active.postMessage("stays");
     tells(["bank", localStorage.left, document.cookie, await (await caches.match("/kept")).text(), had ? "had" : "new"].join(" ")); })()</script>`,
   '/other': `<title>other</title><body style="margin:0;background:#ff0000"><script>${TELLS}
     tells("other");
     const bank = "http://bank.localhost:" + location.port + "/account";
     const does = { a: () => fetch(bank, { mode: "no-cors", credentials: "include" }).then(() => tells("reached"), () => tells("refused")), s: () => { location = bank; }, r: () => { location = "/leads"; } };
-    document.write('<a href="' + bank + '" style="position:absolute;left:600px;top:0;width:200px;height:200px"></a>');
+    document.write('<a href="' + bank + '" style="position:absolute;left:300px;top:0;width:60px;height:200px"></a>');
     onkeydown = (e) => does[e.key]?.();</script>`,
 };
-/* Its workers have something to do for as long as its server likes. */
+/* Its worker has something to do for as long as its server likes. */
 const WORKER = 'oninstall = (e) => e.waitUntil(caches.open("c").then((c) => c.put("/kept", new Response("secret-3")))); onmessage = (e) => e.waitUntil(fetch("/never"));';
 const server = createServer((req, res) => {
-  const { pathname: path, search } = new URL(req.url, 'http://a.test');
-  // A tab that was locked goes to the first page of the site: where the person was in it is not kept.
-  const pathname = path === '/' && req.headers.host.startsWith('bank.localhost') ? '/account' : path;
+  const { pathname, search } = new URL(req.url, 'http://a.test');
   if (pathname === '/told') { told.push(decodeURIComponent(search.slice(1))); return res.writeHead(204).end(); }
-  if (req.headers.host.startsWith('bank.localhost') && !['/favicon.ico', '/worker', '/shared'].includes(pathname)) asked.push(`${pathname} ${req.headers.cookie ?? ''}`);
+  if (req.headers.host.startsWith('bank.localhost') && !['/favicon.ico', '/worker'].includes(pathname)) asked.push(`${pathname} ${req.headers.cookie ?? ''}`);
   if (pathname === '/never') return undefined;
   if (pathname === '/leads') return res.writeHead(302, { location: at('bank', '/account') }).end();
-  const code = { '/worker': WORKER, '/shared': 'fetch("/never");' }[pathname];
-  if (code) return res.writeHead(200, { 'content-type': 'text/javascript' }).end(code);
+  if (pathname === '/worker') return res.writeHead(200, { 'content-type': 'text/javascript' }).end(WORKER);
   const set = pathname === '/account' && !req.headers.cookie ? { 'set-cookie': 'kept=secret-2; Max-Age=9999' } : {};
   return res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store', ...set }).end(`<!doctype html>${PAGES[pathname] ?? ''}`);
 });
@@ -116,6 +113,13 @@ await comes(told, 'other');
 first.acts(go(at('bank', '/account')));
 /* Whose each block is, and what the person decided about the site. */
 const NAMED = 'Cookies, Isolated Sites, Local Storage/1, Protected Sites, Site Storage/Sites';
+/** What was read once the site's name stands in these files, or after ten seconds. */
+async function reads(names) {
+  for (const end = Date.now() + 10000;; await nap(500)) {
+    const all = read();
+    if (named(all) === names || Date.now() > end) return all;
+  }
+}
 const NEW = ALL.replace('had', 'new');
 holds('the site before it has a password', NEW, await comes(told, NEW));
 /* The stores write some time behind what happens, and the cookies so late that they are looked for at the end alone. */
@@ -133,10 +137,11 @@ holds('its page begins anew, with what it kept', ALL, await comes(told, ALL));
 /* Another site beside it, while it is open. */
 told.length = 0;
 const before = renderers(first.text(), 'bank');
+holds('its service worker has a process that has something to do', true, renderers(first.text(), 'bank', '/worker').some(isAlive));
 first.acts(command('key t KeyT 84'), go(at('other', '/other')));
 await comes(told, 'other');
 asked.length = 0;
-first.acts(STANDS, ...click(300, TOP + 100), 'key a KeyA 65 a');
+first.acts(STANDS, ...click(100, TOP + 100), 'key a KeyA 65 a');
 holds('another site asks it for something', 'refused', await comes(told, 'refused'));
 holds('and nothing is sent there', '', asked.join('; '));
 
@@ -144,21 +149,22 @@ holds('and nothing is sent there', '', asked.join('; '));
 first.acts(command('key 1 Digit1 49'), STANDS, command('key w KeyW 87'));
 holds('it locks as its last tab closes', true, await first.says('@LOCKS'));
 for (const end = Date.now() + 10000; before.some(isAlive) && Date.now() < end;) await nap(100);
-for (const [what, path] of [['service worker', '/worker'], ['shared worker', '/shared']]) holds(`its ${what} has a process, and has something to do yet`, true, renderers(first.text(), 'bank', path).some(isAlive));
 holds('and the processes of its pages are gone', 'some, and 0 now', `${before.length ? 'some' : 'none'}, and ${before.filter(isAlive).length} now`);
 
-holds("then the system's key opens nothing of what it kept", NONE, kept(read()));
-for (const end = Date.now() + 10000; named(read()) !== NAMED && Date.now() < end;) await nap(500);
-holds('but its name', NAMED, named(read()));
+const shut = await reads(NAMED);
+holds("then the system's key opens nothing of what it kept", NONE, kept(shut));
+holds('but its name', NAMED, named(shut));
 
-/* A page of another site leads there. */
-for (const [how, act] of [['a link', click(700, TOP + 100)], ['a script', 'key s KeyS 83 s'], ['a redirect', 'key r KeyR 82 r']]) {
+/* A page of another site leads there. What its solver asks for is stopped as well, and is no navigation. */
+const stopped = () => [...first.text().matchAll(/@ISOLATED .*"for":"document"/g)].length;
+for (const [how, act] of [['a link', click(330, TOP + 100)], ['a script', 'key s KeyS 83 s'], ['a redirect', 'key r KeyR 82 r']]) {
   told.length = asked.length = 0;
   first.acts('key Escape Escape 27', go(at('other', '/other')));
   await comes(told, 'other');
-  const was = first.text().split('@ISOLATED').length, locked = first.text().split('@LOCKED').length;
-  first.acts(STANDS, ...click(300, TOP + 100), act);
-  holds(`${how} of another site is stopped`, true, await first.says('@ISOLATED', was));
+  const was = stopped(), locked = first.text().split('@LOCKED').length;
+  first.acts(STANDS, ...click(100, TOP + 100), 'wait 600', act);
+  for (const end = Date.now() + 20000; stopped() === was && Date.now() < end;) await nap(50);
+  holds(`${how} of another site is stopped`, 1, stopped() - was);
   await nap(500);
   holds(`${how} brings no question up and asks for nothing`, '0 questions, ', `${first.text().split('@LOCKED').length - locked} questions, ${asked.join('; ')}`);
 }
@@ -181,24 +187,13 @@ holds('asks for nothing', '', asked.join('; '));
 first.acts(type('open'), ENTER);
 holds('the right one opens it', ALL, await comes(told, ALL));
 
-/* The person leaves the machine: the tab stays, and asks for the password. */
-await nap(1000);
-told.length = asked.length = 0;
-const lost = renderers(first.text(), 'bank');
-first.acts('away');
-holds('it locks as the person leaves the machine', true, await first.says('@LOCKED', 2));
-for (const end = Date.now() + 10000; lost.some(isAlive) && Date.now() < end;) await nap(100);
-holds('with the processes of its pages', 0, lost.filter(isAlive).length);
-await nap(1200);
-holds('and asks for nothing', '', asked.join('; '));
-first.acts(type('open'), ENTER);
-holds('its tab opens by the password', ALL, await comes(told, ALL));
-
 /* The browser is killed while it is open. */
-await nap(1500);
+const NAMES = NAMED.replace('Site ', 'Session, Site ');
+await reads(NAMES);
 await first.kills();
-holds("the system's key opens nothing of what it kept", NONE, kept(read()));
-holds('but its name, and that a tab had it', NAMED.replace('Site ', 'Session, Site '), named(read()));
+const left = read();
+holds("the system's key opens nothing of what it kept", NONE, kept(left));
+holds('but its name, and that a tab had it', NAMES, named(left));
 told.length = asked.length = 0;
 const again = starts(at('other', '/other'));
 await comes(told, 'other');

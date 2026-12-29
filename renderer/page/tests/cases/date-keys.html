@@ -14,6 +14,7 @@
     addEventListener(type, event => {
       const input = event.target;
       if (input.localName === 'input') print(type, input.id, event.key ?? '', JSON.stringify(input.value), input.validity.badInput, input.validity.valid, event.constructor.name, event.bubbles, event.composed, event.cancelable);
+      if (type === 'keyup') print(...[':focus', ':focus-visible', ':focus-within'].map(is => input.matches(is)), document.activeElement === input);
       if (type === 'change' && input === date && date.value.startsWith('1900')) { date.value = ''; print(date.validity.badInput, date.value === ''); date.value = '2024-02-03'; }
       if (type === 'invalid') print(input.validationMessage);
     }, true);

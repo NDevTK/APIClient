@@ -8,10 +8,11 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use apiclient_messages::caches::{Cache, Change, Does, Done, Entry, Head, Kind, New, Of};
+use apiclient_messages::caches::{Cache, Change, Does, Done, Entry, Head, Header, Kind, New, Of};
 use apiclient_messages::databases;
 use apiclient_messages::own::{ROOM, Weighs};
 use apiclient_messages::sealed::{Entry as Sealed, OPEN, Shelf, Shelves};
+use apiclient_messages::service_workers::Asked;
 use apiclient_messages::{Bytes, Field, List, Piece, Str};
 use apiclient_net_stack::json_object;
 use apiclient_sandbox::os_crypt::StoreKey;
@@ -368,6 +369,22 @@ impl Disk {
         // Before anything stands in it, which the next start would take for one that nobody has.
         self.settles();
         Ok(true)
+    }
+
+    /// Service Workers Appendix A "Query Cache" with no options, of the cache of this name or of each in turn: the first entry that answers it.
+    pub fn found(&mut self, key: &str, name: Option<&str>, asked: &Asked) -> Option<u32> {
+        if &asked.method[..] != "GET" {
+            return None;
+        }
+        let bare = |address: &str| address.split('#').next().map(str::to_owned);
+        let address = bare(&asked.address);
+        let (_, site) = self.known(key)?;
+        let all = site.caches().all.iter();
+        let all = all.filter(|of| name.is_none_or(|name| of.name[..] == *name));
+        let mut entries = all.flat_map(|of| &of.entries);
+        let is_it =
+            |(of, _): &&(Entry, u64)| bare(&of.address) == address && !varies(of, &asked.headers);
+        entries.find(is_it).map(|(of, _)| of.number)
     }
 
     /// All of the reply that this entry has.
@@ -800,6 +817,22 @@ impl Caches {
         }
         out
     }
+}
+
+/// Whether a header that the response's `Vary` names has another value in this request than in the one it answered: "request matches cached item".
+fn varies(of: &Entry, asked: &[Header]) -> bool {
+    let all = of.head.headers.iter();
+    let vary = all.filter(|of| of.name.eq_ignore_ascii_case("vary"));
+    let vary: Vec<String> = vary
+        .map(|of| String::from_utf8_lossy(&of.value).into_owned())
+        .collect();
+    let value = |all: &[Header], name: &str| {
+        let own = all.iter().filter(|of| of.name.eq_ignore_ascii_case(name));
+        let own: Vec<&[u8]> = own.map(|of| &of.value[..]).collect();
+        (!own.is_empty()).then(|| own.join(&b", "[..]))
+    };
+    let mut names = vary.iter().flat_map(|of| of.split(',')).map(str::trim);
+    names.any(|name| name == "*" || value(&of.headers, name) != value(asked, name))
 }
 
 /// Fetch §2.2.6: whether a page is to know nothing of it.

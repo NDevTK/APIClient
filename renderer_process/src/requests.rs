@@ -6,7 +6,7 @@ use crate::images::Files;
 use crate::locks;
 use crate::service_workers;
 use crate::sockets::Socket;
-use crate::visit::timing;
+use crate::visit::{routed, timing};
 use apiclient_messages::caches::Done;
 use apiclient_messages::databases::Done as DatabaseDone;
 use apiclient_messages::locks::Done as LockDone;
@@ -345,6 +345,7 @@ impl Requests {
             let load = Load {
                 timing: load.timing.as_ref().map(timing),
                 worker: f64::from(load.worker) / 10.0,
+                routed: routed(&load.routed),
                 kind: load.kind.to_string(),
                 status: load.status,
                 sizes: Sizes {

@@ -101,8 +101,7 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
   the time of a right one and says no more than that it is wrong; no count of tries locks the person out.
 - Until the person opened it no request goes there, whoever begins it (`ZoneFetch::hop_facts`). It is isolated too. The box that asks for the password
   comes only as the person goes there, and stands over the edge of the toolbar, where no page draws.
-- It is open until its last tab closes, the person locks it, their screen locks, the machine goes to sleep (these two on Windows alone yet) or the
-  browser ends. Its workers do not hold it open. Then its
+- It is open until its last tab closes, the person locks it or the browser ends. Its workers do not hold it open. Then its
   renderers, solvers and workers end, and the zone lets go of their records, the replies, the storage, what servers were given as a name and a password,
   the downloads that are over and each connection that rests, with all TLS sessions (`host/src/session/locking.rs`). A download that still comes goes on,
   and what came is the person's file. The history and the last session never have a page of it, but for the address of its first page where a tab stood on

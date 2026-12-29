@@ -1,9 +1,11 @@
-//! What whoever has the system's key can read in a profile that no host stands on: a line for each file with what of it opens, as JSON. A block or a
+//! What whoever has the system's key can read in a profile: a line for each file with what of it opens, as JSON. A block or a
 //! record that is sealed by the person's password as well stays shut, and of a file that does not open at all `text` is null.
 //!
 //!   opens_profile <the user data directory>
 
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use apiclient_cookies::sealed;
 use apiclient_messages::Field;
@@ -77,6 +79,18 @@ fn files(dir: &Path, all: &mut Vec<PathBuf>) {
     }
 }
 
+/// None where a host took the file away meanwhile. Windows lets nobody have one that the host puts in the place of another just then.
+fn read(path: &Path) -> Option<Vec<u8>> {
+    for _ in 0..50 {
+        match std::fs::read(path) {
+            Ok(bytes) => return Some(bytes),
+            Err(why) if why.kind() == ErrorKind::NotFound => return None,
+            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
+    panic!("nobody has {} for five seconds", path.display());
+}
+
 fn main() {
     let dir = std::env::args_os().nth(1).expect("a user data directory");
     let dir = PathBuf::from(dir).join("Default");
@@ -87,7 +101,9 @@ fn main() {
         let name = path.strip_prefix(&dir).expect("it is in there");
         let parts = name.iter().map(|part| part.to_string_lossy());
         let name = Vec::from_iter(parts).join("/");
-        let bytes = std::fs::read(&path).expect("no host writes there");
+        let Some(bytes) = read(&path) else {
+            continue;
+        };
         let text = opened(&name, &dir, &bytes, &keys);
         let text = text.map(|text| String::from_utf8_lossy(&text).into_owned());
         println!("{}", json_object!("name": name, "text": text));

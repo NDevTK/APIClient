@@ -18,7 +18,6 @@ use crate::plan::Plan;
 use crate::queue::{BESIDE, Queue, Rank, To, Turn};
 use crate::record::{self, Better, Record};
 use crate::recorder::Recorder;
-use crate::shorter::Asks;
 use crate::sources::{Read, Source};
 use crate::stand::{Replay, Stand, drifts};
 use crate::stands::{self, Examples};
@@ -120,8 +119,6 @@ pub(crate) struct Aim {
     fills: Option<u32>,
     /// How many made up replies the path had that it is led after.
     pub made: u32,
-    /// The path is to ask for this with fewer steps, and nothing else.
-    pub asks: Option<Asks>,
 }
 
 impl Seek {
@@ -150,17 +147,6 @@ impl Aim {
             attack: Some(attack),
             fills: None,
             made: 0,
-            asks: None,
-        }
-    }
-
-    /// To ask for something with fewer steps.
-    pub fn to_ask(asks: Asks, rank: Rank) -> Aim {
-        Aim {
-            asks: Some(asks),
-            fills: None,
-            rank,
-            ..Aim::fill(&Way::default())
         }
     }
 
@@ -180,7 +166,6 @@ impl Aim {
             rank: Rank::default(),
             fills: Some(of.questions()),
             made: of.made.len(),
-            asks: None,
         }
     }
 
@@ -983,11 +968,8 @@ impl<'s> Explorer<'s> {
     }
 
     fn is_done(&self, aim: Option<&Aim>) -> bool {
-        let Some(aim) = aim else {
-            return false;
-        };
-        aim.attack.as_ref().is_some_and(|of| self.is_moot(of))
-            || aim.asks.is_some_and(|of| self.attacks_on.is_moot(&of))
+        let attack = aim.and_then(|aim| aim.attack.as_ref());
+        attack.is_some_and(|attack| self.is_moot(attack))
     }
 
     /// Puts a search where it waits.
@@ -1076,10 +1058,6 @@ impl<'s> Explorer<'s> {
     /// What goes on in its place.
     fn given(&mut self, aim: &mut Aim) -> Option<Item> {
         if let Some(attack) = aim.attack.take() {
-            // The longer one stays as it was told.
-            if attack.shorter.is_some() {
-                return None;
-            }
             return Some(Item::Attack(attack.next(false).into()));
         }
         let arm = aim.arm.take()?;
@@ -2341,7 +2319,6 @@ impl<'s> Explorer<'s> {
             rank,
             question: from.questions(),
             made: from.made.len(),
-            asks: None,
             before: from.answers().clone(),
             answer,
             free: from.given() == 0,
