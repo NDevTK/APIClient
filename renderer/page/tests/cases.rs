@@ -1888,6 +1888,15 @@ fn a_page_hears_which_boxes_moved_in_one_that_stands_as_it_did() {
 }
 
 #[test]
+fn a_page_hears_which_boxes_moved_while_they_were_transparent() {
+    const APART: Apart = &[(
+        "it moves as it comes, one in it: 0.00061 l [0 0 300 20 > 0 60 300 20]",
+        "Chrome 159 has a box with a layer of its own be known on where one around it is wholly transparent",
+    )];
+    check_apart("layout-shifts-clear", &MODES, APART);
+}
+
+#[test]
 fn a_page_hears_which_boxes_moved_in_one_that_carries_them() {
     check("layout-shifts-carried");
 }
