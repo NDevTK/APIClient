@@ -26,7 +26,10 @@ fn asked(script: &str, says: &[(&str, &str)]) -> Vec<String> {
             };
             let (answer, took) = (Answer::Reply(reply), 5.0);
             explorer.came(ask.number, Came::Answer { answer, took });
-            all.push(to);
+            all.push(match &ask.sent.method[..] {
+                "GET" => to,
+                method => format!("{method} {to}"),
+            });
         }
     }
     all.sort();
@@ -46,6 +49,21 @@ fn a_part_without_a_value_goes_with_one_that_is_known() {
     assert_eq!(
         asked(script, &says),
         ["item/i%207", "kinds", "tabs/settings"]
+    );
+}
+
+/// A method that nobody gave is none that stands under a name elsewhere, and neither is the name of a header: such a request does not go, and its path goes on.
+#[test]
+fn a_method_that_nobody_gave_goes_with_none() {
+    let script = "const safe = of => /[&<>]/.test(of) ? of.replace(/&/g, '&amp;') : of;
+        window.api = {
+            does: (verb, id) => fetch('does?id=7', { method: safe(verb).toUpperCase() }).then(() => fetch('behind')),
+            says: (name, id) => fetch('says?id=7', { headers: { [name]: 'a' } }).then(() => fetch('beside')),
+            knows: () => fetch('knows?verb=PURGE&name=X-One'),
+        };";
+    assert_eq!(
+        asked(script, &[]),
+        ["behind", "beside", "knows?verb=PURGE&name=X-One"]
     );
 }
 

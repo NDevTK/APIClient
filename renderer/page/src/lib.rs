@@ -33,6 +33,7 @@ pub use renderer_web::estimate::Weighs;
 use renderer_web::filling;
 pub use renderer_web::filling::{Offers, Sort as Entered};
 use renderer_web::frames::Frame;
+pub use renderer_web::headers::is_method;
 pub use renderer_web::history::Steps;
 pub use renderer_web::indexed_db::does as databases;
 use renderer_web::load_timing;
