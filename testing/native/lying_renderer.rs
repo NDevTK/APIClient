@@ -13,7 +13,8 @@ use apiclient_messages::databases;
 use apiclient_messages::locks;
 use apiclient_messages::own::Own;
 use apiclient_messages::picture::{
-    Area, Backdrop, Cut, Embed, Frame, Ground, Group, Layer, Number, Scroller, Step, Tile,
+    Area, Backdrop, Cut, Embed, Frame, Ground, Group, Held, Layer, Number, Scroller, Step, Sticky,
+    Tile,
 };
 use apiclient_messages::ports::{Goes, Port};
 use apiclient_messages::records::{Long, Question, What};
@@ -550,6 +551,7 @@ fn drawn(number: u32) -> ToHost {
             letters: List::new(Vec::new()).expect("none"),
             ground: 0,
             scrollers: none(),
+            stickies: none(),
             layers: none(),
             tiles: none(),
             backdrops: none(),
@@ -1874,7 +1876,8 @@ fn lying_picture(place: usize, number: u32) -> ToHost {
                 number: at,
                 on: match at {
                     0 => Ground::Page,
-                    _ => Ground::Scroller { at: at - 1 },
+                    _ if at % 2 == 0 => Ground::Scroller { at: at - 1 },
+                    _ => Ground::Sticky { at: at - 1 },
                 },
                 port: far.clone(),
                 cut: Cut {
@@ -1887,7 +1890,20 @@ fn lying_picture(place: usize, number: u32) -> ToHost {
                 top: most_of,
             });
             frame.scrollers = List::new(scrollers.collect()).expect("as many as there may be");
-            let layers = (0..32).map(|at| layer(Ground::Scroller { at: at % 16 }));
+            let held = || Held {
+                end: Some([most, Number(f32::MIN)]),
+                start: Some([Number(f32::MIN), most]),
+            };
+            let stickies = (0..16).map(|at| Sticky {
+                on: Ground::Scroller { at },
+                across: held(),
+                down: held(),
+            });
+            frame.stickies = List::new(stickies.collect()).expect("as many as there may be");
+            let layers = (0..32).map(|at| match at % 3 {
+                0 => layer(Ground::Sticky { at: at % 16 }),
+                _ => layer(Ground::Scroller { at: at % 16 }),
+            });
             let layers = layers.chain([layer(Ground::Page), layer(Ground::Window)]);
             frame.layers = List::new(layers.skip(2).collect()).expect("as many as there may be");
             let tiles = (0..320).map(|place| Tile {
