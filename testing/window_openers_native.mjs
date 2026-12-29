@@ -148,7 +148,9 @@ const goes = async (click) => {
 };
 
 const devtools = 9300 + (process.pid % 500);
-const c = launchChrome(args.chrome, seed, ['--no-proxy-server', '--host-resolver-rules=MAP * 127.0.0.1', '--site-per-process', `--remote-debugging-port=${devtools}`]);
+const c = launchChrome(args.chrome, seed, ['--no-proxy-server', '--host-resolver-rules=MAP * 127.0.0.1', '--site-per-process', `--remote-debugging-port=${devtools}`,
+  // A window of Windows that another one covers is hidden to its page, and no two of the test's stand side by side.
+  '--disable-features=CalculateNativeWinOcclusion']);
 let page = null;
 for (let i = 0; !page && i < 100; i++) {
   await nap(200);
@@ -179,7 +181,8 @@ host.stderr.on('data', (d) => { text += d; });
 host.stdin.on('error', () => { /* it ended, which `close` reads */ });
 const ended = new Promise((r) => host.on('close', (code, signal) => r(signal ?? String(code))));
 await goes(async (x, y) => { host.stdin.write(`move ${x} ${TOP + y}\npress\nrelease\n`); });
-host.kill('SIGTERM');
+// Its windows close with the script, which each system has, as it has no signal.
+host.stdin.end();
 const kill = killsLate(host, 20000);
 const code = await ended;
 clearTimeout(kill);
