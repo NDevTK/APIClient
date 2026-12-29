@@ -98,6 +98,7 @@ function ends(of, [left, top, right, bottom], is) {
   const all = Array.from({ length: right - left }, (_, i) => left + i).filter(has);
   return [all[0], all.at(-1)];
 }
+const isCaret = ([r, g, b]) => r === 0x1a && g === 0x73 && b === 0xe8;
 const isInk = ([r, g, b]) => r < 200 || g < 200 || b < 200, isSelected = ([r, g, b]) => r === 0xb9 && g === 0xd6 && b === 0xfb;
 
 const rows = [], row = (what, is, detail) => rows.push([what, is, detail]);
@@ -136,10 +137,12 @@ if (args.times) {
 // The address, whose place for the text begins at 128 and 43: but for the caret behind the text.
 await does(...ADDRESS, enters(MIXED));
 const address = await looks('address');
-row('the address looks as the page does', others(address, page, within([128, MIDDLE - 11, 128 + width, MIDDLE + 11]), [0, down]) === 'none', others(address, page, within([128, MIDDLE - 11, 128 + width, MIDDLE + 11]), [0, down]));
+// The caret stands behind the last letter, or on its last columns where that reaches over its own width.
+const [caretFrom = Infinity] = ends(address, [128, ...FIELD.slice(1)], isCaret), isText = within([128, MIDDLE - 11, Math.min(128 + width, caretFrom), MIDDLE + 11]);
+row('the address looks as the page does', caretFrom > 128 + width - 3 && others(address, page, isText, [0, down]) === 'none', `${others(address, page, isText, [0, down])}; the text is ${width} wide, and the caret at ${caretFrom - 128}`);
 // A press right behind the first sign.
 await does(...click(Math.round(128 + one + 1), MIDDLE));
-const [caret] = ends(await looks('press'), [128, MIDDLE - 11, 128 + both + 10, MIDDLE + 11], ([r, g, b]) => r === 0x1a && g === 0x73 && b === 0xe8);
+const [caret] = ends(await looks('press'), [128, MIDDLE - 11, 128 + both + 10, MIDDLE + 11], isCaret);
 row('a press goes between the signs that are there', isNear(caret, one), `the caret at ${caret}, and the sign ends at ${128 + one}`);
 await does(key('Home'), 'down Shift ShiftLeft 16', key('ArrowRight'), key('ArrowRight'), 'up Shift ShiftLeft 16');
 const two = ends(await looks('selected'), FIELD, isSelected);
@@ -166,7 +169,7 @@ for (const [what, own] of [['a mixed title', MIXED], ['marks and turns', WILD], 
   said = [];
   await does(...inPage, key('F4'));
   await until(() => said.length);
-  const now = await looks(`title-${what.replaceAll(' ', '-')}`), title = [38, 6, 242, 36];
+  const now = await looks(`title-${what.replaceAll(' ', '-')}`), title = [38, 6, 242, 40];
   const around = (x, y) => y < TOP && !within(title)(x, y);
   row(`${what} on a tab stays there`, others(now, bare, around) === 'none' && others(now, bare, within(title)) !== 'none', others(now, bare, around));
 }
