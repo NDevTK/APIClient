@@ -26,22 +26,9 @@ use wayland_cursor::CursorTheme;
 use wayland_protocols::xdg::shell::client::xdg_toplevel::{ResizeEdge, XdgToplevel};
 use winit::platform::wayland::WindowExtWayland;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use winit::window::{CursorIcon, Window};
+use winit::window::{CursorIcon, ResizeDirection, Window};
 
-/// How far the shadow goes at the left, above, at the right and below, in logical pixels, as `GetRestoredFrameBorderInsetsLinux` of Chrome 159
-/// has it for the values below.
-const ROOM: [i32; 4] = [16, 10, 16, 32];
-
-/// How far from the window its edges are taken hold of, and how far from a corner two at once (`kResizeBorder` and `kResizeAreaCornerSize`).
-const HOLD: i32 = 10;
-const CORNER: f64 = 16.0;
-
-/// The line around the window, and of each of the two shadows how far it is down, the standard deviation of its blur, and how dark it is:
-/// `ShadowValue::MakeMdShadowValues` at an elevation of 16 for the window with the keys and of 2 for another, through `BlurRadiusToSigma`.
-const LINE: f32 = 0.15;
-const DARK: [f32; 2] = [0.24, 0.12];
-const WITH_KEYS: [[f32; 2]; 2] = [[16.0, 9.74], [0.0, 5.12]];
-const WITHOUT: [[f32; 2]; 2] = [[2.0, 1.65], [0.0, 1.08]];
+use crate::rim::{HOLD, ROOM, Shape, edge};
 
 struct Session {
     /// The compositor frames the windows.
@@ -115,7 +102,7 @@ pub fn follow(connection: &Connection) {
     debug_assert!(is_first, "a process has one event loop");
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy)]
 enum Side {
     Left,
     Top,
@@ -146,27 +133,18 @@ impl Side {
             Side::Bottom => [-HOLD, height, width + 2 * HOLD, HOLD],
         }
     }
+}
 
-    /// Which edges are held at this place of its part.
-    fn edge(self, at: [f64; 2], size: [i32; 2]) -> (ResizeEdge, CursorIcon) {
-        let [left, top, ..] = self.part(size);
-        let near = |at: f64, of: i32| [at < CORNER, at >= f64::from(of) - CORNER];
-        let [is_left, is_right] = near(at[0] + f64::from(left), size[0]);
-        let [is_top, is_bottom] = near(at[1] + f64::from(top), size[1]);
-        match self {
-            Side::Left if is_top => (ResizeEdge::TopLeft, CursorIcon::NwResize),
-            Side::Left if is_bottom => (ResizeEdge::BottomLeft, CursorIcon::SwResize),
-            Side::Left => (ResizeEdge::Left, CursorIcon::WResize),
-            Side::Right if is_top => (ResizeEdge::TopRight, CursorIcon::NeResize),
-            Side::Right if is_bottom => (ResizeEdge::BottomRight, CursorIcon::SeResize),
-            Side::Right => (ResizeEdge::Right, CursorIcon::EResize),
-            Side::Top if is_left => (ResizeEdge::TopLeft, CursorIcon::NwResize),
-            Side::Top if is_right => (ResizeEdge::TopRight, CursorIcon::NeResize),
-            Side::Top => (ResizeEdge::Top, CursorIcon::NResize),
-            Side::Bottom if is_left => (ResizeEdge::BottomLeft, CursorIcon::SwResize),
-            Side::Bottom if is_right => (ResizeEdge::BottomRight, CursorIcon::SeResize),
-            Side::Bottom => (ResizeEdge::Bottom, CursorIcon::SResize),
-        }
+fn name(of: ResizeDirection) -> ResizeEdge {
+    match of {
+        ResizeDirection::West => ResizeEdge::Left,
+        ResizeDirection::East => ResizeEdge::Right,
+        ResizeDirection::North => ResizeEdge::Top,
+        ResizeDirection::South => ResizeEdge::Bottom,
+        ResizeDirection::NorthWest => ResizeEdge::TopLeft,
+        ResizeDirection::NorthEast => ResizeEdge::TopRight,
+        ResizeDirection::SouthWest => ResizeEdge::BottomLeft,
+        ResizeDirection::SouthEast => ResizeEdge::BottomRight,
     }
 }
 
@@ -240,10 +218,14 @@ impl Rim {
         self.drawn = now;
         let size = size.map(|side| i32::try_from(side).expect("a window's side"));
         let scale = i32::try_from(scale).expect("a screen's scale");
-        let kinds = if has_keys { WITH_KEYS } else { WITHOUT };
+        let pixels = |of: i32| of * scale;
+        let shape = Shape {
+            size: size.map(pixels),
+            radius: 0,
+        };
         let all: Vec<_> = SIDES
             .iter()
-            .map(|side| shadow(side.part(size), size, scale, kinds))
+            .map(|side| shape.shadow(side.part(size).map(pixels), scale as f32, has_keys))
             .collect();
         let bytes: Vec<u8> = all
             .iter()
@@ -310,61 +292,6 @@ impl Rims {
     }
 }
 
-/// The pixels of a part, which is so far from the corner of a window of that size: black, by its alpha.
-fn shadow(
-    [left, top, width, height]: [i32; 4],
-    size: [i32; 2],
-    scale: i32,
-    kinds: [[f32; 2]; 2],
-) -> Vec<u32> {
-    let step = 1.0 / scale as f32;
-    // How much of a blurred side lies over each place along it.
-    let covers = |from: i32, count: i32, side: i32, [down, blur]: [f32; 2]| -> Vec<f32> {
-        let place = |k: i32| from as f32 + (k as f32 + 0.5) * step - down;
-        let cover = |k| blurred(place(k) / blur) - blurred((place(k) - side as f32) / blur);
-        (0..count * scale).map(cover).collect()
-    };
-    let kinds = kinds.map(|[down, blur]| {
-        (
-            covers(left, width, size[0], [0.0, blur]),
-            covers(top, height, size[1], [down, blur]),
-        )
-    });
-    let is_line = |from: i32, k: i32, side: i32| {
-        let at = from * scale + k;
-        (-1..=side * scale).contains(&at)
-    };
-    let mut pixels = Vec::with_capacity((width * scale * height * scale) as usize);
-    for y in 0..height * scale {
-        for x in 0..width * scale {
-            let is_line = is_line(left, x, size[0]) && is_line(top, y, size[1]);
-            let mut lets = if is_line { 1.0 - LINE } else { 1.0 };
-            for ((across, down), dark) in kinds.iter().zip(DARK) {
-                lets *= 1.0 - dark * across[x as usize] * down[y as usize];
-            }
-            pixels.push((((1.0 - lets) * 255.0).round() as u32) << 24);
-        }
-    }
-    pixels
-}
-
-/// How much of an edge at 0 that is blurred by a standard deviation of 1 is before this place. Three box blurs stand for the Gaussian, as in Skia:
-/// a box twice as wide as the deviation each.
-fn blurred(at: f32) -> f32 {
-    let from = at / 2.0 + 1.5;
-    let cube = |of: f32| of * of * of;
-    match from {
-        ..0.0 => 0.0,
-        ..1.0 => cube(from) / 6.0,
-        ..2.0 => {
-            let more = from - 1.0;
-            1.0 / 6.0 + more / 2.0 + more * more / 2.0 - cube(more) / 3.0
-        }
-        ..3.0 => 1.0 - cube(3.0 - from) / 6.0,
-        _ => 1.0,
-    }
-}
-
 fn lock<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     of.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -387,7 +314,7 @@ struct Listener {
     sign: wl_surface::WlSurface,
     theme: Theme,
     /// The part that the pointer is over, the serial with which it came there, and the edge that it is at.
-    over: Option<(Arc<Of>, u32, Option<ResizeEdge>)>,
+    over: Option<(Arc<Of>, u32, Option<ResizeDirection>)>,
 }
 
 impl Listener {
@@ -395,10 +322,14 @@ impl Listener {
         let Some((of, serial, was)) = &mut self.over else {
             return;
         };
-        let (edge, looks) = of.side.edge(at, *lock(&of.size));
-        if was.replace(edge) == Some(edge) {
+        let size = *lock(&of.size);
+        let [left, top, ..] = of.side.part(size);
+        let at = [at[0] + f64::from(left), at[1] + f64::from(top)];
+        let edge = edge(at, size.map(f64::from));
+        if edge.is_none() || std::mem::replace(was, edge) == edge {
             return;
         }
+        let looks = edge.map(CursorIcon::from).expect("just seen");
         let Some(theme) = &mut self.theme.0 else {
             return;
         };
@@ -458,7 +389,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Listener {
                 ..
             } => {
                 if let Some((of, _, Some(edge))) = &own.over {
-                    of.window.resize(&own.seat, serial, *edge);
+                    of.window.resize(&own.seat, serial, name(*edge));
                 }
             }
             _ => return,
@@ -537,37 +468,3 @@ delegate_noop!(Listener: wl_subsurface::WlSubsurface);
 delegate_noop!(Listener: wl_region::WlRegion);
 delegate_noop!(Listener: wl_shm_pool::WlShmPool);
 delegate_noop!(Listener: ignore wl_shm::WlShm);
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_edge_is_held_beside_the_window_and_two_near_a_corner() {
-        let edge = |side: Side, at| side.edge(at, [300, 200]).0;
-        assert_eq!(edge(Side::Left, [8.0, 100.0]), ResizeEdge::Left);
-        assert_eq!(edge(Side::Left, [8.0, 15.0]), ResizeEdge::TopLeft);
-        assert_eq!(edge(Side::Left, [8.0, 184.0]), ResizeEdge::BottomLeft);
-        // The parts above and below begin at the left end of the shadow.
-        assert_eq!(edge(Side::Top, [31.0, 5.0]), ResizeEdge::TopLeft);
-        assert_eq!(edge(Side::Top, [32.0, 5.0]), ResizeEdge::Top);
-        assert_eq!(edge(Side::Bottom, [300.0, 5.0]), ResizeEdge::BottomRight);
-        assert_eq!(edge(Side::Right, [5.0, 199.0]), ResizeEdge::BottomRight);
-    }
-
-    #[test]
-    fn a_shadow_has_a_line_and_ends() {
-        let size = [300, 200];
-        let of = |side: Side| shadow(side.part(size), size, 1, WITH_KEYS);
-        let left = of(Side::Left);
-        assert_eq!(left.len(), 16 * 200);
-        let row: Vec<u32> = left[100 * 16..][..16].iter().map(|of| of >> 24).collect();
-        assert!(row.is_sorted(), "{row:?}");
-        assert!(row[15] > row[14] + 20, "the line: {row:?}");
-        // Below it is darker than above.
-        let (above, below) = (of(Side::Top), of(Side::Bottom));
-        assert!(above[9 * 332 + 166] < below[166]);
-        assert_eq!(blurred(0.0), 0.5);
-        assert_eq!([blurred(-3.0), blurred(3.0)], [0.0, 1.0]);
-    }
-}

@@ -31,6 +31,8 @@ use crate::pointer_place;
 use crate::way_of;
 #[cfg(windows)]
 use crate::windows_keys::Keys;
+#[cfg(target_os = "linux")]
+use crate::x11_frame::{Over, X11Frame};
 use crate::{
     Button, Buttons, Cursor, CursorIcon, Display, Frame, Frames, Input, Key, Number, Part, Rect,
     Shell, Spec, Told, Wake, Windows, Writes,
@@ -58,7 +60,8 @@ fn is_x11(_el: &ActiveEventLoop) -> bool {
 fn buttons() -> Option<Buttons> {
     #[cfg(target_os = "linux")]
     {
-        (!crate::wayland_rim::is_framed()).then_some(Buttons::Own)
+        let is_shells = !crate::wayland_rim::is_framed() || crate::x11_frame::is_shells();
+        is_shells.then_some(Buttons::Own)
     }
     #[cfg(windows)]
     {
@@ -68,12 +71,38 @@ fn buttons() -> Option<Buttons> {
     None
 }
 
+/// How far the shell is from the corner of its window, how large it is, and how large the window is for a page, in pixels: a shadow that this crate
+/// draws is a part of it, as in Chrome 159, whose `outerWidth` has that. `shell`: the first two where winit's window has the shadow in it.
+fn bounds_of(
+    window: &Window,
+    shell: Option<([i32; 2], PhysicalSize<u32>)>,
+) -> ([i32; 2], PhysicalSize<u32>, PhysicalSize<u32>) {
+    if let Some((corner, size)) = shell {
+        return (corner, size, window.outer_size());
+    }
+    let size = window.inner_size();
+    #[cfg(target_os = "linux")]
+    if buttons().is_some() && !window.is_maximized() && window.fullscreen().is_none() {
+        let [left, top, right, bottom] = crate::rim::room(window.scale_factor());
+        let (across, down) = ((left + right) as u32, (top + bottom) as u32);
+        let whole = PhysicalSize::new(size.width + across, size.height + down);
+        return ([left, top], size, whole);
+    }
+    ([0; 2], size, window.outer_size())
+}
+
 /// The display `window` is on. Named residual: not covered, the operating system's work area and colour depth,
 /// which winit does not report, so the work area is the whole monitor and the depth 24; the next diff reads
 /// both per OS in the platform layer (X11's _NET_WORKAREA and the root visual's depth, Win32's
 /// SPI_GETWORKAREA, AppKit's visibleFrame); its absence shows as `screen.availHeight` equal to
 /// `screen.height` under a taskbar.
-fn display_of(window: &Window, monitor: &MonitorHandle) -> Display {
+///
+/// `shell`: as `bounds_of` has it.
+fn display_of(
+    window: &Window,
+    monitor: &MonitorHandle,
+    shell: Option<([i32; 2], PhysicalSize<u32>)>,
+) -> Display {
     let scale = window.scale_factor();
     debug_assert!(
         scale > 0.0,
@@ -85,10 +114,12 @@ fn display_of(window: &Window, monitor: &MonitorHandle) -> Display {
         .outer_position()
         .unwrap_or(PhysicalPosition::new(0, 0));
     let inner_at = window.inner_position().unwrap_or(at);
+    let ([left, top], size, whole) = bounds_of(window, shell);
+    let inner_at = PhysicalPosition::new(inner_at.x + left, inner_at.y + top);
     let monitor = rect(monitor.position(), monitor.size(), scale);
     Display {
-        inner: rect(inner_at, window.inner_size(), scale),
-        outer: rect(at, window.outer_size(), scale),
+        inner: rect(inner_at, size, scale),
+        outer: rect(at, whole, scale),
         monitor,
         work_area: monitor,
         scale_factor: scale,
@@ -104,6 +135,8 @@ struct Open<S> {
     /// Before the window, which it is around.
     #[cfg(target_os = "linux")]
     rim: Option<crate::wayland_rim::Rim>,
+    #[cfg(target_os = "linux")]
+    x11: Option<X11Frame>,
     window: Rc<Window>,
     surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
     shell: S,
@@ -166,6 +199,25 @@ impl<S: Shell> Open<S> {
         // It is shown once its frame is the shell's.
         #[cfg(windows)]
         let attributes = attributes.with_visible(false);
+        // With its shadow, which is let through.
+        #[cfg(target_os = "linux")]
+        let attributes = match crate::x11_frame::is_shells() {
+            true => {
+                let scale = monitor.scale_factor();
+                let [left, top, right, bottom] = crate::rim::room(scale);
+                let of = attributes.with_visible(false).with_transparent(true);
+                match spec.size {
+                    Some([width, height]) => {
+                        let size = LogicalSize::new(width, height).to_physical::<u32>(scale);
+                        let (across, down) = ((left + right) as u32, (top + bottom) as u32);
+                        let (width, height) = (size.width + across, size.height + down);
+                        of.with_inner_size(PhysicalSize::new(width, height))
+                    }
+                    None => of,
+                }
+            }
+            false => attributes,
+        };
         let window = Rc::new(
             el.create_window(attributes)
                 .unwrap_or_else(|e| panic!("the platform refused a window: {e}")),
@@ -183,8 +235,24 @@ impl<S: Shell> Open<S> {
             }
             window.set_visible(true);
         }
+        #[cfg(target_os = "linux")]
+        let x11 = X11Frame::of(&window).map(|mut of| {
+            of.fits(
+                window.inner_size(),
+                window.scale_factor(),
+                spec.size.is_none(),
+            );
+            window.set_visible(true);
+            of
+        });
+        #[cfg(target_os = "linux")]
+        let own = x11.as_ref();
+        #[cfg(target_os = "linux")]
+        let own = own.map(|of| (of.corner(), of.inner(window.inner_size())));
+        #[cfg(not(target_os = "linux"))]
+        let own = None;
         let on = window.current_monitor().unwrap_or(monitor);
-        shell.opened(display_of(&window, &on));
+        shell.opened(display_of(&window, &on, own));
         let context = softbuffer::Context::new(window.clone())
             .unwrap_or_else(|e| panic!("the platform refused a presentation context: {e}"));
         let surface = softbuffer::Surface::new(&context, window.clone())
@@ -194,6 +262,8 @@ impl<S: Shell> Open<S> {
         Open {
             #[cfg(target_os = "linux")]
             rim: None,
+            #[cfg(target_os = "linux")]
+            x11,
             window,
             surface,
             shell,
@@ -205,6 +275,15 @@ impl<S: Shell> Open<S> {
             files: FilesOver::default(),
             is_x11: is_x11(el),
         }
+    }
+
+    /// The part of the window that the shell has, where that is not all of what its system says.
+    fn shells(&self) -> Option<([i32; 2], PhysicalSize<u32>)> {
+        #[cfg(target_os = "linux")]
+        if let Some(of) = &self.x11 {
+            return Some((of.corner(), of.inner(self.window.inner_size())));
+        }
+        None
     }
 
     /// Has the input method be where the person writes, and begin anew where that is something else.
@@ -230,8 +309,11 @@ impl<S: Shell> Open<S> {
             } else {
                 at.top
             };
+            let [left, above] = self
+                .shells()
+                .map_or([0; 2], |of| of.0.map(|side| side as u32));
             self.window.set_ime_cursor_area(
-                PhysicalPosition::new(at.left, top),
+                PhysicalPosition::new(at.left + left, top + above),
                 PhysicalSize::new(at.width, at.height),
             );
         }
@@ -315,9 +397,10 @@ impl<S: Shell> Open<S> {
                 self.window.set_fullscreen(full);
             }
             Told::Stands(bounds) => {
-                // What the system frames it with is no part of the size that it takes.
+                // What is around it is no part of the size that winit's window takes.
                 let scale = self.window.scale_factor();
-                let (outer, inner) = (self.window.outer_size(), self.window.inner_size());
+                let (_, _, outer) = bounds_of(&self.window, self.shells());
+                let inner = self.window.inner_size();
                 let frame = |outer: u32, inner: u32| f64::from(outer.saturating_sub(inner)) / scale;
                 let across = frame(outer.width, inner.width);
                 let down = frame(outer.height, inner.height);
@@ -340,7 +423,17 @@ impl<S: Shell> Open<S> {
                 self.window.set_maximized(!self.window.is_maximized());
             }
             // A system that has no such thing does nothing for either.
-            Told::Frames(Frames::Moves) => _ = self.window.drag_window(),
+            Told::Frames(Frames::Moves) => {
+                #[cfg(target_os = "linux")]
+                if let Some(of) = &mut self.x11 {
+                    of.is_taken();
+                }
+                _ = self.window.drag_window();
+            }
+            #[cfg(target_os = "linux")]
+            Told::Frames(Frames::Menu(x, y)) if self.x11.is_some() => {
+                self.x11.as_mut().expect("just seen").has_menu((x, y));
+            }
             Told::Frames(Frames::Menu(x, y)) => {
                 self.window.show_window_menu(PhysicalPosition::new(x, y));
             }
@@ -353,7 +446,17 @@ impl<S: Shell> Open<S> {
         let on = self.window.current_monitor();
         // A window on no monitor the platform reports shows nothing to state.
         if let Some(on) = on.or_else(|| el.primary_monitor()) {
-            self.shell.resized(display_of(&self.window, &on));
+            #[cfg(target_os = "linux")]
+            if let Some(of) = &mut self.x11 {
+                let is_large = self.window.is_maximized() || self.window.fullscreen().is_some();
+                of.fits(
+                    self.window.inner_size(),
+                    self.window.scale_factor(),
+                    is_large,
+                );
+            }
+            self.shell
+                .resized(display_of(&self.window, &on, self.shells()));
         }
         self.window.request_redraw();
     }
@@ -399,6 +502,18 @@ impl<S: Shell> Open<S> {
         #[cfg(windows)]
         self.shell
             .frame_pointed(crate::windows_frame::pointed(&self.window));
+        #[cfg(target_os = "linux")]
+        let parts = match &mut self.x11 {
+            Some(of) => {
+                let how = (self.window.scale_factor(), self.has_keys, has_last);
+                let shell = &mut self.shell;
+                of.draws(&mut buf, size, how, |picture, w, h, has_last| {
+                    shell.paint(picture, w, h, has_last)
+                })
+            }
+            None => self.shell.paint(&mut buf, w.get(), h.get(), has_last),
+        };
+        #[cfg(not(target_os = "linux"))]
         let parts = self.shell.paint(&mut buf, w.get(), h.get(), has_last);
         let damage = |of: &Part| {
             Some(softbuffer::Rect {
@@ -418,7 +533,9 @@ impl<S: Shell> Open<S> {
     /// What the person has over the window out of another program goes on.
     fn carries(&mut self, el: &ActiveEventLoop, now: Instant) {
         let (window, modifiers) = (&self.window, self.keys.modifiers());
-        let inputs = (self.files).goes_on(now, modifiers, || pointer_place::of(window));
+        let [left, top] = self.shells().map_or([0.0; 2], |of| of.0.map(f64::from));
+        let place = || pointer_place::of(window).map(|(x, y)| (x - left, y - top));
+        let inputs = self.files.goes_on(now, modifiers, place);
         if inputs.is_empty() {
             return;
         }
@@ -470,11 +587,29 @@ impl<S: Shell> Open<S> {
                 self.is_resized(el);
                 return;
             }
-            WindowEvent::CursorMoved { position, .. } => Input::PointerMoved {
-                x: position.x,
-                y: position.y,
-                modifiers: self.keys.modifiers(),
-            },
+            WindowEvent::CursorMoved { position, .. } => {
+                #[cfg(target_os = "linux")]
+                let position = match self.x11.as_mut().map(|of| of.moves(&self.window, position)) {
+                    None => position,
+                    Some(Over::Shell(position)) => position,
+                    Some(Over::Rim(has_come)) => {
+                        // What the pointer looks like is the rim's as long as it is there.
+                        self.cursor = Cursor::Hidden;
+                        if has_come {
+                            let modifiers = self.keys.modifiers();
+                            if self.shell.input(Input::PointerLeft { modifiers }) {
+                                self.window.request_redraw();
+                            }
+                        }
+                        return;
+                    }
+                };
+                Input::PointerMoved {
+                    x: position.x,
+                    y: position.y,
+                    modifiers: self.keys.modifiers(),
+                }
+            }
             WindowEvent::CursorLeft { .. } => Input::PointerLeft {
                 modifiers: self.keys.modifiers(),
             },
@@ -509,6 +644,12 @@ impl<S: Shell> Open<S> {
                 return;
             }
             WindowEvent::MouseInput { state, button, .. } => {
+                #[cfg(target_os = "linux")]
+                if let Some(of) = &mut self.x11
+                    && of.presses(&self.window, state, button)
+                {
+                    return;
+                }
                 let button = match button {
                     MouseButton::Left => Button::Primary,
                     MouseButton::Middle => Button::Auxiliary,
@@ -673,7 +814,9 @@ pub fn run<S: Shell + Send + 'static>(begin: impl FnOnce(Windows<S>)) {
         .build()
         .unwrap_or_else(|e| panic!("the platform refused the host an event loop: {e}"));
     #[cfg(target_os = "linux")]
-    {
+    if winit::platform::x11::EventLoopExtX11::is_x11(&el) {
+        crate::x11_frame::follow();
+    } else {
         let proxy = Mutex::new(el.create_proxy());
         let tells = move |said| {
             let proxy = proxy.lock().unwrap_or_else(PoisonError::into_inner);

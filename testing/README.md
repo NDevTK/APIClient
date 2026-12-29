@@ -69,7 +69,8 @@ the next request, the open page and the next start find nothing.
 says over it and what ends it.
 
 `testing/window_clipboard_native.mjs` copies and pastes beside the system's own programs, under X11 on Linux. `cargo test -p apiclient-window --test wayland`
-has another program beside a window in a session of Wayland, whose compositor, a `sway` without a screen, it starts itself.
+has another program beside a window in a session of Wayland, whose compositor, a `sway` without a screen, it starts itself. `--test x11_frame`
+has a window manager beside one on an X server of its own, for the shadow, the edges and what the manager is asked for.
 
 `testing/window_dialogs_native.mjs` answers what pages ask with `alert()`, `confirm()` and `prompt()`, and leaves a page that asks without end by
 another tab, by closing its own, by a reload and by an address, each without an answer. It leaves a page that wants the person to be asked before
