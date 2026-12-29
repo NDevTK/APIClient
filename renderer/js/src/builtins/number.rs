@@ -83,26 +83,7 @@ impl Interpreter<'_> {
 }
 
 pub const NATIVES: &[Native] = &[
-    quick(
-        Global,
-        "Number",
-        1,
-        |call| {
-            let is_simple = !call.constructs() && call.interpreter.spend(0);
-            let v = is_simple.then(|| call.argument(0))?;
-            v.as_number().map(|_| v).or_else(|| {
-                let v = match call.arguments.is_empty() {
-                    true => Value::int(0),
-                    false => v,
-                };
-                let v = call.convert(Unary::Number, v);
-                v.filter(|_| !matches!(operate::kind(call.argument(0)), Kind::BigInt(_)))
-            })
-        },
-        1,
-        construct,
-    )
-    .constructor(NumberConstructor, NumberPrototype),
+    steps(Global, "Number", 1, 1, construct).constructor(NumberConstructor, NumberPrototype),
     now(NumberConstructor, "isFinite", 1, |call| {
         is(call, f64::is_finite)
     }),

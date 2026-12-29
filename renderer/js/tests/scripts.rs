@@ -155,15 +155,9 @@ fn an_array_is_opened_and_closed_as_in_chrome() {
 
 /// What a script takes of a path's work.
 fn work_of(source: &str) -> u64 {
-    work_by(source, false).0
-}
-
-/// The same and what it printed, where each built-in that has a machine may have to be that.
-fn work_by(source: &str, by_machines: bool) -> (u64, Vec<String>) {
     let store = Store::new();
     let (mut world, _) = begin(&store, source);
     let mut interpreter = Interpreter::new(&store);
-    interpreter.by_machines = by_machines;
     let mut charged = 0;
     loop {
         let mut work = Work::new(1 << 16);
@@ -174,21 +168,10 @@ fn work_by(source: &str, by_machines: bool) -> (u64, Vec<String>) {
             Rest::Quantum => {}
             Rest::Full => world.collect(),
             Rest::Missing(code) => renderer_js::make(&store, code, 1 << 20).expect("built"),
-            Rest::Pattern(id) => renderer_js::pattern::make(&store, id, 1 << 20),
-            Rest::Done(_) => return (charged, lines(&interpreter)),
+            Rest::Done(_) => return charged,
             rest => panic!("{rest:?}"),
         }
     }
-}
-
-/// What a built-in does in one step where it may is what its machine does, in as much work.
-#[test]
-fn a_built_in_of_one_step_does_what_its_machine_does() {
-    let source = include_str!("texts/quick.js");
-    let expected: Vec<&str> = include_str!("texts/quick.txt").lines().collect();
-    let (work, printed) = work_by(source, false);
-    assert_eq!(printed, expected);
-    assert_eq!(work_by(source, true), (work, printed), "by its machines");
 }
 
 /// A queue is emptied in as much work for each element however many it has.

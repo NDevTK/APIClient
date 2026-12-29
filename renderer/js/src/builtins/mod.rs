@@ -3,7 +3,7 @@
 
 use crate::assumed::Assumed;
 use crate::call::{Args, Invoke};
-use crate::convert::{self, To, Unary};
+use crate::convert::To;
 use crate::interpret::{Interpreter, Leave, Rest};
 use crate::machine::{Machine, Next, Operands, Step};
 use crate::map::Map;
@@ -59,14 +59,10 @@ pub enum Run {
     Steps(u8, fn(&mut Step<'_, '_>) -> Next),
     /// One step where that suffices, and otherwise a machine.
     Quick(Quick, u8, fn(&mut Step<'_, '_>) -> Next),
-    /// One that only calls another: that call, where nothing has to be asked or run for it, and otherwise a machine.
-    Passes(Passes, u8, fn(&mut Step<'_, '_>) -> Next),
 }
 
-/// None where the machine has to do it, which then does all of it: nothing was changed. What the machine is charged for it takes last, by
-/// `Interpreter::spend`.
+/// None where the machine has to do it.
 pub type Quick = fn(&mut Call<'_, '_>) -> Option<Value>;
-pub type Passes = fn(&mut Interpreter<'_>, &mut Mem, &Invoke) -> Option<Invoke>;
 
 /// What a function is to its home.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -143,18 +139,6 @@ pub const fn quick(
     run: fn(&mut Step<'_, '_>) -> Next,
 ) -> Native {
     Native::of(home as Home, name, length, Run::Quick(first, own, run))
-}
-
-/// A machine that is not started where it is only a call of another function.
-pub const fn passing(
-    home: Intrinsic,
-    name: &'static str,
-    length: u8,
-    first: Passes,
-    own: u8,
-    run: fn(&mut Step<'_, '_>) -> Next,
-) -> Native {
-    Native::of(home as Home, name, length, Run::Passes(first, own, run))
 }
 
 impl Native {
@@ -429,14 +413,14 @@ impl Tables {
 
     pub fn stepped(&self, number: u32) -> fn(&mut Step<'_, '_>) -> Next {
         match self.native(number).run {
-            Run::Steps(_, run) | Run::Quick(_, _, run) | Run::Passes(_, _, run) => run,
+            Run::Steps(_, run) | Run::Quick(_, _, run) => run,
             Run::Now(_) => unreachable!("a built-in of one step has no frame"),
         }
     }
 
     pub fn own_cells(&self, number: u32) -> usize {
         match self.native(number).run {
-            Run::Steps(own, _) | Run::Quick(_, own, _) | Run::Passes(_, own, _) => own as usize,
+            Run::Steps(own, _) | Run::Quick(_, own, _) => own as usize,
             Run::Now(_) => 0,
         }
     }
@@ -529,12 +513,6 @@ impl Call<'_, '_> {
     pub fn join(&mut self, left: Value, right: Value) -> Result<Value, Stop> {
         let joined = crate::text::join(self.interpreter.store, self.mem, left, right);
         joined.map_err(|fault| self.fault(fault))
-    }
-
-    /// A conversion in one step, or none where it runs code of the page, asks the path or throws.
-    pub fn convert(&mut self, how: Unary, v: Value) -> Option<Value> {
-        let is_unknown = unknown::as_unknown(v).is_some();
-        (!is_unknown).then(|| convert::at_once(self.interpreter.store, self.mem, how, v).ok())?
     }
 
     #[inline]
