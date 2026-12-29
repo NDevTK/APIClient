@@ -294,3 +294,55 @@ fn a_transition_begins_on_each_of_the_paths() {
     let ends: std::collections::BTreeSet<_> = ends.collect();
     assert_eq!(ends.into_iter().collect::<Vec<_>>(), ["a true", "b true"]);
 }
+
+/// What the paths of a page printed and asked for, and how much of it was done again: with `is_short`, no world is left at each fourth turn, and more turns go by between two such the longer it takes.
+fn comes_to(markup: &str, is_short: bool) -> (Vec<String>, u64) {
+    let store = renderer_page::asked_store();
+    let visit = Visit::of(&[("location.href", "https://a.test/")]);
+    let mut explorer = Explorer::new(&store, markup, &visit);
+    let mut turns = 0;
+    loop {
+        turns += 1;
+        if is_short && turns % 4 == 0 && turns % (1 + turns / 16) == 0 {
+            explorer.limit(1);
+            explorer.limit(1 << 33);
+        }
+        let waits = explorer.turn(1000);
+        let asks = explorer.asks();
+        if asks.is_empty() && matches!(waits, Waits::Nothing | Waits::Again(4..)) {
+            break;
+        }
+        for ask in asks {
+            explorer.came(ask.number, Came::Unsent);
+        }
+        assert!(turns < 50_000, "it ends");
+    }
+    let records = explorer.records.iter().map(|of| {
+        let texts = of.address.iter().map(|run| run.text.clone());
+        texts.map(Option::unwrap_or_default).collect::<String>()
+    });
+    let ends = explorer.ended.iter().map(|end| end.printed.join(" "));
+    let mut all: Vec<String> = records.chain(ends).collect();
+    all.sort();
+    all.dedup();
+    (all, explorer.counts.again)
+}
+
+/// Functions that are there once something was clicked are called behind that click, though the world where they were found went meanwhile.
+#[test]
+fn what_a_click_brings_is_called_behind_the_click() {
+    let make = |i| {
+        format!(
+            "window.f{i} = () => {{ let n; for (n = 0; n < 9000; n++); fetch('/{i}?' + is); }};"
+        )
+    };
+    let made: String = (0..8).map(make).collect();
+    let markup = format!(
+        "<button>Go</button><script>let is = 'off'; onclick = () => {{ is = 'on'; window.held = new Uint8Array(2.4e7).fill(1); {made} }};</script>"
+    );
+    let [(free, _), (short, again)] = [false, true].map(|is_short| comes_to(&markup, is_short));
+    assert!(again > 0);
+    let has = |i| free.contains(&format!("https://a.test/{i}?on"));
+    assert!((0..8).all(has), "{free:?}");
+    assert_eq!(short, free);
+}
