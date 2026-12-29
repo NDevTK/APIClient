@@ -2393,7 +2393,10 @@ impl Solving {
                 && is_hidden
             {
                 // Chromium's ImageLoader, whose requests outlive a document that asks for them as it goes: what pages count their visits by.
-                asked.keepalive |= asked.destination == Destination::Image;
+                asked.keepalive |= matches!(
+                    asked.destination,
+                    Destination::Image | Destination::ImageSet
+                );
             }
             // Behind what broke it, nothing that it says is done.
             let is_heard = !is_left && heard.gone.is_none();
@@ -2544,7 +2547,7 @@ impl Solving {
         page.visit.as_mut().expect("it asks").open += 1;
         page.replay.passes(asked.at);
         let place = page.replay.makes(asked.clone());
-        let answer = requests::stays(asked);
+        let answer = requests::stays(asked, None);
         page.replay.answered(place, answer.clone(), 0, None);
         page.answers(true, asked, answer, 0);
     }
@@ -3318,7 +3321,7 @@ impl Solving {
                     let came = match came {
                         frames::Came::File(response) => {
                             self.kept.push((owed.who.page, response));
-                            frames::Came::Stays
+                            frames::Came::Stays(None)
                         }
                         came => came,
                     };
@@ -3688,13 +3691,13 @@ impl Visited {
             framed.state = back.map_or(Arc::default(), |of| of.state.clone());
         }
         match came {
-            frames::Came::Stays => _ = self.coming.remove(&asked.request),
+            frames::Came::Stays(_) => _ = self.coming.remove(&asked.request),
             _ => self.has_come(asked.request, address),
         }
         let (answer, far) = match came {
             frames::Came::Far(framed) => (Answer::Elsewhere, Some(Far::Comes(framed))),
             frames::Came::Nothing => (Answer::Failed, None),
-            frames::Came::Stays => (requests::stays(asked), None),
+            frames::Came::Stays(load) => (requests::stays(asked, load), None),
             frames::Came::Near(_) | frames::Came::File(_) => unreachable!("it was taken before"),
         };
         self.far.extend(far.map(|far| (asked.request, far)));
@@ -4341,7 +4344,7 @@ impl Visited {
             let Some(going) = going.filter(|of| of.number == number) else {
                 // It goes to another place by now.
                 self.replay.makes((*asked).clone());
-                self.answers(true, &asked, requests::stays(&asked), 0);
+                self.answers(true, &asked, requests::stays(&asked, None), 0);
                 return Ok(None);
             };
             how.0 |= going.to.replaces || going.is_reload;
@@ -4466,6 +4469,7 @@ impl Visited {
         let among = self.among.get(&asked.request);
         let by = among.map(|among| DocumentRecord {
             is_cross_site: worker.record(among.root, &self.document).is_cross_site,
+            prohibits_mixed: worker.record(among.root, &self.document).prohibits_mixed,
             ..by.as_ref().unwrap_or(record).clone()
         });
         let from = (by.as_ref().unwrap_or(record), self.namer_of(who, &asked)?);

@@ -170,6 +170,8 @@ choice! {
         Report = 15,
         /// Of no resource: what a script does to its caches, a `caches::Does`, and what came of it. It never leaves the zone.
         Kept = 16,
+        /// The same as `Image`, of a source set: Fetch §2.2.5 "initiator" is "imageset", by which Mixed Content §4.1 tells the two apart.
+        ImageSet = 20,
     }
 }
 

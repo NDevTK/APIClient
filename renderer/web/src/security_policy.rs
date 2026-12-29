@@ -16,13 +16,16 @@ use crate::headers::Headers;
 use crate::html_element;
 use crate::member::{Thread, web};
 use crate::request::{self, How, Request, SourceGuard, Use};
+use crate::root;
 use crate::script;
+use crate::source_set;
 use crate::target::OUTSIDE;
 use crate::tasks;
 use crate::tree::is_connected;
 use crate::trusted_types;
 use crate::window::{self, Window};
 use crypto::digest::EvpMd;
+use csp::mixed_content::{self, Mixed};
 use csp::sandbox::Flags;
 use csp::{Algorithm, Inline, Load, Policy as Parsed};
 use encoding::Encoding;
@@ -710,8 +713,64 @@ impl Asked {
 /// is its "upgrade insecure navigations set".
 pub fn upgrade(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     let of = mem.get(r);
-    if let Some(to) = upgraded(interpreter, mem, of.address, of.purpose()) {
+    let to = upgraded(interpreter, mem, of.address, of.purpose());
+    let to = to.or_else(|| {
+        let of = mem.get(r);
+        let is_upgradeable = match of.purpose() {
+            Use::Image | Use::LazyImage => {
+                let element = of.element.some();
+                !element.is_some_and(|element| source_set::is_used(interpreter, mem, element))
+            }
+            Use::Backdrop | Use::Media => true,
+            _ => false,
+        };
+        let address = is_upgradeable.then_some(of.address)?;
+        unmixed(interpreter, mem, address)
+    });
+    if let Some(to) = to {
         mem.edit(r).address = to;
+    }
+}
+
+/// Mixed Content §4.1: the address by `https:` of a picture, a sound or a video, where the document may not have it by plain HTTP. The zone does the
+/// same at each hop, and blocks what may not be had at all; the page reads this one of its element, and a policy judges it.
+pub fn unmixed(interpreter: &Interpreter<'_>, mem: &mut Mem, address: Value) -> Option<Value> {
+    if becomes(interpreter, mem, address, true) != Mixed::Upgraded {
+        return None;
+    }
+    let store: &Store = interpreter.store;
+    let rest = text::len(store, mem, address) - 4;
+    let rest = text::cut(store, mem, address, 4, rest);
+    let scheme = Value::name(store.name("https").0);
+    text::join(store, mem, scheme, rest).ok()
+}
+
+/// What becomes of a request for this address of the document whose realm runs: Mixed Content §4.3 looks at it and at those around it.
+pub fn becomes(
+    interpreter: &Interpreter<'_>,
+    mem: &Mem,
+    address: Value,
+    is_upgradeable: bool,
+) -> Mixed {
+    let store: &Store = interpreter.store;
+    let whole = text::whole(store, mem, address).to_string();
+    let url = Url::parse(&whole, None).filter(|url| matches!(url.scheme(), "http" | "ws"));
+    let Some(url) = url else {
+        return Mixed::Goes;
+    };
+    let is_https = |v| text::whole(store, mem, v).to_string().starts_with("https:");
+    let around = std::iter::successors(Some(frames::current(interpreter, mem)), |frame| {
+        frames::above(mem, *frame)
+    });
+    let mut windows = around
+        .filter_map(|frame| mem.get(frame).realm.some())
+        .map(|realm| window::of_realm(mem, realm));
+    let is_prohibited = window::is_of_https(interpreter, mem)
+        || windows.any(|window| is_https(window::held_by(mem, window, "location.origin")))
+        || root::origins(interpreter, mem).into_iter().any(is_https);
+    match is_prohibited {
+        true => mixed_content::becomes(&url, is_upgradeable),
+        false => Mixed::Goes,
     }
 }
 
