@@ -453,13 +453,13 @@ impl Explorer<'_> {
     pub(crate) fn wait_to_be_called(&mut self, found: Vec<Closure>, base: usize, moment: usize) {
         self.reads_callers(&found, base);
         let mut has_futile = false;
-        let mut places: Vec<Place> = Vec::new();
+        let mut places: Vec<(Place, u32)> = Vec::new();
         for closure in found {
             self.known.insert(closure.code);
             let (source, number) = self.store.source_of(closure.code);
             let from = source.tree.functions[number as usize].from;
             let place = (source.first_code, from);
-            places.push(place);
+            places.push((place, number));
             let name = name_of(self.store, &self.world.mem, &closure);
             let waits = Waits {
                 closure,
@@ -469,25 +469,22 @@ impl Explorer<'_> {
             has_futile |= self.uncalled.in_place.is_futile(name);
             self.uncalled.all.insert(place, Of::Waits(waits));
         }
-        places.sort_unstable();
-        for script in places.chunk_by(|a, b| a.0 == b.0) {
-            for (i, place) in (0u32..).zip(script) {
-                let (source, _) = self.store.source_of(place.0);
-                let naming = self.uncalled.naming.entry(place.0);
-                naming.or_insert_with(|| {
-                    let functions = source.tree.functions.iter();
-                    those_that_name(&source.text, functions.map(|of| (of.from, of.to)))
-                });
-                let all = match is_naming(&self.uncalled.naming, *place) {
-                    Some(true) => {
-                        self.uncalled.found_at.insert(*place, moment);
-                        self.uncalled.names.entry(moment).or_default()
-                    }
-                    Some(false) => &mut self.uncalled.holds,
-                    None => &mut self.uncalled.spread,
-                };
-                all.insert((i.reverse_bits(), *place));
-            }
+        for (place, number) in places {
+            let (source, _) = self.store.source_of(place.0);
+            let naming = self.uncalled.naming.entry(place.0);
+            naming.or_insert_with(|| {
+                let functions = source.tree.functions.iter();
+                those_that_name(&source.text, functions.map(|of| (of.from, of.to)))
+            });
+            let all = match is_naming(&self.uncalled.naming, place) {
+                Some(true) => {
+                    self.uncalled.found_at.insert(place, moment);
+                    self.uncalled.names.entry(moment).or_default()
+                }
+                Some(false) => &mut self.uncalled.holds,
+                None => &mut self.uncalled.spread,
+            };
+            all.insert((number.reverse_bits(), place));
         }
         if has_futile {
             self.leaves_out();
