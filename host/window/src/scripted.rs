@@ -10,9 +10,8 @@
 //!   composes <text> | writes <text> | composed   an input method has that under way | writes it | leaves what it has as it stands
 //!   look <x> <y> <width> <height>        from now on, state each change of the picture there
 //!   picture <file>                       the window as it is now, kept as a binary PPM
-//!   clipboard | copied <text>            from now on, the system's in place of its own | another program puts this there
+//!   clipboard | copied <text> | unframed   from now on, the system's in place of its own | another program puts this there | no frame is the system's
 //!   permits <origin> <name> granted | denied | prompt   what they allow that site from now on, by the permission's name
-//!   unframed                             the system draws no frame for this window from now on, so its shell does
 //!   says <word> | close                  `@SAYS <word>` on stderr, once all above is done | as the window's close button asks
 
 use std::collections::{BTreeMap, VecDeque};
