@@ -5,6 +5,7 @@ mod caches;
 mod document;
 mod faces;
 mod hands;
+mod heard;
 mod images;
 mod layers;
 mod raster;
@@ -21,6 +22,8 @@ use apiclient_messages::{Document as Number, Reader, Str, ToHost, ToRenderer, fr
 use apiclient_sandbox::{Channel, Role, lockdown};
 use document::{Document, gap};
 use hands::Hands;
+use heard::Ears;
+pub use heard::Keeps;
 use images::Files;
 use raster::Told as Draws;
 use renderer_faces::Shared;
@@ -30,7 +33,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::num::NonZero;
 use std::process::exit;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use visit::Told;
 
@@ -163,7 +166,7 @@ fn asks_drawn(
 
 /// Runs the documents within `most` bytes of memory.
 fn solves(
-    from: &Receiver<Hears>,
+    ears: &mut Ears,
     draw: Option<&Sender<Draws>>,
     (files, faces): (&Arc<Files>, &Shared),
     most: u64,
@@ -177,11 +180,7 @@ fn solves(
     let mut requests = Requests::new(files.clone());
     loop {
         let is_painted = documents.values().any(Document::is_painted);
-        let next = if running.is_empty() && !is_painted {
-            Some(from.recv().expect("the listener ends the process"))
-        } else {
-            from.try_recv().ok()
-        };
+        let next = ears.next(running.is_empty() && !is_painted);
         let next = match next {
             Some(Hears::Zone(message)) => Some(message),
             Some(Hears::Looks(document, is_on)) => {
@@ -448,7 +447,8 @@ fn solves(
                 };
                 let of = documents.get_mut(&document).expect("it was committed");
                 let quantum = if of.is_visits() { VISITS } else { QUANTUM };
-                let waits = of.turn(quantum, &mut |said| say(&said.of(document)));
+                let time = ears.time(of);
+                let waits = of.turn((quantum, time), &mut |said| say(&said.of(document)));
                 asks_drawn(&requests, document, of, draw);
                 // Each request behind what the page did before it: a cookie that it set, or an address that it took.
                 let asks = of.asks();
@@ -522,8 +522,20 @@ fn solves(
     }
 }
 
-/// Seals this process, and runs what the zone sends it from then on.
-pub fn run(says: Says) -> ! {
+/// Runs what a visit heard once more, in this process and with none around it, to its end.
+pub fn runs_again(heard: Vec<u8>, says: Says) -> ! {
+    let (own, _other) = apiclient_sandbox::channel();
+    assert!(CHANNEL.set((own, says)).is_ok(), "it is set once");
+    let (tell, drawn) = channel();
+    std::thread::spawn(move || drawn.iter().for_each(drop::<Draws>));
+    let faces = Shared::default();
+    let files = Arc::new(Files::new(true, faces.clone()));
+    let mut ears = Ears::Again(heard, 0);
+    solves(&mut ears, Some(&tell), (&files, &faces), u64::MAX)
+}
+
+/// Seals this process, and runs what the zone sends it from then on. `keeps`: takes what the documents' thread hears of it.
+pub fn run(says: Says, keeps: Option<Keeps>) -> ! {
     let mut locked = lockdown(Role::Renderer, &[]);
     assert!(
         CHANNEL.set((locked.channel(), says)).is_ok(),
@@ -576,5 +588,6 @@ pub fn run(says: Says) -> ! {
     }
     let most = locked.memory();
     locked.seal();
-    solves(&from, draw.as_ref(), (&files, &faces), most)
+    let mut ears = Ears::Now(from, keeps);
+    solves(&mut ears, draw.as_ref(), (&files, &faces), most)
 }
