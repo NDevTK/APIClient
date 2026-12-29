@@ -848,12 +848,12 @@ fn a_navigation_has_the_script_asked_for_again() {
             false => case.all.retains(|_| false),
         }
         // What it asks for yet is waited for.
-        for is_asking in [true, false] {
-            case.all.are_quiet(Instant::now(), |_| is_asking);
+        for asks in [FEW + 1, FEW] {
+            case.all.are_quiet(Instant::now(), |_| asks);
         }
         case.all.sweeps(Instant::now());
         assert!(!case.acts().iter().any(|act| matches!(act, Act::Asks(_))));
-        case.all.are_quiet(Instant::now() + QUIET, |_| false);
+        case.all.are_quiet(Instant::now() + QUIET, |_| 0);
         case.all.sweeps(Instant::now() + UPDATE);
         assert!(case.acts().iter().any(|act| matches!(act, Act::Asks(_))));
     }

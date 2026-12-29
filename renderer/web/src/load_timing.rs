@@ -4,9 +4,9 @@
 //! Each is one `Row` of `PARTS`, a hole where a part has not come. That of the window's own document is its loop's, which the steps of the
 //! load write as they come (HTML §3.1.3 "load timing info"), and the entry that a script has is of the same row.
 //!
-//! Residual. Not covered: when the document before was unloaded; the entry of the page's icon; and the times of a frame that another renderer
-//! shows, which its container has as if they were kept from it. The next diff builds: the first with the renderer that says it. Absence
-//! shows as: a reload whose `unloadEventStart` is 0.
+//! Residual. Not covered: when the document before was unloaded; the entry of the page's icon; the times of a frame that another renderer
+//! shows, which its container has as if they were kept from it; and that a `fetch()` whose reply says `no-store` has no entry until the reply is
+//! read. The next diff builds: the first with the renderer that says it. Absence shows as: a reload whose `unloadEventStart` is 0.
 
 use crate::address;
 use crate::frames;

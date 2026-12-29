@@ -638,6 +638,12 @@ fn filtered(asked: &Asked, response: Response) -> Reply {
                 true => 200,
                 false => 0,
             },
+            // Its own worker the page may know of.
+            load: Box::new(Load {
+                worker: response.timing.worker(false),
+                routed: response.timing.routed(),
+                ..Load::none()
+            }),
             ..nothing()
         },
         "opaque" => Reply {

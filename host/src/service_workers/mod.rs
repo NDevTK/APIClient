@@ -48,6 +48,9 @@ const UPDATE: Duration = Duration::from_secs(1);
 /// How long a document that is loaded asked for nothing by then: kNetworkQuietWindow (idleness_detector.h, 159.0.8154.112). Chrome looks at that with the next
 /// task of its page, or two seconds later.
 const QUIET: Duration = Duration::from_millis(500);
+/// How many requests under way are nothing there: kNetworkQuietMaximumConnections, as Chrome 159 has a worker asked for again beside two that take long,
+/// and not beside three.
+const FEW: usize = 2;
 
 /// §2.3 "stale": a day.
 const STALE: u64 = 24 * 60 * 60;
@@ -481,14 +484,14 @@ impl ServiceWorkers {
         }
     }
 
-    /// Which of the documents ask for something now. The script of the worker that serves those which did not for a while is asked for again.
-    pub fn are_quiet(&mut self, now: Instant, is_asking: impl Fn(Root) -> bool) {
+    /// How many requests of each document are under way. The script of the worker that serves those which did not for a while is asked for again.
+    pub fn are_quiet(&mut self, now: Instant, asks: impl Fn(Root) -> usize) {
         let mut quiet = Vec::new();
         for (client, of) in &mut self.loading {
             let (Client::Is(root), Loading::Rests(since)) = (client, of) else {
                 continue;
             };
-            match is_asking(*root) {
+            match asks(*root) > FEW {
                 true => *since = None,
                 false if now >= *since.get_or_insert(now) + QUIET => quiet.push(*client),
                 false => {}

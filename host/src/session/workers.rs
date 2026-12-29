@@ -396,11 +396,12 @@ impl Session {
             }
         };
         self.serving.all.retains(is_there);
-        let is_asking = |root: Root| {
-            let mut all = waiting.values();
-            all.any(|of| matches!(of, Then::Solving(owed) if owed.visits() == Some(root)))
+        let asks = |root: Root| {
+            let is_its =
+                |of: &&Then| matches!(of, Then::Solving(owed) if owed.visits() == Some(root));
+            waiting.values().filter(is_its).count()
         };
-        self.serving.all.are_quiet(Instant::now(), is_asking);
+        self.serving.all.are_quiet(Instant::now(), asks);
         self.serving.ids.retain(|client, _| is_there(*client));
         self.serving
             .coming

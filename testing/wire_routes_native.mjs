@@ -11,8 +11,8 @@ const args = hostArguments('wire_routes_native.mjs', ['host', 'chrome']);
 const HELPS = `const c = navigator.serviceWorker, plain = (of) => String(of).replaceAll(/:\\d+/g, '');
 const timed = (of) => of && [of.workerMatchedRouterSource, of.workerFinalRouterSource, of.workerRouterEvaluationStart > 0, of.workerCacheLookupStart > 0, of.workerStart > 0, of.workerStart <= of.fetchStart || !of.workerStart, of.deliveryType, of.transferSize > 0].join('|');
 const shot = async (what, url, options) => { const to = new URL(url, location).href; let is; try { const r = await fetch(to, options); is = [r.type, r.status, plain(await r.text())]; } catch (e) { is = [e.name, e.message]; }
-  /* Of an opaque one, which no script reads, Chrome tells late. */
-  await wait(is[0] === 'opaque' ? 500 : 30); say(what, ...is, timed(performance.getEntriesByName(to).at(-1))); };
+  /* What nobody reads is taken 50 ms behind its head. */
+  await wait(is[0] === 'opaque' ? 300 : 30); say(what, ...is, timed(performance.getEntriesByName(to).at(-1))); };
 const installed = async (url, options) => { const r = await c.register(url, options), w = r.installing ?? r.waiting ?? r.active; await new Promise((d) => { const is = () => { if (w.state === 'activated' || w.state === 'redundant') d(); }; w.addEventListener('statechange', is); is(); }); return w; };
 const answers = (w) => new Promise((r) => { c.onmessage = (e) => r(e.data); w.postMessage('says'); });
 const loads = (tag, url) => new Promise((r) => { const of = document.createElement(tag); of.onload = () => r('load'); of.onerror = () => r('error'); of.src = url; document.body.append(of); });
@@ -150,7 +150,7 @@ const SCRIPTS = {
 };
 
 const answers = (name, { url, res, req, text }) => {
-  const own = { 'access-control-allow-origin': '*' };
+  const own = { 'access-control-allow-origin': '*', 'cache-control': 'no-cache' };
   if (SCRIPTS[name]) return text('text/javascript', SCRIPTS[name]);
   const next = ORDER[ORDER.indexOf(name) + 1];
   if (PAGES[name]) return text('text/html', pageOf(name, PAGES[name], { helps: HELPS, next }));
