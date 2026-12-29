@@ -19,7 +19,7 @@ on:
         default: "500"
 
 concurrency:
-  group: apps
+  group: apps-${{ inputs.ref }}-${{ inputs.app }}
   cancel-in-progress: false
 
 permissions:
@@ -37,7 +37,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || github.sha }}
-          fetch-depth: 0
       - name: Build
         shell: bash
         run: |
@@ -62,32 +61,12 @@ jobs:
             return "${PIPESTATUS[0]}"
           }
           { echo "# $APP at $(git rev-parse HEAD)"; echo; echo '```'; } > "$RUNNER_TEMP/table"
-          export WAIT=1
-          one() { # <name> <rev>
-            for app in mlflow open-webui; do
-              for seed in 2 1; do
-                [ "$app$seed" != mlflow1 ] || continue; [ "$app$seed" != open-webui2 ] || continue
-                d="$RUNNER_TEMP/a-$1-$seed"; mkdir -p "$d"
-                node testing/apps.mjs --explore "$RUNNER_TEMP/x-$1" --dir "$d" --memory 4000 --seed $seed --at 60,100 $app > "$d/out-$app" 2>&1 || echo "$1 $app $seed ended with $?" >> "$RUNNER_TEMP/r-$1"
-                grep "M:" "$d/out-$app" | cut -c1-230 | sed "s/^/$1 $app $seed/" >> "$RUNNER_TEMP/r-$1" || true
-                f="$d/$app/said.txt"
-                grep -a "panicked\|another way\|^it ended\|MB of memory\|memory allocation\|overflow" -A1 "$f" | cut -c1-500 | tail -8 | sed "s/^/$1 $app $seed S /" >> "$RUNNER_TEMP/r-$1" || true; tail -3 "$f" | cut -c1-300 | sed "s/^/$1 $app $seed T /" >> "$RUNNER_TEMP/r-$1"; tail -5 "$d/out-$app" | cut -c1-300 | sed "s/^/$1 $app $seed O /" >> "$RUNNER_TEMP/r-$1"
-                asked=$(grep -a "^PASK" "$f" | sed 's/.*called [a-z]* //' | sort -u | wc -l)
-                ran=$(grep -a "^PRAN" "$f" | sed 's/^PRAN [a-z]* //' | sort -u | wc -l)
-                recs=$(grep -a "^PREC" "$f" | wc -l)
-                echo "$1 $app $seed parameters: $asked questions of the address, the other arm of $ran ran, $recs records behind one" >> "$RUNNER_TEMP/r-$1"
-                rm -f "$f"
-              done
-            done
-          }
-          for of in b:94100832caef0af81ad610f4875b04ffc622cefc l:90ef33c1c3c544dd6984af995d3412225ce12f65 t:f1b8c5e2e58b8660eb93ea4c77fc490e7eaafd5f; do
-            git worktree add -q "$RUNNER_TEMP/w-${of%%:*}" "${of#*:}"
-            (cd "$RUNNER_TEMP/w-${of%%:*}" && CARGO_TARGET_DIR="$RUNNER_TEMP/target" cargo build --locked --profile corpus -p renderer-solver --example explore 2>&1 | tail -1)
-            cp "$RUNNER_TEMP/target/corpus/examples/explore" "$RUNNER_TEMP/x-${of%%:*}"
-          done
-          one b & one l & one t & wait
-          cat "$RUNNER_TEMP"/r-* | sort -k2,2 -k3,3 -k1,1 -s >> "$RUNNER_TEMP/table"
-          (cd "$RUNNER_TEMP" && tar -czf said.tar.gz r-*) || true
+          said="$RUNNER_TEMP/apps/$APP/said.txt"
+          export W_LO=6400000 W_HI=6482907
+          timeout -s INT 420 node testing/apps.mjs --explore target/corpus/examples/explore --dir "$RUNNER_TEMP/apps" --memory 4000 --seed 0 --at "40,$MILLIONS" "$APP" > "$RUNNER_TEMP/out" 2>&1 || true
+          { grep "M:" "$RUNNER_TEMP/out" | cut -c1-210; grep -a "^a page that ran" "$said" | cut -c1-400; } >> "$RUNNER_TEMP/table" || true
+          python3 wcmp.py "$said" $((6482907 - 60)) 6490067 'code: 4922, at: 1' >> "$RUNNER_TEMP/table" 2>&1 || true
+          (cd "$RUNNER_TEMP/apps/$APP" && tar -czf "$RUNNER_TEMP/said.tar.gz" said.txt) || true
           echo '```' >> "$RUNNER_TEMP/table"
           mv "$RUNNER_TEMP/table" "$RUNNER_TEMP/result/apps-$APP.md"
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/result/apps-$APP.md"
