@@ -92,17 +92,54 @@ pub(crate) fn commit_room() -> u64 {
     machine_memory() / 100 * u64::from(level)
 }
 
+/// The stop request's pipe(2), which every pump's kqueue watches with EV_CLEAR: each write wakes each pump once, behind what the handler states. No pump
+/// reads it, so one that is made after a request is woken by it at once. A signal's own event in a kqueue comes as the signal is sent, before its handler.
+static STOP_PIPE: std::sync::OnceLock<[std::os::fd::OwnedFd; 2]> = std::sync::OnceLock::new();
+/// Its two ends for the signal handler, which may not touch the OnceLock; -1 until they exist.
+static STOP_PIPE_FDS: [std::sync::atomic::AtomicI32; 2] =
+    [const { std::sync::atomic::AtomicI32::new(-1) }; 2];
+
+/// The stop request's pipe as a pump reads it, made on first use.
+pub(crate) fn stop_event() -> std::os::fd::RawFd {
+    use std::os::fd::{AsRawFd, OwnedFd};
+    let ends = STOP_PIPE.get_or_init(|| {
+        let ends = std::io::pipe().unwrap_or_else(|e| panic!("pipe failed: {e}"));
+        let ends = [OwnedFd::from(ends.0), OwnedFd::from(ends.1)];
+        for (end, known) in ends.iter().zip(&STOP_PIPE_FDS) {
+            // SAFETY: a live descriptor and integer arguments.
+            let rc = unsafe { libc::fcntl(end.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) };
+            assert!(rc == 0, "fcntl failed: {}", std::io::Error::last_os_error());
+            known.store(end.as_raw_fd(), std::sync::atomic::Ordering::SeqCst);
+        }
+        ends
+    });
+    ends[0].as_raw_fd()
+}
+
 extern "C" fn on_stop(sig: libc::c_int) {
     if sig == libc::SIGTERM {
         crate::platform::SESSION_END.store(true, std::sync::atomic::Ordering::Relaxed);
     } else {
         crate::platform::CLOSE_REQUESTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
+    let [from, to] = [0, 1].map(|end| STOP_PIPE_FDS[end].load(std::sync::atomic::Ordering::SeqCst));
+    if to >= 0 {
+        let mut last = [0u8; 16];
+        // SAFETY: read(2), write(2) and errno's location are async-signal-safe; errno is restored for the code the signal interrupted. What the
+        // requests before it left is taken out, so there is room for this one.
+        unsafe {
+            let errno = *libc::__error();
+            libc::read(from, last.as_mut_ptr().cast(), last.len());
+            libc::write(to, last.as_ptr().cast(), 1);
+            *libc::__error() = errno;
+        }
+    }
 }
 
-/// SIGTERM ends the session, SIGINT and SIGHUP count a close request; the handler writes one lock-free atomic, which
-/// is async-signal-safe. Each pump's kqueue sees the same delivery (pump.rs), which wakes it.
+/// SIGTERM ends the session, SIGINT and SIGHUP count a close request, and each wakes the pumps; the handler writes
+/// one lock-free atomic and the pipe, all async-signal-safe.
 pub(crate) fn arm_stop_request() {
+    stop_event();
     for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
         // SAFETY: a zeroed sigaction with a handler of the C signature, no flags beyond SA_RESTART.
         let rc = unsafe {

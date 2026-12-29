@@ -3,8 +3,7 @@
 //! arrived, a write what the peer's buffer takes, and the rest waits for EVFILT_WRITE. A peer's channel is
 //! drained before its ending is reported, so no byte the program wrote is lost behind its exit. Closing a
 //! descriptor removes its events from the kqueue, so a closed channel needs no deletion. The kqueue also
-//! watches SIGTERM, SIGINT and SIGHUP (EVFILT_SIGNAL, which records a delivery beside the stop request's handler), so
-//! each request wakes the pump once.
+//! watches the stop request's pipe (EV_CLEAR), so each request wakes the pump once.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
@@ -14,7 +13,7 @@ use std::time::{Duration, Instant};
 use super::spawn::{Process, kevent_change, new_kqueue, timespec_until};
 use crate::pump::{Inbox, Next, PeerEvent};
 
-/// The udata of the stop request's signal events, which no peer's key is: a peer id stays below 2^63 - 1.
+/// The udata of the stop request's pipe, which no peer's key is: a peer id stays below 2^63 - 1.
 const STOP_KEY: u64 = u64::MAX;
 /// The udata of the pump's user event, which its `Waker`s trigger; no peer's key either.
 const WAKE_KEY: u64 = u64::MAX - 1;
@@ -99,9 +98,13 @@ fn change(kq: &OwnedFd, fd: RawFd, filter: i16, flags: u16, udata: u64) {
 impl Pump {
     pub(crate) fn new() -> Pump {
         let kq = new_kqueue();
-        for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
-            change(&kq, sig, libc::EVFILT_SIGNAL, libc::EV_ADD, STOP_KEY);
-        }
+        change(
+            &kq,
+            super::platform::stop_event(),
+            libc::EVFILT_READ,
+            libc::EV_ADD | libc::EV_CLEAR,
+            STOP_KEY,
+        );
         change(
             &kq,
             WAKE_IDENT as RawFd,
@@ -417,7 +420,7 @@ impl Pump {
                 flags & libc::EV_ERROR == 0,
                 "the pump's kqueue reported an error event on a wait with no changes"
             );
-            if filter == libc::EVFILT_SIGNAL {
+            if udata == STOP_KEY {
                 self.stop_woke |= crate::platform::stop_requested();
                 continue;
             }
