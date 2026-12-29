@@ -1,6 +1,8 @@
 //! Workers beside their page, on the visit and on the paths that the solver makes of it.
 
 use renderer_faces::Shared;
+use renderer_solver::record::Run;
+use renderer_solver::service_workers::does::{Registration, Runs, State, Worker};
 use renderer_solver::{
     Act, Answer, Ask, Came, Explorer, Input, Keys, Pointer, Reply, Visit, Waits, Window,
 };
@@ -206,4 +208,102 @@ fn a_shared_worker_is_in_the_world_of_its_page() {
     let mut printed: Vec<_> = printed.cloned().collect();
     printed.sort();
     assert_eq!(printed, ["another", "its name"], "{asked:?}");
+}
+
+const SERVICE: &str = "
+onmessage = ({ data }) => { if (data.kind === 'sync') fetch('/api/sync', { method: 'POST', body: JSON.stringify(data) }); };
+onfetch = (e) => {
+    const url = new URL(e.request.url);
+    if (url.pathname.startsWith('/app/old/')) return e.respondWith(fetch('/api/moved' + url.search));
+    if (url.pathname.startsWith('/app/through/')) return e.respondWith(fetch(e.request));
+    if (e.request.mode === 'navigate') return e.respondWith(fetch('/api/shell'));
+    if (url.searchParams.get('v') === '2') return e.respondWith(fetch('/api/second'));
+};";
+
+/// What a service worker asks for behind events that nobody has it hear on the visit: a message of its site, a navigation and a request of a page, each
+/// by the text that its listener asks about.
+#[test]
+fn a_service_worker_hears_what_its_listeners_ask_about() {
+    let store = renderer_page::asked_store();
+    let worker = Worker {
+        number: 2,
+        address: "https://a.test/sw.js".to_owned(),
+        state: State::Parsed,
+    };
+    let registration = Registration {
+        number: 1,
+        scope: "https://a.test/app/".to_owned(),
+        via_cache: 0,
+        workers: [Some(worker.clone()), None, None],
+        preloads: false,
+        preload: "true".to_owned(),
+    };
+    let runs = Runs {
+        worker,
+        is_module: false,
+        registration,
+    };
+    let visit = Visit {
+        runs: Some(&runs),
+        ..Visit::of(&[("location.href", "https://a.test/sw.js")])
+    };
+    let mut explorer = Explorer::new(&store, "", &visit);
+    explorer.calls_uncalled = false;
+    explorer.measures_with(Box::new(Shared::default()));
+    let mut asked = std::collections::BTreeSet::new();
+    for turns in 0..4000 {
+        explorer.turn(20_000);
+        for ask in explorer.asks() {
+            let is_script = ask.sent.address.ends_with("/sw.js");
+            let answer = Answer::Reply(Reply {
+                url: ask.sent.address.clone(),
+                status: 200,
+                headers: vec![("content-type".to_owned(), "text/javascript".to_owned())],
+                body: if is_script {
+                    SERVICE.into()
+                } else {
+                    Vec::new()
+                },
+                ..Reply::default()
+            });
+            asked.insert(
+                ask.sent
+                    .address
+                    .trim_start_matches("https://a.test")
+                    .to_owned(),
+            );
+            explorer.came(ask.number, Came::Answer { answer, took: 5.0 });
+        }
+        if ["sync", "moved", "shell", "second"]
+            .iter()
+            .all(|it| asked.contains(&format!("/api/{it}")))
+            && asked.iter().any(|to| to.starts_with("/app/through/"))
+        {
+            let known = |runs: &Vec<Run>| {
+                let text = runs.iter().map(|run| run.text.as_deref().unwrap_or("?"));
+                text.collect::<String>()
+            };
+            let records = explorer.records.iter().map(|of| known(&of.address));
+            let records = records.collect::<Vec<_>>();
+            // What it only passes on is none.
+            assert!(
+                records.iter().all(|to| !to.contains("/app/")),
+                "{records:?}"
+            );
+            if turns < 1500 {
+                continue;
+            }
+            // Which of the requests that it heard was the one is no other endpoint: with a query, without one, and with one that no path has yet.
+            let moved = explorer
+                .records
+                .iter()
+                .filter(|of| known(&of.address).contains("/api/moved"));
+            let forms = moved
+                .map(|of| of.alike)
+                .collect::<std::collections::BTreeSet<_>>();
+            assert!(forms.len() <= 4, "{forms:?}");
+            return;
+        }
+    }
+    panic!("{asked:?}");
 }

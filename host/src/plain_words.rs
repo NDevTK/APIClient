@@ -120,6 +120,16 @@ pub fn source(name: &str, origin: &str) -> String {
         }
         .to_owned();
     }
+    if let Some(asked) = name.strip_prefix("request ") {
+        return match asked.ends_with(" query") {
+            true => "the query of a request that the site's service worker hears",
+            false => "the path of a request that the site's service worker hears",
+        }
+        .to_owned();
+    }
+    if name.starts_with("posted ") {
+        return "a message that the site posts to its service worker".to_owned();
+    }
     if let Some(function) = name.strip_prefix(ARGUMENTS) {
         return format!("what `{}` is called with", called(function));
     }
@@ -173,6 +183,18 @@ pub fn short_source(name: &str, origin: &str) -> String {
             "message"
         }
         .to_owned();
+    }
+    if let Some(asked) = name.strip_prefix("request ") {
+        let is_query = asked.ends_with(" query");
+        return if is_query {
+            "request query"
+        } else {
+            "request path"
+        }
+        .to_owned();
+    }
+    if name.starts_with("posted ") {
+        return "message of the site".to_owned();
     }
     if let Some(function) = name.strip_prefix(ARGUMENTS) {
         return format!("argument of `{}`", called(function));
@@ -343,6 +365,14 @@ mod tests {
             ),
             ("message 1", "a message another site posts"),
             ("message 1 origin", "the site that posts a message"),
+            (
+                "posted 1",
+                "a message that the site posts to its service worker",
+            ),
+            (
+                "request 1 query",
+                "the query of a request that the site's service worker hears",
+            ),
             (
                 "localStorage.token",
                 "what the page saved in the browser as `token`",
