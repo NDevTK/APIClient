@@ -62,12 +62,12 @@ jobs:
           }
           said="$RUNNER_TEMP/apps/$APP/said.txt"
           { echo "# $APP at $(git rev-parse HEAD)"; echo; echo '```'; } > "$RUNNER_TEMP/table"
-          run --seed 0,1 --at "40,100,250,$MILLIONS" >> "$RUNNER_TEMP/table" || rc=$?
-          grep -a -m1 -A2 panicked "$said" >> "$RUNNER_TEMP/table" || true
+          for w in "100000 -" "300 y" "300 n" "150 y" "150 n"; do set -- $w; export WORLDS=$1; [ "$2" = n ] && export NOSTATION=1 || unset NOSTATION
+            echo "WORLDS $1 MB, stations $2" >> "$RUNNER_TEMP/table"
+            run --seed 0 --at "40,$MILLIONS" | grep "M:\|ended" | cut -c1-210 >> "$RUNNER_TEMP/table" || rc=$?
+            grep -a "panicked\|to come back" -A1 "$said" | tail -4 | cut -c1-300 >> "$RUNNER_TEMP/table" || true
+          done
           gzip -c "$said" > "$RUNNER_TEMP/said.txt.gz"
-          echo "With its worlds made again:" >> "$RUNNER_TEMP/table"
-          run --at 100 --gone 27 >> "$RUNNER_TEMP/table" || rc=$?
-          grep -a -m1 -A2 panicked "$said" >> "$RUNNER_TEMP/table" || true
           echo '```' >> "$RUNNER_TEMP/table"
           mv "$RUNNER_TEMP/table" "$RUNNER_TEMP/result/apps-$APP.md"
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/result/apps-$APP.md"

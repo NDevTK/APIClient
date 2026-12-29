@@ -294,6 +294,7 @@ fn main() {
     if let Some(memory) = memory {
         explorer.limit(memory);
     }
+    if let Ok(most) = std::env::var("WORLDS") { explorer.limit_worlds(most.parse::<usize>().unwrap() << 20); }
     let (mut came, mut gaps) = (BTreeMap::new(), BTreeMap::new());
     let mut asked = BTreeSet::new();
     let (mut ended, mut thrown) = (0, 0);

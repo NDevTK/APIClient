@@ -797,6 +797,8 @@ impl<'s> Explorer<'s> {
         self.is_short = !self.heap.has_room() && !self.make_room();
     }
 
+    pub fn limit_worlds(&mut self, most: usize) { self.heap.limit(most); self.is_short = !self.heap.has_room() && !self.make_room(); }
+
     /// Whether the paths that wait take all that they may beside their worlds. The worlds go where memory is short, and are made again; but
     /// what makes them again stays, and there is more of it with each path. A program that counts what it takes, as [`Counting`] does,
     /// comes to its end here and not where the system refuses it the next byte.
