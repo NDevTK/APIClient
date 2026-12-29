@@ -4225,7 +4225,8 @@ impl Session {
         let of = &self.tabs[self.tabs.active(at)];
         match of.solved.map(|(page, _)| self.solving.standing(page)) {
             None if of.history.is_loading() => Solver::Running,
-            None | Some(solving::Standing::Done) => Solver::Done,
+            None => Solver::None,
+            Some(solving::Standing::Done) => Solver::Done,
             Some(solving::Standing::Works) => Solver::Running,
             Some(solving::Standing::Gone) => Solver::Stopped,
             Some(solving::Standing::Paused) => Solver::Paused,
