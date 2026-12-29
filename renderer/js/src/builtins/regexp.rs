@@ -235,7 +235,7 @@ fn flags_quickly(call: &mut Call<'_, '_>) -> Option<Value> {
             all += letter;
         }
     }
-    Some(call.text(&all))
+    call.interpreter.spend(0).then(|| call.text(&all))
 }
 
 fn incompatible(s: &mut Step<'_, '_>, name: &str) -> Next {

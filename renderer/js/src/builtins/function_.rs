@@ -447,8 +447,8 @@ fn as_known(mem: &Mem, v: Value) -> Value {
 }
 
 /// `call` where it is told what to call.
-fn call_passes(_: &mut Interpreter<'_>, mem: &mut Mem, of: &Invoke) -> Option<Invoke> {
-    let callee = passed(mem, of)?;
+fn call_passes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, of: &Invoke) -> Option<Invoke> {
+    let callee = passed(mem, of).filter(|_| interpreter.spend(0))?;
     let mut buffer = Vec::new();
     let mut given = of.arguments.slice(mem, &mut buffer).iter();
     let this = as_known(mem, given.next().copied().unwrap_or(Value::UNDEFINED));
@@ -478,6 +478,7 @@ fn apply_passes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, of: &Invoke) -
             given.push(interpreter.read_now(mem, r, Key::Index(i as u32))?);
         }
     }
+    interpreter.spend(0).then_some(())?;
     Some(Invoke {
         callee,
         this: as_known(mem, this),

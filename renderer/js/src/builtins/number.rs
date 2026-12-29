@@ -88,7 +88,8 @@ pub const NATIVES: &[Native] = &[
         "Number",
         1,
         |call| {
-            let v = (!call.constructs()).then(|| call.argument(0))?;
+            let is_simple = !call.constructs() && call.interpreter.spend(0);
+            let v = is_simple.then(|| call.argument(0))?;
             v.as_number().map(|_| v).or_else(|| {
                 let v = match call.arguments.is_empty() {
                     true => Value::int(0),

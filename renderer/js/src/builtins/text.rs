@@ -50,7 +50,7 @@ pub const NATIVES: &[Native] = &[
         "String",
         1,
         |call| match call.arguments.first() {
-            _ if call.constructs() => None,
+            _ if call.constructs() || !call.interpreter.spend(0) => None,
             None => Some(Value::name(Name::EMPTY.0)),
             Some(v) => call.convert(Unary::Text, *v),
         },
@@ -739,7 +739,8 @@ fn passes(
         return None;
     };
     let given = [of.this, more];
-    operate::is_callable(mem, method).then(|| Invoke {
+    let is_it = operate::is_callable(mem, method) && interpreter.spend(0);
+    is_it.then(|| Invoke {
         callee: method,
         this: Value::object(what),
         new_target: Value::UNDEFINED,

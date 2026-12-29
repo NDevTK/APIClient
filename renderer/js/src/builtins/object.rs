@@ -30,7 +30,8 @@ pub const NATIVES: &[Native] = &[
         1,
         |call| {
             let v = call.argument(0);
-            let is_own = [Value::UNDEFINED, Value::object(call.callee)].contains(&call.new_target);
+            let is_own = [Value::UNDEFINED, Value::object(call.callee)].contains(&call.new_target)
+                && call.interpreter.spend(0);
             if is_own && [Value::UNDEFINED, Value::NULL].contains(&v) {
                 let above = call.mem.get(call.interpreter.realm).object_prototype;
                 return Some(Value::object(call.interpreter.new_object(call.mem, above)));
@@ -954,6 +955,7 @@ fn to_text_quickly(call: &mut Call<'_, '_>) -> Option<Value> {
         Got::Value(_) | Got::Absent => None,
         _ => return None,
     };
+    call.interpreter.spend(0).then_some(())?;
     let Some(tag) = tag else {
         let text = format!("[object {}]", builtin_tag(call.mem.get(r)));
         return Some(call.text(&text));

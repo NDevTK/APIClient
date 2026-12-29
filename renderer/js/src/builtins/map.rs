@@ -821,7 +821,8 @@ fn construct(s: &mut Step<'_, '_>, class: Class) -> Next {
 /// `construct` of nothing, by a `new` of the function itself: its `prototype` is the one that it was made with.
 fn empty(call: &mut Call<'_, '_>, class: Class) -> Option<Value> {
     let is_empty = [Value::UNDEFINED, Value::NULL].contains(&call.argument(0));
-    if !is_empty || call.new_target != Value::object(call.callee) {
+    let is_own = call.new_target == Value::object(call.callee);
+    if !is_empty || !is_own || !call.interpreter.spend(0) {
         return None;
     }
     let above = (call.interpreter).class_above(call.mem, call.callee, call.new_target);

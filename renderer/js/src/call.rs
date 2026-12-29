@@ -160,11 +160,11 @@ impl<'s> Interpreter<'s> {
         leave
     }
 
-    /// Charges what a machine would for what a built-in does in one step, unless the machine would rest in the midst of it: then it has to
-    /// do it.
+    /// Charges what a machine would for what a built-in does in one step, unless the machine would rest before it is through, as one does whose
+    /// turn has no work left: then it has to do it.
     pub fn spend(&mut self, units: u64) -> bool {
         let left = self.room.saturating_sub_unsigned(units);
-        let fits = units == 0 || left > 0;
+        let fits = left > 0;
         if fits {
             self.room = left;
         }
@@ -702,8 +702,8 @@ impl<'s> Interpreter<'s> {
             let lays = machine::frame(Machine::LayFlat, &operands([*this]));
             self.at_once(mem, lays);
         }
-        // The solver's own work, which no path is charged for.
-        let room = std::mem::replace(&mut self.room, i64::MAX);
+        // The solver's own work, which no path is charged for: what has to spend something runs as a machine.
+        let room = std::mem::replace(&mut self.room, 0);
         let made = self.run_native(mem, callee, *this, Value::UNDEFINED, given);
         self.room = room;
         match made {

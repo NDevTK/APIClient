@@ -144,16 +144,18 @@ fn next_quickly(call: &mut Call<'_, '_>) -> Option<Value> {
     let length = interpreter.read_now(mem, from, Key::Name(Name::LENGTH))?;
     let (index, length) = (at.as_int()?, length.as_int()?);
     if index >= length {
+        interpreter.spend(0).then_some(())?;
         mem.edit(r).set_own_cell(0, Value::NULL);
         return Some(interpreter.iterator_result(mem, Value::UNDEFINED, true));
     }
     let mut v = at;
     if how != KEYS {
         v = interpreter.read_now(mem, from, Key::Index(index as u32))?;
-        if how == ENTRIES {
-            let list = List::default().extend(mem, [at, v]);
-            v = interpreter.array(mem, list);
-        }
+    }
+    interpreter.spend(0).then_some(())?;
+    if how == ENTRIES {
+        let list = List::default().extend(mem, [at, v]);
+        v = interpreter.array(mem, list);
     }
     let next = Value::number(f64::from(index) + 1.0);
     mem.edit(r).set_own_cell(1, next);

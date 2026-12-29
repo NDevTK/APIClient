@@ -43,7 +43,8 @@ pub const NATIVES: &[Native] = &[
             let v = call.argument(0);
             let class = v.as_object().map(|r| call.mem.get(r).class());
             let is_simple = as_unknown(v).is_none() && class != Some(Class::Proxy);
-            is_simple.then(|| Value::boolean(class == Some(Class::Array)))
+            (is_simple && call.interpreter.spend(0))
+                .then(|| Value::boolean(class == Some(Class::Array)))
         },
         1,
         |s| match s.stage() {
@@ -706,7 +707,8 @@ fn iterate(s: &mut Step<'_, '_>, how: i32) -> Next {
 
 fn iterate_quickly(call: &mut super::Call<'_, '_>, how: i32) -> Option<Value> {
     let r = call.this.as_object()?;
-    Some(iterator::of_array(call.interpreter, call.mem, r, how))
+    let fits = call.interpreter.spend(0);
+    fits.then(|| iterator::of_array(call.interpreter, call.mem, r, how))
 }
 
 #[derive(Clone, Copy, PartialEq)]
