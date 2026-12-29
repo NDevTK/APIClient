@@ -227,6 +227,7 @@ impl OwnPage {
             ..Opens::at(self.of.address).expect("it is short")
         };
         solving::Page {
+            is_solved: false,
             top_level_site: Site::of_origin(&origin),
             document: DocumentRecord {
                 name: self.of.name.to_owned(),

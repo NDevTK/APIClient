@@ -245,6 +245,8 @@ pub struct Page {
     /// See `visit::Document::is_unstored`.
     pub is_unstored: bool,
     pub reached: Reached,
+    /// Whether the person has it solved, which the documents of its frames and the shared workers that it makes take from it.
+    pub is_solved: bool,
 }
 
 /// What the visit of a page did, whose moment has come.
@@ -271,6 +273,8 @@ enum State {
 /// Where the solver's work on a page stands, for the person.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Standing {
+    /// The person does not have it solved.
+    Off,
     Works,
     /// Its renderer ended before its work was done.
     Gone,
@@ -585,6 +589,8 @@ struct Visited {
     /// See `Page::is_for_own_site`.
     is_for_own_site: bool,
     reached: Reached,
+    /// See `Page::is_solved`.
+    is_solved: bool,
     /// How much of messages its solver was told, by `Post::weight`.
     told: u64,
     /// How many cookies it set, by its visit's word, whose moment has come.
@@ -760,8 +766,6 @@ pub struct Solving {
     pages: BTreeMap<PageId, Visited>,
     /// The last page whose solver was ended for its room while the person had it before them.
     paused: Option<PageId>,
-    /// `--disable-solver`: a page has its visit alone.
-    pub is_disabled: bool,
     /// `--disable-popup-blocking`: a window needs no act of the person.
     pub opens_freely: bool,
     /// Whether a page may open a tab.
@@ -1478,8 +1482,9 @@ impl Solving {
         room: u64,
     ) -> Result<PageId, Refused> {
         let is_framed = place.1.is_some();
-        let again = self.same(&page, is_framed);
-        if self.is_disabled || again.is_some() {
+        let again = page.is_solved.then(|| self.same(&page, is_framed));
+        let again = again.flatten();
+        if !page.is_solved || again.is_some() {
             let id = self.begin(pump, page, wants, None, place)?;
             self.pages.get_mut(&id).expect("it began").solved_with = again;
             return Ok(id);
@@ -1613,6 +1618,27 @@ impl Solving {
             (is_there && place(&page.address) == place(address)).then_some(*id)
         };
         self.pages.iter().find_map(has_it)
+    }
+
+    /// Whether the person has this page solved.
+    pub fn is_solved(&self, page: PageId) -> bool {
+        self.pages.get(&page).is_some_and(|page| page.is_solved)
+    }
+
+    /// The person has those pages solved no more: their solvers end, and of what their visits hear nothing is kept for one, so none begins for them later.
+    /// Which these are, whose requests are the caller's to give up.
+    pub fn ends_solvers(&mut self, is_off: impl Fn(&Site) -> bool) -> BTreeSet<PageId> {
+        let mut gone = BTreeSet::new();
+        let all = self.pages.iter_mut();
+        for (id, page) in all.filter(|(_, page)| page.is_solved && is_off(&page.top_level_site)) {
+            page.is_solved = false;
+            page.solved_with = None;
+            page.replay.is_for_none();
+            page.solver.iter_mut().for_each(Worker::stop);
+            gone.insert(*id);
+        }
+        self.paused.take_if(|id| gone.contains(id));
+        gone
     }
 
     fn end_solver(&mut self, of: PageId) {
@@ -1795,6 +1821,7 @@ impl Solving {
             is_anew: page.is_anew,
             is_for_own_site: page.is_for_own_site,
             reached: page.reached,
+            is_solved: page.is_solved,
             told: 0,
             written: 0,
             full: None,
@@ -2899,6 +2926,7 @@ impl Solving {
             is_for_own_site: document.is_for_own_site,
             is_unstored: document.is_unstored,
             reached: document.reached,
+            is_solved: self.is_solved(of),
         };
         let nothing = page_view::first([0; 2]);
         let place = (place, Some(around));
@@ -3865,6 +3893,7 @@ impl Solving {
         let id = self.solves(id);
         let page = self.pages.get(&id);
         match page.and_then(|page| page.solver.as_ref()) {
+            _ if page.is_some_and(|page| !page.is_solved) => Standing::Off,
             _ if self.paused == Some(id) => Standing::Paused,
             Some(solver) if solver.state != State::Ends => match solver.is_done() {
                 true => Standing::Done,

@@ -492,6 +492,8 @@ struct Head {
 }
 
 pub struct Session {
+    /// `--disable-solver`: a page has its visit alone.
+    is_solver_off: bool,
     pump: Pump,
     net: NetProcess,
     zone: ZoneFetch,
@@ -915,6 +917,7 @@ impl Session {
         let mut solving = Solving::default();
         let tabs = BrowserList::new(Tab::new(solving.tab()));
         Session {
+            is_solver_off: false,
             downloads: Downloads::new(downloads, pump.waker()),
             key_file,
             profile_files,
@@ -2233,9 +2236,31 @@ impl Session {
         self.orphans.values().min().copied()
     }
 
-    /// Every page from now on has its visit and nobody who solves it.
+    /// No page is solved from now on.
     pub fn disable_solver(&mut self) {
-        self.solving.is_disabled = true;
+        self.is_solver_off = true;
+        self.ends_solvers(|_| true);
+    }
+
+    /// Whether a page is solved that a tab of this site has from now on, or a service worker of it.
+    fn is_solved(&self, _site: &Site) -> bool {
+        !self.is_solver_off
+    }
+
+    /// The pages below a top-level site that `is_off` says are solved no more, those in frames and those of workers too: their solvers end, with what these
+    /// asked for. The records stay, and the visits are as they were.
+    fn ends_solvers(&mut self, is_off: impl Fn(&Site) -> bool) {
+        let gone = self.solving.ends_solvers(is_off);
+        let is_solvers =
+            |owed: &solving::Owed| owed.visits().is_none() && gone.contains(&owed.page());
+        let is_its = |then: &Then| match then {
+            Then::Solving(owed) => is_solvers(owed),
+            Then::Import(owed, _) => is_solvers(owed),
+            _ => false,
+        };
+        let waiting = self.waiting.iter().filter(|(_, then)| is_its(then));
+        let fetches: Vec<FetchId> = waiting.map(|(fetch, _)| *fetch).collect();
+        fetches.into_iter().for_each(|fetch| self.gives_up(fetch));
     }
 
     /// `--disable-popup-blocking`.
@@ -2261,8 +2286,10 @@ impl Session {
         let is_served = document.served.is_some();
         // An address that no message holds is one that no server takes.
         if let Some(opens) = self.opens(tab, &document, (kind, state), None) {
+            let top_level_site = Site::of_origin(document.record.origin());
+            let is_solved = self.is_solved(&top_level_site);
             let page = solving::Page {
-                top_level_site: Site::of_origin(document.record.origin()),
+                top_level_site,
                 document: document.record,
                 opens,
                 from,
@@ -2273,6 +2300,7 @@ impl Session {
                 is_for_own_site: document.is_for_own_site,
                 is_unstored: document.is_unstored,
                 reached: document.reached,
+                is_solved,
             };
             let area = self.view(tab).map_or([0; 2], |view| view.areas[0]);
             let room = platform::commit_room().saturating_sub(RESERVE);
@@ -5427,7 +5455,7 @@ impl Session {
         match of.solved.map(|(page, _)| self.solving.standing(page)) {
             None if of.history.is_loading() => Solver::Running,
             None => Solver::None,
-            Some(_) if self.solving.is_disabled => Solver::None,
+            Some(solving::Standing::Off) => Solver::None,
             Some(solving::Standing::Done) => Solver::Done,
             Some(solving::Standing::Works) => Solver::Running,
             Some(solving::Standing::Gone) => Solver::Stopped,
