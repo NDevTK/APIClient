@@ -32,7 +32,7 @@ const EXTENDED: Duration = Duration::from_mins(5);
 /// How long one is there, and does nothing, for a page that the person may go back to: Chrome 159 keeps the page itself so long, with six of a tab at the
 /// most (back_forward_cache_impl.cc).
 ///
-/// Residual. Not covered: which pages Chrome does not keep, and the sixth of a tab. The next diff builds: such pages, as the session history has them.
+/// Residual. Not covered: which pages Chrome does not keep but for one whose response says `no-store`, and the sixth of a tab. The next diff builds: such pages, as the session history has them.
 /// Absence shows as: a SharedWorker that the page of its origin finds after one that Chrome would have let go, as it was left.
 const KEPT: Duration = Duration::from_mins(10);
 
@@ -49,7 +49,7 @@ const MOST: usize = 64;
 struct Client {
     of: Root,
     port: Port,
-    /// The outermost document of its tab as it connected, and that tab.
+    /// The outermost document of its tab as it connected, and that tab, or none where the person does not come back to that page as it was.
     top: Option<(Root, WindowId)>,
     /// How long it is a client yet, once the tab went from its page to another.
     until: Option<Instant>,
@@ -216,6 +216,7 @@ impl Solving {
                 length: 0,
                 is_anew: false,
                 is_for_own_site: self.pages[&by.0].is_for_own_site,
+                is_unstored: false,
                 reached,
             };
             let tab = self.windows.tab();
@@ -255,7 +256,10 @@ impl Solving {
         Client {
             of,
             port,
-            top: self.top_of(of).zip(self.tab_of(of)),
+            top: self
+                .top_of(of)
+                .filter(|(page, document)| !self.pages[page].roots[document].is_unstored)
+                .zip(self.tab_of(of)),
             until: None,
         }
     }

@@ -46,6 +46,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use apiclient_messages::caches::{self, Does, Of};
 use apiclient_messages::databases;
+use apiclient_messages::locks;
+use apiclient_messages::own::{Own, Weighs};
 use apiclient_messages::picture::{Frame, Wanted};
 use apiclient_messages::ports::Does as PortDoes;
 use apiclient_messages::records::Long;
@@ -217,6 +219,8 @@ pub struct Page {
     pub is_anew: bool,
     /// See `fetch::Response::is_for_own_site`.
     pub is_for_own_site: bool,
+    /// See `visit::Document::is_unstored`.
+    pub is_unstored: bool,
     pub reached: Reached,
 }
 
@@ -400,6 +404,8 @@ pub type Root = (PageId, Document);
 struct Shown {
     /// None of one that a tab shows.
     around: Option<Around>,
+    /// See `Page::is_unstored`.
+    is_unstored: bool,
     /// The site of the outermost document of its tab.
     site: Site,
     /// The number of its window in its own renderer, and how large it was told that this is.
@@ -615,11 +621,6 @@ impl Owed {
     }
 }
 
-/// Whether what a request asks for is the session's, and no server hears of it.
-fn is_own(asked: &Asked) -> bool {
-    asked.kept.is_some() || asked.serves.is_some() || asked.databases.is_some()
-}
-
 /// What a document asks that no server is asked for.
 pub struct Keeps {
     pub owed: Owed,
@@ -636,6 +637,10 @@ pub enum Asks {
     Workers(service_workers::Does),
     /// The same of its databases: `Solving::databases_did`.
     Databases(databases::Does),
+    /// The same of its locks: `Solving::locks_did`.
+    Locks(locks::Does),
+    /// How much its storage key keeps: `Solving::weighed`.
+    Weighs,
     /// A service worker asks for a script of its own at this address: `Solving::answered`, or `imports` first.
     Script(String),
 }
@@ -1335,6 +1340,7 @@ impl Solving {
         if let Some(id) = self.cluster(tab, page.document.origin()) {
             let shown = Shown {
                 around: None,
+                is_unstored: page.is_unstored,
                 site: page.top_level_site,
                 window: Navigable::OWN,
                 sizes: page.opens.window.clone(),
@@ -1433,6 +1439,7 @@ impl Solving {
         };
         let shown = Shown {
             around: None,
+            is_unstored: false,
             site: Site::of_origin(document.origin()),
             window,
             sizes: sizes.clone(),
@@ -1642,6 +1649,7 @@ impl Solving {
         let is_of_frame = around.is_some();
         let shown = Shown {
             around,
+            is_unstored: page.is_unstored,
             site: page.top_level_site.clone(),
             window: Navigable::OWN,
             sizes: page.opens.window.clone(),
@@ -2752,6 +2760,7 @@ impl Solving {
         if let Some(page) = self.cluster(place, document.record.origin()) {
             let shown = Shown {
                 around: Some(around),
+                is_unstored: document.is_unstored,
                 site: framed.top_level_site,
                 window: Navigable::OWN,
                 sizes,
@@ -2790,6 +2799,7 @@ impl Solving {
             length: document.length,
             is_anew: self.pages.get(&around.page).is_some_and(|of| of.is_anew),
             is_for_own_site: document.is_for_own_site,
+            is_unstored: document.is_unstored,
             reached: document.reached,
         };
         let nothing = page_view::first([0; 2]);
@@ -3347,18 +3357,23 @@ impl Solving {
         let mut all = Vec::new();
         for page in self.pages.values_mut() {
             while let Some(owed) = page.keeps.pop_front() {
-                let does = owed.asked.kept.as_ref();
+                let does = match &owed.asked.own {
+                    Some(Own::Caches { does }) => Some(does),
+                    _ => None,
+                };
                 if does.is_some_and(|does| page.waits_for_body(does)) {
                     // Those behind it come behind it.
                     page.keeps.push_front(owed);
                     break;
                 }
                 let asked = &owed.asked;
-                let what = match (does, &asked.serves, &asked.databases) {
-                    (Some(does), _, _) => Asks::Caches(page.with_heads(does)),
-                    (None, Some(does), _) => Asks::Workers(does.clone()),
-                    (None, None, Some(does)) => Asks::Databases(does.clone()),
-                    (None, None, None) => Asks::Script(asked.address.clone()),
+                let what = match &asked.own {
+                    Some(Own::Caches { does }) => Asks::Caches(page.with_heads(does)),
+                    Some(Own::Workers { does }) => Asks::Workers(does.clone()),
+                    Some(Own::Databases { does }) => Asks::Databases(does.clone()),
+                    Some(Own::Locks { does }) => Asks::Locks(does.clone()),
+                    Some(Own::Weighs) => Asks::Weighs,
+                    None => Asks::Script(asked.address.clone()),
                 };
                 let worker = match owed.who.is_visits {
                     true => page.visit.as_ref(),
@@ -3382,6 +3397,17 @@ impl Solving {
 
     /// This came of what a document did to its databases.
     pub fn databases_did(&mut self, owed: Owed, done: &databases::Done) {
+        let answer = Answer::of_kept(done.bytes());
+        self.keeps_did(owed, answer);
+    }
+
+    /// So much the storage key of the document keeps that asked.
+    pub fn weighed(&mut self, owed: Owed, of: &Weighs) {
+        self.keeps_did(owed, Answer::of_kept(of.bytes()));
+    }
+
+    /// This came of what a document asked of its locks.
+    pub fn locks_did(&mut self, owed: Owed, done: &locks::Done) {
         let answer = Answer::of_kept(done.bytes());
         self.keeps_did(owed, answer);
     }
@@ -4555,7 +4581,7 @@ impl Visited {
             self.workers.waits.push(replay::summed(&asked));
             return Ok(None);
         }
-        if is_own(&asked) {
+        if asked.own.is_some() {
             // Of what it would put there no more is needed than what tells it from another: a solver keeps nothing.
             self.replay.asks(Box::new(replay::summed(&asked)));
             return Ok(None);
@@ -4603,7 +4629,7 @@ impl Visited {
             Destination::Script => asked.mode == Mode::NoCors,
             _ => false,
         };
-        if is_own(&asked) || self.is_service && is_script {
+        if asked.own.is_some() || self.is_service && is_script {
             self.keeps.push_back(Owed {
                 who,
                 asked,

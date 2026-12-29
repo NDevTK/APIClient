@@ -10,6 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use apiclient_messages::caches::{Cache, Change, Does, Done, Entry, Head, Kind, New, Of};
 use apiclient_messages::databases;
+use apiclient_messages::own::Weighs;
 use apiclient_messages::sealed::{Entry as Lock, OPEN, Shelf, Shelves};
 use apiclient_messages::{Bytes, Field, List, Piece, Str};
 use apiclient_net_stack::json_object;
@@ -386,6 +387,12 @@ impl Disk {
         Ok(())
     }
 
+    /// How much a key keeps.
+    pub fn weighs(&mut self, key: &str) -> Weighs {
+        let known = self.known(key);
+        known.map_or(Weighs::NOTHING, |(_, site)| site.kinds())
+    }
+
     /// The names and the versions of the databases of a key.
     pub fn lists_databases(&mut self, key: &str) -> Vec<databases::Listed> {
         let known = self.known(key);
@@ -586,7 +593,16 @@ fn site(of: &Shelf) -> Option<(String, Site)> {
 impl Site {
     /// How many bytes it is taken to keep.
     fn weighs(&mut self) -> u64 {
-        self.caches().bytes() + self.workers + self.databases.bytes()
+        let of = self.kinds();
+        of.caches + of.workers + of.databases
+    }
+
+    fn kinds(&mut self) -> Weighs {
+        Weighs {
+            caches: self.caches().bytes(),
+            databases: self.databases.bytes(),
+            workers: self.workers,
+        }
     }
 
     fn files<'a>(&'a self, dir: &'a Path) -> Files<'a> {

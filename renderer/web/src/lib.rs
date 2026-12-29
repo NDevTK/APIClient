@@ -44,6 +44,7 @@ mod drag;
 pub mod editing;
 pub mod element;
 pub mod encoding;
+pub mod estimate;
 pub mod event;
 pub mod event_source;
 pub mod event_timing;
@@ -297,6 +298,8 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<indexed_db::Request>(),
     Kind::of::<indexed_db::Cursor>(),
     Kind::of::<indexed_db::StoreHandle>(),
+    Kind::of::<locks::Queue>(),
+    Kind::of::<locks::Request>(),
 ];
 
 /// Web IDL §3.3.11 [LegacyWindowAlias], of what is built, and Chrome 159's own alias.

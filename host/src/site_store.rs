@@ -1,5 +1,5 @@
 //! What sites keep in the profile, by the storage key of their documents: Storage Standard §4.5 "storage shelf", of which the caches of Service
-//! Workers §5.5 and the databases are there. A page asks for it by a request that never leaves (`Destination::Kept`), and `disk` has the files, on a thread of its own:
+//! Workers §5.5 and the databases are there. A page asks for it by a request that never leaves (`own::Own`), and `disk` has the files, on a thread of its own:
 //! no page waits for another's, and the session for none.
 
 mod databases;
@@ -11,6 +11,7 @@ use std::thread::JoinHandle;
 
 use apiclient_messages::caches::{Does, Done, Head};
 use apiclient_messages::databases::{Commit, Listed as InDatabases, Units};
+use apiclient_messages::own::Weighs;
 use apiclient_sandbox::os_crypt::StoreKey;
 use apiclient_sandbox::pump::Waker;
 
@@ -46,6 +47,8 @@ pub enum Answer {
     Database(u64, Option<Commit>),
     /// To `keeps_database`.
     Committed(u64, Came),
+    /// To `weighs`.
+    Weighs(u64, Weighs),
     /// To `asks_workers` of this key: what `service_workers::kept` made of its registrations, or none where it has none.
     Workers(String, Option<Vec<u8>>),
 }
@@ -57,6 +60,7 @@ enum Ask {
     Databases(u64, String),
     Database(u64, String, Units),
     KeepsDatabase(u64, String, Units, Commit),
+    Weighs(u64, String),
     /// The registrations of the key are these from now on.
     KeepsWorkers(String, Option<Vec<u8>>),
     /// The person takes away all that the keys have of which this is true.
@@ -113,6 +117,9 @@ impl SiteStore {
                     Ask::Reply(number, key, entry) => {
                         answers(Answer::Reply(number, disk.reply(&key, entry)));
                     }
+                    Ask::Weighs(number, key) => {
+                        answers(Answer::Weighs(number, disk.weighs(&key)));
+                    }
                     Ask::Databases(number, key) => {
                         answers(Answer::Databases(number, disk.lists_databases(&key)));
                     }
@@ -151,6 +158,13 @@ impl SiteStore {
     pub fn asks_reply(&mut self, key: String, entry: u32) -> u64 {
         self.last += 1;
         self.says(Ask::Reply(self.last, key, entry));
+        self.last
+    }
+
+    /// How much a key keeps. It has a number, as `asks` has.
+    pub fn weighs(&mut self, key: String) -> u64 {
+        self.last += 1;
+        self.says(Ask::Weighs(self.last, key));
         self.last
     }
 
