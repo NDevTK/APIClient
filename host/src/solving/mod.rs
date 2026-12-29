@@ -3449,7 +3449,7 @@ impl Solving {
                 && matches!(visit.state, State::Rests(_))
                 && !visit.has_more()
             {
-                page.replay.passes(page.at(Instant::now()));
+                page.replay.rests(page.at(Instant::now()));
             }
             let who = Who {
                 page: *id,
