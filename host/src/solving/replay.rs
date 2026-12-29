@@ -58,7 +58,7 @@ struct Made {
 #[derive(PartialEq, Eq, Debug)]
 pub enum Has {
     /// The answer to the visit's, how long it took, and the style sheet or script that it is.
-    Answer(Answer, u32, Option<Namer>),
+    Answer(Box<Answer>, u32, Option<Namer>),
     /// What `Replay::heard` says from now on.
     More,
     /// No visit made it, so it is the solver's own.
@@ -271,7 +271,7 @@ impl Replay {
                     if let Some(place) = place.filter(|_| answer == Answer::Elsewhere) {
                         self.made[place].told = Some(asked.request);
                     }
-                    known.push((asked, Has::Answer(answer, took, namer)));
+                    known.push((asked, Has::Answer(Box::new(answer), took, namer)));
                 }
                 None if self.is_over || is_past => known.push((asked, Has::Nothing)),
                 None => waits.push((asked, place)),
@@ -332,7 +332,7 @@ mod tests {
         assert_eq!(known.len(), 1);
         assert_eq!(
             (known[0].0.request, &known[0].1),
-            (Request(8), &Has::Answer(Answer::Failed, 9, None))
+            (Request(8), &Has::Answer(Box::new(Answer::Failed), 9, None))
         );
         replay.answered(first, Answer::Unsent, 0, None);
         assert_eq!(numbers(&replay.known()), [(7, true)]);

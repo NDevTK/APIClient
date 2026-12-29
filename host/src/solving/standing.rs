@@ -21,6 +21,7 @@ use super::ports::End;
 use super::replay::Replay;
 use super::worker_replay::Past;
 use super::{PageId, Root, Solving, State, WindowId, json_object};
+use crate::document_place::DocumentPlace;
 use crate::fetch::{DocumentRecord, origin_of_url};
 use crate::page_view;
 use crate::site::Site;
@@ -105,6 +106,12 @@ pub struct Begins {
 }
 
 impl Begins {
+    /// Its script is in its address, which gives it an origin that is no one else's.
+    pub fn is_alone(&mut self, opaque: u64) {
+        let url = self.document.url().to_owned();
+        self.document.place = DocumentPlace::new(url, Origin::Opaque(opaque));
+    }
+
     /// What the document of its renderer has of those around the one that made it.
     pub fn within(&self) -> Option<Within> {
         Some(Within {
@@ -274,7 +281,7 @@ impl Solving {
 
     /// Whether the page is there for a worker.
     pub fn is_workers(&self, page: PageId) -> bool {
-        self.standing.there.iter().any(|of| of.page == page)
+        self.standing.there.iter().any(|of| of.page == page) || self.service_at(page).is_some()
     }
 
     /// The renderer of a worker says this of it. That of any other page says nothing by it.
@@ -359,7 +366,7 @@ impl Solving {
     }
 
     /// Whether the document is shown, and has not heard that it goes.
-    fn is_there(&self, (page, document): Root) -> bool {
+    pub fn is_there(&self, (page, document): Root) -> bool {
         let Some(page) = self.pages.get(&page) else {
             return false;
         };

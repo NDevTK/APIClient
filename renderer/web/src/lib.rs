@@ -139,6 +139,7 @@ pub mod select;
 mod select_type;
 pub mod selection;
 mod sensors;
+pub mod service_workers;
 pub mod shadow;
 pub mod shared_worker;
 pub mod sheets;
@@ -243,6 +244,11 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<coming::Coming>(),
     Kind::of::<worker::Worker>(),
     Kind::of::<shared_worker::Shared>(),
+    Kind::of::<service_workers::Container>(),
+    Kind::of::<service_workers::Registered>(),
+    Kind::of::<service_workers::Stood>(),
+    Kind::of::<service_workers::scope::Service>(),
+    Kind::of::<service_workers::scope::Extended>(),
     Kind::of::<root::Root>(),
     Kind::of::<root::Partition>(),
     Kind::of::<picker::Picker>(),
@@ -424,6 +430,18 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         Home::DedicatedWorkerGlobalScope,
         &[worker::DEDICATED, tasks::FRAMES],
     ),
+    (Home::Client, &[service_workers::client::CLIENT]),
+    (Home::Clients, &[service_workers::client::CLIENTS]),
+    (Home::ExtendableEvent, &[event::NEW_ONE, service_workers::scope::EXTENDABLE]),
+    (Home::ExtendableMessageEvent, &[event::NEW_ONE]),
+    (Home::FetchEvent, &[event::NEW_ONE, service_workers::fetch_event::FETCH]),
+    (Home::InstallEvent, &[event::NEW_ONE]),
+    (Home::NavigationPreloadManager, &[service_workers::PRELOAD]),
+    (Home::ServiceWorker, &[service_workers::WORKER]),
+    (Home::ServiceWorkerContainer, &[service_workers::CONTAINER]),
+    (Home::ServiceWorkerGlobalScope, &[service_workers::scope::GLOBAL]),
+    (Home::ServiceWorkerRegistration, &[service_workers::REGISTRATION]),
+    (Home::WindowClient, &[service_workers::client::WINDOW]),
     (Home::SharedWorker, &[shared_worker::WORKER]),
     (Home::SharedWorkerGlobalScope, &[shared_worker::GLOBAL]),
     (Home::Worker, &[worker::WORKER]),
@@ -608,7 +626,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::NavigationHistoryEntry, &[navigation::ENTRY]),
     (Home::NavigationPrecommitController, &[navigation::CONTROLLER]),
     (Home::NavigationTransition, &[navigation::TRANSITION]),
-    (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS, browser::NAVIGATOR, plugins::NAVIGATOR, fetch::BEACON, layout_map::NAVIGATOR, locks::NAVIGATOR, devices::NAVIGATOR, media_session::NAVIGATOR, editing::clipboard::NAVIGATOR]),
+    (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS, browser::NAVIGATOR, plugins::NAVIGATOR, fetch::BEACON, layout_map::NAVIGATOR, locks::NAVIGATOR, devices::NAVIGATOR, media_session::NAVIGATOR, editing::clipboard::NAVIGATOR, service_workers::NAVIGATOR]),
     (Home::NavigatorUAData, &[browser::HINTS]),
     (Home::NetworkInformation, &[browser::CONNECTION]),
     (Home::Node, &[node::MEMBERS]),
