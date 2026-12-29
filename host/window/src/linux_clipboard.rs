@@ -1,14 +1,14 @@
 //! The clipboard of a Linux session: Wayland's where the windows are its, which X11's programs reach through the compositor, and X11's else.
 
-use winit::event_loop::OwnedDisplayHandle;
+use wayland_client::Connection;
 
 use super::wayland_selection::{self as wayland, link};
 use super::x11_selection as x11;
 use super::{Contents, Done, Selection, Stamp};
 
-/// The windows are on this display from now on.
-pub fn follow(display: OwnedDisplayHandle) {
-    wayland::follow(display);
+/// The windows have this connection to a Wayland compositor.
+pub fn follow(connection: Connection) {
+    wayland::follow(connection);
 }
 
 pub fn write(on: Selection, contents: Contents) -> Result<(), String> {

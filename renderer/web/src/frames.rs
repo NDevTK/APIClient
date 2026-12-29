@@ -22,13 +22,15 @@ use crate::headers::Headers;
 use crate::history;
 use crate::image;
 use crate::javascript;
+use crate::kept;
 use crate::load_timing;
 use crate::loading::{self, Comes, Reads};
 use crate::markup::{self, Gives};
-use crate::member::{Built, attribute, does, web};
+use crate::member::{Built, attribute, does, thread, web};
 use crate::others;
 use crate::permissions_policy;
 use crate::picker;
+use crate::refresh;
 use crate::remote;
 use crate::rendering;
 use crate::request::{self, Aim, How, Request, Use};
@@ -87,6 +89,13 @@ record! {
         comes: u32,
         /// Of a tab's own: `OPENED` where a script opened it, and `CLOSES` once one closed it.
         tab: u32,
+        /// How its next document comes to be at its entry: a `Way`.
+        way: u16,
+        /// Of the outermost: 1 where who runs the page said that some entries of its history are of frames.
+        pub is_joint: u16,
+        /// `history::Steps` of the page, of the outermost, and how many entries its documents here made of which who runs the page is told.
+        pub steps: [u32; 2],
+        pub pushed: u32,
         gap: u32,
         /// Its container, or none for the page's own.
         pub element: Ref<Node>,
@@ -132,7 +141,19 @@ record! {
         pub declared: Value,
         /// The origin of what one of `others` shows, or a hole.
         pub origin: Value,
+        /// What who runs the page keeps of the entry that its next document stands at, as a text with a unit for each byte, or a hole.
+        state: Value,
     }
+}
+
+/// HTML §7.4.2.1 "history handling behavior" of the navigation that brings a frame its next document.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u16)]
+enum Way {
+    Replaces,
+    Pushes,
+    /// Who runs the page has it be at the entry already.
+    Returns,
 }
 
 const OPENED: u32 = 1;
@@ -441,7 +462,7 @@ pub fn of_element(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> Opt
 
 /// The same for one that the parser made: the frame that says `load` before the parser goes on.
 pub fn made(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<Ref<Frame>> {
-    let says = enters(interpreter, mem, r);
+    let says = enters(interpreter, mem, r, true);
     let frame = of_element(interpreter, mem, r).filter(|_| says)?;
     delays(mem, frame);
     Some(frame)
@@ -785,7 +806,12 @@ fn delays(mem: &mut Mem, frame: Ref<Frame>) {
 
 /// §4.8.5 "The iframe HTML element insertion steps", for one that came into the document whose realm runs. Whether it says `load` now,
 /// before the script goes on.
-pub fn enters(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> bool {
+pub fn enters(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Node>,
+    is_parsed: bool,
+) -> bool {
     // One that a script moves begins anew.
     sweep(interpreter, mem);
     let site = window::site(interpreter, mem);
@@ -803,6 +829,7 @@ pub fn enters(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) ->
     let shown = number(interpreter, mem);
     let (frame, new) = mem.make::<Frame>(0);
     (new.element, new.is_initial, new.shown) = (r, INITIAL, shown);
+    new.state = Value::HOLE;
     let frames = std::mem::take(&mut mem.edit(site).frames).push(mem, value(frame));
     mem.edit(site).frames = frames;
     if given(interpreter, mem, frame).is_alone() {
@@ -810,8 +837,14 @@ pub fn enters(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) ->
         let of = mem.edit(frame);
         (of.is_far, of.shown) = (FAR, 0);
     }
-    others::enters(interpreter, mem, frame);
-    match goal(interpreter, mem, r) {
+    let goal = goal(interpreter, mem, r);
+    let entered = match &goal {
+        _ if !is_parsed => others::Entered::Script,
+        Some(Goal::Address(to)) if !is_local(interpreter, mem, *to) => others::Entered::Asks,
+        _ => others::Entered::Rests,
+    };
+    others::enters(interpreter, mem, frame, entered);
+    match goal {
         None => true,
         Some(goal) => {
             mem.edit(frame).is_initial |= KEPT;
@@ -826,6 +859,12 @@ enum Goal {
     /// The document whose text its `srcdoc` is.
     Text(Value),
     Address(Value),
+}
+
+/// Whether nobody is asked for a document at this address.
+fn is_local(interpreter: &Interpreter<'_>, mem: &Mem, address: Value) -> bool {
+    let whole = text::whole(interpreter.store, mem, address).to_string();
+    whole.starts_with("about:") || whole.starts_with("javascript:")
 }
 
 /// §4.8.5 "shared attribute processing steps for iframe and frame elements", or none for an `about:blank`.
@@ -913,15 +952,17 @@ fn about_srcdoc(interpreter: &Interpreter<'_>) -> Value {
 }
 
 fn process(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, goal: Goal) {
+    let is_new = is_new(mem, frame);
     delays(mem, frame);
     mem.edit(frame).referrer = Value::HOLE;
     let element = mem.get(frame).element;
     match goal {
         Goal::Text(text) => {
             cancel(interpreter, mem, frame);
+            mem.edit(frame).way = way(is_new) as u16;
             let address = about_srcdoc(interpreter);
             if given(interpreter, mem, frame).is_alone() {
-                let aim = aim_of(interpreter, mem, element);
+                let aim = aim_of(interpreter, mem, element, is_new);
                 let r = history::request(interpreter, mem, address, &aim);
                 let text = body::encoded(interpreter.store, mem, text);
                 mem.edit(r).body = text;
@@ -937,7 +978,7 @@ fn process(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, 
             );
         }
         Goal::Address(to) => {
-            let aim = aim_of(interpreter, mem, element);
+            let aim = aim_of(interpreter, mem, element, is_new);
             let r = history::request(interpreter, mem, to, &aim);
             if image::is_lazy(interpreter, mem, element) {
                 // What its container says by now is what it is asked for with, whenever that is.
@@ -960,12 +1001,28 @@ fn process(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, 
     }
 }
 
+/// §4.8.5 "navigate an iframe or frame" and §7.4.2.2 "navigate" have the entry of a frame replaced while its document is not loaded, or is the
+/// `about:blank` that it began with.
+pub fn is_new(mem: &Mem, frame: Ref<Frame>) -> bool {
+    let of = mem.get(frame);
+    of.delays != 0 || is_first(mem, frame)
+}
+
+/// §7.5.1 "is initial about:blank".
+pub fn is_first(mem: &Mem, frame: Ref<Frame>) -> bool {
+    mem.get(frame).is_initial & INITIAL != 0
+}
+
+fn way(replaces: bool) -> Way {
+    if replaces { Way::Replaces } else { Way::Pushes }
+}
+
 /// What its container says of the document that the attributes of it lead to.
-fn aim_of(interpreter: &Interpreter<'_>, mem: &Mem, element: Ref<Node>) -> Aim {
+fn aim_of(interpreter: &Interpreter<'_>, mem: &Mem, element: Ref<Node>, replaces: bool) -> Aim {
     let policy = attribute_of(interpreter, mem, element, "referrerpolicy");
     let policy = policy.map(|of| text::whole(interpreter.store, mem, of).to_string());
     Aim {
-        replaces: true,
+        replaces,
         policy: policy.unwrap_or_default(),
         ..Aim::default()
     }
@@ -1026,6 +1083,7 @@ pub fn shows(s: &mut Step<'_, '_>) -> Next {
         if s.stage() < 2 {
             let number = s.at(D).as_int().expect("its number");
             let encoding = Encoding::of_number(number as u8);
+            others::stands(s.interpreter, s.mem, frame, (address, text));
             comes_in(s.interpreter, s.mem, frame, (address, encoding));
             let is_srcdoc = address == about_srcdoc(s.interpreter);
             if !is_srcdoc || !text::has_parts(s.interpreter.store, s.mem, text) {
@@ -1263,6 +1321,10 @@ pub fn navigate(
     let referrer = window::referrer_by(interpreter, mem, source, (&to, &policy));
     mem.edit(frame).referrer = referrer;
     cancel(interpreter, mem, frame);
+    let mut aim = Aim::of(interpreter.store, mem, r);
+    aim.replaces |= is_first(mem, frame);
+    aim.give(interpreter.store, mem, r);
+    mem.edit(frame).way = way(aim.replaces) as u16;
     delays(mem, frame);
     let around = around(mem, frame).expect("a frame that is alive has a window around it");
     let realm = node::realm_of(mem, mem.get(around).document).expect("a window has one");
@@ -1296,23 +1358,38 @@ pub fn navigate(
     });
 }
 
+/// The frame of this number that who runs the page has go somewhere. With `is_first` it stood there before the page was left, and is not to go where
+/// it went somewhere by itself since it came.
+fn led(
+    interpreter: &Interpreter<'_>,
+    mem: &Mem,
+    (window, is_first): (u32, bool),
+) -> Option<Ref<Frame>> {
+    let mut all = all(interpreter, mem).into_iter();
+    let frame = all.find(|frame| mem.get(*frame).number == window)?;
+    let went = !self::is_first(mem, frame) || !mem.get(frame).request.is_none();
+    (is_alive(mem, frame) && !(is_first && went)).then_some(frame)
+}
+
 /// A document of another renderer has the window of this number go somewhere. Who runs the page has the address and tells it to nobody but the
 /// server, and asks for it as this one says that its frame does: it is that frame's navigation as any other, but the document around it waits
 /// neither for this one nor any more for the one that ends (Chrome 159, nav-cancelation-2 of WPT).
-pub fn goes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, window: u32, number: u32) {
-    let mut all = all(interpreter, mem).into_iter();
-    let frame = all.find(|frame| mem.get(*frame).number == window);
-    let Some(frame) = frame.filter(|frame| is_alive(mem, *frame)) else {
+/// `to`: see `led`.
+pub fn goes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: (u32, bool), number: u32) {
+    let Some(frame) = led(interpreter, mem, to) else {
         return;
     };
     let around = around(mem, frame).expect("a frame that is alive has a window around it");
     let realm = node::realm_of(mem, mem.get(around).document).expect("a window has one");
+    let replaces = is_new(mem, frame);
     cancel(interpreter, mem, frame);
     is_there(interpreter, mem, frame);
+    mem.edit(frame).way = Way::Returns as u16;
     within(interpreter, mem, realm, |interpreter, mem| {
         let nowhere = Value::name(Name::EMPTY.0);
         let aim = Aim {
             other: number,
+            replaces,
             ..Aim::default()
         };
         let r = history::request(interpreter, mem, nowhere, &aim);
@@ -1664,12 +1741,71 @@ fn comes_in(
             let flags = flags(interpreter, mem).with(stated);
             keeps(interpreter, mem, flags);
             permissions_policy::of_frame(interpreter, mem, frame, Some(reply));
+            refresh::of_reply(interpreter, mem, reply);
         }
         loading::begin(interpreter, mem, frame);
+        entered(interpreter, mem, frame);
         let of = mem.edit(frame);
         (of.blocks, of.ended) = (Ref::NONE, Ref::NONE);
         (of.deferred, of.phase) = (0.0, 0);
         (of.is_initial, of.is_far) = (0, 0);
+    });
+}
+
+/// The new document of a frame, whose realm runs, stands at its entry.
+fn entered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
+    let of = mem.edit(frame);
+    let (state, way) = (std::mem::replace(&mut of.state, Value::HOLE), of.way);
+    if state != Value::HOLE {
+        let units = text::whole(interpreter.store, mem, state);
+        let bytes: Vec<u8> = units.units().map(|unit| unit as u8).collect();
+        let [state, given] = [(); 2].map(|()| {
+            let state = kept::read(interpreter, mem, &bytes);
+            state.unwrap_or(Value::NULL)
+        });
+        history::stands(interpreter, mem, [state, given]);
+    }
+    if way == Way::Pushes as u16 && !thread(interpreter).notes {
+        let steps = history::used(interpreter, mem).pushed();
+        history::set_used(interpreter, mem, steps);
+    }
+}
+
+/// Whether nobody was told how the document comes to its entry, which who runs the page does not know of itself: whether it replaces the one
+/// before.
+pub fn replaces(mem: &Mem, frame: Ref<Frame>) -> Option<bool> {
+    let way = mem.get(frame).way;
+    (way != Way::Returns as u16).then_some(way == Way::Replaces as u16)
+}
+
+/// The next document of the frame of this number stands at an entry with these states and names.
+pub fn is_kept(interpreter: &mut Interpreter<'_>, mem: &mut Mem, window: u32, state: &[u8]) {
+    let mut all = all(interpreter, mem).into_iter();
+    if let Some(frame) = all.find(|frame| mem.get(*frame).number == window) {
+        mem.edit(frame).state = text::of_latin1(mem, state);
+    }
+}
+
+/// Who runs the page has the frame of this number go to an `about:` address, whose document has this markup.
+pub fn goes_blank(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    to: (u32, bool),
+    (address, markup): (&str, &[u8]),
+) {
+    let Some(frame) = led(interpreter, mem, to) else {
+        return;
+    };
+    cancel(interpreter, mem, frame);
+    let around = around(mem, frame).expect("a frame that is alive has a window around it");
+    let realm = node::realm_of(mem, mem.get(around).document).expect("a window has one");
+    let address = Value::name(interpreter.store.name(address).0);
+    let markup = text::of_str(mem, &String::from_utf8_lossy(markup));
+    mem.edit(frame).way = Way::Returns as u16;
+    within(interpreter, mem, realm, |interpreter, mem| {
+        let number = number(interpreter, mem);
+        let shown = (address, markup, Encoding::UTF_8);
+        show(interpreter, mem, frame, shown, number);
     });
 }
 
@@ -1681,9 +1817,15 @@ pub fn reload(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     if is_srcdoc(interpreter, mem)
         && let Some(text) = attribute_of(interpreter, mem, element, "srcdoc")
     {
-        return process(interpreter, mem, frame, Goal::Text(text));
+        process(interpreter, mem, frame, Goal::Text(text));
+        mem.edit(frame).way = Way::Replaces as u16;
+        return;
     }
-    let r = history::request(interpreter, mem, address, &Aim::default());
+    let aim = Aim {
+        replaces: true,
+        ..Aim::default()
+    };
+    let r = history::request(interpreter, mem, address, &aim);
     // §7.4.5 Populating a session history entry has Fetch's "reload-navigation flag" set, of which Chrome 159 makes this mode.
     let how = How {
         cache: How::NO_CACHE,

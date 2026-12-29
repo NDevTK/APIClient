@@ -1,6 +1,7 @@
 //! The tab strip and the toolbar: each page's title on its tab, and below them back, forward, reload or stop, the address, and what the solver
 //! has. The host lays them out and draws them itself, so that they stand and say the truth whatever a page's process does.
 
+use apiclient_window::Frame;
 use raster::path::{Path, Point, Rect};
 
 use url::Url;
@@ -10,6 +11,7 @@ use crate::lettering::{Sheet, Type, plain};
 use crate::own_text::{OwnTexts, Writer};
 use crate::record_row::counted;
 use crate::screen::{Above, Act, BLUE, CHOSEN, FAINT, INK, MUTED, PAPER, RED, Shown, TabShown};
+use crate::window_frame::{BUTTON, BUTTONS, Part};
 use crate::zoom_levels::Zooms;
 
 const STRIP: u32 = 0x00dd_e3ec;
@@ -68,14 +70,27 @@ pub fn tab_at(width: u32, scale: f64, x: f64, count: usize) -> usize {
     (at.max(0.0) as usize).min(count.saturating_sub(1))
 }
 
-/// Where an act on them asks something, the last one uppermost.
-pub type Places = Vec<(Rect, Act)>;
+/// How much of a window so wide has the buttons of its frame, in window pixels.
+pub fn buttons(frame: Frame, scale: f64) -> u32 {
+    match frame {
+        Frame::System => 0,
+        Frame::Shell { .. } => (f64::from(BUTTONS) * scale).round() as u32,
+    }
+}
+
+/// What is laid out: where an act on it asks something, the last one uppermost, the line of the address, and the parts of the window's frame, of
+/// which the grip is what nothing else has.
+#[derive(Default)]
+pub struct Laid {
+    pub places: Vec<(Rect, Act)>,
+    pub line: Option<EditLine>,
+    pub frame: Vec<(Rect, Part)>,
+}
 
 struct Bar<'s> {
     sheet: &'s mut Sheet,
     texts: &'s mut OwnTexts,
-    places: Places,
-    line: Option<EditLine>,
+    laid: Laid,
     scale: f32,
 }
 
@@ -92,6 +107,31 @@ const FORWARD: Sign = &[
 const STOP: Sign = &[
     &[[-0.75, -0.75], [0.75, 0.75]],
     &[[0.75, -0.75], [-0.75, 0.75]],
+];
+const LESS: Sign = &[&[[-1.0, 0.9], [1.0, 0.9]]];
+const LARGE: Sign = &[&[
+    [-0.9, -0.9],
+    [0.9, -0.9],
+    [0.9, 0.9],
+    [-0.9, 0.9],
+    [-0.9, -0.9],
+]];
+/// One before another.
+const BOTH: Sign = &[
+    &[
+        [-0.95, -0.35],
+        [0.35, -0.35],
+        [0.35, 0.95],
+        [-0.95, 0.95],
+        [-0.95, -0.35],
+    ],
+    &[
+        [-0.35, -0.35],
+        [-0.35, -0.95],
+        [0.95, -0.95],
+        [0.95, 0.35],
+        [0.35, 0.35],
+    ],
 ];
 /// Two sliders.
 const SITE: Sign = &[
@@ -122,33 +162,37 @@ const HEAD: Sign = &[&[[0.95, -0.95], [0.95, -0.3], [0.3, -0.3]]];
 /// Lays both out over a window so many pixels wide.
 pub fn lay_out(
     shown: &Shown,
-    width: u32,
+    (width, frame): (u32, Frame),
     scale: f64,
     sheet: &mut Sheet,
     texts: &mut OwnTexts,
-) -> (Places, Option<EditLine>) {
+) -> Laid {
     let mut bar = Bar {
         sheet,
         texts,
-        places: Vec::new(),
-        line: None,
+        laid: Laid::default(),
         scale: scale as f32,
     };
     let right = width as f32 / bar.scale;
+    let beside = width.saturating_sub(buttons(frame, scale)) as f32 / bar.scale;
     if shown.above() == Above::Address {
-        bar.origin(shown, right);
-        return (bar.places, None);
+        bar.origin(shown, [beside, right]);
+        bar.frame(frame, [right, POPUP as f32]);
+        return bar.laid;
     }
     let bottom = STRIP_HEIGHT + BAR_HEIGHT;
     bar.fill([0.0, 0.0, right, STRIP_HEIGHT], STRIP);
     bar.fill([0.0, STRIP_HEIGHT, right, bottom], PAPER);
-    bar.tabs(shown, right);
+    bar.tabs(shown, beside);
+    if shown.above() == Above::Tabs {
+        bar.frame(frame, [right, STRIP_HEIGHT]);
+    }
     bar.buttons(shown);
     let left = bar.solver(shown, right);
     let left = bar.zoom(shown.zoom, left);
     bar.address(shown, [8.0 + 3.0 * STEP + 4.0, left - 8.0]);
     bar.fill([0.0, bottom - 1.0, right, bottom], STRIP);
-    (bar.places, bar.line)
+    bar.laid
 }
 
 impl Bar<'_> {
@@ -173,7 +217,28 @@ impl Bar<'_> {
 
     fn act(&mut self, sides: [f32; 4], act: Act) {
         let area = self.area(sides);
-        self.places.push((area, act));
+        self.laid.places.push((area, act));
+    }
+
+    /// The frame of a window that has this as its upper end.
+    fn frame(&mut self, frame: Frame, [right, bottom]: [f32; 2]) {
+        let Frame::Shell { is_large } = frame else {
+            return;
+        };
+        let grip = self.area([0.0, 0.0, right, bottom]);
+        self.laid.frame.push((grip, Part::Grip));
+        let enlarges = if is_large { BOTH } else { LARGE };
+        for (at, part, sign) in [
+            (3.0, Part::Minimises, LESS),
+            (2.0, Part::Enlarges, enlarges),
+            (1.0, Part::Closes, STOP),
+        ] {
+            let left = right - at * BUTTON;
+            // The last one goes to the window's edge.
+            let area = self.area([left, 0.0, left + BUTTON, bottom]);
+            self.sign([left + BUTTON / 2.0, bottom / 2.0], 5.0, sign, 1.4, INK);
+            self.laid.frame.push((area, part));
+        }
     }
 
     fn tabs(&mut self, shown: &Shown, right: f32) {
@@ -396,11 +461,11 @@ impl Bar<'_> {
     }
 
     /// The address of a popup, which nobody edits. The end of its host is always there, since that says whose the page is.
-    fn origin(&mut self, shown: &Shown, right: f32) {
+    fn origin(&mut self, shown: &Shown, [beside, right]: [f32; 2]) {
         let bottom = POPUP as f32;
         self.fill([0.0, 0.0, right, bottom], PAPER);
         self.fill([0.0, bottom - 1.0, right, bottom], STRIP);
-        let area = self.area([12.0, 0.0, right - 12.0, bottom - 1.0]);
+        let area = self.area([12.0, 0.0, beside - 12.0, bottom - 1.0]);
         if area.is_empty() {
             return;
         }
@@ -467,7 +532,7 @@ impl Bar<'_> {
             within,
             edit,
         );
-        self.line = Some(line);
+        self.laid.line = Some(line);
         let baseline = own.baseline(area.top, area.bottom);
         let is_empty = shown.editing.as_ref().is_some_and(|of| of.text.is_empty());
         if let Some(engine) = shown.search.as_ref().filter(|_| is_empty) {

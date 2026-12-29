@@ -319,6 +319,11 @@ impl Conversation {
                 last: true,
                 ..
             }
+            | ToRenderer::Goes {
+                document,
+                last: true,
+                ..
+            }
             | ToRenderer::Stores {
                 document,
                 last: true,
@@ -383,6 +388,7 @@ impl Conversation {
             }
             ToRenderer::Content { .. }
             | ToRenderer::Posted { .. }
+            | ToRenderer::Goes { .. }
             | ToRenderer::Stores { .. }
             | ToRenderer::Pasted { .. }
             | ToRenderer::Compose { .. }

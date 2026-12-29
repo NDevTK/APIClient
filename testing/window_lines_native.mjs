@@ -138,7 +138,7 @@ await does(...ADDRESS, enters(MIXED));
 const address = await looks('address');
 row('the address looks as the page does', others(address, page, within([128, 47, 128 + width, 69]), [0, down]) === 'none', others(address, page, within([128, 47, 128 + width, 69]), [0, down]));
 // A press right behind the first sign.
-await does(...click(128 + one + 1, 58));
+await does(...click(Math.round(128 + one + 1), 58));
 const [caret] = ends(await looks('press'), [128, 47, 128 + both + 10, 69], ([r, g, b]) => r === 0x1a && g === 0x73 && b === 0xe8);
 row('a press goes between the signs that are there', isNear(caret, one), `the caret at ${caret}, and the sign ends at ${128 + one}`);
 await does(key('Home'), 'down Shift ShiftLeft 16', key('ArrowRight'), key('ArrowRight'), 'up Shift ShiftLeft 16');

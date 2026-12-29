@@ -23,8 +23,8 @@ use winit::window::{CustomCursor, Fullscreen, Window, WindowId};
 use crate::input_method::{InputMethod, Makes, Said};
 use crate::keys::Keys;
 use crate::{
-    Button, Cursor, CursorIcon, Display, Input, Key, Number, Part, Rect, Shell, Spec, Told, Wake,
-    Windows, Writes, way_of,
+    Button, Cursor, CursorIcon, Display, Frame, Frames, Input, Key, Number, Part, Rect, Shell,
+    Spec, Told, Wake, Windows, Writes, way_of,
 };
 
 fn rect(at: PhysicalPosition<i32>, size: PhysicalSize<u32>, scale: f64) -> Rect {
@@ -43,6 +43,16 @@ fn is_x11(_el: &ActiveEventLoop) -> bool {
     }
     #[cfg(not(target_os = "linux"))]
     false
+}
+
+/// Who frames the windows of this session.
+fn is_framed() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        crate::wayland_rim::is_framed()
+    }
+    #[cfg(not(target_os = "linux"))]
+    true
 }
 
 /// The display `window` is on. Named residual: not covered, the operating system's work area and colour depth,
@@ -70,10 +80,19 @@ fn display_of(window: &Window, monitor: &MonitorHandle) -> Display {
         work_area: monitor,
         scale_factor: scale,
         depth: 24,
+        frame: match is_framed() {
+            true => Frame::System,
+            false => Frame::Shell {
+                is_large: window.is_maximized(),
+            },
+        },
     }
 }
 
 struct Open<S> {
+    /// Before the window, which it is around.
+    #[cfg(target_os = "linux")]
+    rim: Option<crate::wayland_rim::Rim>,
     window: Rc<Window>,
     surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
     shell: S,
@@ -105,7 +124,9 @@ impl<S: Shell> Open<S> {
             .primary_monitor()
             .or_else(|| el.available_monitors().next())
             .expect("the platform reports no monitor to open a window on");
-        let attributes = Window::default_attributes().with_title(spec.title);
+        let attributes = Window::default_attributes()
+            .with_title(spec.title)
+            .with_decorations(is_framed());
         // WM_CLASS under X11 and the application id under Wayland, by which testing/ci/package/menu/apiclient.desktop has their name and icon.
         #[cfg(target_os = "linux")]
         let attributes = WindowAttributesExtWayland::with_name(attributes, APP, APP);
@@ -133,6 +154,8 @@ impl<S: Shell> Open<S> {
         // What the shell was handed before.
         shell.woken();
         Open {
+            #[cfg(target_os = "linux")]
+            rim: None,
             window,
             surface,
             shell,
@@ -262,6 +285,15 @@ impl<S: Shell> Open<S> {
                     self.is_resized(el);
                 }
             }
+            Told::Frames(Frames::Minimises) => self.window.set_minimized(true),
+            Told::Frames(Frames::Enlarges) => {
+                self.window.set_maximized(!self.window.is_maximized());
+            }
+            // A system that has no such thing does nothing for either.
+            Told::Frames(Frames::Moves) => _ = self.window.drag_window(),
+            Told::Frames(Frames::Menu(x, y)) => {
+                self.window.show_window_menu(PhysicalPosition::new(x, y));
+            }
             Told::Named(title) => self.window.set_title(&title),
             Told::Close => unreachable!("who has the windows closes them"),
         }
@@ -276,7 +308,32 @@ impl<S: Shell> Open<S> {
         self.window.request_redraw();
     }
 
+    /// What is around it goes with its size and its state, and shows with its next picture.
+    #[cfg(target_os = "linux")]
+    fn is_rimmed(&mut self) {
+        if self.window.is_maximized() || self.window.fullscreen().is_some() {
+            self.rim = None;
+            return;
+        }
+        let rim = std::mem::take(&mut self.rim);
+        self.rim = rim.or_else(|| crate::wayland_rim::Rim::of(&self.window));
+        if let Some(rim) = &mut self.rim {
+            let scale = self.window.scale_factor();
+            let size = self.window.inner_size().to_logical(scale);
+            rim.fits([size.width, size.height], scale, self.has_keys);
+        }
+    }
+
+    /// The keys came to the window or left it, by which its shadow is another.
+    fn is_other(&self) {
+        if !is_framed() {
+            self.window.request_redraw();
+        }
+    }
+
     fn draws(&mut self) {
+        #[cfg(target_os = "linux")]
+        self.is_rimmed();
         let size = self.window.inner_size();
         let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
             return;
@@ -330,11 +387,13 @@ impl<S: Shell> Open<S> {
             WindowEvent::Focused(true) => {
                 self.keys.focused();
                 self.has_keys = true;
+                self.is_other();
                 Input::Came
             }
             WindowEvent::Focused(false) => {
                 // The page itself ends what is under way, behind the events of its focus.
                 self.has_keys = false;
+                self.is_other();
                 self.forgets();
                 Input::Left
             }
@@ -495,7 +554,7 @@ pub fn run<S: Shell + Send + 'static>(begin: impl FnOnce(Windows<S>)) {
         .build()
         .unwrap_or_else(|e| panic!("the platform refused the host an event loop: {e}"));
     #[cfg(target_os = "linux")]
-    crate::clipboard::follow(el.owned_display_handle());
+    crate::wayland::follow(el.owned_display_handle());
     // Not each system's may be asked by two threads at once.
     let proxy: Mutex<EventLoopProxy<Wake<S>>> = Mutex::new(el.create_proxy());
     begin(Windows::new(move |wake| {

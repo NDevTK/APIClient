@@ -1,0 +1,14 @@
+# Google Chrome for Testing 159.0.8154.112
+free, by an element: srcdoc body, plain.html body
+free, by a header: refreshes.html body, plain.html body
+free, the focus: srcdoc body; then srcdoc input
+held, by an element: srcdoc body
+held, by a header: refreshes.html body, plain.html body
+held, the focus: srcdoc body; then srcdoc body
+runs, by an element: srcdoc body, plain.html body
+runs, by a header: refreshes.html body, plain.html body
+runs, the focus: srcdoc body; then srcdoc body
+from a sandbox: srcdoc body
+to a free one: srcdoc body, plain.html body
+from a free one: srcdoc body
+to a sandbox: srcdoc body
