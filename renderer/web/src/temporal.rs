@@ -410,6 +410,15 @@ impl States<'_> {
         self.part(r).checked_sub(FIRST)
     }
 
+    /// Whether its sign has the focus. As in Chrome 159 it is not `:focus` by that, though it is the active element.
+    ///
+    /// Residual. Not covered: a listener for the `change` that Tab from the last field brings, for which the control is still `:focus`. The next diff
+    /// builds: the events of a field that is left before the next part has the focus. Absence shows as: `matches(':focus')` false in it.
+    pub fn has_focus_on_sign(self, r: Ref<Node>) -> bool {
+        let edit = self.edit(r).filter(|edit| edit.part == SIGN);
+        edit.is_some() && self.temporal(r).is_some()
+    }
+
     /// In which of `pseudo::state` the part of this number of a control is.
     pub fn of_part(self, r: Ref<Node>, number: u32) -> u8 {
         if number == 0 {
