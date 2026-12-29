@@ -28,6 +28,7 @@ names=(
   wire_pieces
   wire_ports
   wire_scripts
+  wire_shared_workers
   wire_timing
   wire_websocket
 )

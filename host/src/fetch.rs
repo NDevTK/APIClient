@@ -70,6 +70,8 @@ pub struct DocumentRecord {
     pub is_worker: bool,
     /// Whether it, or a document around it, is of another site than the page: RFC 6265bis-22 §5.2.1 has it no "site for cookies" then.
     pub is_cross_site: bool,
+    /// Whether what it asks for has no cookie but those with `SameSite=None`: a SharedWorker that was made with `sameSiteCookies: "none"`.
+    pub is_without_same_site: bool,
     /// HTML §7.1.5 Sandboxing: its "active sandboxing flag set".
     pub sandbox: Flags,
     /// Its policy container's.
@@ -2466,7 +2468,11 @@ impl ZoneFetch {
             (None, _) => true,
             // The "site for cookies" of a worker whose origin is no one else's is null in Chrome 159.0.8154.112: it has no site.
             (Some(c), _) if c.is_worker && matches!(c.origin(), Origin::Opaque(_)) => false,
-            (Some(c), _) if c.is_cross_site && !top_level_navigation => false,
+            (Some(c), _)
+                if (c.is_cross_site || c.is_without_same_site) && !top_level_navigation =>
+            {
+                false
+            }
             (Some(c), t) => {
                 let reference = match t {
                     Some(t) if !top_level_navigation => t.clone(),
@@ -2875,7 +2881,8 @@ impl ZoneFetch {
             }
         }
         // HTML §7.1.4.2 "check a global object's embedder policy".
-        if f.r.destination == Destination::Worker
+        let destination = f.r.destination;
+        if matches!(destination, Destination::Worker | Destination::SharedWorker)
             && embedder.isolates()
             && !embedder_policy::stated(&headers, potentially_trustworthy(&from)).isolates()
         {
@@ -3114,6 +3121,7 @@ pub(crate) mod tests {
             record: p.f.doc,
             is_worker: false,
             is_cross_site: false,
+            is_without_same_site: false,
             sandbox: Flags::NONE,
             embedder: embedder_policy::Policy::UnsafeNone,
             is_secure: true,
@@ -3218,6 +3226,7 @@ pub(crate) mod tests {
                 record: f.doc,
                 is_worker: false,
                 is_cross_site: false,
+                is_without_same_site: false,
                 sandbox: Flags::NONE,
                 embedder: embedder_policy::Policy::UnsafeNone,
                 is_secure: true,
@@ -3251,6 +3260,7 @@ pub(crate) mod tests {
             record: f.doc,
             is_worker: false,
             is_cross_site: false,
+            is_without_same_site: false,
             sandbox: Flags::NONE,
             embedder: embedder_policy::Policy::UnsafeNone,
             is_secure: true,
@@ -3419,6 +3429,7 @@ pub(crate) mod tests {
                 },
                 is_worker: false,
                 is_cross_site: false,
+                is_without_same_site: false,
                 sandbox: Flags::NONE,
                 embedder: embedder_policy::Policy::UnsafeNone,
                 is_secure: true,

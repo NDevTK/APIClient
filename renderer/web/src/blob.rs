@@ -2,6 +2,9 @@
 //!
 //! Residual: `textStream()`, a decoder behind `stream()`. The diff that has the browser pipe streams of its own brings it; until then it is
 //! absent.
+//!
+//! Residual. Not covered: a `blob:` address that a document of another renderer made, as another tab or a SharedWorker is told it. The next diff builds:
+//! the address in the zone, which asks who made it for the bytes. Absence shows as: a `fetch()` of such an address that fails.
 
 use crate::body;
 use crate::encoding;
@@ -337,6 +340,35 @@ pub fn reply(interpreter: &Interpreter<'_>, mem: &mut Mem, address: &str) -> Opt
         body,
         ..Reply::default()
     })
+}
+
+/// The type and the bytes of what such an address stands for.
+pub fn kept_at(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    address: &str,
+) -> Option<(String, Vec<u8>)> {
+    let (bytes, kind) = found(interpreter, mem, address)?;
+    let store = interpreter.store;
+    let kind = text::whole(store, mem, kind).to_string();
+    Some((kind, body::bytes(store, mem, bytes)))
+}
+
+/// The address stands for these from now on, as it does in the renderer that made it.
+pub fn stands_at(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    address: &str,
+    (kind, bytes): (&str, &[u8]),
+) {
+    let kind = Value::name(interpreter.store.name(kind).0);
+    let bytes = text::of_latin1(mem, bytes);
+    let made = make(interpreter, mem, [bytes, kind, Value::HOLE], 0.0);
+    let store = interpreter.store;
+    let bare = address.split('#').next().expect("a first part");
+    let address = Value::name(store.name(bare).0);
+    let all = addresses(interpreter, mem);
+    Map::add(store, mem, all, address, Value::object(made), Value::HOLE);
 }
 
 /// The files of a list, for a FileList.

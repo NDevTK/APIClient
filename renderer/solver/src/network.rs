@@ -519,7 +519,10 @@ impl Explorer<'_> {
         }
         let names = matches!(
             sent.destination,
-            Destination::Style | Destination::Script | Destination::Worker
+            Destination::Style
+                | Destination::Script
+                | Destination::Worker
+                | Destination::SharedWorker
         );
         if let Some(kept) = &sent.kept
             && self.person.is_none()
@@ -609,7 +612,10 @@ impl Explorer<'_> {
     fn asks_again(&mut self, here: &mut Here, asked: Asked, sent: Sent) {
         let names = matches!(
             sent.destination,
-            Destination::Style | Destination::Script | Destination::Worker
+            Destination::Style
+                | Destination::Script
+                | Destination::Worker
+                | Destination::SharedWorker
         );
         let behind = Behind::of(asked.purpose, sent.mode);
         let at = self.pages.time_of(&self.world, asked.id);
