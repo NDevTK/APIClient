@@ -27,7 +27,7 @@ use renderer_page::service_workers;
 use renderer_page::source::{is_attackers, is_item};
 use renderer_page::{
     Aim, Answer, Asked, Comes, Destination, Ends, Filter, Happened, Heard, Leaves, Load, Own,
-    Pages, Reply, Says, Sent, TextPiece, Use, Wants,
+    Pages, Reply, Says, Sent, TextPiece, Use, Wants, Weighs,
 };
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -539,6 +539,7 @@ impl Explorer<'_> {
                 Own::Workers(_) => Some(Answer::Served(service_workers::Done::Apart)),
                 Own::Databases(_) => Some(Answer::Databases(databases::Done::Apart)),
                 Own::Locks(_) => Some(Answer::Locks(locks::Done::Apart)),
+                Own::Weighs => Some(Answer::Weighs(Weighs::NOTHING)),
             };
             if let Some(apart) = apart {
                 self.pages.answer(&mut self.world, asked.id, 0, apart);
