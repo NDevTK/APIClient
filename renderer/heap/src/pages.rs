@@ -145,10 +145,10 @@ const fn bytes(of: usize) -> usize {
 /// The bytes that this thread took and did not give back.
 pub fn taken() -> usize {
     let own = OWN.get();
-    // SAFETY: what a thread has is never let go.
     let taken = if own.is_null() {
         0
     } else {
+        // SAFETY: what a thread has is never let go.
         unsafe { (*own).taken.get() }
     };
     taken.max(0) as usize
