@@ -21,6 +21,7 @@ use renderer_idl::Home;
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::Machine;
 use renderer_js::object::{ObjectValue, Row, tag};
+use renderer_js::realm::Intrinsic;
 use renderer_js::store::Store;
 use renderer_js::text;
 
@@ -360,6 +361,11 @@ fn did(interpreter: &mut Interpreter<'_>, mem: &mut Mem, row: Value, done: &Done
     if *done == Done::TooMuch {
         let error = exception::object(interpreter, mem, "QuotaExceededError", "Quota exceeded.");
         return settles(interpreter, mem, row, Value::object(error), true);
+    }
+    if *done == Done::IsPart {
+        let why = format!("Failed to execute 'put' on 'Cache': {}", super::IS_PART);
+        let error = interpreter.error(mem, Intrinsic::TypeErrorPrototype, &why);
+        return settles(interpreter, mem, row, error, true);
     }
     let [cache, of, name] = [CACHE, OF, NAME].map(|i| cell(mem, row, i));
     let result = match act_of(mem, row) {

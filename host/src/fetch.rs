@@ -3305,23 +3305,14 @@ impl ZoneFetch {
                 why: format!("{current} is blocked by its MIME type {essence:?}"),
             };
         }
-        // A `fetch()` hears no less of one that is blocked, since it has nothing of an opaque body anyway.
+        // A `fetch()` hears no less of one that is blocked, and what a worker answers with one has nothing of its body: `solving::opaque_bodies`.
         let is_far = |client: &DocumentRecord| *client.origin() != from;
         if f.tainting == Tainting::Opaque
             && !is_by_worker
             && destination != Destination::None
             && f.r.client.as_ref().is_some_and(is_far)
         {
-            let mut ranges = headers.iter();
-            let range = ranges.find(|of| of.name.eq_ignore_ascii_case(b"content-range"));
-            let opaque = orb::Opaque {
-                status: reply.status,
-                essence,
-                is_nosniff: nosniff,
-                content_range: range.map(|of| &of.value[..]),
-                body: &reply.body,
-            };
-            if let Some(why) = opaque.is_blocked() {
+            if let Some(why) = blocked_as_opaque(reply.status, &headers, &reply.body) {
                 return Outcome::NetworkError {
                     why: format!("{current} is blocked as an opaque response: {why}"),
                 };
@@ -3372,6 +3363,22 @@ impl ZoneFetch {
             length,
         })
     }
+}
+
+/// Opaque-response blocking: why nobody gets the answer of another origin with these headers, where that is so.
+pub fn blocked_as_opaque(status: u16, headers: &[Header], body: &[u8]) -> Option<&'static str> {
+    let supplied = supplied_type(headers).0;
+    let essence = supplied.as_ref().map(mime_sniff::MimeType::essence);
+    let mut ranges = headers.iter();
+    let range = ranges.find(|of| of.name.eq_ignore_ascii_case(b"content-range"));
+    let opaque = orb::Opaque {
+        status,
+        essence: essence.as_deref(),
+        is_nosniff: nosniff(headers),
+        content_range: range.map(|of| &of.value[..]),
+        body,
+    };
+    opaque.is_blocked()
 }
 
 /// MIME Sniffing §7 Determining the computed MIME type of a resource, of a reply with `headers` and `body`.

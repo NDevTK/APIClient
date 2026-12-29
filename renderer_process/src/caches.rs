@@ -78,6 +78,7 @@ pub fn done(of: zone::Done) -> Done {
         zone::Done::Changed { change: of } => Done::Changed(change(&of)),
         zone::Done::Apart => Done::Apart,
         zone::Done::TooMuch => Done::TooMuch,
+        zone::Done::IsPart => Done::IsPart,
         zone::Done::Found { caches } => Done::Found(caches.iter().map(cache).collect()),
     }
 }

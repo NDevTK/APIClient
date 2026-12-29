@@ -160,7 +160,7 @@ impl Visited {
                 self.opaque_bodies.begins(request);
                 self.opaque_bodies.goes_on(request, &begun.body);
                 if begun.stream.is_none() {
-                    self.opaque_bodies.ends(request, true);
+                    self.has_opaque(request, true);
                 }
             }
             if let Some(send) = begun.stream {
@@ -181,6 +181,14 @@ impl Visited {
                 self.tells(&of, Comes::Ends(Ends::Whole, length), took);
             }
             None => {}
+        }
+    }
+
+    /// The body of an opaque reply is there, or failed.
+    fn has_opaque(&mut self, request: u32, is_whole: bool) {
+        self.opaque_bodies.ends(request, is_whole);
+        if let Some(had) = self.heads.get_mut(&request) {
+            self.opaque_bodies.judges(request, had);
         }
     }
 
@@ -211,7 +219,7 @@ impl Visited {
                     self.streams.all.insert(send, of);
                 }
                 FromStream::Ended(how) if of.is_visits => {
-                    self.opaque_bodies.ends(request, how.is_ok());
+                    self.has_opaque(request, how.is_ok());
                 }
                 FromStream::Ended(_) => {}
             }
