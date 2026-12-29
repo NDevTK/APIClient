@@ -502,13 +502,17 @@ pub fn is_given_object(store: &Store, mem: &Mem, v: Value) -> bool {
     is_object && may_be_function(store, mem, v)
 }
 
+/// Where the elements of an array stand in a text of JSON, of which the path knows none.
+pub fn elements_at(mem: &Mem, v: Value) -> Option<Ref<Spot>> {
+    let array = v.as_object().filter(|r| mem.get(*r).is(Class::Array))?;
+    let of = mem.get(array_elements(mem.get(array)));
+    of.spot.some().filter(|_| of.list.is_empty())
+}
+
 /// The text of all elements of an array that nobody gave and of which the path knows none: one that is not known, of whatever length. How many there are
 /// is asked where a page counts them, and has no end where all that it wants is their text.
 pub fn text_of_given(store: &Store, mem: &mut Mem, v: Value) -> Option<Value> {
-    let elements = v.as_object().filter(|r| mem.get(*r).is(Class::Array))?;
-    let elements = array_elements(mem.get(elements));
-    let of = mem.get(elements);
-    let at = of.spot.some().filter(|_| of.list.is_empty())?;
+    let at = elements_at(mem, v)?;
     let v = held(mem, at, Value::HOLE);
     may_be_function(store, mem, v).then(|| unknown::without_example(store, mem, &[v], Sort::Text))
 }

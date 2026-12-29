@@ -1126,7 +1126,7 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
 
 /// The value as an unknown that stands where it does, of an object or an array which a path goes on with in the place of one that nobody gave.
 fn nobodys(store: &Store, mem: &mut Mem, v: Value) -> Option<Value> {
-    let of = spot::stands_at(mem, v)?;
+    let of = spot::stands_at(mem, v).or_else(|| spot::elements_at(mem, v))?;
     let of = spot::held(mem, of, Value::HOLE);
     spot::may_be_function(store, mem, of).then_some(of)
 }

@@ -662,9 +662,11 @@ fn an_object_that_nobody_gave_is_not_known_as_a_text() {
 
 /// A method that is a member of what nobody gave is not known, whatever the page does with its letters, and what the page has where there is none is.
 #[test]
+            tags: tags => Array.isArray(tags) && fetch('tags?of=' + encodeURIComponent(JSON.stringify(tags))),
 fn a_method_that_nobody_gave_is_not_known() {
     let script = "window.api = {
         opens(o) { const x = new XMLHttpRequest(); x.open((o.method || 'put').toUpperCase(), 'one/' + o.id); x.send(); },
+        "tags: GET tags?of={}",
         fetches(o) { fetch('two/' + o.id, { method: o.method || 'post' }).then(() => fetch('behind')); } };";
     let all = [
         "fetches: GET behind",
