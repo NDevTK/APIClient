@@ -1,7 +1,7 @@
 //! The tab strip and the toolbar: each page's title on its tab, and below them back, forward, reload or stop, the address, and what the solver
 //! has. The host lays them out and draws them itself, so that they stand and say the truth whatever a page's process does.
 
-use apiclient_window::Frame;
+use apiclient_window::{Buttons, Frame};
 use raster::path::{Path, Point, Rect};
 
 use url::Url;
@@ -12,10 +12,14 @@ use crate::marker;
 use crate::own_text::{OwnTexts, Writer};
 use crate::record_row::counted;
 use crate::screen::{Above, Act, BLUE, CHOSEN, FAINT, INK, MUTED, PAPER, RED, Shown, TabShown};
-use crate::window_frame::{BUTTON, BUTTONS, Part};
+use crate::window_frame::{self, Part};
 use crate::zoom_levels::Zooms;
 
 const STRIP: u32 = 0x00dd_e3ec;
+/// The line along the upper edge of a window of Windows, which the system draws along the others alone (`BrowserFrameViewWin::PaintTitlebar`), and what is
+/// shown of the button that closes with the pointer on it (`kColorCaptionCloseButtonBackgroundHovered`).
+const TOP_LINE: [(u32, u8); 2] = [(0x0026_2626, 0xa8), (0x0055_5555, 0x80)];
+const CLOSES: u32 = 0x00e8_1123;
 /// The ground of the address.
 const FIELD: u32 = 0x00ed_f1f7;
 /// The ground of what the solver has, once it proved something.
@@ -75,7 +79,9 @@ pub fn tab_at(width: u32, scale: f64, x: f64, count: usize) -> usize {
 pub fn buttons(frame: Frame, scale: f64) -> u32 {
     match frame {
         Frame::System => 0,
-        Frame::Shell { .. } => (f64::from(BUTTONS) * scale).round() as u32,
+        Frame::Shell { buttons, .. } => {
+            (f64::from(window_frame::buttons(buttons)) * scale).round() as u32
+        }
     }
 }
 
@@ -187,10 +193,28 @@ const PLUS: Sign = &[&[[0.0, -1.0], [0.0, 1.0]], &[[-1.0, 0.0], [1.0, 0.0]]];
 /// The head of the arrow that goes around.
 const HEAD: Sign = &[&[[0.95, -0.95], [0.95, -0.3], [0.3, -0.3]]];
 
-/// Lays both out over a window so many pixels wide.
+/// The window that both are laid out over.
+#[derive(Clone, Copy)]
+pub struct Over {
+    pub width: u32,
+    pub frame: Frame,
+    pub pointed: Option<(Part, bool)>,
+    pub is_behind: bool,
+}
+
+/// So much of a colour over another one.
+fn blend((color, alpha): (u32, u8), under: u32) -> u32 {
+    let alpha = u32::from(alpha);
+    [16, 8, 0].into_iter().fold(0, |all, by| {
+        let of = |of: u32| of >> by & 0xff;
+        all | (((of(color) * alpha + of(under) * (255 - alpha) + 127) / 255) << by)
+    })
+}
+
+/// Lays both out over it.
 pub fn lay_out(
     shown: &Shown,
-    (width, frame): (u32, Frame),
+    over: Over,
     scale: f64,
     sheet: &mut Sheet,
     texts: &mut OwnTexts,
@@ -201,11 +225,12 @@ pub fn lay_out(
         laid: Laid::default(),
         scale: scale as f32,
     };
+    let Over { width, frame, .. } = over;
     let right = width as f32 / bar.scale;
     let beside = width.saturating_sub(buttons(frame, scale)) as f32 / bar.scale;
     if shown.above() == Above::Address {
         bar.origin(shown, [beside, right]);
-        bar.frame(frame, [right, POPUP as f32]);
+        bar.frame(over, [right, POPUP as f32]);
         return bar.laid;
     }
     let bottom = STRIP_HEIGHT + BAR_HEIGHT;
@@ -213,7 +238,7 @@ pub fn lay_out(
     bar.fill([0.0, STRIP_HEIGHT, right, bottom], PAPER);
     bar.tabs(shown, beside);
     if shown.above() == Above::Tabs {
-        bar.frame(frame, [right, STRIP_HEIGHT]);
+        bar.frame(over, [right, STRIP_HEIGHT]);
     }
     bar.buttons(shown);
     let left = bar.solver(shown, right);
@@ -249,23 +274,133 @@ impl Bar<'_> {
     }
 
     /// The frame of a window that has this as its upper end.
-    fn frame(&mut self, frame: Frame, [right, bottom]: [f32; 2]) {
-        let Frame::Shell { is_large } = frame else {
+    fn frame(&mut self, over: Over, [right, bottom]: [f32; 2]) {
+        let Frame::Shell { is_large, buttons } = over.frame else {
             return;
         };
         let grip = self.area([0.0, 0.0, right, bottom]);
         self.laid.frame.push((grip, Part::Grip));
+        let [wide, high] = window_frame::button(buttons);
+        if let Buttons::Windows { is_round } = buttons {
+            for (at, part) in [
+                (3.0, Part::Minimises),
+                (2.0, Part::Enlarges),
+                (1.0, Part::Closes),
+            ] {
+                let left = right - at * wide;
+                let area = self.area([left, 0.0, left + wide, high.min(bottom)]);
+                self.windows_button(area, part, (is_large, is_round), over);
+                self.laid.frame.push((area, part));
+            }
+            if !is_large {
+                let line = self.scale.floor() / self.scale;
+                let color = blend(TOP_LINE[usize::from(over.is_behind)], STRIP);
+                self.fill([0.0, 0.0, right, line], color);
+            }
+            return;
+        }
         let enlarges = if is_large { BOTH } else { LARGE };
         for (at, part, sign) in [
             (3.0, Part::Minimises, LESS),
             (2.0, Part::Enlarges, enlarges),
             (1.0, Part::Closes, STOP),
         ] {
-            let left = right - at * BUTTON;
+            let left = right - at * wide;
             // The last one goes to the window's edge.
-            let area = self.area([left, 0.0, left + BUTTON, bottom]);
-            self.sign([left + BUTTON / 2.0, bottom / 2.0], 5.0, sign, 1.4, INK);
+            let area = self.area([left, 0.0, left + wide, bottom]);
+            self.sign([left + wide / 2.0, bottom / 2.0], 5.0, sign, 1.4, INK);
             self.laid.frame.push((area, part));
+        }
+    }
+
+    /// A button as `WindowsCaptionButton` and `Windows11IconPainter` paint it, in whole pixels of the window.
+    fn windows_button(
+        &mut self,
+        area: Rect,
+        part: Part,
+        (is_large, is_round): (bool, bool),
+        over: Over,
+    ) {
+        let pointed = over.pointed.filter(|(on, _)| *on == part);
+        let is_closes = part == Part::Closes;
+        // The pixel before it is none of what is shown of it.
+        let gap = if part == Part::Minimises {
+            0.0
+        } else {
+            self.scale.round()
+        };
+        let ground = pointed.map(|(_, is_down)| {
+            let of = match (is_closes, is_down) {
+                (true, false) => (CLOSES, 0xff),
+                (true, true) => (CLOSES, 0x98),
+                (false, false) => (0, 0x1a),
+                (false, true) => (0, 0x33),
+            };
+            blend(of, STRIP)
+        });
+        let own = Rect {
+            left: area.left + gap,
+            ..area
+        };
+        if let Some(ground) = ground {
+            self.sheet.fill(own, ground);
+        }
+        let color = match pointed {
+            Some(_) if is_closes => 0x00ff_ffff,
+            None if over.is_behind => blend((0, 0x66), STRIP),
+            _ => 0,
+        };
+        let (side, line) = ((10.0 * self.scale).round(), self.scale.round());
+        let left = ((own.left + own.right - side) / 2.0).floor();
+        let top = ((own.top + own.bottom - side) / 2.0).floor();
+        let square = |left: f32, top: f32, side: f32| Rect {
+            left,
+            top,
+            right: left + side,
+            bottom: top + side,
+        };
+        let radius = if is_round {
+            (1.5 * self.scale).floor()
+        } else {
+            0.0
+        };
+        match part {
+            Part::Minimises => {
+                let top = top + (side / 2.0).floor();
+                let area = Rect {
+                    left,
+                    top,
+                    right: left + side,
+                    bottom: top + line,
+                };
+                self.sheet.fill(area, color);
+            }
+            Part::Enlarges if is_large => {
+                let apart = (2.0 * self.scale).floor();
+                let front = square(left, top + apart, side - apart);
+                self.sheet.frame_round(front, radius, line, color);
+                // Of the one behind it the upper and the right side.
+                let (half, right) = (line / 2.0, left + side - line / 2.0);
+                let mut path = Path::new();
+                path.move_to(Point::new(left + apart + half, top + half));
+                path.line_to(Point::new(right - 2.0 * radius, top + half));
+                path.line_to(Point::new(right, top + half + 2.0 * radius));
+                path.line_to(Point::new(right, top + side - apart - half));
+                self.sheet.line(path, line, color);
+            }
+            Part::Enlarges => {
+                let whole = square(left, top, side);
+                self.sheet.frame_round(whole, radius, line, color);
+            }
+            Part::Closes => {
+                let mut path = Path::new();
+                for (from, to) in [(left, left + side), (left + side, left)] {
+                    path.move_to(Point::new(from, top));
+                    path.line_to(Point::new(to, top + side));
+                }
+                self.sheet.line(path, 1.05 * line, color);
+            }
+            Part::Grip => unreachable!("it is no button"),
         }
     }
 
