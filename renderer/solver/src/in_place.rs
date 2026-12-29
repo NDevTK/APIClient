@@ -8,6 +8,7 @@ use crate::queue::Rank;
 use crate::stand::Stand;
 use crate::tally::RETURNED;
 use crate::uncalled::{Base, Called, For, MADE, Of, Place, is_naming};
+use crate::way::Makes;
 use renderer_heap::{Mem, Value};
 use renderer_js::closures::{Closure, closures};
 use renderer_js::object::ObjectValue;
@@ -357,6 +358,7 @@ impl Explorer<'_> {
             return Some(false);
         }
         here.way.placed = self.world.now();
+        here.way.makes = Makes::default();
         here.way.requests.sets_aside();
         here.way.force();
         here.way.acts.push(act);
@@ -385,8 +387,12 @@ impl Explorer<'_> {
         if called.threw {
             self.uncalled.in_place.went(called.ground);
         }
+        if !here.way.makes.iter().any(|code| self.is_unknown(code)) {
+            return;
+        }
         let is_wanted = |code: u32| self.is_unknown(code);
-        let (found, _) = closures(&self.world, here.way.placed, is_wanted);
+        let (found, looked) = closures(&self.world, here.way.placed, is_wanted);
+        self.walked += looked as u64;
         if found.is_empty() {
             return;
         }

@@ -132,8 +132,13 @@ impl Wanted {
 
     pub fn digest(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
-        let what = format!("{:?}", self.what);
-        (self.yes, self.held.name, what).hash(&mut hasher);
+        (self.yes, self.held.name).hash(&mut hasher);
+        match &self.what {
+            Asks::Truth => 0u8.hash(&mut hasher),
+            Asks::Nullish => 1u8.hash(&mut hasher),
+            Asks::Is(sort) => (2u8, sort).hash(&mut hasher),
+            Asks::Compare(compare, with) => (3u8, *compare as u8, with).hash(&mut hasher),
+        }
         hasher.finish()
     }
 
@@ -164,8 +169,9 @@ impl Wanted {
         Some(Some(Text::from(&status.to_string()[..])))
     }
 
-    /// A value that has the answer, as JSON, `Some(None)` for none at all; or `None` where nothing of JSON has it.
-    pub fn literal(&self) -> Option<Option<Text>> {
+    /// A value that has the answer, as JSON, `Some(None)` for none at all; or `None` where nothing of JSON has it. `is_far`: of the numbers above one
+    /// that is as far from zero again.
+    pub fn literal(&self, is_far: bool) -> Option<Option<Text>> {
         let json = |text: &str| Some(Some(Text::from(text)));
         let is = self.is.as_ref().map(ToString::to_string);
         let number = is.as_deref().and_then(|is| is.parse::<f64>().ok());
@@ -193,6 +199,12 @@ impl Wanted {
                 let of = with.as_ref().map(ToString::to_string);
                 let k = of.as_deref().and_then(|of| of.parse::<f64>().ok());
                 let near = |by: f64| k.and_then(|k| json(&renderer_js::number::text(k + by)));
+                let above = |k: f64| match is_far && k > f64::from(NEAR) {
+                    true => 2.0 * k,
+                    false => k,
+                };
+                let from =
+                    |by: f64| k.and_then(|k| json(&renderer_js::number::text(above(k + by))));
                 match (compare, yes) {
                     (Compare::Equal, true) => Some(with.clone()),
                     (Compare::Equal, false) if k.is_some() => near(1.0),
@@ -200,13 +212,20 @@ impl Wanted {
                     (Compare::Equal, false) if of.is_none() => json("null"),
                     (Compare::Equal, false) => json("null"),
                     (Compare::Less, true) | (Compare::GreaterEqual, false) => near(-1.0),
-                    (Compare::Greater, true) | (Compare::LessEqual, false) => near(1.0),
+                    (Compare::Greater, true) | (Compare::LessEqual, false) => from(1.0),
+                    (Compare::GreaterEqual, true) | (Compare::Less, false) => from(0.0),
                     _ => near(0.0),
                 }
             }
         }
     }
 }
+
+/// How many units or numbers of a row are each sought by itself where a question is asked again and again: behind them each is twice as far as the one
+/// before.
+///
+/// A placeholder.
+const NEAR: u32 = 8;
 
 /// A question a test of the string domain asks, and its answer.
 #[derive(Clone, Debug)]
@@ -255,6 +274,30 @@ impl Fact {
 
     pub fn sources(&self) -> impl Iterator<Item = Name> {
         sources(&self.steps)
+    }
+
+    /// Of a fact that asks for so many units at the least, the same for twice as many.
+    pub fn farther(&self) -> Option<Fact> {
+        let least = match self.test {
+            Test::Length {
+                least,
+                most: u32::MAX,
+            } if self.yes => least,
+            Test::Length { least: 0, most } if !self.yes => most.checked_add(1)?,
+            Test::Unit { index, .. } => index.checked_add(1)?,
+            _ => return None,
+        };
+        let least = least.checked_mul(2).filter(|_| least > NEAR)?;
+        Some(Fact {
+            test: Test::Length {
+                least,
+                most: u32::MAX,
+            },
+            yes: true,
+            given: true,
+            number: None,
+            ..self.clone()
+        })
     }
 
     /// Whether both ask the same and have the same answer.
