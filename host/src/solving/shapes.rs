@@ -4,6 +4,7 @@
 
 use apiclient_messages::{Cache, Destination, Mode};
 use apiclient_renderer::Asked;
+use csp::sandbox::Flags;
 use request_headers::{no_cors_safelisted, safelisted, safelisted_method};
 use std::collections::BTreeMap;
 
@@ -11,7 +12,8 @@ use std::collections::BTreeMap;
 const REPORT: &[u8] = b"application/csp-report";
 
 /// What of a request no page can say, if anything. A socket and an event stream have rules of their own: `is_handshake`, `opens_events`.
-pub fn lie(asked: &Asked) -> Option<&'static str> {
+/// `sandbox`: what one forbids the document that asks, by the zone's record.
+pub fn lie(asked: &Asked, sandbox: Flags) -> Option<&'static str> {
     let method = &asked.method[..];
     let has_none = method == "GET" && asked.headers.is_empty() && asked.body.is_none();
     // The zone itself has a frame go back so: `Going::cache`.
@@ -21,6 +23,9 @@ pub fn lie(asked: &Asked) -> Option<&'static str> {
     }
     if asked.is_prefetch && !(has_none && asked.destination == Destination::None) {
         return Some("a prefetch that is more than a GET");
+    }
+    if asked.destination == Destination::Frame && posts_in_sandbox(method, sandbox) {
+        return Some("a form that the sandbox forbids");
     }
     let is_named = match asked.destination {
         Destination::Script
@@ -69,6 +74,12 @@ pub fn lie(asked: &Asked) -> Option<&'static str> {
         | Destination::Video => has_none,
     };
     (!is_one).then_some("a method, a header or a mode that nothing asks with")
+}
+
+/// HTML §7.1.5 "sandboxed forms browsing context flag": a navigation with another method than GET is one of a form. Of a form with GET, which looks as
+/// a link does, only the renderer knows.
+pub fn posts_in_sandbox(method: &str, sandbox: Flags) -> bool {
+    method != "GET" && !sandbox.may_submit()
 }
 
 /// Fetch §5.4 "new Request(input, init)" and the guard "request-no-cors": what goes to another origin with nobody asked.
