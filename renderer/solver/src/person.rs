@@ -128,6 +128,14 @@ pub enum Input {
         window: u32,
         number: u32,
     },
+    /// See `Changed::Dragged`, and the one behind it.
+    Dragged {
+        window: u32,
+        texts: Vec<[String; 2]>,
+        allowed: u32,
+        has_files: bool,
+    },
+    DragEnds(u32, Pointer, u32),
     /// See `Changed::Fills`, and the one behind it.
     Fills {
         window: u32,
@@ -301,6 +309,20 @@ impl Input {
                 window: *window,
                 number: *number,
             },
+            Input::Dragged {
+                window,
+                texts,
+                allowed,
+                has_files,
+            } => Changed::Dragged {
+                window: *window,
+                texts,
+                allowed: *allowed,
+                has_files: *has_files,
+            },
+            Input::DragEnds(window, pointer, effect) => {
+                Changed::DragEnds(*window, *pointer, *effect)
+            }
             Input::Fills { window, is_on } => Changed::Fills {
                 window: *window,
                 is_on: *is_on,

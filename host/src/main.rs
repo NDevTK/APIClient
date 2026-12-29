@@ -21,6 +21,7 @@ mod document_place;
 mod download_box;
 mod download_name;
 mod downloads;
+mod drag_picture;
 mod edit_line;
 mod egress_list;
 mod embedder_policy;

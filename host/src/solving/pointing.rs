@@ -117,25 +117,34 @@ impl Axes {
 
 /// Where a document is in the window of its tab.
 #[derive(Clone, Copy, Default, Debug)]
-struct Space {
+pub struct Space {
     corner: [f64; 2],
     axes: Axes,
 }
 
 impl Space {
-    fn out(&self, at: [f64; 2]) -> [f64; 2] {
+    pub(super) fn out(&self, at: [f64; 2]) -> [f64; 2] {
         let by = self.axes.out(at);
         [0, 1].map(|axis: usize| self.corner[axis] + by[axis])
     }
 
-    fn into(self, at: [f64; 2]) -> [f64; 2] {
+    pub(super) fn into(self, at: [f64; 2]) -> [f64; 2] {
         self.axes
             .into([0, 1].map(|axis: usize| at[axis] - self.corner[axis]))
     }
 }
 
 impl Held {
-    fn to(&self) -> Root {
+    pub(super) fn tab(&self) -> Root {
+        self.tab
+    }
+
+    /// Where the document stands in the tab.
+    pub(super) fn space(&self) -> Space {
+        self.way.last().map_or(Space::default(), |step| step.space)
+    }
+
+    pub(super) fn to(&self) -> Root {
         self.way.last().map_or(self.tab, |step| step.shown)
     }
 }

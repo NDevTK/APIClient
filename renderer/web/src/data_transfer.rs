@@ -1,8 +1,7 @@
 //! HTML §6.11.3 The DataTransfer interface, with its DataTransferItemList and DataTransferItem.
 //!
-//! Residual. Not covered: a drag that the person does. The next diff builds: the "drag data store" of such an act, its modes, by which a store
-//! is read alone or closed once its event is over, and `dropEffect` and `effectAllowed`, which stay as they are where no drag is, as in
-//! Chrome 159. Absence shows as: a page gets no `drop` but one that it makes.
+//! Residual. Not covered: `webkitGetAsEntry()` and `getAsFileSystemHandle()` of a file that was dropped. The next diff builds: the entries of a
+//! directory that is dropped, which the host reads for the drop alone. Absence shows as: a page that takes directories has none.
 
 use crate::blob;
 use crate::exception;
@@ -31,7 +30,34 @@ pub enum Mode {
     Reads,
     /// The event is over.
     Over,
+    /// "Protected mode": of a drag that goes on. The types are told, and nothing of what they are of.
+    Types,
 }
+
+/// Which effects a drag may have, as bits: Blink's DragOperationsMask.
+pub mod effect {
+    pub const NONE: u32 = 0;
+    pub const COPY: u32 = 1;
+    pub const LINK: u32 = 2;
+    pub const MOVE: u32 = 4;
+    pub const EVERY: u32 = COPY | LINK | MOVE;
+}
+
+/// The words of `effectAllowed` by those bits, and behind them the one of a source that said nothing.
+const ALLOWED: [&str; 9] = [
+    "none",
+    "copy",
+    "link",
+    "copyLink",
+    "move",
+    "copyMove",
+    "linkMove",
+    "all",
+    "uninitialized",
+];
+const UNSAID: u16 = 8;
+/// Of `Transfer::allowed`: it is of no drag, and what a script sets of the two is ignored, as in Chrome 159.
+const NO_DRAG: u16 = 9;
 
 /// What a clipboard has: the text, the markup and the bytes of the picture, and a `Row` of each type of a site's own with its data. Null for
 /// each that there is none of.
@@ -57,7 +83,12 @@ record! {
     pub struct Transfer = 136 {
         /// The number of a `Mode`.
         mode: u16,
+        /// A place of `ALLOWED`, or `NO_DRAG`, and one of its first bits for `dropEffect`.
+        allowed: u16,
+        effect: u16,
         gap: u32,
+        /// 1 where a drag that goes on has files, of which nothing else is known yet.
+        has_files: u32,
         /// The "drag data store item list": of each a `Row` of its type and its data, a text or a File, and whether that is the clipboard's.
         entries: List<Value>,
         /// Its FileList.
@@ -144,7 +175,8 @@ pub fn with(
 ) -> Ref<Object> {
     let object = make(interpreter, mem);
     let r = of(mem, object);
-    mem.edit(r).mode = mode as u16;
+    let new = mem.edit(r);
+    (new.mode, new.allowed) = (mode as u16, NO_DRAG);
     let store = interpreter.store;
     let empty = Value::name(Name::EMPTY.0);
     let name = |of: &str| Value::name(store.name(of).0);
@@ -177,6 +209,77 @@ pub fn with(
         becomes(mem, r, &all);
     }
     object
+}
+
+/// That of a drag, with a text of each of these types. `allowed`: what the source allows, or none for that of the source itself, which has not said.
+pub fn of_drag(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    mode: Mode,
+    texts: &[[Value; 2]],
+    allowed: Option<u32>,
+) -> Ref<Object> {
+    let object = make(interpreter, mem);
+    let r = of(mem, object);
+    let new = mem.edit(r);
+    new.mode = mode as u16;
+    new.allowed = allowed.map_or(UNSAID, |of| of as u16);
+    new.effect = allowed.map_or(effect::NONE, by_itself) as u16;
+    let mut all = Vec::new();
+    for pair in texts {
+        let row = List::default().extend(mem, *pair);
+        all.push(Row::value(Row::of(mem, row)));
+    }
+    becomes(mem, r, &all);
+    object
+}
+
+/// A drag that goes on has files too.
+pub fn has_files(mem: &mut Mem, object: Ref<Object>) {
+    let r = of(mem, object);
+    mem.edit(r).has_files = 1;
+}
+
+/// What a drag does over an element that takes it and says no effect: Blink's DefaultOperationForDrag.
+fn by_itself(allowed: u32) -> u32 {
+    let first = [effect::MOVE, effect::COPY, effect::LINK].into_iter();
+    match allowed {
+        effect::EVERY => effect::COPY,
+        _ => first
+            .into_iter()
+            .find(|of| allowed & of != 0)
+            .unwrap_or(effect::NONE),
+    }
+}
+
+/// §6.11.5: the effect of the drag where an event of it was canceled, which is none where the source does not allow that.
+pub fn effect_of(mem: &Mem, object: Ref<Object>) -> u32 {
+    let of = mem.get(of(mem, object));
+    u32::from(of.effect) & allowed_of(mem, object)
+}
+
+/// What the source allows.
+pub fn allowed_of(mem: &Mem, object: Ref<Object>) -> u32 {
+    match mem.get(of(mem, object)).allowed {
+        UNSAID => effect::EVERY,
+        allowed => allowed.into(),
+    }
+}
+
+/// The store of the source is in another mode from now on, and says this effect.
+pub fn turns(mem: &mut Mem, object: Ref<Object>, mode: Mode, effect: u32) {
+    let r = of(mem, object);
+    let new = mem.edit(r);
+    (new.mode, new.effect) = (mode as u16, effect as u16);
+}
+
+/// Each type of a text that it has, with the text, and whether it has a file.
+pub fn texts(mem: &Mem, object: Ref<Object>) -> (Vec<[Value; 2]>, bool) {
+    let all = entries(mem, of(mem, object));
+    let texts = all.iter().filter(|entry| !is_file(mem, **entry));
+    let texts: Vec<_> = texts.map(|entry| parts(mem, *entry)).collect();
+    let has_file = texts.len() < all.len();
+    (texts, has_file)
 }
 
 /// The File that a picture of the clipboard is, as Blink's DataObjectItem::GetAsFile makes it.
@@ -243,12 +346,31 @@ fn address(all: &str) -> &str {
     lines.find(is_one).unwrap_or("")
 }
 
-fn stays(_: &mut Call<'_, '_>) -> Result<Value, Stop> {
+/// Whether it says what its entries are.
+fn is_read(call: &Call<'_, '_>) -> bool {
+    call.mem.get(this(call)).mode != Mode::Types as u16
+}
+
+/// Sets one of the two words of a drag, where its mode is one of these. Another word is ignored.
+fn says(
+    call: &mut Call<'_, '_>,
+    of: &[&str],
+    modes: &[Mode],
+    set: impl FnOnce(&mut Transfer, u16),
+) -> Result<Value, Stop> {
+    let word = call.text_of(0).expect("it was converted").to_string();
+    let r = this(call);
+    let now = call.mem.get(r);
+    let is_open = now.allowed != NO_DRAG && modes.iter().any(|mode| *mode as u16 == now.mode);
+    let is_open = is_open && now.mode != Mode::Own as u16;
+    if let Some(at) = of.iter().position(|own| *own == word).filter(|_| is_open) {
+        set(call.mem.edit(r), at as u16);
+    }
     Ok(Value::UNDEFINED)
 }
 
-fn no_effect(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
-    Ok(Value::name(call.store().name("none").0))
+fn stays(_: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    Ok(Value::UNDEFINED)
 }
 
 pub const TRANSFER: &[Built] = &[
@@ -256,14 +378,30 @@ pub const TRANSFER: &[Built] = &[
         let r = make(call.interpreter, call.mem);
         platform::made(call, r)
     }),
-    attribute("dropEffect", no_effect, stays),
+    attribute(
+        "dropEffect",
+        |call| {
+            let word = ALLOWED[usize::from(call.mem.get(this(call)).effect)];
+            Ok(Value::name(call.store().name(word).0))
+        },
+        |call| {
+            let single = ["none", "copy", "link", "", "move"];
+            let modes = [Mode::Types, Mode::Reads, Mode::Writes];
+            says(call, &single, &modes, |of, at| of.effect = at)
+        },
+    ),
     attribute(
         "effectAllowed",
-        |call| match call.mem.get(this(call)).mode == Mode::Own as u16 {
-            true => no_effect(call),
-            false => Ok(Value::name(call.store().name("uninitialized").0)),
+        |call| {
+            let of = call.mem.get(this(call));
+            let word = match (of.mode == Mode::Own as u16, of.allowed) {
+                (true, _) => "none",
+                (_, NO_DRAG) => ALLOWED[usize::from(UNSAID)],
+                (_, allowed) => ALLOWED[usize::from(allowed)],
+            };
+            Ok(Value::name(call.store().name(word).0))
         },
-        stays,
+        |call| says(call, &ALLOWED, &[Mode::Writes], |of, at| of.allowed = at),
     ),
     // Each time another object, as in Chrome 159, where the standard has it be the same.
     does("items", |call| {
@@ -279,7 +417,8 @@ pub const TRANSFER: &[Built] = &[
             let all = entries(call.mem, r).into_iter();
             let texts = all.filter(|entry| !is_file(call.mem, *entry));
             let mut types: Vec<Value> = texts.map(|entry| parts(call.mem, entry)[0]).collect();
-            if !files(call.mem, r).is_empty() {
+            let has_files = call.mem.get(r).has_files != 0;
+            if has_files || !files(call.mem, r).is_empty() {
                 types.push(Value::name(call.store().name("Files").0));
             }
             let types = List::default().extend(call.mem, types);
@@ -295,7 +434,7 @@ pub const TRANSFER: &[Built] = &[
         let mut all = entries(call.mem, this(call)).into_iter();
         let found = all.find(|entry| is_text_of(store, call.mem, *entry, &kind));
         let data = found.map(|entry| parts(call.mem, entry)[1]);
-        match data {
+        match data.filter(|_| is_read(call)) {
             Some(data) if is_first => {
                 let all = text::whole(store, call.mem, data).to_string();
                 Ok(Value::name(store.name(address(&all)).0))
