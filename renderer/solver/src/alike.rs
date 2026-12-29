@@ -2,7 +2,7 @@
 //! that the page's code has there. What a path puts together, of the time, of chance, of a count or as a signature, is an example of the one
 //! request, whatever it looks like, so a text that is no constant is told apart by none of its units.
 //!
-//! The fields are a set: neither their order nor how many items a list has makes another request.
+//! The fields are a set: neither their order nor how many items a list has makes another request, nor that a text stands where a number did.
 //!
 //! Residual: a text that the code puts together of its constants alone, as `verb + "Items"`, is an example too, and so are the segments of a path
 //! told apart each by its units, a time among them. The next diff keeps with a text on the heap that it is of constants alone, and asks that
@@ -417,7 +417,6 @@ impl<'s> Alike<'s> {
                     self.said.insert(within(at, '['));
                 }
                 Value::Leaf { kind, runs } => {
-                    self.said.insert(within(at, kind));
                     let name = name.as_deref().and_then(text);
                     let is_operation = name.is_some_and(|name| OPERATIONS.contains(&&*name));
                     self.leaf(at, *kind, runs, is_operation);
@@ -451,7 +450,6 @@ impl<'s> Alike<'s> {
                     self.said.insert(within(at, "message"));
                 }
                 Wired::Leaf { kind, runs } => {
-                    self.said.insert(within(at, kind));
                     self.leaf(at, Some(*kind), runs, false);
                 }
                 Wired::Bytes(runs) => {

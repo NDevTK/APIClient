@@ -494,6 +494,7 @@ fn a_time_makes_no_other_request() {
         "go(n => fetch('gen?of=' + (n ? name + name.toUpperCase() : name)))",
         "go(n => fetch('gen?of=' + (n ? 'pre.' : '') + name + '.' + Date.now()))",
         "const late = () => 'qz'; go(n => { fetch('gen?v=' + String.fromCharCode(113, 122)); late() })",
+        "go(n => fetch('gen', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: JSON.stringify([1, 'a' + n, null]) }))",
         "go(n => fetch('gen', { method: 'POST', body: JSON.stringify({ all: Array(n + 1).fill({ at: n }) }) }))",
         "go(n => fetch('gen', { method: 'POST', headers: { 'x-trace': 'id-' + n }, body: new URLSearchParams({ v: JSON.stringify({ at: 't' + n }) }) }))",
     ];
