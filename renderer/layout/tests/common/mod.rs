@@ -25,6 +25,7 @@ use renderer_layout::fields::{self, Held, Part};
 use renderer_layout::flow::{Layouter, Run, Window};
 use renderer_layout::lines::Faces;
 use renderer_layout::place::Laid;
+use renderer_layout::stood::Known;
 use renderer_layout::store::Contents;
 use renderer_layout::style::PageFaces;
 use renderer_layout::tree::{Asking, Boxes, Builder, Natural, Pictured, Source, root};
@@ -167,8 +168,18 @@ pub fn laid_out<R>(
         scrolled: &|_| Default::default(),
         base: Default::default(),
         is_resting: false,
+        known: &Known::default(),
     };
     let elements = page.elements();
+    for r in &elements {
+        let alone = Laid {
+            known: &Known::default(),
+            ..laid
+        };
+        let corner = Default::default();
+        let is_same = laid.rects(*r, corner) == alone.rects(*r, corner);
+        assert!(is_same, "a place is the same however it is found");
+    }
     let is_body =
         |r: &&Ref<Node>| page.store.text(mem.get(**r).name().local()).to_string() == "body";
     let whole = LaidOut {
