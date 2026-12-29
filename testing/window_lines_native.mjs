@@ -61,17 +61,18 @@ host.stdin.on('error', () => { /* it ended, which `close` reads */ });
 const ended = new Promise((r) => host.on('close', (code, signal) => r(signal ?? String(code))));
 const put = (...acts) => host.stdin.write(`${acts.join('\n')}\n`);
 const until = async (is, ms = 20000) => { for (const end = Date.now() + ms; !is() && Date.now() < end;) await nap(10); return is(); };
-const does = async (...acts) => { const word = `w${words++}`; put(...acts, `says ${word}`); await until(() => log.includes(`@SAYS ${word}`)); };
+const does = async (...acts) => { const word = `w${words++}`; put(...acts, `says ${word}`); if (!await until(() => log.includes(`@SAYS ${word}\n`), 60000)) throw new Error(`the host does not go on: ${log.trim().split('\n').slice(-8).join('\n')}`); };
 const key = (name) => `key ${name} ${name} 0`;
 const enters = (of) => `key ${of.replaceAll(' ', '\\s')} Unidentified 0 ${of.replaceAll(' ', '\\s')}`;
 
 /* The window once it is still, as rows of three bytes to a pixel. */
 let pictures = 0;
-async function looks(name) {
+async function looks(name, isAsked = false) {
   let last = null;
   for (let same = 0; same < 3;) {
     const file = join(dir, `${pictures++}.ppm`);
-    await does('wait 100', `picture ${file}`);
+    // A page that asks something draws nothing until it has the answer.
+    await does('wait 100', ...isAsked ? [] : ['drawn'], `picture ${file}`);
     const bytes = readFileSync(file).subarray(-3 * SIZE[0] * SIZE[1]);
     same = last?.equals(bytes) ? same + 1 : 0;
     last = bytes;
@@ -137,7 +138,7 @@ await does(...ADDRESS, enters(MIXED));
 const address = await looks('address');
 row('the address looks as the page does', others(address, page, within([128, 47, 128 + width, 69]), [0, down]) === 'none', others(address, page, within([128, 47, 128 + width, 69]), [0, down]));
 // A press right behind the first sign.
-await does(...click(128 + one + 1, 58));
+await does(...click(Math.round(128 + one + 1), 58));
 const [caret] = ends(await looks('press'), [128, 47, 128 + both + 10, 69], ([r, g, b]) => r === 0x1a && g === 0x73 && b === 0xe8);
 row('a press goes between the signs that are there', isNear(caret, one), `the caret at ${caret}, and the sign ends at ${128 + one}`);
 await does(key('Home'), 'down Shift ShiftLeft 16', key('ArrowRight'), key('ArrowRight'), 'up Shift ShiftLeft 16');
@@ -178,7 +179,7 @@ row('the words to find are drawn', has(find, [SIZE[0] - 450, TOP + 5, SIZE[0] - 
 text = MIXED;
 said = [];
 await does(key('Escape'), ...inPage, key('F8'), 'wait 700');
-const question = await looks('question');
+const question = await looks('question', true);
 const place = [245, TOP + 25, 655, TOP + 45];
 row('a question of the page is drawn', has(question, place, width - 4), `${ends(question, place, isInk)}`);
 await does(key('End'), enters('字'), key('Enter'));

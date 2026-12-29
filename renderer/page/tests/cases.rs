@@ -1231,6 +1231,7 @@ fn what_a_link_names_is_fetched_as_in_chrome() {
 #[test]
 fn a_rejection_that_nobody_handles_is_told_as_in_chrome() {
     check("rejections");
+    check("rejections-in-frames");
 }
 
 #[test]
@@ -1963,6 +1964,7 @@ fn transforms_move_boxes_as_in_chrome() {
 fn grids_are_laid_out_as_in_chrome() {
     check("grid");
     check("grid-items");
+    check("subgrid");
 }
 
 #[test]

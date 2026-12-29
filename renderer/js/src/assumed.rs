@@ -53,13 +53,12 @@ impl Assumed {
         mem.edit(path).assumed |= 1 << self as u32;
     }
 
-    /// The value where the path knows it, or else its example, which is then what the path assumed, or without one what may stand in its place.
-    /// `None` where nothing says of what sort it is.
+    /// The value where the path knows it, or else its example, which is then what the path assumed. `None` without either.
     pub fn of(self, mem: &mut Mem, path: Ref<Path>, v: Value) -> Option<Value> {
         if let Some(known) = unknown::known(mem, v) {
             return Some(known);
         }
-        let example = unknown::example(mem, v).or_else(|| unknown::stand_in(mem, v))?;
+        let example = unknown::example(mem, v)?;
         self.mark(mem, path);
         Some(example)
     }

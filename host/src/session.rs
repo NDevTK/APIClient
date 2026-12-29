@@ -59,6 +59,7 @@ use crate::find_bar::{self, Find, ToNext};
 use crate::font_service::FontService;
 use crate::history_page::{self, HistoryPage};
 use crate::history_store::{self, Budget, HistoryStore};
+use crate::marker::{self, MarkerStore, Marking};
 use crate::navigation_controller::{
     Entry, NavigationController, NavigationId, Traversal, Within as Goes,
 };
@@ -84,6 +85,7 @@ use crate::record_detail::COPY_FORMS;
 use crate::record_list::Copied;
 use crate::screen::{Act, Page, Shown, TabShown};
 use crate::search_engine::SearchEngine;
+use crate::send_form;
 use crate::session_store::{self, SessionStore};
 use crate::site::Site;
 use crate::site_store::{Asks, Kept, SiteStore};
@@ -146,6 +148,8 @@ struct Tab {
     refused: Option<String>,
     /// The address as the person edits it.
     editing: Option<Omnibox>,
+    /// The marker of the page's origin, as the person writes it.
+    marking: Option<Marking>,
     /// The press that is down began that: one that selects nothing selects all of it. OmniboxViewViews::OnMouseReleased.
     is_entered: bool,
     /// The window as the page was told of it last.
@@ -240,6 +244,7 @@ impl Tab {
             page: Page::default(),
             refused: None,
             editing: None,
+            marking: None,
             is_entered: false,
             told: None,
             loads: String::new(),
@@ -349,7 +354,7 @@ struct View {
     is_panel_open: bool,
     /// The window has the whole screen, by F11, and shows nothing of the browser's own above the page.
     is_full: bool,
-    /// The person clicked in the page last, and it has the keys.
+    /// The page has the keys, unless something of the browser's own over it has them: the person clicked not in the panel last.
     is_in_page: bool,
     panel_width: PanelWidth,
     /// The sizes of the page's area, of the panel's and of the title's, in the window's pixels.
@@ -415,6 +420,7 @@ pub struct Session {
     zooms: ZoomLevels,
     visited: HistoryStore,
     permissions: PermissionStore,
+    markers: MarkerStore,
     clipboard_reads: ClipboardReads,
     copied_picture: CopiedPicture,
     kept: SessionStore,
@@ -491,7 +497,7 @@ impl View {
             history_page: HistoryPage::default(),
             is_panel_open,
             is_full: false,
-            is_in_page: false,
+            is_in_page: true,
             panel_width,
             areas: [[0; 2]; 2],
             display: None,
@@ -772,12 +778,13 @@ impl Session {
         store: RecordStore,
         (fonts, sites): (FontService, SiteStore),
         downloads: PathBuf,
-        (zooms, visited, kept, engine, permissions): (
+        (zooms, visited, kept, engine, permissions, markers): (
             ZoomLevels,
             HistoryStore,
             SessionStore,
             SearchEngine,
             PermissionStore,
+            MarkerStore,
         ),
     ) -> Session {
         let mut solving = Solving::default();
@@ -798,6 +805,7 @@ impl Session {
             kept,
             engine,
             permissions,
+            markers,
             clipboard_reads: ClipboardReads::default(),
             copied_picture: CopiedPicture::default(),
             solving,
@@ -854,7 +862,7 @@ impl Session {
     }
 
     /// Each start another process handed this host on its profile: the window comes to the front and opens the start's address as
-    /// one the person entered. A host with no window takes none.
+    /// one the person entered, and for a start without one a new window opens. A host with no window takes none.
     fn take_second_starts(&mut self) {
         while let Some(start) = self.singleton.as_ref().and_then(ProcessSingleton::next) {
             let at = self.tabs.front();
@@ -863,7 +871,9 @@ impl Session {
                 start.refused("another host is running on this user data directory");
                 continue;
             };
-            (view.link.raise)();
+            if start.start.seed.is_some() {
+                (view.link.raise)();
+            }
             match start.start.seed.as_deref().map(omnibox::classify) {
                 Some(Typed::Refused(why)) => {
                     start.refused(&why);
@@ -874,21 +884,24 @@ impl Session {
                     continue;
                 }
                 Some(Typed::Navigate(url)) => self.navigate(self.tabs.active(at), url.as_str()),
-                None => {}
+                None => self.opens_window_empty(),
             }
             start.opened();
         }
     }
 
-    /// The first page, which loads once the window has its size: what a page reads of that as it loads stays with it.
+    /// The first page, which loads once the window has its size: what a page reads of that as it loads stays with it. A window without one waits
+    /// for the address that the person writes.
     ///
     /// Residual. Not covered: a window manager that makes the window as large as the screen only after it was painted.
     /// The next diff builds: a wait for the size that a window opened maximised is told of last.
     /// Absence shows as: a first page that is laid out twice on X11, first for another size.
-    pub fn starts(&mut self, address: String) {
-        match self.views.is_empty() {
-            true => self.navigate(self.tabs.active(self.tabs.front()), &address),
-            false => self.first = Some(address),
+    pub fn starts(&mut self, address: Option<String>) {
+        let tab = self.tabs.active(self.tabs.front());
+        match address {
+            None => self.names_address(tab),
+            Some(address) if self.views.is_empty() => self.navigate(tab, &address),
+            Some(address) => self.first = Some(address),
         }
     }
 
@@ -1433,6 +1446,10 @@ impl Session {
             origin: origin.clone(),
             is_initial: false,
         };
+        of.marking.take_if(|of| {
+            let new = PermittedOrigin::of(&stands.origin);
+            new.as_ref() != Some(&of.origin)
+        });
         let was = of.stands.replace(stands);
         if was
             .as_ref()
@@ -3311,8 +3328,7 @@ impl Session {
         // A loop that has ended takes no waker.
         let _ = link.waker.send(self.pump.waker());
         let mut view = View::new(link, confirm, (panel_width, is_panel_open));
-        let tab = &self.tabs[self.tabs.active(id)];
-        (view.is_popup, view.is_in_page) = (is_popup, tab.solved.is_some());
+        view.is_popup = is_popup;
         self.views.insert(id, view);
     }
 
@@ -3379,7 +3395,7 @@ impl Session {
                 self.is_changed(next);
                 self.loads_restored(next);
                 let view = self.views.get_mut(&from).expect("it is there");
-                view.is_in_page = self.tabs[next].solved.is_some();
+                view.is_in_page = true;
                 view.panel.leave_field();
             }
             false => self.view_goes(from),
@@ -3388,7 +3404,7 @@ impl Session {
         self.solving.comes_to_front(self.tabs[tab].window);
         self.is_changed(tab);
         let view = self.views.get_mut(&now).expect("it is there");
-        view.is_in_page = self.tabs[tab].solved.is_some();
+        view.is_in_page = true;
         (view.link.raise)();
     }
 
@@ -3578,7 +3594,7 @@ impl Session {
         let Some(view) = self.views.get_mut(&at).filter(|_| tab != was) else {
             return;
         };
-        view.is_in_page = self.tabs[tab].solved.is_some();
+        view.is_in_page = true;
         view.panel.leave_field();
     }
 
@@ -3704,6 +3720,13 @@ impl Session {
         let tab = self.adds(at, tab, Opened::ByPerson);
         self.names_address(tab);
         tab
+    }
+
+    /// The same in a window of its own.
+    fn opens_window_empty(&mut self) {
+        let tab = Tab::new(self.solving.tab());
+        let tab = self.opens_beside(tab);
+        self.names_address(tab);
     }
 
     /// The person is to name what stands in a new tab.
@@ -3920,11 +3943,10 @@ impl Session {
                     );
                 }
             }
-            solving::Said::Composed(number, of) => {
-                eprintln!(
-                    "[host] @COMPOSED {}",
-                    json_object!("url": document.url(), "number": number, "what": format!("{of:?}"))
-                );
+            solving::Said::Composed(number, came) => {
+                for view in self.views.values_mut() {
+                    view.changed |= view.panel.composed(number, &came);
+                }
             }
             solving::Said::Threw(what, on) => eprintln!(
                 "[host] @THREW {}",
@@ -4214,7 +4236,8 @@ impl Session {
         let of = &self.tabs[self.tabs.active(at)];
         match of.solved.map(|(page, _)| self.solving.standing(page)) {
             None if of.history.is_loading() => Solver::Running,
-            None | Some(solving::Standing::Done) => Solver::Done,
+            None => Solver::None,
+            Some(solving::Standing::Done) => Solver::Done,
             Some(solving::Standing::Works) => Solver::Running,
             Some(solving::Standing::Gone) => Solver::Stopped,
             Some(solving::Standing::Paused) => Solver::Paused,
@@ -4242,6 +4265,8 @@ impl Session {
             return;
         }
         let solver = self.solver(at);
+        let solved = self.tabs[self.tabs.active(at)].solved;
+        let done = solved.map(|(page, _)| (self.solving.number(page), solver == Solver::Done));
         let view = self.views.get_mut(&at).expect("just seen");
         let tab = self.tabs.active(at);
         let page = self.tabs[tab].history.current_url();
@@ -4250,13 +4275,28 @@ impl Session {
             &mut self.zone,
             &self.speakers,
             page,
-            solver,
+            (solver, done),
         );
         if let Some(copied) = view.panel.take_copied() {
             (view.copied, view.changed) = (Some(copied), true);
         }
         view.changed |= view.news_at().is_some_and(|at| at <= Instant::now());
         view.changed |= view.tells_at.is_some_and(|at| at <= Instant::now());
+        while let Some(asks) = view.panel.take_asks() {
+            view.changed = true;
+            match asks {
+                send_form::Asks::Composes(of, set, renewed) => {
+                    let zone = &mut self.zone;
+                    let cookies = |document: &DocumentRecord| {
+                        let site = Site::of_origin(document.origin());
+                        zone.document_cookies((document, &site))
+                    };
+                    let number = self.solving.composes(&of, &set, &renewed, cookies);
+                    view.panel.composes(number);
+                }
+                send_form::Asks::Stops(of, number) => self.solving.stops_composing(&of, number),
+            }
+        }
         for (n, leaving) in view.panel.take_sends() {
             let fetch = match leaving {
                 Leaving::First(mut request, site) => {
@@ -4321,6 +4361,16 @@ impl Session {
         let tab = self.tabs.active(at);
         if is_press {
             self.tabs[tab].budget.acts();
+        }
+        let is_elsewhere = match &act {
+            PersonAct::On(Act::MarkerColour(_)) | PersonAct::Key(_) => false,
+            PersonAct::Points(field, points) => {
+                *field != Field::Marker && matches!(points, Points::Press { .. })
+            }
+            _ => is_press,
+        };
+        if is_elsewhere {
+            self.keeps_marking(tab);
         }
         let view = self
             .views
@@ -4490,7 +4540,14 @@ impl Session {
                 self.are_changed();
                 self.lets_go(stream);
             }
-            PersonAct::On(Act::Address | Act::DialogField(_)) => {
+            PersonAct::On(Act::Marker) => self.marks(tab),
+            PersonAct::On(Act::MarkerColour(colour)) => {
+                if let Some(marking) = &mut self.tabs[tab].marking {
+                    marking.has(colour);
+                    self.is_changed(tab);
+                }
+            }
+            PersonAct::On(Act::Address | Act::MarkerField | Act::DialogField(_)) => {
                 unreachable!("the pointer is in a line there, which `PersonAct::Points` says");
             }
             PersonAct::On(act) => {
@@ -4518,8 +4575,65 @@ impl Session {
         let tab = &self.tabs[self.tabs.active(at)];
         let is_in_page = |view: &View| view.is_in_page || !view.is_panel_open;
         let is_finding = tab.find.as_ref().is_some_and(|find| find.has_keys);
-        let is_own = tab.editing.is_some() || tab.dialog.is_some() || is_finding;
+        let is_written = tab.editing.is_some() || tab.marking.is_some();
+        let is_own = is_written || tab.dialog.is_some() || is_finding;
         !is_own && self.views.get(&at).is_some_and(is_in_page)
+    }
+
+    /// The exact origin of the page whose address the person sees: that of the zone's record of its document, and before a new one is there no
+    /// other than that. None of one that is no one else's.
+    fn marked(&self, tab: TabId) -> Option<PermittedOrigin> {
+        let of = &self.tabs[tab];
+        let stands = of.stands.as_ref().filter(|_| of.solved.is_some())?;
+        let is_ongoing = of.history.shows_ongoing(false);
+        let is_its = |address: Url| origin_of_url(&address) == stands.origin;
+        let is_there = !is_ongoing || of.address().is_some_and(is_its);
+        PermittedOrigin::of(&stands.origin).filter(|_| is_there)
+    }
+
+    /// The person writes the marker of the page's origin, in its place.
+    fn marks(&mut self, tab: TabId) {
+        let view = self.tabs.of(tab).and_then(|at| self.views.get_mut(&at));
+        let Some(view) = view.filter(|view| !view.is_full) else {
+            return;
+        };
+        view.is_in_page = false;
+        view.panel.leave_field();
+        let Some(origin) = self.marked(tab) else {
+            return;
+        };
+        let of = &mut self.tabs[tab];
+        of.editing = None;
+        if let Some(find) = &mut of.find {
+            find.has_keys = false;
+        }
+        of.marking = Some(Marking::of(&self.markers, origin));
+        self.is_changed(tab);
+    }
+
+    /// They have written it, and do something else.
+    fn keeps_marking(&mut self, tab: TabId) {
+        if let Some(marking) = self.tabs[tab].marking.take() {
+            marking.ends(&mut self.markers);
+            // Another window may have a page of that origin.
+            self.are_changed();
+        }
+    }
+
+    fn marking_key(&mut self, tab: TabId, key: &Key) {
+        let Some(marking) = &mut self.tabs[tab].marking else {
+            unreachable!("asked while there is one");
+        };
+        match &key.key[..] {
+            "Escape" => self.tabs[tab].marking = None,
+            "Enter" => self.keeps_marking(tab),
+            _ => _ = marking.field.key(key),
+        }
+        let is_done = self.tabs[tab].marking.is_none();
+        if let Some(view) = self.view_mut(tab) {
+            view.is_in_page |= is_done;
+        }
+        self.is_changed(tab);
     }
 
     /// The bar opens with the words that were looked for last, or has the keys again.
@@ -4527,6 +4641,7 @@ impl Session {
         if self.tabs[tab].solved.is_none() {
             return;
         }
+        self.keeps_marking(tab);
         self.tabs[tab].editing = None;
         match &mut self.tabs[tab].find {
             Some(find) => {
@@ -4806,7 +4921,11 @@ impl Session {
             }
             return;
         }
-        if self.tabs[tab].editing.is_some() {
+        if self.tabs[tab].marking.is_some() {
+            if key.pressed {
+                self.marking_key(tab, key);
+            }
+        } else if self.tabs[tab].editing.is_some() {
             if key.pressed {
                 self.edit(tab, key);
             }
@@ -4928,11 +5047,7 @@ impl Session {
                 self.opens_empty(at);
                 return;
             }
-            Command::NewWindow => {
-                let tab = Tab::new(self.solving.tab());
-                let tab = self.opens_beside(tab);
-                return self.names_address(tab);
-            }
+            Command::NewWindow => return self.opens_window_empty(),
             Command::CloseTab => return self.closes(tab, true),
             Command::CloseWindow => return self.window_closes(at),
             Command::RestoreTab => return self.restores_tab(at),
@@ -4948,6 +5063,7 @@ impl Session {
                 return;
             }
             Command::Find => return self.opens_find(tab),
+            Command::Marker => return self.marks(tab),
             Command::FindNext(is_on) => {
                 if self.tabs[tab].find.is_none() {
                     self.opens_find(tab);
@@ -5081,6 +5197,9 @@ impl Session {
             | Act::DialogOther
             | Act::DialogCloses
             | Act::Site
+            | Act::Marker
+            | Act::MarkerField
+            | Act::MarkerColour(_)
             | Act::DialogTurn(_)
             | Act::EndsLine(_) => {
                 unreachable!("they were taken before");
@@ -5092,9 +5211,11 @@ impl Session {
     fn edits_address(&mut self, at: BrowserId) -> &mut Omnibox {
         let view = self.views.get_mut(&at);
         let view = view.expect("the person acts in a window");
-        view.is_in_page = false;
+        // Once the bar has the keys no more, the page has them.
+        view.is_in_page = true;
         view.panel.leave_field();
         let tab = self.tabs.active(at);
+        self.keeps_marking(tab);
         let of = &mut self.tabs[tab];
         of.refused = None;
         let address = of.address_text();
@@ -5126,6 +5247,11 @@ impl Session {
                     && !has_selected
                 {
                     self.edits_address(at).edit.selects_all();
+                }
+            }
+            Field::Marker => {
+                if let Some(marking) = &mut self.tabs[tab].marking {
+                    marking.field.points(points);
                 }
             }
             Field::Find => {
@@ -5231,6 +5357,12 @@ impl Session {
         let asks = self.host_asks(at);
         let active = self.tabs.active(at);
         let has_site = self.tabs[active].solved.is_some() && self.site_of(active).is_some();
+        let marking = self.tabs[active].marking.as_ref();
+        let marker = self.marked(active);
+        let marker = marker.map(|of| marker::Shown::of(&self.markers, &of, marking));
+        let colour = |id: TabId| Some(self.markers.of(&self.marked(id)?)?.colour);
+        let ids = self.tabs.strip(at).ids();
+        let colours: BTreeMap<TabId, _> = ids.filter_map(|id| Some((id, colour(id)?))).collect();
         let Some(view) = self.views.get_mut(&at).filter(|view| view.changed) else {
             return;
         };
@@ -5274,7 +5406,11 @@ impl Session {
         let is_panel_gone = view.panel_page.own.is_gone();
         let is_live = |root: Root| self.solving.is_live(root.0);
         let tabs = self.tabs.strip(at).all();
-        let tabs: Vec<TabShown> = tabs.map(|(id, tab)| shown(id, tab, is_live)).collect();
+        let one = |(id, tab): (TabId, &Tab)| TabShown {
+            marker: colours.get(&id).copied(),
+            ..shown(id, tab, is_live)
+        };
+        let tabs: Vec<TabShown> = tabs.map(one).collect();
         let address = of.history.current_url().unwrap_or_default();
         let title = Some(of.title.trim()).filter(|title| !title.is_empty());
         let title = named(title.unwrap_or(&of.address_text()));
@@ -5305,6 +5441,7 @@ impl Session {
             is_panel_gone,
             is_panel_written: view.panel.is_written() && !view.is_in_page,
             has_site,
+            marker,
             zoom,
             dialog,
             downloads: view
@@ -5377,6 +5514,7 @@ fn shown(id: TabId, tab: &Tab, is_live: impl Fn(Root) -> bool) -> TabShown {
         is_insecure: tab.is_insecure(),
         title: tab.title.trim().to_owned(),
         is_loading: tab.history.is_loading() || is_open,
+        marker: None,
     }
 }
 

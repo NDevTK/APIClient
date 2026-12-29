@@ -29,7 +29,7 @@ use std::sync::Arc;
 use std::task::Poll;
 
 /// What a rule asks, each with a declaration that nothing else has.
-const SELECTORS: [&str; 90] = [
+const SELECTORS: [&str; 96] = [
     ".a:has(.b) .c",
     ".b:has(> .c) + *",
     "p:is(:where(.a):has(.c) *)",
@@ -49,6 +49,12 @@ const SELECTORS: [&str; 90] = [
     "span:only-child",
     "li:nth-child(2n)",
     "li:nth-last-of-type(2) .b",
+    "div > :nth-child(odd)",
+    ".a > p + :first-of-type",
+    ":is(.a > :nth-last-child(2)) + *",
+    ".b > i:nth-child(2) u",
+    ".a:only-of-type ~ .b",
+    "ul :not(:last-of-type) > .c",
     ".c:nth-child(2 of .a)",
     ":empty",
     ".a:empty + *",
@@ -327,7 +333,8 @@ fn a_change_costs_what_it_reaches() {
 #[test]
 fn a_change_is_none_of_a_state() {
     const CSS: &[u8] = b"body:hover * { top: 1px } :focus + * { left: 1px } :hover ~ * u { left: 2px } .open .menu { left: 1px }\n\
-                         :disabled > * { top: 2px } body:not(:hover) > :first-child b { color: red } p:empty + * { top: 3px }";
+                         :disabled > * { top: 2px } body:not(:hover) > :first-child b { color: red } p:empty + * { top: 3px }\n\
+                         .open > :nth-child(5n+1) { left: 3px } u:nth-last-child(2) { left: 4px } b:last-of-type i { left: 5px }";
     let items = "<li><b>x</b><i>y</i>".repeat(3300);
     let html = format!("<!doctype html><body><p class=menu><u>x</u></p><ul>{items}</ul><p></p><p>");
     let mut page = Page::parse(&html);

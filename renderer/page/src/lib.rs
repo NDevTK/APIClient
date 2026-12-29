@@ -30,7 +30,7 @@ pub use renderer_web::context_menu::Choice;
 use renderer_web::cookie;
 pub use renderer_web::editing::composition::Composes;
 use renderer_web::filling;
-pub use renderer_web::filling::Sort as Entered;
+pub use renderer_web::filling::{Offers, Sort as Entered};
 use renderer_web::frames::Frame;
 pub use renderer_web::history::Steps;
 use renderer_web::load_timing;
@@ -208,12 +208,20 @@ pub fn heap(ceiling: usize) -> Arc<Heap> {
     Heap::new(&ALL_KINDS.concat(), ceiling)
 }
 
+/// A field that a person fills, by its place and its selector: how, and the name of the source that says with what.
+pub struct FilledField {
+    pub place: Vec<u32>,
+    pub selector: String,
+    pub how: Entered,
+    pub source: Name,
+    pub offers: Option<Offers>,
+}
+
 /// Fields of a page that a person fills together: see [`Pages::takes_entries`]. Each element has its place and its selector.
 pub struct Entries {
     /// What the first field is, as [`person::kind`] has it.
     pub kind: Name,
-    /// Each with how it is filled and the name of the source.
-    pub fields: Vec<(Vec<u32>, String, Entered, Name)>,
+    pub fields: Vec<FilledField>,
     /// Each with its kind.
     pub buttons: Vec<(Vec<u32>, String, Name)>,
 }
@@ -785,7 +793,13 @@ impl<'s> Pages<'s> {
                 .into_iter()
                 .map(|field| {
                     let (place, selector) = placed(field.at);
-                    (place, selector, field.sort, field.source)
+                    FilledField {
+                        place,
+                        selector,
+                        how: field.sort,
+                        source: field.source,
+                        offers: field.offers,
+                    }
                 })
                 .collect(),
             buttons: { group.buttons }
@@ -978,13 +992,21 @@ impl<'s> Pages<'s> {
             }
             Answer::Media(facts) => request::media(mem, facts),
             Answer::Elsewhere => Value::TRUE,
-            Answer::Kept(done) => return request::kept(&mut self.interpreter, mem, id, &done),
+            Answer::Kept(done) => {
+                request::kept(&mut self.interpreter, mem, id, &done);
+                return Pages::has_news(world);
+            }
         };
         request::numbered(&self.interpreter, mem, id, number, referrer.as_deref());
         request::answer(&mut self.interpreter, mem, id, answer);
         if let Some(row) = row.filter(|_| goes_on) {
             load_timing::is_over_later(&mut self.interpreter, mem, (id, row), sizes);
         }
+        Pages::has_news(world);
+    }
+
+    /// Something came for the page, so it may have a task before the one that it waited for.
+    fn has_news(world: &mut World) {
         let page = world.anchor::<Page>();
         world.mem.edit(page).waited = 0;
     }
@@ -1016,8 +1038,7 @@ impl<'s> Pages<'s> {
             _ => {}
         }
         request::hears(&mut self.interpreter, &mut world.mem, id, comes);
-        let page = world.anchor::<Page>();
-        world.mem.edit(page).waited = 0;
+        Pages::has_news(world);
     }
 
     /// What the page said on a socket ([`Sent::says`]) was heard, and its bytes are kept no longer.
@@ -1104,6 +1125,11 @@ impl<'s> Pages<'s> {
     /// How many elements the looks for the largest paint and for shifts of the layout came to so far, on whatever path.
     pub fn looked(&mut self) -> usize {
         thread(&mut self.interpreter).looks.came_to
+    }
+
+    /// The same of targets of IntersectionObservers that were looked at.
+    pub fn crossed(&mut self) -> usize {
+        thread(&mut self.interpreter).looks.targets
     }
 
     /// Goes on until the page rests.

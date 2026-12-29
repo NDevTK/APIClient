@@ -83,6 +83,19 @@ pub struct Line {
 }
 
 impl Text {
+    /// One line that is cut where its room ends, of which no more is asked for than may be seen.
+    fn cut(own: Type, [high, room]: [f32; 2], (text, ink): (&str, u32)) -> Text {
+        Text {
+            text: text.chars().take(LETTERS).collect(),
+            size: own.size,
+            high: high.round() as u32,
+            room: room as u32,
+            ink,
+            fits: Fits::Cut,
+            is_address: false,
+        }
+    }
+
     fn is_rtl(&self) -> bool {
         let first = || self.text.chars().find_map(|c| strong(c.into()));
         !self.is_address && first() == Some(true)
@@ -326,19 +339,8 @@ impl OwnTexts {
     ) -> f32 {
         let room = (within.right - within.left).max(0.0);
         if !draws(text) && room >= 1.0 {
-            let found = self.find(
-                whose,
-                Text {
-                    // What is seen of a longer one is its beginning.
-                    text: text.chars().take(LETTERS).collect(),
-                    size: own.size,
-                    high: (within.bottom - within.top).round() as u32,
-                    room: room as u32,
-                    ink,
-                    fits: Fits::Cut,
-                    is_address: false,
-                },
-            );
+            let high = within.bottom - within.top;
+            let found = self.find(whose, Text::cut(own, [high, room], (text, ink)));
             match found {
                 Found::There(line) => {
                     line.draw(sheet, [within.left, within.top]);
@@ -351,6 +353,24 @@ impl OwnTexts {
         let text = own.cut(text, room);
         let baseline = own.baseline(within.top, within.bottom);
         sheet.text(own, [within.left, baseline], &text, ink)
+    }
+
+    /// How wide `says` draws a text in a place so high and wide, or none as long as a renderer did not say it.
+    pub fn wide(
+        &mut self,
+        own: Type,
+        whose: Writer,
+        [high, room]: [f32; 2],
+        (text, ink): (&str, u32),
+    ) -> Option<f32> {
+        if draws(text) {
+            return Some(own.width(text).min(room));
+        }
+        match self.find(whose, Text::cut(own, [high, room], (text, ink))) {
+            Found::There(line) => Some(line.size[0] as f32),
+            Found::Comes => None,
+            Found::Never => Some(own.width(text).min(room)),
+        }
     }
 
     /// Has a text of several lines be drawn.
@@ -397,6 +417,14 @@ impl OwnTexts {
             is_address: false,
         };
         _ = self.find(Writer::Person, text);
+    }
+
+    /// Whether each text that the window has is drawn, or will not be.
+    pub fn is_whole(&self) -> bool {
+        self.of.iter().all(|of| {
+            let is_there = |number: &u32| of.all.iter().any(|line| line.number == *number);
+            of.is_gone || of.asked.iter().all(|(number, _)| is_there(number))
+        })
     }
 
     /// The person may write in a line of these from now on.

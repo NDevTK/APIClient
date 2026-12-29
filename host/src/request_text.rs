@@ -63,7 +63,6 @@ pub struct Input {
     pub attacker: bool,
     pub example: Option<String>,
     pub domain: Domain,
-    pub others: Vec<String>,
 }
 
 /// One line of the body as the panel shows it.
@@ -76,6 +75,8 @@ pub struct Line {
 /// A member of the body as the panel shows it, a container before what it holds.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Member {
+    /// Its node in the body, if it is one.
+    pub at: Option<usize>,
     /// How many containers of the body hold it.
     pub depth: usize,
     /// Its name, or its place in a list from 0 on.
@@ -118,6 +119,9 @@ fn mark_of(of: &Stands) -> Mark {
     }
 }
 
+/// The text that a path makes for one that nothing is asked of. Shown to a person it would read as a value.
+pub const MADE_TEXT: &str = "text";
+
 /// Whether nobody has the text: it has the look of what is to stand there.
 pub fn is_made(of: &Stands) -> bool {
     matches!(of.why, Why::Made | Why::Server(_))
@@ -159,6 +163,7 @@ fn leaves(around: &mut Vec<(String, usize, bool)>, depth: usize, to: &mut Vec<Me
     while around.len() > depth {
         let (.., has_more) = around.pop().expect("one is left");
         to.extend(has_more.then(|| Member {
+            at: None,
             depth: around.len(),
             name: String::new(),
             kind: "",
@@ -219,7 +224,7 @@ impl Names {
 pub struct RequestText {
     pub method: String,
     pub address: String,
-    /// The address as a list labels it, every part the page does not fix by a name (`unnamed_part`), an example or not.
+    /// The address as a list labels it, every part the page does not fix by a name, an example or not.
     pub template: String,
     /// The mark of each address part a param is, with its name.
     pub address_values: Vec<(String, String, Mark)>,
@@ -252,25 +257,50 @@ fn as_it_is(s: &str) -> String {
     s.to_owned()
 }
 
-/// What a reader calls the part of an address after `part`, which the page's code names nothing: one of them by its
-/// identifier where `part` reads as a plural. A guess about the page, so a label and never a request's text.
-pub fn unnamed_part(part: &str) -> String {
-    let one = if let Some(stem) = part.strip_suffix("ies") {
-        Some(format!("{stem}y"))
+/// The identifier of one of those that `many` is the plural of. A guess about the page, so a label and never a request's text.
+pub fn one_of(many: &str) -> Option<String> {
+    let one = if let Some(stem) = many.strip_suffix("ies") {
+        format!("{stem}y")
     } else if ["sses", "xes", "ches", "shes"]
         .iter()
-        .any(|e| part.ends_with(e))
+        .any(|e| many.ends_with(e))
     {
-        part.strip_suffix("es").map(str::to_owned)
-    } else if ["ss", "us", "is"].iter().any(|e| part.ends_with(e)) {
-        None
+        many.strip_suffix("es")?.to_owned()
+    } else if ["ss", "us", "is"].iter().any(|e| many.ends_with(e)) {
+        return None;
     } else {
-        part.strip_suffix('s').map(str::to_owned)
+        many.strip_suffix('s')?.to_owned()
     };
-    match one.filter(|o| o.len() > 1) {
-        Some(one) => format!("{one} id"),
-        None => format!("{part} value"),
+    let is_word = one.len() > 1 && one.chars().all(|c| c.is_alphabetic() || "-_".contains(c));
+    is_word.then(|| format!("{one} id"))
+}
+
+/// What a reader calls the part of a path that the endpoint's template has this name for.
+pub fn part_name(name: &str) -> String {
+    let id = name.strip_suffix(" id").and_then(one_of);
+    let value = || {
+        let before = name.strip_suffix(" value")?;
+        Some(one_of(before).unwrap_or_else(|| "value".to_owned()))
+    };
+    id.or_else(value).unwrap_or_else(|| name.to_owned())
+}
+
+/// What a reader calls a part of an address that the page's code names nothing, behind `before`: the parameter whose value it is, one of
+/// those that the segment before it is a plural of, or in a word where it comes from.
+fn unnamed(before: &str, unknown: &Unknown) -> String {
+    let path = match before.split_once("://") {
+        Some((_, rest)) => rest.split_once('/').map_or("", |(_, path)| path),
+        None => before,
+    };
+    let parameter = path.strip_suffix('=');
+    let parameter = parameter.and_then(|path| path.rsplit(['?', '&']).next());
+    if let Some(name) = parameter.filter(|name| !name.is_empty()) {
+        return plain_words::decoded(name);
     }
+    let many = path.strip_suffix('/');
+    let many = many.and_then(|path| path.rsplit('/').next());
+    let one = many.and_then(|many| one_of(short(many)));
+    one.unwrap_or_else(|| unknown.word().unwrap_or("value").to_owned())
 }
 
 /// Whether `sent` can be what `spans` spell: it begins and ends with the page's own bytes there.
@@ -323,7 +353,6 @@ impl RequestText {
                 attacker: u.is_attackers(),
                 example: s.text.clone(),
                 domain: leaf.map(|l| l.domain.clone()).unwrap_or_default(),
-                others: leaf.map(|l| l.others.clone()).unwrap_or_default(),
             });
             mark = mark.and(match (&s.text, &s.stands) {
                 (Some(_), _) => Mark::Example,
@@ -379,14 +408,14 @@ impl RequestText {
         };
         // The containers around a node, each with its name, how many of its nodes were there, and whether it has others.
         let mut around = vec![("value".to_owned(), 0, is_known && body.is_open)];
-        let nodes = if is_known { &b.nodes[1..] } else { &b.nodes };
-        for n in nodes {
+        for (node, n) in b.nodes.iter().enumerate().skip(usize::from(is_known)) {
             leaves(&mut around, n.depth.max(1), &mut all);
             let (holder, count, _) = around.last_mut().expect("the body holds each");
             let (holder, at) = (holder.clone(), std::mem::replace(count, *count + 1));
             let (name, wanted) = self.name_of(n, &holder);
             let name = name.or_else(|| wire_body::label(n));
             let mut one = Member {
+                at: Some(node),
                 depth: n.depth.saturating_sub(1),
                 name: name.unwrap_or_else(|| match n.depth {
                     0 => "body".to_owned(),
@@ -452,15 +481,19 @@ impl RequestText {
         all
     }
 
-    /// The JSON text of `b`, a value a line and two spaces a level.
-    fn json(&mut self, b: &Composed) -> Vec<Line> {
+    /// `b` as JSON for a reader, a value a line and two spaces a level, and as the page's code wrote it, which a server may have a signature
+    /// of.
+    ///
+    /// Residual. Not covered: a text that `JSON.stringify()` would write otherwise, as one with spaces. The next diff builds: the page's own
+    /// text between the values in the record. Absence shows as: a signed request with such a body that the server refuses.
+    fn json(&mut self, b: &Composed) -> (Vec<Line>, String) {
         struct Open {
             left: usize,
             close: char,
             name: String,
         }
         let mut open: Vec<Open> = Vec::new();
-        let mut lines = Vec::new();
+        let (mut lines, mut whole) = (Vec::new(), String::new());
         for n in &b.nodes {
             let comma = open.last_mut().is_some_and(|o| {
                 o.left -= 1;
@@ -471,6 +504,7 @@ impl RequestText {
             let mut text = "  ".repeat(n.depth);
             if let Some(name) = &name {
                 let _ = write!(text, "{}: ", quoted(name));
+                let _ = write!(whole, "{}:", quoted(name));
             }
             let mut mark = None;
             let container = match &n.value {
@@ -481,14 +515,17 @@ impl RequestText {
                 NodeValue::Leaf(leaf) => {
                     let (s, m) = self.json_leaf(leaf, &wanted);
                     text.push_str(&s);
+                    whole.push_str(&s);
                     mark = Some(m);
                     None
                 }
             };
             if let Some((k, start, end)) = container {
                 text.push(start);
+                whole.push(start);
                 if k == 0 {
                     text.push(end);
+                    whole.push(end);
                 } else {
                     open.push(Open {
                         left: k,
@@ -501,19 +538,22 @@ impl RequestText {
             }
             if comma {
                 text.push(',');
+                whole.push(',');
             }
             lines.push(Line { mark, text });
             while open.last().is_some_and(|o| o.left == 0) {
                 let o = open.pop().expect("one is open");
                 let mut text = "  ".repeat(open.len());
                 text.push(o.close);
+                whole.push(o.close);
                 if open.last().is_some_and(|p| p.left > 0) {
                     text.push(',');
+                    whole.push(',');
                 }
                 lines.push(Line { mark: None, text });
             }
         }
-        lines
+        (lines, whole)
     }
 
     /// The entries of a form, each with its name and value through `write`, and its node.
@@ -614,7 +654,6 @@ impl RequestText {
                     attacker: u.is_attackers(),
                     example: s.bytes.is_some().then(|| hex.trim_end().to_owned()),
                     domain: s.domain.clone(),
-                    others: Vec::new(),
                 });
             }
             match (&mut all, bytes) {
@@ -712,12 +751,9 @@ impl RequestText {
                 return;
             }
             (Encoding::Json, _) => {
-                self.body_lines = self.json(b);
-                self.body_lines
-                    .iter()
-                    .map(|l| l.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n")
+                let (lines, whole) = self.json(b);
+                self.body_lines = lines;
+                whole
             }
             (Encoding::Text, NodeValue::Fields(_)) => {
                 let entries = self.pairs(b, as_it_is);
@@ -775,7 +811,6 @@ impl RequestText {
             attacker: unknown.is_attackers(),
             example: Some(read(example)),
             domain: p.domain.clone(),
-            others: p.examples.iter().skip(1).map(|e| read(&e.text)).collect(),
         });
         (example.clone(), mark)
     }
@@ -795,7 +830,6 @@ impl RequestText {
             attacker: unknown.is_attackers(),
             example: known.clone(),
             domain: Domain::default(),
-            others: Vec::new(),
         });
         self.method = known.unwrap_or_else(|| format!("<{name}>"));
     }
@@ -823,16 +857,14 @@ impl RequestText {
 
     fn compose_address(&mut self, a: &ApiRow) {
         let (mut out, mut template) = (String::new(), String::new());
-        // The last part of the path the page's own bytes name.
-        let mut part = "address";
+        // Where the label begins of the unknown that the next part touches, and whether something names it: those that touch are one there.
+        let mut label_at: Option<(usize, bool)> = None;
         // What was before the parameter that was left out last.
         let mut cut: Option<char> = None;
         let mut begins: Begins = None;
         for (k, s) in a.address.iter().enumerate() {
             if s.unknown.is_none() {
                 let own = s.text.as_deref().expect("the page's own part has a text");
-                let named = |p: &&str| p.contains(char::is_alphanumeric);
-                part = own.rsplit('/').find(named).map_or(part, short);
                 let sign = cut.take().filter(|_| own.starts_with('&'));
                 let own = match sign {
                     Some(sign) => format!("{sign}{}", &own[1..]),
@@ -844,12 +876,18 @@ impl RequestText {
                 }
                 out.push_str(&own);
                 template.push_str(&own);
+                label_at = label_at.filter(|_| own.is_empty());
                 continue;
             }
-            // Where nothing names it, it is called after the part of the path before it.
-            let member = s.name().map(str::to_owned);
-            let label = member.clone().unwrap_or_else(|| unnamed_part(part));
-            let wanted = member.unwrap_or_else(|| format!("{part}-value"));
+            let is_named = s.name().is_some();
+            let label = match (s.name(), &s.unknown) {
+                (None, Some(unknown)) => unnamed(&template, unknown),
+                (name, _) => name.unwrap_or_default().to_owned(),
+            };
+            let wanted = match is_named {
+                true => label.clone(),
+                false => label.replace(' ', "-"),
+            };
             let next = a.address.get(k + 1).and_then(|next| next.text.as_deref());
             let is_whole = next.is_none_or(|next| next.starts_with(['&', '#']));
             let is_value = out.ends_with('=') && template.ends_with('=');
@@ -858,12 +896,17 @@ impl RequestText {
                 cut = out[at..].chars().next();
                 out.truncate(at);
                 template.truncate(in_template);
-                self.leaves_out(wanted);
+                self.leaves_out(label);
                 continue;
             }
             let (text, mark) = self.spans(std::slice::from_ref(s), &wanted, None, as_it_is);
-            let _ = write!(template, "<{label}>");
-            self.address_values.push((wanted, text.clone(), mark));
+            let (at, was_named) = label_at.unwrap_or((template.len(), false));
+            if at == template.len() || is_named && !was_named {
+                template.truncate(at);
+                let _ = write!(template, "<{label}>");
+            }
+            label_at = Some((at, was_named || is_named));
+            self.address_values.push((label, text.clone(), mark));
             out.push_str(&text);
         }
         let mut sep = if out.contains('?') { '&' } else { '?' };
@@ -1266,8 +1309,7 @@ mod tests {
         assert_eq!(
             r.body,
             Some(Payload::Text(
-                "{\n  \"role\": \"<role>\",\n  \"page\": 1,\n  \"tags\": [\n    \"a\\\"\\n\",\n    \"u-x'y\"\n  ],\n  \"none\": {}\n}"
-                    .to_owned()
+                r#"{"role":"<role>","page":1,"tags":["a\"\n","u-x'y"],"none":{}}"#.to_owned()
             ))
         );
         let marks: Vec<_> = r.body_lines.iter().filter_map(|l| l.mark).collect();
@@ -1382,19 +1424,59 @@ mod tests {
         assert_eq!(RequestText::new(&a).method, "POST");
     }
 
-    /// A part no code names is labelled by the plural before it, which is a label alone: the address that is copied and
-    /// sent keeps a placeholder of its own.
+    /// A part no code names is labelled by what is before it or by where it comes from, and those that touch are one. The address that is copied
+    /// and sent keeps a placeholder for each.
     #[test]
     fn an_unnamed_part_of_an_address() {
-        for (part, label) in [
-            ("alerts", "alert id"),
-            ("companies", "company id"),
-            ("boxes", "box id"),
-            ("status", "status value"),
-            ("address", "address value"),
-            ("me", "me value"),
+        for (many, one) in [
+            ("alerts", Some("alert id")),
+            ("companies", Some("company id")),
+            ("boxes", Some("box id")),
+            ("status", None),
+            ("address", None),
+            ("me", None),
         ] {
-            assert_eq!(unnamed_part(part), label);
+            assert_eq!(one_of(many).as_deref(), one);
+            let name = one.unwrap_or("value");
+            assert_eq!(part_name(&format!("{many} value")), name);
+        }
+        let mut a = record("text/plain", Encoding::Text, Vec::new());
+        a.body = None;
+        let hole = |source: &str| Span {
+            text: None,
+            unknown: Some(tests_unknown(false, source, &[])),
+            ..Span::default()
+        };
+        for (address, template) in [
+            (
+                vec![
+                    Span::own("https://b.test"),
+                    hole("location.pathname"),
+                    hole("x"),
+                ],
+                "https://b.test<path>",
+            ),
+            (
+                vec![Span::own("/search"), hole("location.search")],
+                "/search<query>",
+            ),
+            (
+                vec![
+                    Span::own("/orders/"),
+                    hole("x"),
+                    hole("x"),
+                    Span::own("/of/"),
+                    hole("x"),
+                ],
+                "/orders/<order id>/of/<value>",
+            ),
+            (vec![Span::own("/a?page="), hole("x")], "/a?page=<page>"),
+        ] {
+            let holes = address.iter().filter(|of| of.unknown.is_some()).count();
+            a.address = address;
+            let r = RequestText::new(&a);
+            assert_eq!(r.template, template);
+            assert_eq!(r.address_values.len(), holes);
         }
     }
 

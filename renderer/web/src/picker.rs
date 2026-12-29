@@ -278,7 +278,7 @@ pub fn opens(s: &mut Step<'_, '_>) -> Next {
 fn framed(is_dark: bool, sheet: &str) -> String {
     let scheme = if is_dark { "dark" } else { "light" };
     format!(
-        "<!doctype html><meta name=\"color-scheme\" content=\"only {scheme}\"><style>{sheet}</style><body>"
+        "<!doctype html><html class={scheme}><meta name=\"color-scheme\" content=\"only {scheme}\"><style>{sheet}</style><body>"
     )
 }
 

@@ -84,7 +84,7 @@ use crate::site_store::Kept;
 use crate::visit;
 use apiclient_zone::chrome_request::CacheMode;
 
-pub use composing::Composed;
+pub use composing::{Composed, Renewed, Set};
 pub use frames::Framed;
 use frames::{Around, Container, Far, Going};
 use history::Coming;
@@ -1439,6 +1439,11 @@ impl Solving {
     pub fn solves(&self, page: PageId) -> PageId {
         let of = self.pages.get(&page).and_then(|of| of.solved_with.as_ref());
         of.map_or(page, |again| again.of)
+    }
+
+    /// The number that its records have for it: see `MadeBy`.
+    pub fn number(&self, page: PageId) -> u64 {
+        self.solves(page).0
     }
 
     /// How many bytes one more solver has where the machine has `room` left for them, for which the oldest end where they are too many. None
@@ -4058,9 +4063,6 @@ impl Visited {
                     Some(composed) => Said::Composed(number, composed),
                     None => return self.breaks(is_visits, "a request that nobody has made again"),
                 },
-                // Residual: another example of a record is not shown. The store is to add it to the row's; it shows as a
-                // parameter with one value where the page compares it with several.
-                Long::Sighting { .. } => return None,
                 Long::Text { text } => {
                     worker.told.entry(document).or_default().text(&text);
                     return None;
@@ -4199,6 +4201,9 @@ impl Visited {
             let headers: Vec<_> = headers.map(|of| (&of.name[..], &of.value[..])).collect();
             if !shapes::is_form(&to.method, &headers, to.body.is_some()) {
                 return Err(format!("a navigation by {:?} with {headers:?}", to.method));
+            }
+            if shapes::posts_in_sandbox(&to.method, record.sandbox) {
+                return Err("a form that the sandbox forbids".to_owned());
             }
         }
         let record = record.clone();
