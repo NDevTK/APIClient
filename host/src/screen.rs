@@ -52,6 +52,8 @@ pub struct Shown {
     pub is_panel_open: bool,
     /// The window has the whole screen, and the page all of it.
     pub is_full: bool,
+    /// How often that was asked of it, or taken back.
+    pub asked: u32,
     /// See `full_screen::FullScreen::words`.
     pub full: Option<[String; 2]>,
     /// It is a popup, whose page has nothing above it but its address.
@@ -592,6 +594,7 @@ mod tests {
             refused: None,
             is_panel_open: true,
             is_full: false,
+            asked: 0,
             full: None,
             is_popup: false,
             is_panel_gone: false,

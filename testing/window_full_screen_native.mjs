@@ -24,7 +24,8 @@ const PAGES = {
     <script>const name_ = 'page'; ${COMMON} const does = [${DOES.map((of) => `() => { ${of} }`)}]; onclick = () => does.shift()(); asks(a);</script>`,
   '/inner': `<!doctype html><body style="background:#a00;margin:0"><p id=p style="background:#aa0;height:100px;margin:0"></p>
     <script>const name_ = 'frame'; ${COMMON} onclick = () => document.fullscreenElement ? document.exitFullscreen() : asks(p);</script>`,
-  '/next': `<!doctype html><title>Next</title><script>const name_ = 'next'; ${COMMON} addEventListener('load', () => setTimeout(() => says('next', has()), 900));</script>`,
+  '/next': `<!doctype html><title>Next</title><script>const name_ = 'next'; ${COMMON} addEventListener('load', () => setTimeout(() => says('next', has()), 900)); onclick = () => { location = '/late' };</script>`,
+  '/late': `<!doctype html><title>Late</title><body style="margin:0"><div id=r style="height:100px"></div>${inner('f', 'allow=fullscreen')}<script>const name_ = 'late'; ${COMMON} onclick = () => asks(r); for (const kind of ['resize', 'fullscreenchange']) addEventListener(kind, () => { for (const until = performance.now() + 900; performance.now() < until;); }); addEventListener('load', () => setTimeout(() => says('late'), 900));</script>`,
 };
 
 const { step, seen, ends } = await scripted(args.host, (pathname, res) => {
@@ -50,4 +51,12 @@ await step('another tab takes it', [...page, 'wait 700', ...command('key t KeyT 
 await step('so does a question of the page', [...page, 'wait 2500', 'key Enter Enter 13'], [ON, 'answered ', OFF]);
 await step('a page that has it stands above no other', [...page, 'wait 300', ...ESCAPE], [ON, OFF]);
 await step('and the next one has its own size', page, [ON, `next none 1400x${900 - TOP} false`]);
+await step('a page', page, ['late']);
+// A window that a system makes larger, and back, long after the bars of the browser are gone, and a page that is long at the event.
+const LATE = 'fills 1600 1000 700';
+await step('it hears of it with the size that the window has then', [LATE, ...click(700, TOP + 50)], ['late change r 1600x1000 true']);
+await step('and once it has it no more', ESCAPE, [`late change none 1400x${900 - TOP} false`]);
+// The one around the frame is still long at hearing that it has the screen no more as this one asks for it.
+await step('and so does the document in a frame, behind a page that takes its time', click(150, TOP + 350), ['late change f 1600x1000 true', 'frame change p 1600x1000 true']);
+await step('both ways', click(700, 600), [`late change none 1400x${900 - TOP} false`, 'frame change none 300x200 false']);
 await ends();
