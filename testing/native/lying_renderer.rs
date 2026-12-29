@@ -2803,8 +2803,8 @@ fn loads_scripts(
     }
 }
 
-/// The script leaves, without the cookie that it was asked for with, and nothing else of a forced path does.
-fn a_solver_has_scripts_without_cookies(programs: &Programs) -> Result<(), String> {
+/// What a forced path asks for goes to the server as the visit's does, with the cookies that the rules have for it.
+fn a_solver_asks_as_a_visit(programs: &Programs) -> Result<(), String> {
     let has = Has {
         solver: true,
         ..Has::default()
@@ -2824,7 +2824,7 @@ fn a_solver_has_scripts_without_cookies(programs: &Programs) -> Result<(), Strin
         }
     });
     let mut host = Host::start(programs, "scripts", server, "/scripts", has);
-    let mut missing = vec!["/of-visit", "/script?with=a-query"];
+    let mut missing = vec!["/of-visit", "/script?with=a-query", "/behind"];
     while !missing.is_empty() {
         match host.next(Duration::from_secs(60)) {
             Some(Seen::Asked(path)) => missing.retain(|of| *of != path),
@@ -2832,14 +2832,12 @@ fn a_solver_has_scripts_without_cookies(programs: &Programs) -> Result<(), Strin
             seen => return Err(host.states(format!("{seen:?} before {missing:?}"))),
         }
     }
-    // It asked for the image first.
-    while host.next(Duration::from_millis(200)).is_some() {}
     host.stop()?;
     let cookies = cookies.lock().expect("no thread ended");
     let has_one = |path: &str| cookies.iter().find(|of| of.0 == path).map(|of| of.1);
     let all = ["/of-visit", "/script?with=a-query", "/behind"].map(has_one);
     match all {
-        [Some(true), Some(false), None] => Ok(()),
+        [Some(true), Some(true), Some(true)] => Ok(()),
         all => Err(format!("which had a cookie: {all:?}")),
     }
 }
@@ -2918,9 +2916,9 @@ fn main() {
     if let Err(why) = spells_as_the_zone(&programs) {
         failed.push(format!("a page that spells its address: {why}"));
     }
-    if let Err(why) = a_solver_has_scripts_without_cookies(&programs) {
+    if let Err(why) = a_solver_asks_as_a_visit(&programs) {
         failed.push(format!(
-            "a solver that asks for a script with cookies: {why}"
+            "a solver that asks for a script and an image: {why}"
         ));
     }
     failed.iter().for_each(|why| println!("FAIL {why}"));

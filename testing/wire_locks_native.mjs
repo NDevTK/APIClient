@@ -67,7 +67,7 @@ const ends = setInterval(() => {
   before = asked.join();
   holds.forEach((pid) => process.kill(pid, 'SIGKILL'));
 }, 300);
-const last = await hostSession(args, seed, { done: () => asked.includes('lock') && asked.includes('deleted'), ms: 30000, extra: ['--disable-popup-blocking', '--disable-solver'], line: (what, of) => { if (what === '@RENDERER' && of.url === seed && of.isVisit) holds = of.pids; } });
+const last = await hostSession(args, seed, { done: () => asked.includes('lock') && asked.includes('deleted'), ms: 30000, extra: ['--disable-popup-blocking'], line: (what, of) => { if (what === '@RENDERER' && of.url === seed && of.isVisit) holds = of.pids; } });
 clearInterval(ends);
 server.close();
 rows.push(['the lock and the database of a renderer that ends go to the page that waits', before === 'blocked' && asked.slice(1).sort().join() === 'deleted,lock', `${before} and then ${asked.slice(1)}`]);

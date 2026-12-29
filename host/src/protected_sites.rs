@@ -191,7 +191,7 @@ impl ProtectedSites {
     }
 
     /// The site is behind the password that was `asked` for and is known by `check`, and open. `was_isolated`: before that.
-    fn protects(&mut self, asked: &Asks, check: [u32; 8], was_isolated: bool) {
+    pub(crate) fn protects(&mut self, asked: &Asks, check: [u32; 8], was_isolated: bool) {
         self.known.get_or_insert(Known {
             cost: asked.cost,
             salt: asked.salt,

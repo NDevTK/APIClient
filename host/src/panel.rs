@@ -10,12 +10,10 @@ use apiclient_zone::record_store::RecordStore;
 use url::Url;
 
 use crate::confirmation::{Answer, Ask, Confirmation};
-use crate::egress_list::EgressList;
-use crate::fetch::{
-    FetchRequest, Grant, Outcome, Paused, Preview, Response, ZoneFetch, isomorphic,
-};
+use crate::fetch::pace::Fetched;
+use crate::fetch::{FetchRequest, Outcome, Paused, Preview, Response, ZoneFetch, isomorphic};
 use crate::gap_list::GapList;
-use crate::panel_state::{Count, PanelIntent, PanelState, Refusal, RowRef, Section, Solver, Tab};
+use crate::panel_state::{Count, PanelIntent, PanelState, RowRef, Section, Solver, Tab};
 use crate::person_send::Speaker;
 use crate::record_list::{Copied, RecordList};
 use crate::send_form::{Asks, Reply, Sent};
@@ -75,32 +73,24 @@ fn sent_outcome(o: &Outcome) -> Sent {
     }
 }
 
-/// A grant the zone asked the person to confirm: the ask's number, the origin and the values it permits there,
-/// exactly as the surface showed them.
-struct GrantAsk {
-    ask: u64,
-    origin: String,
-    permits: Vec<(&'static str, &'static str)>,
-}
-
 pub struct PanelView {
     link: ConfirmLink,
     tab: Tab,
     findings: RecordList,
     api: RecordList,
-    egress: EgressList,
     gaps: GapList,
     /// What the person types to filter every tab.
     filter: TextFilter,
     /// Where the solving stood as the last turn saw it.
     solver: Solver,
+    /// See `PanelState::spent`.
+    spent: Option<Fetched>,
     /// The state the window was last handed; None before the first.
     shown: Option<PanelState>,
     /// The row that the arrow keys stand on.
     cursor: Option<RowRef>,
     /// The asks made so far, and the one shown.
     asks: u64,
-    asked: Option<GrantAsk>,
     /// The send the person is asked to confirm, by its ask, as it was shown; and the ones they made that the zone has not
     /// begun.
     asked_send: Option<(u64, PendingSend)>,
@@ -150,14 +140,13 @@ impl PanelView {
             tab: Tab::Findings,
             findings: RecordList::new(Tab::Findings),
             api: RecordList::new(Tab::Api),
-            egress: EgressList::default(),
             gaps: GapList::default(),
             filter: TextFilter::default(),
             solver: Solver::Running,
+            spent: None,
             shown: None,
             cursor: None,
             asks: 0,
-            asked: None,
             asked_send: None,
             asked_open: None,
             opened: None,
@@ -170,7 +159,7 @@ impl PanelView {
 
     /// Whether the person is asked to confirm something in this window.
     pub fn asks(&self) -> bool {
-        self.asked.is_some() || self.asked_send.is_some() || self.asked_open.is_some()
+        self.asked_send.is_some() || self.asked_open.is_some()
     }
 
     /// What follows from the person's acts and answers since the last turn, and what is new in the store and of the solver.
@@ -181,14 +170,20 @@ impl PanelView {
         zone: &mut ZoneFetch,
         speakers: &[Speaker],
         page: Option<&str>,
-        (solver, done): (Solver, Option<(u64, bool)>),
+        (solver, spent, done): (Solver, Option<Fetched>, Option<(u64, bool)>),
     ) -> bool {
         let answers: Vec<Answer> = self.link.answers.try_iter().collect();
         let mut turned = std::mem::replace(&mut self.solver, solver) != solver;
+        turned |= std::mem::replace(&mut self.spent, spent) != spent;
         for answer in answers {
-            turned |= self.answered_send(zone, answer)
-                || self.answered_open(answer)
-                || self.answered(zone, answer);
+            let is_one = self.answered_send(zone, answer) || self.answered_open(answer);
+            if !is_one {
+                eprintln!(
+                    "[host] @PANELREFUSED {}",
+                    json_object!("intent": "Answer", "why": "the surface answered an ask it no longer shows")
+                );
+            }
+            turned |= is_one;
         }
         if let Some((page, is_done)) = done {
             self.api.is_done(page, is_done);
@@ -202,9 +197,6 @@ impl PanelView {
         if self.api.take_follow() {
             self.ask_next(zone);
             turned = true;
-        }
-        if let Some(group) = self.egress.take_asked() {
-            self.ask_grant(zone, group);
         }
         // The person's split of a guess regroups the store's rows, which the fold below brings to the list.
         if let Some((endpoint, part, split)) = self.api.take_split() {
@@ -227,7 +219,7 @@ impl PanelView {
         }
         turned |= page.is_some_and(|url| self.api.on_page(url));
         turned |= self.findings.fold(feed) | self.api.fold(feed);
-        turned | self.egress.fold(store, &self.api) | self.gaps.fold(feed)
+        turned | self.gaps.fold(feed)
     }
 
     /// What was copied since this was asked last.
@@ -393,75 +385,11 @@ impl PanelView {
         true
     }
 
-    /// The grant that releases group `g`'s requests, computed now, handed to the window's surface for the person
-    /// to confirm; where none does any longer, the ask is refused.
-    fn ask_grant(&mut self, zone: &ZoneFetch, g: Refusal) {
-        let (permits, released) = match zone.grant(&g.0, &g.1, &g.2) {
-            Grant::Releases { permits, released } => (permits, released),
-            Grant::None(why) => {
-                eprintln!(
-                    "[host] @PANELREFUSED {}",
-                    json_object!("intent": "Grant", "why": why)
-                );
-                return;
-            }
-        };
-        self.asks += 1;
-        let c = Confirmation {
-            ask: self.asks,
-            kind: Ask::Grant {
-                origin: g.0.clone(),
-                permits: permits.iter().map(|(s, v)| format!("{s}={v}")).collect(),
-                released: released
-                    .iter()
-                    .map(|(seq, _)| {
-                        let r = zone.refused(*seq);
-                        format!("{} {}", r.method, r.url)
-                    })
-                    .collect(),
-            },
-        };
-        self.asked = Some(GrantAsk {
-            ask: self.asks,
-            origin: g.0,
-            permits,
-        });
-        (self.link.confirm)(Some(c));
-    }
-
-    /// The person's answer `a` from the window's surface: a confirmation of the ask shown permits its values on
-    /// the zone's live policy and in the profile. An answer to an ask a later one replaced changes nothing. Answers whether the
-    /// policy changed.
-    fn answered(&mut self, zone: &mut ZoneFetch, a: Answer) -> bool {
-        let Some(asked) = self.asked.take_if(|k| k.ask == a.ask) else {
-            eprintln!(
-                "[host] @PANELREFUSED {}",
-                json_object!("intent": "Answer", "why": "the surface answered an ask it no longer shows")
-            );
-            return false;
-        };
-        if !a.confirmed {
-            return false;
-        }
-        zone.confirmed(&asked.origin, &asked.permits);
-        let words: Vec<String> = asked
-            .permits
-            .iter()
-            .map(|(s, v)| format!("{s}={v}"))
-            .collect();
-        eprintln!(
-            "[host] @EGRESSGRANT {}",
-            json_object!("origin": asked.origin, "permits": words)
-        );
-        true
-    }
-
     /// How many rows each tab has, in TABS' order.
-    pub fn counts(&self) -> [Count; 4] {
+    pub fn counts(&self) -> [Count; 3] {
         [
             self.findings.count(Section::Proven),
             self.api.count(Section::Requests),
-            self.egress.count(),
             self.gaps.count(),
         ]
     }
@@ -470,8 +398,7 @@ impl PanelView {
         self.solver
     }
 
-    /// What the window is to show: the tab's state, with a detail read from `store` and a refusal group's release from `zone`'s
-    /// policy.
+    /// What the window is to show: the tab's state, with a detail read from `store`.
     pub fn state(
         &mut self,
         store: &RecordStore,
@@ -487,13 +414,12 @@ impl PanelView {
         let mut state = match self.tab {
             Tab::Findings => self.findings.view(feed, (speakers, None), &list_of),
             Tab::Api => self.api.view(feed, (speakers, adds), &list_of),
-            Tab::NotSent => self.egress.view(&|o, s, v| zone.grant(o, s, v)),
             Tab::Gaps => self.gaps.view(),
         };
         let opens = match self.tab {
             Tab::Findings => self.findings.opens(feed),
             Tab::Api => self.api.opens(feed),
-            Tab::NotSent | Tab::Gaps => None,
+            Tab::Gaps => None,
         };
         let to = opens.and_then(|to| Url::parse(&to, None));
         let site = to.filter(|to| site::host(to).is_some());
@@ -514,6 +440,7 @@ impl PanelView {
         };
         state.typing = self.filter.editing.as_ref().map(halves);
         state.solver = self.solver;
+        state.spent = self.spent;
         if let Some(at) = self.at_cursor(&state) {
             state.selected = Some(at);
         }
@@ -560,7 +487,6 @@ impl PanelView {
         let words = self.filter.words();
         self.findings.filter(&words);
         self.api.filter(&words);
-        self.egress.filter(&words);
         self.gaps.filter(&words);
     }
 
@@ -628,7 +554,6 @@ impl PanelView {
                 match self.tab {
                     Tab::Findings => self.findings.act(intent, seen),
                     Tab::Api => self.api.act(intent, seen),
-                    Tab::NotSent => self.egress.act(intent, seen),
                     Tab::Gaps => self.gaps.act(intent, seen),
                 }
             }
@@ -678,7 +603,7 @@ mod tests {
                     &mut zone,
                     &[],
                     Some("https://a.test/"),
-                    (Solver::Done, None),
+                    (Solver::Done, None, None),
                 );
                 panel.state(&store, &mut zone, &speakers)
             };

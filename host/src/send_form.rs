@@ -1777,7 +1777,7 @@ mod tests {
             beside: 0,
             credentialed: false,
             cookies: Vec::new(),
-            outcome: Outcome::Declined("x".to_owned()),
+            outcome: Outcome::NetworkError("x".to_owned()),
         };
         let mut v = SendView::new(SendForm::sent("POST", &o).expect("a form"), vec![]);
         let r = v.form.filled().expect("every field holds a value");

@@ -1,6 +1,7 @@
 // One session of the native host with no window, for a check that reads what its server was asked: apiclient-host from a fresh profile
 // (testing/README.md) at `seed`, no name leaving the machine, ended as a person closes it once `done()` holds and what the check still
-// waits for has had `after` milliseconds, or after `ms`. `line` is told each record of the host, by its name. Answers what the host
+// waits for has had `after` milliseconds, or after `ms`. `line` is told each record of the host, by its name. What a check compares is the visit, so the host has no solver but where a
+// check `solves`: what that asks a server for is testing/solving_sends_native.mjs's to look at. Answers what the host
 // wrote, how it ended and whether `done` held.
 "use strict";
 import { spawn, spawnSync } from 'node:child_process';
@@ -41,11 +42,11 @@ export function killsLate(host, ms) {
   }, ms);
 }
 
-export async function hostSession(args, seed, { done, after = 0, ms = 90000, prepare = () => {}, extra = [], line = () => {}, profile: own }) {
+export async function hostSession(args, seed, { done, after = 0, ms = 90000, prepare = () => {}, extra = [], solves = false, line = () => {}, profile: own }) {
   const profile = own ?? mkdtempSync(join(tmpdir(), 'host-session-'));
   prepare(profile);
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^https?_proxy$/i.test(k)));
-  const host = spawn(args.host, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', ...extra, '--seed', seed], { stdio: ['ignore', 'pipe', 'pipe'], env });
+  const host = spawn(args.host, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', ...(solves ? [] : ['--disable-solver']), ...extra, '--seed', seed], { stdio: ['ignore', 'pipe', 'pipe'], env });
   let text = '', code = null;
   host.stdout.on('data', (d) => { text += d; });
   let last = '';

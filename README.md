@@ -13,8 +13,9 @@ own copy of the page that can be paused and resumed. One run gives two views:
 
 ![The window: the sign-in page of a Directus without an account on the left, and on the right the requests of its code that have to do with "auth", with their fields](docs/screenshots/solver-panel-surface.png)
 
-By default it sends only what the page itself would send, and loads the scripts that the page's code names, without your cookies. Any other
-request it worked out by exploring is listed, not sent, until you allow it for that origin. `SECURITY.md` has the full model.
+It fetches what the page's code would fetch, also behind checks that your visit does not pass, as you and with your cookies: GET requests, slowly,
+up to a limit for each page. A site that does something at a GET does it then. A POST and its like are listed with their fields, for you to send.
+`SECURITY.md` has the full model.
 
 ## The window
 
