@@ -941,10 +941,12 @@ impl<'s> Explorer<'s> {
         if let Some(waits) = self.person_waits() {
             return waits;
         }
+        let has_others = self.visit.is_some() || self.kept.waits() || !self.composing.is_empty();
+        if !has_others && self.queue.acts().is_none() && self.walks_late() {
+            return Waits::New;
+        }
         match (self.queue.acts(), self.again.front()) {
-            _ if self.visit.is_some() || self.kept.waits() || !self.composing.is_empty() => {
-                Waits::New
-            }
+            _ if has_others => Waits::New,
             // The first act of a path is as much a part of the page as its scripts are.
             (Some(..2), _) => Waits::New,
             (Some(acts), _) => Waits::Acts(acts - 1),
