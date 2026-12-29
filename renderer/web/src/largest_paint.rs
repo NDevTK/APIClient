@@ -238,6 +238,7 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
     }
     s.set_number(AT, end.into());
     if end < fresh.len() {
+        s.work.rest();
         return Next::More;
     }
     if s.at(BEST) != Value::HOLE {
