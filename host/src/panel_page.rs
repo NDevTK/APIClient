@@ -440,13 +440,10 @@ fn row(page: &mut Page, number: u64, row: &RowView, is_on: bool) {
     match &row.mark {
         None => put!(page, "<div></div>"),
         Some(mark) => {
-            let class = match mark {
-                Mark::Sent(..) => "sent",
-                Mark::NotYet => "unsent",
-            };
             put!(
                 page,
-                "<div class='mark {class}'>{}</div>",
+                "<div class='mark {}'>{}</div>",
+                came(mark),
                 Plain(&marked(mark))
             );
         }
@@ -457,6 +454,18 @@ fn row(page: &mut Page, number: u64, row: &RowView, is_on: bool) {
     fields(page, &row.fields);
     below(page);
     put!(page, "</a>");
+}
+
+/// The class of a mark, by what came back whoever sent it: one good answer says that the server has something there.
+fn came(mark: &Mark) -> &'static str {
+    let Mark::Sent(_, answers) = mark else {
+        return "unsent";
+    };
+    let is_good = |of: &String| of.starts_with(['1', '2', '3']);
+    match answers.iter().any(is_good) {
+        true => "sent",
+        false => "refused",
+    }
 }
 
 /// The parts of a request that have a name, a line for each place that a request has them in.
@@ -772,7 +781,22 @@ mod tests {
         parts.flat_map(|(_, of)| of).collect()
     }
 
-    /// A text that a site wrote opens no element, ends no attribute and names no link, wherever it stands.
+    #[test]
+    fn a_mark_has_the_colour_of_what_came_back() {
+        let of = |answers: &[&str]| {
+            let answers = answers.iter().map(ToString::to_string).collect();
+            [Sender::Page, Sender::Person, Sender::Solver]
+                .map(|by| came(&Mark::Sent(by, Vec::clone(&answers))))
+        };
+        assert_eq!(of(&["204"]), ["sent"; 3]);
+        assert_eq!(of(&["302"]), ["sent"; 3]);
+        assert_eq!(of(&["200", "404"]), ["sent"; 3]);
+        for bad in ["404", "500", "no answer"] {
+            assert_eq!(of(&[bad]), ["refused"; 3]);
+        }
+        assert_eq!(came(&Mark::NotYet), "unsent");
+    }
+
     #[test]
     fn a_long_address_has_its_ends() {
         let long = format!("https://a.test/{}\u{e4}/end", "x".repeat(400));
@@ -782,6 +806,7 @@ mod tests {
         assert_eq!(without_middle(&long[..240]), long[..240]);
     }
 
+    /// A text that a site wrote opens no element, ends no attribute and names no link, wherever it stands.
     #[test]
     fn what_a_site_wrote_is_no_markup() {
         let bad = "</a><a href='#1-send' onclick=x>\"&lt;";
