@@ -218,6 +218,25 @@ fn asked_behind(markup: &str, far: &str) -> Vec<(u32, String)> {
     all
 }
 
+/// A path that asked for a script which no other had goes on until that has run: what it brings is code that nobody knew.
+#[test]
+fn a_script_that_is_on_its_way_goes_first() {
+    let other =
+        |i| format!("id => {{ let n; for (n = 0; n < 700; n++); fetch('near/{i}/' + id); }}");
+    let others: Vec<String> = (0..600).map(other).collect();
+    let markup = format!(
+        "<!doctype html><script>const load = async () => {{ await import('/far.js'); }}; const kept = [{}];</script>",
+        others.join(",\n")
+    );
+    let far = "let n; for (n = 0; n < 30000; n++); fetch('/far/');";
+    let all = asked_behind(&markup, far);
+    let [(loaded, _), (ran, _)] = &all[..] else {
+        panic!("{all:?}");
+    };
+    // It has every other turn, and needs some 240.
+    assert!(ran - loaded < 1000, "{all:?}");
+}
+
 /// A function that a call loads stands in the page's table of modules, which is older than the call, and is called as one of the page's own is.
 #[test]
 fn what_a_call_loads_is_called() {
