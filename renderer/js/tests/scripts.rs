@@ -154,24 +154,42 @@ fn an_array_is_opened_and_closed_as_in_chrome() {
 }
 
 /// What a script takes of a path's work.
-fn work_of(source: &str) -> u64 {
-    let store = Store::new();
-    let (mut world, _) = begin(&store, source);
-    let mut interpreter = Interpreter::new(&store);
-    let mut charged = 0;
+fn turns_of(interpreter: &mut Interpreter<'_>, source: &str, quantum: u32) -> Vec<u64> {
+    let store = interpreter.store;
+    let (mut world, _) = begin(store, source);
+    let mut turns = Vec::new();
     loop {
-        let mut work = Work::new(1 << 16);
+        let mut work = Work::new(quantum);
         let path = world.anchor();
         let rest = interpreter.run(&mut world.mem, &mut world.stack, path, &mut work);
-        charged += work.charged();
+        turns.push(work.charged());
         match rest {
             Rest::Quantum => {}
             Rest::Full => world.collect(),
-            Rest::Missing(code) => renderer_js::make(&store, code, 1 << 20).expect("built"),
-            Rest::Done(_) => return charged,
+            Rest::Missing(code) => renderer_js::make(store, code, 1 << 20).expect("built"),
+            Rest::Pattern(id) => renderer_js::pattern::make(store, id, 1 << 20),
+            Rest::Done(_) => return turns,
             rest => panic!("{rest:?}"),
         }
     }
+}
+
+fn work_of(source: &str) -> u64 {
+    let turns = turns_of(&mut Interpreter::new(&Store::new()), source, 1 << 16);
+    turns.iter().sum()
+}
+
+#[test]
+fn a_turn_ends_with_what_an_instruction_costs() {
+    // The instruction that asks for a pattern first pays for it, also where another path had it made.
+    let regexp = |i: u32| format!("/abcdefghijklmnopqrstuvwxyz{i}/;");
+    let one = work_of(&regexp(10));
+    let all: String = (10..60).map(regexp).collect();
+    let store = Store::new();
+    turns_of(&mut Interpreter::new(&store), &all, 100);
+    let most = turns_of(&mut Interpreter::new(&store), &all, 100);
+    let most = most.into_iter().max().expect("a turn");
+    assert!(most < 100 + one, "{most} units, where a pattern is {one}");
 }
 
 /// A queue is emptied in as much work for each element however many it has.

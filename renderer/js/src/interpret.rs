@@ -937,7 +937,7 @@ impl<'s> Interpreter<'s> {
         let realm = self.realm;
         let store = self.store;
         // Counted here and charged at the end, so that the count stays in a register of the machine.
-        let begun = work.left();
+        let mut begun = work.left();
         let mut left = begun;
         let mut code: &Code = store.code(running(mem, stack.frame()));
         let mut frame: &mut [Value; FRAME] = stack.frame();
@@ -968,6 +968,16 @@ impl<'s> Interpreter<'s> {
                 if let Some(text) = self.refuses_call(mem, op, callee, $constructs) {
                     throw!(self.type_error(mem, &text));
                 }
+            }};
+        }
+        // Does what charges the work itself, which is then no more of what is left.
+        macro_rules! charged {
+            ($does:expr) => {{
+                let before = work.left();
+                let done = $does;
+                let units = before - work.left();
+                (begun, left) = (begun - units, left - units);
+                done
             }};
         }
         macro_rules! jump {
@@ -1411,7 +1421,7 @@ impl<'s> Interpreter<'s> {
                 | Op::ArgumentsFrom { .. }
                 | Op::Spill { .. }
                 | Op::Unspill { .. } => {
-                    self.wide(mem, frame, op, work);
+                    charged!(self.wide(mem, frame, op, work));
                     made!();
                 }
                 Op::BigInt { to, site } => {
@@ -1731,7 +1741,7 @@ impl<'s> Interpreter<'s> {
                 Op::CopyRest {
                     from, keys, count, ..
                 } => {
-                    let keys = left_out(mem, frame, (keys, count), work);
+                    let keys = charged!(left_out(mem, frame, (keys, count), work));
                     let keys: Vec<Value> = keys.iter().map(|v| self.key(mem, *v).kept()).collect();
                     let list = List::default().extend(mem, keys);
                     let left_out = Row::value(Row::of(mem, list));
@@ -1758,7 +1768,7 @@ impl<'s> Interpreter<'s> {
                     let Some(made) = store.pattern(id).made() else {
                         break Err(Before::Pattern(id));
                     };
-                    self.pays_for(mem, id, made.work, work);
+                    charged!(self.pays_for(mem, id, made.work, work));
                     let above = self.intrinsic(mem, Intrinsic::RegexpPrototype);
                     let pattern = Value::int(id as i32);
                     at!(to) = Value::object(self.regexp_under(mem, above, pattern));
