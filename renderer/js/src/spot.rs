@@ -264,15 +264,18 @@ impl Spot {
         Some(held(mem, member, otherwise))
     }
 
-    /// The object that the member stands in and the names of all its members that cover null or undefined, where this is one of them.
-    pub fn covers_nothing(mem: &Mem, member: Ref<Spot>) -> Option<(Ref<Spot>, Vec<Name>)> {
+    /// The object that the member stands in, where the page has null or undefined in the place of the member.
+    pub fn covers_nothing(store: &Store, mem: &Mem, member: Ref<Spot>) -> Option<Ref<Spot>> {
         let (key, above) = (mem.get(member).key, mem.get(member).above.some()?);
-        let all = mem.get(above).members(mem).into_iter();
+        let known = Spot::known(store, mem, above, key)?;
+        matches!(known.beside, Value::NULL | Value::UNDEFINED).then_some(above)
+    }
+
+    /// The names of all members of an object that cover null or undefined.
+    pub fn settings(mem: &Mem, object: Ref<Spot>) -> impl Iterator<Item = Name> {
+        let all = mem.get(object).members(mem).into_iter();
         let empty = all.filter(|of| matches!(of.beside, Value::NULL | Value::UNDEFINED));
-        let empty: Vec<Value> = empty.map(|of| of.key).collect();
-        let names = empty.iter().filter_map(|key| key.as_name().map(Name));
-        let names = names.collect();
-        empty.contains(&key).then_some((above, names))
+        empty.filter_map(|of| of.key.as_name().map(Name))
     }
 
     /// The page deletes a member: the object lacks it whatever the text is.
