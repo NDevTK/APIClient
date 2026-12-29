@@ -547,7 +547,7 @@ impl Step<'_> {
                 let text = self.mem.get(text).data();
                 node::set_script_text(self.mem, node, text);
             }
-        } else if self.has(flag::SCRIPTING) {
+        } else if !self.has(flag::INERT) {
             self.stopped = Some(crate::Rest::Script(node));
         }
     }

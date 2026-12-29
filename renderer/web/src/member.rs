@@ -456,6 +456,7 @@ pub struct Web {
     pub events: Machine,
     pub extract: Machine,
     pub parse_document: Machine,
+    pub writes_apart: Machine,
     pub zooms: Machine,
     pub parse_xml: Machine,
     pub parse_xml_fragment: Machine,
@@ -1210,6 +1211,7 @@ pub fn tables(is_asked: bool) -> Tables {
         2,
         crate::markup::parse_document,
     );
+    let writes_apart = machine(&mut tables, "writes_apart", 1, crate::reopen::writes_apart);
     let zooms = machine(&mut tables, "zooms", 2, crate::picture_document::click);
     let parse_xml = machine(&mut tables, "parse_xml", 1, crate::markup::parse_xml);
     let parse_xml_fragment = machine(&mut tables, "parse_xml", 1, crate::xml_markup::parse);
@@ -1814,6 +1816,7 @@ pub fn tables(is_asked: bool) -> Tables {
         events,
         extract,
         parse_document,
+        writes_apart,
         zooms,
         parse_xml,
         parse_xml_fragment,

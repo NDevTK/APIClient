@@ -13,6 +13,7 @@ use crate::given::Given;
 use crate::loading::Reads;
 use crate::member::{Act, Built, NEW, does, steps, thread, web};
 use crate::platform;
+use crate::script;
 use crate::shadow;
 use crate::svg_load;
 use crate::tree::{self, Mode, PIECE};
@@ -291,7 +292,8 @@ pub fn parse_document(s: &mut Step<'_, '_>) -> Next {
     drop(Parser::take_made(s.mem, parser));
     match rest {
         Rest::Done => Next::Return(s.at(DOCUMENT)),
-        Rest::Script(_) => {
+        Rest::Script(r) => {
+            script::passes(store, s.mem, r);
             Parser::script_ran(s.mem, parser);
             Next::More
         }
