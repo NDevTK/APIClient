@@ -833,7 +833,7 @@ impl Way {
 
     /// The function of the page that it was given a call of last.
     pub fn called(&self) -> Option<&Rc<Called>> {
-        let acts = self.acts.iter().chain(&self.due).rev();
+        let acts = self.acts.iter().chain(self.due.iter()).rev();
         acts.filter_map(|act| match &act.does {
             Does::Call(called) => Some(called),
             _ => None,

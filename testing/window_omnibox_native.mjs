@@ -99,8 +99,8 @@ await session(profile, `http://${own}/`, [
   ['a word of a title finds the page', [...ADDRESS, ...type('one words'), DOWN, ENTER], /GET \/first/],
   ['and so does the pointer', [...enter(`${own}/second`), 'wait 500', ...ADDRESS, ...type('one words'), 'wait 200', ...proposed(1)], /GET \/second\nGET \/first/],
   ['Escape gives back what was typed', [...ADDRESS, ...type('one words'), DOWN, ESCAPE, ENTER], looks('one\\+words')],
-  ['a word of the address is chosen by two presses', [...enter(`${own}/first`), 'wait 500', ...ADDRESS, 'wait 600', ...click(700, 58), 'press', 'release', ...type('third'), ENTER], /GET \/first\nGET \/third/],
-  ['and with Shift by a key', [...ADDRESS, ...shift(key('ArrowLeft', 'ArrowLeft', 37)), 'wait 600', ...click(700, 58), ...WORD(...shift(key('ArrowLeft', 'ArrowLeft', 37))), ...type('second'), ENTER], /GET \/second/],
+  ['a word of the address is chosen by two presses', [...enter(`${own}/first`), 'wait 500', ...ADDRESS, 'wait 600', ...click(700, TOP - 22), 'press', 'release', ...type('third'), ENTER], /GET \/first\nGET \/third/],
+  ['and with Shift by a key', [...ADDRESS, ...shift(key('ArrowLeft', 'ArrowLeft', 37)), 'wait 600', ...click(700, TOP - 22), ...WORD(...shift(key('ArrowLeft', 'ArrowLeft', 37))), ...type('second'), ENTER], /GET \/second/],
   ['Ctrl+Z gives back what was there', [...ADDRESS, ...type('x'), ...command(letter('z')), ENTER], /GET \/second/],
   // The page has the key first, and what is typed before it gave that back.
   ['Ctrl+K looks for an address too', [...SEARCH, 'wait 300', ...type('foo.test'), ENTER], looks('foo\\.test')],

@@ -27,6 +27,8 @@ pub mod region;
 pub mod secret;
 pub mod socket;
 #[cfg(unix)]
+mod unix_console;
+#[cfg(unix)]
 mod unix_local_socket;
 #[cfg(unix)]
 mod unix_read_only;

@@ -950,13 +950,21 @@ impl Session {
     /// Absence shows as: a first page that is laid out twice on X11, first for another size.
     pub fn starts(&mut self, address: Option<String>) {
         let tab = self.tabs.active(self.tabs.front());
-        match address {
-            None => self.names_address(tab),
-            Some(address) if self.views.is_empty() => {
-                self.goes_to(tab, &address, Named::Program);
+        let why = match address.as_deref().map(omnibox::classify) {
+            None => return self.names_address(tab),
+            Some(Typed::Navigate(url)) if self.views.is_empty() => {
+                return self.goes_to(tab, url.as_str(), Named::Program);
             }
-            Some(address) => self.first = Some(address),
-        }
+            Some(Typed::Navigate(url)) => {
+                self.first = Some(url.to_string());
+                return;
+            }
+            Some(Typed::Search(words)) => format!("{words} is no address"),
+            Some(Typed::Refused(why)) => why,
+        };
+        assert!(!self.views.is_empty(), "nothing is to be opened: {why}");
+        self.tabs[tab].refused = Some(why);
+        self.is_changed(tab);
     }
 
     /// The window begins with the tabs of the last one, beside the first page: Chromium's `--restore-last-session`.
@@ -2169,6 +2177,7 @@ impl Session {
             policies: List::new(policies.collect::<Option<_>>()?)?,
             permissions: Str::new(&document.permissions[..])?,
             permits: self.permits(top.as_ref()),
+            endpoints: Str::new(&document.endpoints[..])?,
             charset: charset(&document.computed_type),
             apart: document.opener_policy != opener_policy::Policy::UnsafeNone,
             isolated: document.is_isolated,
@@ -3823,11 +3832,14 @@ impl Session {
         };
         let is_over = |at: BrowserId| {
             let view = self.views.get(&at).filter(|view| !view.is_popup)?;
-            let own = view.display?.inner;
+            let Display {
+                inner: own, frame, ..
+            } = view.display?;
             let is_on = (0.0..own.width).contains(&(x - own.x))
                 && (0.0..f64::from(toolbar::STRIP_HEIGHT)).contains(&(y - own.y));
             let count = self.tabs.strip(at).ids().count() + 1;
-            is_on.then(|| (at, toolbar::tab_at(own.width as u32, 1.0, x - own.x, count)))
+            let width = (own.width as u32).saturating_sub(toolbar::buttons(frame, 1.0));
+            is_on.then(|| (at, toolbar::tab_at(width, 1.0, x - own.x, count)))
         };
         let all = self.tabs.ids().into_iter().rev();
         let to = all.filter(|at| *at != from).find_map(is_over);

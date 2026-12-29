@@ -58,34 +58,35 @@ page's editors, dragging, sound, printing, the system's own choice of files on W
 and 11 (x64) and macOS (Apple silicon). It is built each night and put there once it opened a page on its own system. It is early software:
 use it for sites you may test. The programs are not signed, so Windows and macOS have to be told once that you want to start them.
 
-**Linux.** Unpack it and start it with an address:
+**Linux.** Unpack it and start it, with an address or without one:
 
 ```
 tar -xzf apiclient-linux-x64.tar.gz
 cd apiclient-linux-x64
-./run.sh https://example.com/
+./apiclient-host
 ```
 
 Ubuntu 23.10 and later restrict what the browser's sandbox is built on, so it says so and does not start. Allow this directory's programs once,
 as Ubuntu allows Chrome: `sudo bash apparmor/install.sh "$PWD/*"`. A minimal system may have to add `libxkbcommon-x11-0`.
 `./menu/install.sh` puts the browser with its icon in the desktop's menu, and among the browsers that the system can open links with.
 
-**Windows.** Extract the file, open PowerShell in its directory, clear the mark of a downloaded file once, and start it:
+**Windows.** Extract the file and start `apiclient-host` with a double click. Windows marks what was downloaded, and asks about programs that are not
+signed; in PowerShell, this takes the mark from those in the directory and starts the browser:
 
 ```
 Get-ChildItem | Unblock-File
-.\run.cmd https://example.com/
+.\apiclient-host.exe
 ```
 
 Smart App Control refuses programs that are not signed, so it has to be off.
 
-**macOS.** Unpack it, lift the quarantine of a downloaded file once, and start it:
+**macOS.** Nothing but that it starts, holds its sandbox and shows a page is tested here. Unpack it, lift the quarantine of a downloaded file once, and start it:
 
 ```
 tar -xzf apiclient-macos-arm64.tar.gz
 cd apiclient-macos-arm64
 xattr -dr com.apple.quarantine .
-./run.sh https://example.com/
+./apiclient-host
 ```
 
 The profile is kept in `~/.local/share/apiclient`, `%LOCALAPPDATA%\APIClient` or `~/Library/Application Support/APIClient`; `APICLIENT_DATA`
@@ -110,13 +111,14 @@ The downloads for Linux, Windows and macOS are built by GitHub (`.github/workflo
 ### Running it
 
 ```
-out/apiclient-host --user-data-dir <profile directory> [--additional-trust-anchors <pem>] --window --seed https://example.com/
+out/apiclient-host [<address>] [--user-data-dir <profile directory>] [--additional-trust-anchors <pem>]
 ```
 
 The page and the solver's work on it are two processes, so the page draws and scrolls while the solver runs, and either may end without
 the other.
 
-Without `--window` it runs headless. `--user-data-dir` is the profile, as Chromium names it: what the host keeps across sessions lives there.
+With `--seed <address>` in place of a plain address it runs without a window. `--user-data-dir` is the profile, as Chromium names it: what the host
+keeps across sessions lives there. On Windows a browser that nobody reads from says nothing: `--enable-logging` has it write `apiclient_debug.log` in the profile.
 
 The host writes its records to stderr as JSON lines: the requests it sends (`@SEND`), and of the pages it
 solves what was proven (`@FOUND`), the requests their code composes (`@RECORD`) and what they came to that is not built (`@GAP`).
@@ -145,7 +147,7 @@ GitHub Actions runs them, and <https://ndevtk.github.io/APIClient/> shows the re
 |---|---|---|
 | `tests`, `heap` | Every test of the workspace and of the sandbox on Linux and Windows, and the heap under Miri | After each landing that reaches them |
 | `test262` | The JavaScript standard's own tests, on the engine | Once a day, when the engine changed |
-| `packages` | The three downloads, each built and opened on its own system, and on macOS the sandbox | Each night after a change |
+| `packages` | The three downloads, each built and opened on its own system | Each night after a change |
 | `hostile` | The browser against a renderer and servers that lie, and its parsers against made-up bytes | Daily |
 | `chrome-roll` | Whether a newer major Chrome is out, and what differs | Daily |
 

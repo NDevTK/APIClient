@@ -217,7 +217,8 @@ impl EditLine {
             right: (left + to).round(),
             bottom: (middle + half).round(),
         };
-        for [from, to] in shape.covers(edit.selected()) {
+        let selected = shape.covers(edit.selected());
+        for [from, to] in selected.into_iter().filter(|_| !texts.is_behind) {
             sheet.fill(mark(from, to), SELECTED);
         }
         match &shape.picture {
@@ -242,7 +243,8 @@ impl EditLine {
             right: (left + at).round() + edge,
             ..mark(at, at)
         });
-        if let Some(caret) = self.caret.filter(|_| !edit.has_selected()) {
+        let is_seen = !edit.has_selected() && !texts.is_behind;
+        if let Some(caret) = self.caret.filter(|_| is_seen) {
             sheet.fill(caret, BLUE);
         }
     }

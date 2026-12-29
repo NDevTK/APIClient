@@ -1,6 +1,14 @@
 //! The Windows arms of crate::platform.
 
+use std::os::windows::io::IntoRawHandle;
+
+use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Security::Cryptography::ProcessPrng;
+use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_UNKNOWN, GetFileType};
+use windows_sys::Win32::System::Console::{
+    ATTACH_PARENT_PROCESS, AttachConsole, FreeConsole, GetStdHandle, STD_ERROR_HANDLE,
+    STD_OUTPUT_HANDLE, SetStdHandle,
+};
 use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 
 /// QueryPerformanceCounter, the monotonic clock, in nanoseconds since boot.
@@ -178,6 +186,68 @@ unsafe extern "system" fn on_stop(event: u32) -> windows_sys::core::BOOL {
 
 /// A console control event counts a close request (Ctrl+C, break) or ends the session (close, logoff, shutdown) and
 /// wakes every pump, on the console's own thread.
+/// The two handles that a program says something by.
+const SAYS: [u32; 2] = [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE];
+
+/// Whether something hears what is written there. A program with windows that Explorer starts finds no handle, or one that is no file.
+fn hears(of: u32) -> bool {
+    // SAFETY: a query of this process's own handle, or of what is none.
+    unsafe { GetFileType(GetStdHandle(of)) != FILE_TYPE_UNKNOWN }
+}
+
+pub(crate) fn is_heard() -> bool {
+    hears(STD_ERROR_HANDLE)
+}
+
+fn says_by(of: u32, handle: HANDLE) {
+    // SAFETY: a handle that stays open as long as this process, or none.
+    let ok = unsafe { SetStdHandle(of, handle) };
+    debug_assert!(
+        ok != 0,
+        "SetStdHandle takes any handle: {}",
+        super::last_error()
+    );
+}
+
+/// base::RouteStdioToConsole (base/process/launch_win.cc): the console of the parent, for what goes nowhere.
+pub(crate) fn meets_console() -> bool {
+    let unheard = || SAYS.into_iter().filter(|of| !hears(*of));
+    if unheard().next().is_none() {
+        return false;
+    }
+    // SAFETY: attaches to the parent's console, where that has one and this process none.
+    let is_there = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) } != 0;
+    let console = is_there.then(|| {
+        std::fs::File::options()
+            .read(true)
+            .write(true)
+            .open("CONOUT$")
+    });
+    let console = console
+        .and_then(Result::ok)
+        .map(IntoRawHandle::into_raw_handle);
+    for of in unheard() {
+        says_by(of, console.unwrap_or(std::ptr::null_mut()));
+    }
+    is_there
+}
+
+pub(crate) fn leaves_console() {
+    // SAFETY: no arguments.
+    unsafe { FreeConsole() };
+    for of in SAYS {
+        if !hears(of) {
+            says_by(of, std::ptr::null_mut());
+        }
+    }
+}
+
+pub(crate) fn says_to(file: std::fs::File) -> std::io::Result<()> {
+    let handle = file.into_raw_handle();
+    SAYS.into_iter().for_each(|of| says_by(of, handle));
+    Ok(())
+}
+
 pub(crate) fn arm_stop_request() {
     // SAFETY: a handler of the documented signature, which lives for the process.
     let ok =
