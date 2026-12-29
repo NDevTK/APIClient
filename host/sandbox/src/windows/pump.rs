@@ -268,8 +268,17 @@ impl Pump {
         if ok != 0 || last_error().raw_os_error() == Some(ERROR_IO_PENDING as i32) {
             op.pending = true;
         } else {
-            self.close(id, true);
+            self.takes_no_more(id);
         }
+    }
+
+    /// The peer closed its end, so nothing goes there any more. What it wrote before that is read all the same, as a renderer that crashes says why,
+    /// and the read behind it finds the end.
+    fn takes_no_more(&mut self, id: u64) {
+        let e = self.entry(id);
+        debug_assert!(!e.write.pending, "its front frame is written");
+        e.out.clear();
+        e.out_off = 0;
     }
 
     pub(crate) fn send(&mut self, id: u64, frame: Vec<u8>, _: super::socket::Attached) {
@@ -404,7 +413,7 @@ impl Pump {
                 e.out.clear();
                 e.out_off = 0;
             } else if !ok {
-                self.close(id, true);
+                self.takes_no_more(id);
             } else {
                 e.out_off += n;
                 if e.out.front().is_some_and(|f| e.out_off == f.len()) {
