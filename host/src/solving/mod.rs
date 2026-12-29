@@ -1259,12 +1259,16 @@ impl Worker {
     }
 
     /// Ends one that nobody wants anything more of, at once.
+    #[track_caller]
     fn stop(&mut self) {
+        eprintln!("@E stop {} {:?}", std::panic::Location::caller(), self.state);
         self.state = State::Ends;
         self.renderer.stop();
     }
 
+    #[track_caller]
     fn end(&mut self) {
+        eprintln!("@E end {} {:?}", std::panic::Location::caller(), self.state);
         if self.state != State::Ends {
             self.state = State::Ends;
             self.renderer.end();
@@ -1283,6 +1287,7 @@ impl Worker {
 
     /// It said what no renderer of ours says, and is ended. Why, where it was to go on.
     fn breaks(&mut self, why: &str) -> Option<String> {
+        eprintln!("@E breaks {why} {:?}", self.state);
         let was = std::mem::replace(&mut self.state, State::Ends);
         self.renderer.end();
         (was != State::Ends).then(|| format!("it broke the conversation: {why}"))
@@ -1472,6 +1477,7 @@ impl Solving {
     ) -> Result<PageId, Refused> {
         let is_framed = place.1.is_some();
         let again = self.same(&page, is_framed);
+        eprintln!("@E begins {} again {:?} from {:?} stream {:?}", page.document.url(), again.as_ref().map(|of| (of.of.0, of.unless.is_some())), page.from.map(|of| of.0), page.stream);
         if self.is_disabled || again.is_some() {
             let id = self.begin(pump, page, wants, None, place)?;
             self.pages.get_mut(&id).expect("it began").solved_with = again;
@@ -1610,7 +1616,7 @@ impl Solving {
 
     fn end_solver(&mut self, of: PageId) {
         let page = self.pages.get_mut(&of).expect("a page that has one");
-        page.solver.iter_mut().for_each(Worker::stop);
+        page.solver.iter_mut().for_each(|of| of.stop());
     }
 
     /// Begins the solvers of the pages that were taken for others until all of their documents was there, where they are none of them.
@@ -3874,7 +3880,7 @@ impl Solving {
     pub fn ends_site(&mut self, host: &str) {
         for page in self.pages.values_mut().filter(|page| page.is_at(host)) {
             page.visit.iter_mut().for_each(Worker::end);
-            page.solver.iter_mut().for_each(Worker::stop);
+            page.solver.iter_mut().for_each(|of| of.stop());
         }
     }
 
@@ -3926,7 +3932,7 @@ impl Solving {
             self.paused = shown;
         }
         let page = self.pages.get_mut(&id).expect("it is one of them");
-        page.solver.iter_mut().for_each(Worker::end);
+        page.solver.iter_mut().for_each(|of| of.end());
         says_paused(page.document.url(), Some(id) == shown);
         true
     }
@@ -3950,6 +3956,10 @@ impl Solving {
 
     /// Ends every renderer, and says how far each solver came: in the solver's units, but for the slice it is at.
     pub fn end_all(&mut self) {
+        for (id, page) in &self.pages {
+            let of = |of: Option<&Worker>| of.map(|of| (format!("{:?}", of.state), of.done, of.holds, of.open, of.inputs, of.taken, of.is_told, of.is_read, of.room.may, of.room.too_few));
+            eprintln!("@E page {} {} visit {:?} solver {:?} with {:?} stream {:?} acts {} paused {} waits {:?}", id.0, page.document.url(), of(page.visit.as_ref()), of(page.solver.as_ref()), page.solved_with.as_ref().map(|of| (of.of.0, of.unless.is_some())), page.stream, page.acts.len(), self.paused == Some(*id), page.replay.open().take(8).collect::<Vec<_>>());
+        }
         for page in self.pages.values_mut() {
             if let Some(solver) = page.solver.as_ref().filter(|of| of.state != State::Ends) {
                 let open: Vec<&str> = page.replay.open().take(8).collect();

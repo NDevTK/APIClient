@@ -4,7 +4,6 @@ use crate::alike::{Alike, folded};
 use crate::callers::Callers;
 use crate::explorer::{Explorer, Here};
 use crate::fact::{self, Asks, Fact, Held, Wanted};
-use crate::filled::Lacking;
 use crate::network::Marks;
 use crate::protobuf;
 use crate::record::{
@@ -796,31 +795,6 @@ fn knows(named: &Named<'_>, values: &stands::Values<'_>, callers: &Callers, run:
 }
 
 impl Explorer<'_> {
-    /// The address and the headers of what the path asks for, if it has no value for a part of them or the address has a word for none.
-    pub(crate) fn told_lacking(&self, here: &Here, asked: Asked) -> Option<Lacking> {
-        let (store, mem) = (self.store, &self.world.mem);
-        let parts = self.pages.parts(&self.world, asked);
-        let headers = parts.headers.iter().map(|(_, value)| *value);
-        let mut all = [parts.address].into_iter().chain(headers);
-        let has_parts = all.any(|v| text::has_parts(store, mem, v));
-        if !has_parts && !lacks_value(&text::whole(store, mem, parts.address).to_string()) {
-            return None;
-        }
-        let (way, parts, made) = self.reads_request(here, asked);
-        let Told {
-            address, headers, ..
-        } = self.told(&way, parts, &made);
-        let runs = headers.iter().map(|(_, runs)| runs).chain([&address]);
-        let has_none = runs.flatten().any(|run| run.text.is_none());
-        let is_lacking = has_none || lacks_value(&plain(&address));
-        is_lacking.then_some(Lacking { address, headers })
-    }
-
-    /// The number of the record that says the request of this entry.
-    pub(crate) fn recorded(&self, entry: u32) -> Option<u32> {
-        self.recorder.record_of(entry)
-    }
-
     /// Says the request that the path asks for, unless one like it was said: then only where a source has a text in it that it had in none
     /// before, and the page asked for it. That is another example of the one that was said. One is said again of a path that needed less for it.
     /// `number` is that of the `Ask`. Whether it goes where none went, or has a name that none had there.
@@ -889,9 +863,6 @@ impl Explorer<'_> {
         }
         let record = self.states(way, told, (next, number), true);
         self.keeps_recipe(here, asked, &record);
-        if let Some(held) = number.filter(|entry| self.network.is_held(*entry)) {
-            self.may_fill(&record, held);
-        }
         if let Some(called) = here.way.called().cloned() {
             self.asks_callers(&called, &record);
         }
@@ -1094,7 +1065,7 @@ impl Explorer<'_> {
         let callers = &self.uncalled.inside.callers;
         let knows = |run: &Run| knows(&named, &values, callers, run);
         let better = (self.examples).says(&mut record, knows, learns);
-        self.is_better(better);
+        self.better.extend(better);
         record
     }
 }

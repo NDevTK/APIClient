@@ -177,22 +177,7 @@ impl<'s> Interpreter<'s> {
         fits
     }
 
-    /// Whether it is `v.toString()` of an object that nobody gave: that has a text of its own wherever it is made one, and `[object Object]` is none that a
-    /// page wants. What `Object.prototype.toString.call(v)` says is what `v` is, and is no such call.
-    fn is_text_of_given(&self, mem: &Mem, call: &Invoke) -> bool {
-        let method = || Value::object(self.intrinsic(mem, Intrinsic::ObjectToText));
-        let is_by_page = !self.by_machines && !call.constructs();
-        is_by_page && self.is_given(mem, call.this) && call.callee == method()
-    }
-
-    /// Whether the value is an object that nobody gave: see [`spot::is_given_object`].
-    pub(crate) fn is_given(&self, mem: &Mem, v: Value) -> bool {
-        let known = unknown::known(mem, v);
-        known.is_some_and(|v| spot::is_given_object(self.store, mem, v))
-    }
-
     fn begin_call(&mut self, mem: &mut Mem, stack: &mut Stack, mut call: Invoke) -> Leave {
-        let mut is_passed = false;
         loop {
             let Some(r) = call.callee.as_object() else {
                 if as_unknown(call.callee).is_some() {
@@ -242,12 +227,7 @@ impl<'s> Interpreter<'s> {
                         && let Some(passed) = passes(self, mem, &call)
                     {
                         call = passed;
-                        is_passed = true;
                         continue;
-                    }
-                    if !is_passed && self.is_text_of_given(mem, &call) {
-                        let hint = Value::int(convert::Hint::Text as i32);
-                        return Leave::Call(Machine::ToPrimitive, operands([call.this, hint]));
                     }
                     return self.invoke_native(mem, stack, r, &call);
                 }

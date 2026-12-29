@@ -1171,9 +1171,6 @@ pub fn join_all(s: &mut Step<'_, '_>) -> Next {
 /// §23.1.3.18 Array.prototype.join ( separator ).
 pub fn join(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
-        0 if let Some(text) = spot::text_of_given(s.interpreter.store, s.mem, s.at(THIS)) => {
-            Next::Return(text)
-        }
         0 | 1 => begin(s, false, 2),
         2 if s.at(A) == Value::UNDEFINED => {
             let comma = s.interpreter.store.name(",");
