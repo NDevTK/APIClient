@@ -5,10 +5,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::TryRecvError;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-use apiclient_messages::caches::Done;
+use apiclient_cookies::cookie_process;
+use apiclient_messages::caches::{self, Done};
+use apiclient_messages::cookies::SiteName;
 use apiclient_messages::standing::Connects;
 use apiclient_messages::visit::{
     Act as OfPointer, Area, Bounds, Brand, Browser, Clip, Copied as Clipped, Dialog, Did,
@@ -22,6 +24,7 @@ use apiclient_net::stream::FromStream;
 use apiclient_net_stack::base::auth::{AuthChallengeInfo, AuthCredentials};
 use apiclient_net_stack::base::values::{DictValue, Value};
 use apiclient_net_stack::json_object;
+use apiclient_sandbox::os_crypt;
 use apiclient_sandbox::platform;
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_view::attack::{Gesture, Place, Step};
@@ -61,6 +64,7 @@ use crate::full_screen::{self, FullScreen, Owed};
 use crate::history_page::{self, HistoryPage};
 use crate::history_store::{self, Budget, HistoryStore};
 use crate::isolation::{self, Stopped, Travels, Wall};
+use crate::local_storage::{self, LocalStorage};
 use crate::marker::{self, MarkerStore, Marking};
 use crate::navigation_controller::{
     Entry, NavigationController, NavigationId, Traversal, Within as Goes,
@@ -90,7 +94,8 @@ use crate::search_engine::SearchEngine;
 use crate::send_form;
 use crate::session_store::{self, SessionStore};
 use crate::site::Site;
-use crate::site_store::{Asks, Kept, SiteStore};
+use crate::site_data_page::{self, Keeping, SiteData, SiteDataPage};
+use crate::site_store::{self, Asks, Kept, Lists, SiteStore};
 use crate::solving::{self, Framed, Hearer, Root, Solving, WindowId};
 use crate::suggestions::{Does as OfBar, Known, Omnibox};
 use crate::tab_icon::{self, TabIcon};
@@ -349,6 +354,7 @@ enum OwnOf {
     Panel,
     Text(Writer),
     History,
+    SiteData,
 }
 
 /// What the window shows, and what the person does in it.
@@ -367,6 +373,7 @@ struct View {
     /// By whose they are.
     text_pages: [TextPage; 2],
     history_page: HistoryPage,
+    data_page: SiteDataPage,
     is_panel_open: bool,
     /// Whether the window has the whole screen, and shows nothing of the browser's own above the page.
     full: FullScreen,
@@ -432,6 +439,9 @@ pub struct Session {
     fonts: FontService,
     /// What the sites keep, and by the number of an answer that it owes who asked, and by which storage key.
     sites: SiteStore,
+    /// What the sites keep, as the person sees it, and the part of it that the disk is to say.
+    site_data: Option<SiteData>,
+    listing: Option<Receiver<Lists>>,
     keeps: HashMap<u64, (solving::Owed, String)>,
     zooms: ZoomLevels,
     visited: HistoryStore,
@@ -457,7 +467,9 @@ pub struct Session {
     words: String,
     searches: u32,
     menus: u32,
-    local: StorageAreas,
+    local: LocalStorage,
+    /// Where the key of the stores stands, for one that takes the place of one that is lost.
+    key_file: PathBuf,
     waiting: BTreeMap<FetchId, Then>,
     /// The navigations that wait for the first bytes of a body, by its send.
     heads: BTreeMap<u64, Head>,
@@ -485,6 +497,8 @@ pub struct Session {
     sign_ins: Vec<(TabId, FetchId, SignIn, AuthChallengeInfo)>,
     /// The documents of tabs that wait for those before them.
     next: Vec<Follows>,
+    /// The documents of frames that wait for the items of their sites.
+    framed: Vec<Framed>,
     /// What memory there was for more, and when.
     room: Option<(Instant, u64)>,
     /// When this thread rests, which the windows watch.
@@ -513,6 +527,7 @@ impl View {
             panel_page: PanelPage::default(),
             text_pages: own_text::ALL.map(TextPage::of),
             history_page: HistoryPage::default(),
+            data_page: SiteDataPage::default(),
             is_panel_open,
             full: FullScreen::default(),
             is_in_page: true,
@@ -585,6 +600,7 @@ impl View {
             OwnOf::Panel => &self.panel_page.own,
             OwnOf::Text(whose) => &self.text_pages[whose as usize].own,
             OwnOf::History => &self.history_page.own,
+            OwnOf::SiteData => &self.data_page.own,
         })
     }
 
@@ -595,6 +611,7 @@ impl View {
             (&self.text_pages[0].own, OwnOf::Text(own_text::ALL[0])),
             (&self.text_pages[1].own, OwnOf::Text(own_text::ALL[1])),
             (&self.history_page.own, OwnOf::History),
+            (&self.data_page.own, OwnOf::SiteData),
         ];
         let found = all.into_iter().find(|(own, _)| own.page() == Some(page));
         found.map(|(_, of)| of)
@@ -605,6 +622,7 @@ impl View {
         match self.own_of(page) {
             Some(OwnOf::Panel) => self.panel_page.own.is_acted(),
             Some(OwnOf::History) => self.history_page.own.is_acted(),
+            Some(OwnOf::SiteData) => self.data_page.own.is_acted(),
             Some(OwnOf::Text(_)) | None => {}
         }
     }
@@ -803,7 +821,7 @@ impl Session {
         net: NetProcess,
         zone: ZoneFetch,
         store: RecordStore,
-        (fonts, sites): (FontService, SiteStore),
+        (fonts, sites, local, key_file): (FontService, SiteStore, LocalStorage, PathBuf),
         downloads: PathBuf,
         (zooms, visited, kept, engine, permissions, markers): (
             ZoomLevels,
@@ -818,6 +836,8 @@ impl Session {
         let tabs = BrowserList::new(Tab::new(solving.tab()));
         Session {
             downloads: Downloads::new(downloads, pump.waker()),
+            key_file,
+            framed: Vec::new(),
             files_dir: None,
             giving: Vec::new(),
             pump,
@@ -826,6 +846,8 @@ impl Session {
             store,
             fonts,
             sites,
+            site_data: None,
+            listing: None,
             keeps: HashMap::new(),
             zooms,
             visited,
@@ -843,7 +865,7 @@ impl Session {
             menus: 0,
             words: String::new(),
             searches: 0,
-            local: StorageAreas::default(),
+            local,
             waiting: BTreeMap::new(),
             heads: BTreeMap::new(),
             speakers: Vec::new(),
@@ -1617,10 +1639,19 @@ impl Session {
             .behind
             .filter(|page| self.solving.is_hiding(Some(*page)));
         let of = waits.and_then(|page| self.solving.hidden(page));
-        match of.is_some_and(|of| of.site == site) {
+        let is_behind = of.is_some_and(|of| of.site == site);
+        // Its items are asked for at once.
+        let has_items = self.has_items(&next.document.record, &site);
+        match is_behind || !has_items {
             true => self.next.push(next),
             false => self.solve(next.tab, next.document, &next.state, next.from),
         }
+    }
+
+    /// Whether what the document's site keeps of local storage is there for it, which is asked for where it is not.
+    fn has_items(&mut self, document: &DocumentRecord, top_level_site: &Site) -> bool {
+        let key = Session::storage_key(document, top_level_site);
+        key.is_none_or(|key| self.local.has(&key))
     }
 
     /// Begins those that nothing holds any more.
@@ -1628,22 +1659,26 @@ impl Session {
         for next in std::mem::take(&mut self.next) {
             self.comes_next(next);
         }
+        for framed in std::mem::take(&mut self.framed) {
+            self.frames(framed);
+        }
     }
 
     /// This came of the body of one that waits so. Whether it did.
     fn hear_next(&mut self, send: u64, event: &FromStream) -> bool {
-        let next = self.next.iter_mut();
-        let Some(next) = { next }.find(|of| of.document.stream == Some(send)) else {
+        let tabs = self.next.iter_mut().map(|of| &mut of.document);
+        let frames = self.framed.iter_mut().map(|of| &mut of.document);
+        let Some(document) = tabs.chain(frames).find(|of| of.stream == Some(send)) else {
             return false;
         };
         match event {
             FromStream::Bytes(bytes) => {
-                next.document.body.extend_from_slice(bytes);
+                document.body.extend_from_slice(bytes);
                 self.net.stream_taken(send, bytes.len());
             }
             FromStream::Ended(length) => {
                 let length = length.clone().unwrap_or_default();
-                (next.document.stream, next.document.length) = (None, length);
+                (document.stream, document.length) = (None, length);
             }
         }
         true
@@ -1985,6 +2020,13 @@ impl Session {
 
     /// A document for a frame begins in a renderer of its own, or its container shows nothing.
     fn frames(&mut self, framed: Framed) {
+        // One waits for the items of its site, and behind one that waits for the same frame.
+        let window = |of: &Framed| (of.around.page, of.around.window);
+        let is_behind = self.framed.iter().any(|of| window(of) == window(&framed));
+        let has_items = self.has_items(&framed.document.record, &framed.top_level_site);
+        if is_behind || !has_items {
+            return self.framed.push(framed);
+        }
         // It finds the entry that came with it.
         self.histories_go_on();
         let essence = framed.document.computed_type.split(';').next();
@@ -2077,10 +2119,13 @@ impl Session {
     ) -> Option<Opens> {
         let own = Site::of_origin(document.record.origin());
         let origin = Session::storage_key(&document.record, of.as_ref().map_or(&own, |of| of.0));
-        let items = |of: &StorageAreas| match &origin {
-            Some(origin) => of.items(origin),
-            None => List::new(Vec::new()).expect("nothing is no more than there may be"),
-        };
+        let nothing = || List::new(Vec::new()).expect("nothing is no more than there may be");
+        let local = origin.as_ref().map(|origin| self.local.items(origin));
+        let session = origin.map(|origin| self.tabs[tab].session.items(&origin));
+        let (local, session) = (
+            local.unwrap_or_else(nothing),
+            session.unwrap_or_else(nothing),
+        );
         let site = of.as_ref().map_or(&own, |of| of.0);
         let cookies = self.zone.document_cookies((&document.record, site));
         let (before, behind) = self.tabs[tab].history.around();
@@ -2116,8 +2161,8 @@ impl Session {
             kind,
             referrer: Str::new(&document.referrer[..])?,
             cookies: List::new(cookies.into_iter().map(Str::new).collect::<Option<_>>()?)?,
-            local: items(&self.local),
-            session: items(&self.tabs[tab].session),
+            local,
+            session,
             state: Bytes::new(state)?,
             before: count(before),
             behind: count(behind),
@@ -3096,12 +3141,14 @@ impl Session {
         let Some(origin) = origin else {
             return;
         };
-        let areas = match (&area, tab) {
-            (Area::Local, _) => &mut self.local,
-            (Area::Session, Some(tab)) => &mut self.tabs[tab].session,
+        let item = (key.as_deref(), value.as_deref());
+        match (&area, tab) {
+            (Area::Local, _) => self.local.stored(&origin, item),
+            (Area::Session, Some(tab)) => {
+                self.tabs[tab].session.stored(&origin, item);
+            }
             (Area::Session, None) => return,
-        };
-        areas.stored(&origin, (key.as_deref(), value.as_deref()));
+        }
         if area == Area::Local {
             let by = Str::cut(by);
             let stores = Stores::Stored {
@@ -3110,7 +3157,7 @@ impl Session {
                 value,
                 by,
             };
-            self.solving.stored(page, &stores, |document, site| {
+            self.solving.stored(Some(page), &stores, |document, site| {
                 Session::storage_key(document, site).as_ref() == Some(&origin)
             });
         }
@@ -3141,9 +3188,10 @@ impl Session {
             if let Kept::Done(Done::Changed { change }) = &kept {
                 let change = change.clone();
                 let stores = Stores::Caches { change };
-                self.solving.stored(owed.page(), &stores, |document, site| {
-                    Session::storage_key(document, site).as_ref() == Some(&key)
-                });
+                self.solving
+                    .stored(Some(owed.page()), &stores, |document, site| {
+                        Session::storage_key(document, site).as_ref() == Some(&key)
+                    });
             }
             self.solving.caches_did(owed, kept);
         }
@@ -3404,12 +3452,14 @@ impl Session {
         let (own, area) = match of {
             OwnOf::Panel => (&mut view.panel_page.own, pointer::Area::Panel),
             OwnOf::History => (&mut view.history_page.own, pointer::Area::Page),
+            OwnOf::SiteData => (&mut view.data_page.own, pointer::Area::Page),
             OwnOf::Text(_) => return,
         };
         match (own.did(did), of) {
             (None, _) => {}
             (Some(Own::Points(cursor)), _) => (view.link.point)(area, cursor),
             (Some(Own::Asks(words)), OwnOf::Panel) => self.panel_asks(at, &words),
+            (Some(Own::Asks(words)), OwnOf::SiteData) => self.data_asks(at, &words),
             (Some(Own::Asks(words)), _) => self.history_asks(at, &words),
         }
     }
@@ -3440,17 +3490,112 @@ impl Session {
             Some(history_page::Asked::Clears) => {
                 self.visited.clears();
                 self.kept.forgets_last();
-                self.sites.clears();
-                self.solving.forget_caches();
             }
+            Some(history_page::Asked::SiteData) => return self.opens_own(at, Page::SiteData),
             None => return,
         }
         self.is_changed(tab);
     }
 
-    /// The list of the pages that the person visited stands in the tab that has it, or in a new one.
-    fn opens_history(&mut self, at: BrowserId) {
-        let has_it = |(id, tab): (TabId, &Tab)| (tab.page == Page::History).then_some(id);
+    /// The person followed a link of the list of the sites that keep something.
+    fn data_asks(&mut self, at: BrowserId, words: &str) {
+        let tab = self.tabs.active(at);
+        let view = self.views.get_mut(&at).expect("the list is in a window");
+        match view.data_page.asked(words) {
+            Some(site_data_page::Asked::Removes(site)) => self.removes_site(site.as_deref()),
+            Some(site_data_page::Asked::Turns) => {}
+            None => return,
+        }
+        self.is_changed(tab);
+    }
+
+    /// What this site keeps goes, or what all do, as the stores have it at this moment, and the pages of it that are open find nothing any more.
+    fn removes_site(&mut self, site: Option<&str>) {
+        let of_site = site.map(str::to_owned);
+        let is_its = move |key: &str| site_data_page::is_of(key, of_site.as_deref());
+        let gone = Stores::Stored {
+            area: Area::Local,
+            key: None,
+            value: None,
+            by: Str::cut(""),
+        };
+        let change = caches::Change::Ends;
+        for stores in [gone, Stores::Caches { change }] {
+            self.solving.stored(None, &stores, |document, site| {
+                Session::storage_key(document, site).is_some_and(|key| is_its(&key))
+            });
+        }
+        match site.map(SiteName::new) {
+            None => self.removes_all(),
+            Some(site) => {
+                // No cookie is of a name that is too long.
+                if let Some(site) = site {
+                    self.zone.cookies.removes(site);
+                }
+                self.local.removes(is_its.clone());
+                self.sites.removes(is_its);
+            }
+        }
+        self.site_data = None;
+        self.listing = Some(self.sites.lists());
+    }
+
+    /// The files of all three stores go, those that did not open too. A key that is lost for good has nothing left to open then, and another takes its
+    /// place.
+    fn removes_all(&mut self) {
+        let is_gone = self.zone.cookies.removes_all().is_ok();
+        let keys = os_crypt::keys_anew(&self.key_file);
+        if is_gone {
+            let key = os_crypt::key_of(&keys, cookie_process::STORE);
+            self.zone.cookies.begins(key);
+        }
+        self.local
+            .begins_anew(os_crypt::key_of(&keys, local_storage::STORE));
+        self.sites
+            .begins_anew(os_crypt::key_of(&keys, site_store::STORE).ok());
+    }
+
+    /// The files said what the sites keep: with the other two stores it is what the person sees.
+    fn hears_listed(&mut self) {
+        if self.listing.is_none() || !self.local.is_known() {
+            return;
+        }
+        let listed = self.listing.as_ref().and_then(|of| of.try_recv().ok());
+        let Some(Lists {
+            all: mut stored,
+            has_unopened,
+        }) = listed
+        else {
+            return;
+        };
+        self.listing = None;
+        let local = self.local.sites();
+        stored.extend(local.map(|(key, bytes, used)| (key.to_owned(), bytes, used)));
+        let cookies = self.zone.cookies.lists();
+        let how = Keeping {
+            kept: self.zone.cookies.kept(),
+            has_unopened: has_unopened
+                || self.local.has_unopened()
+                || self.zone.cookies.has_unopened(),
+            troubles: self.zone.cookies.troubles().to_vec(),
+        };
+        self.site_data = Some(SiteData::of(cookies, stored, how));
+        let is_shown = |(id, tab): (TabId, &Tab)| (tab.page == Page::SiteData).then_some(id);
+        for tab in self.tabs.all().filter_map(is_shown).collect::<Vec<_>>() {
+            self.is_changed(tab);
+        }
+    }
+
+    /// The list of the pages that the person visited, or that of the sites that keep something, stands in the tab that has it, or in a new one.
+    fn opens_own(&mut self, at: BrowserId, page: Page) {
+        let title = match page {
+            Page::SiteData => {
+                self.listing = Some(self.sites.lists());
+                "Cookies and site data"
+            }
+            _ => "History",
+        };
+        let has_it = |(id, tab): (TabId, &Tab)| (tab.page == page).then_some(id);
         let there = self.tabs.all().find_map(has_it);
         let tab = match there {
             Some(tab) => {
@@ -3460,13 +3605,14 @@ impl Session {
             None => {
                 let tab = self.opens_empty(at);
                 let of = &mut self.tabs[tab];
-                (of.editing, of.page) = (None, Page::History);
-                "History".clone_into(&mut of.title);
+                (of.editing, of.page) = (None, page);
+                title.clone_into(&mut of.title);
                 tab
             }
         };
         if let Some(view) = self.view_mut(tab) {
             view.history_page.own.is_asked();
+            view.data_page.own.is_asked();
             view.is_in_page = true;
         }
         self.is_changed(tab);
@@ -3475,8 +3621,12 @@ impl Session {
     /// The document that stands before the person in this window: that of the tab, or one of the browser's own.
     fn front(&self, at: BrowserId) -> Option<Root> {
         let tab = &self.tabs[self.tabs.active(at)];
-        let own = self.views.get(&at)?.history_page.own.page();
-        let own = own.filter(|_| tab.page == Page::History);
+        let view = self.views.get(&at)?;
+        let own = match tab.page {
+            Page::History => view.history_page.own.page(),
+            Page::SiteData => view.data_page.own.page(),
+            _ => None,
+        };
         tab.solved.or(own.map(|page| (page, solving::DOCUMENT)))
     }
 
@@ -3744,6 +3894,7 @@ impl Session {
                 of.own.leaves(&mut self.solving);
             }
             view.history_page.leaves(&mut self.solving);
+            view.data_page.leaves(&mut self.solving);
         }
     }
 
@@ -4227,6 +4378,9 @@ impl Session {
             if view.history_page.own.page() == Some(who.page()) {
                 view.history_page.ended();
             }
+            if view.data_page.own.page() == Some(who.page()) {
+                view.data_page.ended();
+            }
             for (whose, of) in own_text::ALL.into_iter().zip(&mut view.text_pages) {
                 if of.is_its(who.page()) && !of.ended() {
                     (view.link.show_texts)(whose, None);
@@ -4378,7 +4532,11 @@ impl Session {
                     self.window_closes(at);
                 }
             }
-            let next_kept = [self.keeps_windows(), self.zone.cookies.settles()];
+            let next_kept = [
+                self.keeps_windows(),
+                self.zone.cookies.settles(),
+                self.local.settles(),
+            ];
             let next_kept = next_kept.into_iter().flatten().min();
             self.take_second_starts();
             self.walls_go_on();
@@ -4406,6 +4564,7 @@ impl Session {
                 }
             }
             self.caches_go_on();
+            self.hears_listed();
             let mut zone = solving::Zone {
                 net: &mut self.net,
                 fetch: &mut self.zone,
@@ -4427,6 +4586,7 @@ impl Session {
                     of.goes_on((&self.pump, &mut self.solving));
                 }
                 view.history_page.goes_on(&mut self.solving);
+                view.data_page.goes_on(&mut self.solving);
             }
             self.give_work();
             // Both behind the acts of the pages and of the person, by which one may be left and the last window closed.
@@ -4553,6 +4713,7 @@ impl Session {
         self.solving.end_all();
         self.downloads.end();
         self.zone.cookies.ends();
+        self.local.ends();
         self.release_profile();
     }
 
@@ -4841,6 +5002,10 @@ impl Session {
             PersonAct::Comes => {
                 self.tabs.uses(at);
                 self.solving.comes_to_front(self.tabs[tab].window);
+                // What the sites did meanwhile is in the list.
+                if self.tabs[tab].page == Page::SiteData && self.listing.is_none() {
+                    self.listing = Some(self.sites.lists());
+                }
             }
             PersonAct::Closes => self.window_closes(at),
             PersonAct::Display(display) => view.display = Some(display),
@@ -5546,7 +5711,8 @@ impl Session {
                 let becomes = view.full.is_pressed(view.areas[0], Instant::now());
                 return view.has_screen(becomes);
             }
-            Command::History => return self.opens_history(at),
+            Command::History => return self.opens_own(at, Page::History),
+            Command::SiteData => return self.opens_own(at, Page::SiteData),
             Command::Zoom(zooms) => return self.zooms(tab, zooms),
             Command::Panel => {
                 let view = self
@@ -5836,16 +6002,26 @@ impl Session {
                 view.history_page.show(own, &self.visited, size, now);
                 Page::Runs
             }
+            (Page::SiteData, _) => {
+                let own = (&self.pump, &mut self.solving);
+                let size = (view.areas[0], view.scale());
+                let now = history_store::now();
+                view.data_page.show(own, self.site_data.as_ref(), size, now);
+                Page::Runs
+            }
             (page, _) => page.clone(),
         };
         if of.page != Page::History {
             view.history_page.leaves(&mut self.solving);
         }
+        if of.page != Page::SiteData {
+            view.data_page.leaves(&mut self.solving);
+        }
         view.tells_at = view.under.due();
         let link = Some(view.under.link.clone()).filter(|link| !link.is_empty());
         let tip = Some(view.under.title.clone());
         let tip = tip.filter(|tip| !tip.is_empty() && view.tells_at.is_none());
-        let own = view.history_page.own.page();
+        let own = (view.history_page.own.page()).or(view.data_page.own.page());
         let own = own.map(|page| (page, solving::DOCUMENT));
         let front = of.solved.or(own);
         let [findings, requests, ..] = view.panel.counts().map(|(held, _)| held);

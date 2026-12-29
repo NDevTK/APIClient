@@ -61,7 +61,8 @@ off its strip and into that of another window, and looks that its page goes on a
 `testing/window_marker_native.mjs` gives an origin a marker, and looks for it before its address, on its tab and in its popup, and before no other address.
 `testing/window_isolated_native.mjs` isolates a site and has others open it, frame it, ask it and hold its window in each way there is, and the site lead out and be
 come back to; each row has the same act without the isolation beside it, where it does reach the site.
-`testing/window_cookies_native.mjs` has two tabs of one site read what the other set, ends the process that has the cookies, and starts the browser again.
+`testing/window_cookies_native.mjs` has two tabs of one site read what the other set, ends the process that has the cookies, and starts the browser again. Then the person takes away what the site keeps, and
+the next request, the open page and the next start find nothing.
 `testing/window_full_screen_native.mjs` has elements of a page, and of one in its frames, take the whole screen, and looks at who gets it, what the browser
 says over it and what ends it.
 

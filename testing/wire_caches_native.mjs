@@ -110,7 +110,9 @@ const [chrome] = await told((profile, address) => spawn(args.chrome, ['--headles
 const bodies = (profile) => {
   const dir = join(profile, 'Default', 'Site Storage');
   const files = readdirSync(dir, { recursive: true, withFileTypes: true }).filter((of) => of.isFile() && /^\d+$/.test(of.name));
-  return files.filter((of) => readFileSync(join(of.parentPath, of.name), 'utf8') === 'text of ?opaque').length;
+  const all = files.map((of) => readFileSync(join(of.parentPath, of.name)));
+  // They are sealed, by 36 bytes more (host/seal).
+  return all.some((of) => of.includes('opaque')) ? 'open' : all.filter((of) => of.length === 'text of ?opaque'.length + 36).length;
 };
 const [ours, ends, kept] = await told((profile, address) => spawn(args.host, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', '--seed', address], { stdio: ['ignore', 'ignore', 'pipe'], env }), bodies);
 const rows = [...new Set([...chrome.keys(), ...ours.keys()])].map((what) => {

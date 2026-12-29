@@ -17,11 +17,30 @@ record! {
 
 record! {
     pub struct Entry {
-        /// Whose block it is. None: of all that have none of their own.
+        /// Whose block it is: a site, or a storage key. None: of all that have none of their own.
         pub site: Option<SiteName>,
         /// How the key is locked beside the system's seal: `OPEN`, or in a way that this version has not.
         pub lock: u32,
         pub key: Bytes<4096>,
+    }
+}
+
+record! {
+    /// What a store of the profile that has a directory for each storage key keeps there.
+    pub struct Shelves {
+        pub all: List<Shelf, { 1 << 20 }>,
+    }
+}
+
+record! {
+    pub struct Shelf {
+        /// The storage key, and the key to all that is in the directory.
+        pub entry: Entry,
+        /// The name of the directory.
+        pub number: u32,
+        /// In seconds since 1970.
+        pub used: u64,
+        pub bytes: u64,
     }
 }
 
