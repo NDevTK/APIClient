@@ -557,6 +557,7 @@ pub fn lets_go(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     (of.sheets, of.canvases) = (sheets::Read::default(), canvas::Canvases::default());
     (of.policies, of.looks) = (RefCell::default(), Default::default());
     of.sized.clear();
+    crate::animation::keyframes::lets_go();
     interpreter.lets_go();
 }
 
