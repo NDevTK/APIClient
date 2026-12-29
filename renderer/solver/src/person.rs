@@ -152,6 +152,11 @@ pub enum Input {
         window: u32,
         is_on: bool,
     },
+    /// See `Changed::FrameSettles`.
+    FrameSettles {
+        window: u32,
+        number: u32,
+    },
     /// See `Changed::Menu`.
     Menu(Choice),
     /// See `Changed::Chosen`.
@@ -347,6 +352,10 @@ impl Input {
             Input::FrameFills { window, is_on } => Changed::FrameFills {
                 window: *window,
                 is_on: *is_on,
+            },
+            Input::FrameSettles { window, number } => Changed::FrameSettles {
+                window: *window,
+                number: *number,
             },
             Input::Menu(choice) => Changed::Menu(*choice),
             Input::PickerRefused(number) => Changed::PickerRefused(*number),

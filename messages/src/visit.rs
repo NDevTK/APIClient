@@ -470,6 +470,8 @@ choice! {
         DragEnds { pointer: Pointer, effect: u32, } = 59,
         /// The same of what another renderer shows in this window, whose container then has it in the document around, or no more.
         FrameFills { window: Navigable, is_on: bool, } = 58,
+        /// Who runs the page wants to know, by `Did::FrameSettled`, when the container of this window is laid out as it is by all that was said before.
+        FrameSettles { window: Navigable, number: u32, } = 60,
     }
 }
 
@@ -662,6 +664,8 @@ choice! {
         HadKey { act: u32, } = 50,
         /// The page came to the `Input::Pings` of this number.
         HadPing { number: u32, } = 52,
+        /// To the `Input::FrameSettles` of this number: the size of what the window shows was said before this where it is another now.
+        FrameSettled { number: u32, } = 63,
         /// No listener held back this turn of the wheel, by its `Pointer::number`, which came with Ctrl: the browser zooms by it.
         LeavesWheel { act: u32, } = 48,
         /// A script or the person stopped the document: nothing more of its text is wanted, and what it goes to by itself is not either.

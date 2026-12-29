@@ -14,7 +14,7 @@ use renderer_dom::{QName, Space, Tree, shadow};
 use renderer_heap::{Mem, Ref, Value};
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, Next, OWN, Step};
+use renderer_js::machine::{A, B, Next, OWN, Step};
 use renderer_js::object::ObjectValue;
 
 /// The numbers of `Layers::screen_events`: `fullscreenchange` and `fullscreenerror`, each with one more for its name with `webkit`.
@@ -494,6 +494,75 @@ pub fn frame_fills(interpreter: &mut Interpreter<'_>, mem: &mut Mem, window: u32
     match is_on {
         true => enters(interpreter, mem, shown, (false, false)),
         false => frame_leaves(interpreter, mem, shown),
+    }
+}
+
+/// Who runs the page wants to know when the document with the container of this window has the layout that it has by all that was done to the
+/// page before. That goes from the outermost document here to that one, since each has its size from the one around it.
+pub fn frame_settles(interpreter: &mut Interpreter<'_>, mem: &mut Mem, window: u32, number: u32) {
+    let all = frames::all(interpreter, mem).into_iter();
+    let mut all = all.filter(|frame| frames::is_alive(mem, *frame));
+    let found = all.find(|frame| mem.get(*frame).number == window);
+    let Some(shown) = found.and_then(|frame| mem.get(frame).element.some()) else {
+        happened(interpreter, mem, || Happened::FrameSettled(number));
+        return;
+    };
+    let root = root(mem, mem.get(shown).owner());
+    // Behind the tasks of `goes_on`.
+    frames::within_that_of(interpreter, mem, root, |interpreter, mem| {
+        let given = [Value::number(number.into()), Value::object(shown)];
+        tasks::queue(
+            interpreter,
+            mem,
+            web(interpreter.store).screen_settles,
+            given,
+        );
+    });
+}
+
+/// The task of that in the outermost document: `A` has the number, and `B` the container.
+pub fn settles(s: &mut Step<'_, '_>) -> Next {
+    let document = window::document(s.interpreter, s.mem);
+    let row = [s.at(A), s.at(B)];
+    waits_laid(s.interpreter, s.mem, document, row);
+    Next::Return(Value::UNDEFINED)
+}
+
+fn waits_laid(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    document: Ref<Node>,
+    row: [Value; 2],
+) {
+    let waits = std::mem::take(&mut raised::edit_layers(mem, document).screen_waits);
+    let waits = waits.extend(mem, row);
+    raised::edit_layers(mem, document).screen_waits = waits;
+    frames::within_that_of(interpreter, mem, document, |interpreter, mem| {
+        rendering::ask(interpreter, mem);
+    });
+}
+
+/// The frame of the document whose realm runs is over, and said how large what is in it is.
+pub fn is_laid(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    let document = window::document(interpreter, mem);
+    if raised::layers(mem, document).is_none_or(|of| of.screen_waits.is_empty()) {
+        return;
+    }
+    let waits = std::mem::take(&mut raised::edit_layers(mem, document).screen_waits);
+    let waits: Vec<Value> = waits.iter(mem).collect();
+    for &[number, shown] in waits.as_chunks().0 {
+        let own = mem.get(node::of_value(shown)).owner();
+        let around = |of: &Ref<Node>| container(mem, *of).map(|around| mem.get(around).owner());
+        // The document in this one on the way to that of the container, which may be gone by now.
+        let mut way = std::iter::successors(Some(own), around);
+        let next = way.find(|of| around(of) == Some(document));
+        match next.filter(|_| own != document) {
+            Some(next) => waits_laid(interpreter, mem, next, [number, shown]),
+            None => {
+                let number = number.as_number().expect("`frame_settles` gave it") as u32;
+                happened(interpreter, mem, || Happened::FrameSettled(number));
+            }
+        }
     }
 }
 

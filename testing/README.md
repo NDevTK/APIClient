@@ -66,7 +66,7 @@ come back to; each row has the same act without the isolation beside it, where i
 the next request, the open page and the next start find nothing.
 `testing/window_drags_native.mjs` drags elements, links and texts in a page and its frame, and files from outside, beside Chrome's window, and compares what each document hears.
 `testing/window_full_screen_native.mjs` has elements of a page, and of one in its frames, take the whole screen, and looks at who gets it, what the browser
-says over it and what ends it.
+says over it and what ends it, and that each document hears of it with its size by that, however late the window or the page around it has its own.
 
 `testing/window_clipboard_native.mjs` copies and pastes beside the system's own programs, under X11 on Linux. `cargo test -p apiclient-window --test wayland`
 has another program beside a window in a session of Wayland, whose compositor, a `sway` without a screen, it starts itself. `--test x11_frame`

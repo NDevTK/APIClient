@@ -288,6 +288,10 @@ pub fn done(own: u32, input: &Given) -> Input {
             window: window.0,
             is_on: *is_on,
         },
+        Given::FrameSettles { window, number } => Input::FrameSettles {
+            window: window.0,
+            number: *number,
+        },
         Given::Menu { choice } => Input::Menu(match choice {
             Choice::Copies => Chosen::Copies,
             Choice::Cuts => Chosen::Cuts,
@@ -948,6 +952,7 @@ fn happened(of: Happened) -> Option<Did> {
         }
         Happened::DragIs { act, effect } => Did::DragIs { act, effect },
         Happened::HadPing(number) => Did::HadPing { number },
+        Happened::FrameSettled(number) => Did::FrameSettled { number },
         Happened::LeavesWheel(act) => Did::LeavesWheel { act },
         Happened::Captures(is_held) => Did::Captures { is_held },
         Happened::Stops => Did::Stops,

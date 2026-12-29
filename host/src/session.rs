@@ -64,7 +64,7 @@ use crate::fetch::{
 use crate::file_chooser::{self, Accept, FileChooser, For, Giving};
 use crate::find_bar::{self, Find, ToNext};
 use crate::font_service::FontService;
-use crate::full_screen::{self, FullScreen, Owed};
+use crate::full_screen::{self, FullScreen, Tell, Tells};
 use crate::history_page;
 use crate::history_store::{self, Budget, HistoryStore};
 use crate::isolation::{self, Stopped, Travels, Wall};
@@ -2554,6 +2554,15 @@ impl Session {
             }
             Did::HadKey { act } => return self.solving.had_key(page, act),
             Did::HadPing { number } => return self.solving.had_ping(page, number),
+            Did::FrameSettled { number } => {
+                for at in self.tabs.ids() {
+                    if let Some(view) = self.views.get_mut(&at) {
+                        view.full.has_settled(page, number);
+                    }
+                    self.tells_full(at);
+                }
+                return;
+            }
             Did::LeavesKey { act } => {
                 // It had the keys all the time since, so it stands in the window that the person used last.
                 let at = self.tabs.front();
@@ -2766,6 +2775,7 @@ impl Session {
             | Did::LeavesKey { .. }
             | Did::HadKey { .. }
             | Did::HadPing { .. }
+            | Did::FrameSettled { .. }
             | Did::LeavesWheel { .. }
             | Did::Stops
             | Did::FrameStands { .. }
@@ -5349,42 +5359,38 @@ impl Session {
                 self.solving.window(root, new);
             }
         }
-        // Behind the size that the window has for it.
-        while let Some(view) = self.views.get_mut(&at) {
-            let (own, now) = (view.areas[0], Instant::now());
-            let size = |of: Owed| match of {
-                Owed::Has(_) | Owed::Left(..) => own,
-                Owed::Frame(root, _) => self.solving.size_of(root),
-            };
-            let Some(owed) = view.full.owes(size, now) else {
-                break;
-            };
-            let framed = match owed {
-                Owed::Frame(root, is_on) => {
-                    self.solving.fills(root, is_on);
-                    None
-                }
-                Owed::Has(root) if self.solving.around(root.0, root.1).is_some() => {
-                    self.solving.frames_fill(root, true);
-                    Some((root, true))
-                }
-                Owed::Has(root) => {
-                    self.solving.fills(root, true);
-                    None
-                }
-                Owed::Left(tab, root) => {
-                    let is_framed = self.solving.around(root.0, root.1).is_some();
-                    let later = is_framed.then_some(root);
-                    if self.tabs.of(tab).is_some() {
-                        self.solving.leave_screen(self.tabs[tab].window, later);
+        self.tells_full(at);
+    }
+
+    /// What the documents of the window are to hear of its size now, behind that.
+    fn tells_full(&mut self, at: BrowserId) {
+        let Some(view) = self.views.get_mut(&at) else {
+            return;
+        };
+        while let Some(then) = view.full.then() {
+            match then {
+                full_screen::Then::Has(root) => {
+                    let outer = |of: &(Root, _)| self.solving.container(of.0);
+                    let all = std::iter::successors(self.solving.container(root), outer);
+                    for (root, window) in all.collect::<Vec<_>>().into_iter().rev() {
+                        view.full.owes(root, Tells::Frame(window, true));
                     }
-                    later.map(|root| (root, false))
+                    view.full.owes(root, Tells::Own(true));
                 }
-            };
-            if let Some((root, is_on)) = framed {
-                let size = self.solving.size_of(root);
-                view.full.frame(root, is_on, size, now);
+                full_screen::Then::Left(tab) if self.tabs.of(tab).is_some() => {
+                    for root in self.solving.documents_of(self.tabs[tab].window) {
+                        view.full.owes(root, Tells::Own(false));
+                    }
+                }
+                full_screen::Then::Left(_) => {}
             }
+        }
+        let solving = &mut self.solving;
+        while let Some(tell) = view
+            .full
+            .next(|of| solving.container(of), |of| solving.is_seen(of))
+        {
+            solving.fills(tell);
         }
     }
 
@@ -5404,34 +5410,37 @@ impl Session {
         let act = act.filter(takes);
         match (tab.filter(|_| act.is_some()), view) {
             (Some(tab), Some(view)) => {
-                let size = view.areas[0];
-                let becomes =
-                    (view.full).enters((tab, root), document.origin(), size, Instant::now());
+                let becomes = (view.full).enters((tab, root), document.origin(), Instant::now());
                 view.has_screen(becomes);
             }
-            (_, Some(view)) if !is_on && self.solving.around(root.0, root.1).is_none() => {
-                // Another tab's cannot take it.
-                match view.full.page().filter(|(of, _)| Some(*of) == tab) {
-                    Some(_) => {
-                        let becomes = view.full.leaves(view.areas[0], Instant::now());
-                        view.has_screen(becomes);
-                    }
-                    None => self.solving.fills(root, false),
+            (_, Some(view)) if !is_on => match self.solving.container(root) {
+                // The one around it has it no more by that, or an element of its own again.
+                Some((around, window)) => {
+                    view.full.owes(around, Tells::Frame(window, false));
+                    view.full.owes(root, Tells::Own(false));
                 }
-            }
-            (_, Some(view)) if !is_on => {
-                let size = self.solving.size_of(root);
-                view.full.frame(root, false, size, Instant::now());
-                self.solving.frames_fill(root, false);
-            }
-            _ => self.solving.fills(root, false),
+                // Another tab's cannot take it.
+                None if view.full.page().is_some_and(|(of, _)| Some(of) == tab) => {
+                    let becomes = view.full.leaves();
+                    view.has_screen(becomes);
+                }
+                None => view.full.owes(root, Tells::Own(false)),
+            },
+            _ => self.solving.fills(Tell {
+                root,
+                tells: Tells::Own(false),
+                frames: Vec::new(),
+            }),
+        }
+        if let Some(at) = at {
+            self.tells_full(at);
         }
     }
 
     /// The page before the person in this window has the screen no more.
     fn leaves_screen(&mut self, at: BrowserId) {
         if let Some(view) = self.views.get_mut(&at) {
-            let becomes = view.full.leaves(view.areas[0], Instant::now());
+            let becomes = view.full.leaves();
             view.has_screen(becomes);
         }
     }
@@ -5492,6 +5501,7 @@ impl Session {
                 | PersonAct::Page(..)
                 | PersonAct::Sees(_)
                 | PersonAct::Draws(..)
+                | PersonAct::Follows(_)
                 | PersonAct::Picker(_)
         );
         let is_rest = match &act {
@@ -5520,6 +5530,7 @@ impl Session {
             PersonAct::Closes => self.window_closes(at),
             PersonAct::Display(display) => view.display = Some(display),
             PersonAct::Areas(sizes) => view.areas = sizes,
+            PersonAct::Follows(asked) => view.full.follows(asked),
             PersonAct::Texts(asked) => view.text_pages[asked.whose as usize].asks(asked),
             PersonAct::Painted => match self.walls {
                 Walls::Stand => self.opens_first(at, tab),
@@ -6218,7 +6229,7 @@ impl Session {
                     .views
                     .get_mut(&at)
                     .expect("the person acts in a window");
-                let becomes = view.full.is_pressed(view.areas[0], Instant::now());
+                let becomes = view.full.is_pressed(Instant::now());
                 return view.has_screen(becomes);
             }
             Command::List(list) => return self.opens_list(at, list),
@@ -6589,6 +6600,7 @@ impl Session {
             refused: of.refused.clone(),
             is_panel_open: view.is_panel_open,
             is_full: view.full.is_on(),
+            asked: view.full.asked(),
             full: view.full.words(Instant::now()),
             is_popup: view.is_popup,
             is_panel_gone,

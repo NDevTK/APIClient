@@ -550,6 +550,8 @@ pub enum Happened {
     HadKey(u32),
     /// The page came to the `Changed::Pings` of this number.
     HadPing(u32),
+    /// To the `Changed::FrameSettles` of this number: a `FrameSized` came before where the window has another size.
+    FrameSettled(u32),
     /// An element of the document asks for the screen behind an act of the person, or the document gives it back. `Changed::Fills` is the answer.
     Fills(bool),
     /// No listener held back this turn of the wheel, by its `Pointer::number`, which came with Ctrl: nothing in the page goes by it.
@@ -730,6 +732,11 @@ pub enum Changed<'a> {
     FrameFills {
         window: u32,
         is_on: bool,
+    },
+    /// Who runs the page is to hear once the container of this window is laid out as it is by the changes before this one.
+    FrameSettles {
+        window: u32,
+        number: u32,
     },
     /// They chose this in the menu that `Happened::Menu` had last.
     Menu(context_menu::Choice),
@@ -1014,6 +1021,9 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
         }
         Changed::FrameFills { window, is_on } => {
             fullscreen::frame_fills(interpreter, mem, window, is_on);
+        }
+        Changed::FrameSettles { window, number } => {
+            fullscreen::frame_settles(interpreter, mem, window, number);
         }
         Changed::Menu(choice) => context_menu::queue(interpreter, mem, choice),
         Changed::Window(window, sizes) => at_root(interpreter, mem, window, |interpreter, mem| {
