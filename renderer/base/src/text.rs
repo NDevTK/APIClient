@@ -1,5 +1,6 @@
 //! Immutable text as ECMAScript §6.1.4 The String Type has it: a sequence of 16-bit units, any of them.
 
+use std::fmt::Write;
 use std::sync::Arc;
 
 /// A text in one of two forms. One whose units all fit a byte is always `Latin1`, so equal texts have one form. A clone shares its units.
@@ -36,7 +37,7 @@ impl Text {
     }
 
     pub fn units(&self) -> impl Iterator<Item = u16> + '_ {
-        (0..self.len()).filter_map(|i| self.unit(i))
+        (0..self.len()).map(|i| self.unit(i).expect("it is as long"))
     }
 
     /// Whether it says this, without a `Text` of it made to compare.
@@ -50,15 +51,30 @@ impl Text {
 
 impl From<&str> for Text {
     fn from(text: &str) -> Text {
-        Text::from_units(&text.encode_utf16().collect::<Vec<_>>())
+        match text.is_ascii() {
+            true => Text::Latin1(text.as_bytes().into()),
+            false => Text::from_units(&text.encode_utf16().collect::<Vec<_>>()),
+        }
     }
 }
 
 /// For messages and output: a lone surrogate is written as U+FFFD.
 impl std::fmt::Display for Text {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        char::decode_utf16(self.units())
-            .try_for_each(|c| write!(f, "{}", c.unwrap_or(char::REPLACEMENT_CHARACTER)))
+        match self {
+            Text::Latin1(bytes) => {
+                let mut runs = bytes.split_inclusive(|byte| !byte.is_ascii());
+                runs.try_for_each(|run| {
+                    let ascii = run.iter().take_while(|byte| byte.is_ascii()).count();
+                    let (ascii, last) = run.split_at(ascii);
+                    f.write_str(str::from_utf8(ascii).expect("it is ASCII"))?;
+                    last.iter()
+                        .try_for_each(|byte| f.write_char(char::from(*byte)))
+                })
+            }
+            Text::Units(units) => char::decode_utf16(units.iter().copied())
+                .try_for_each(|c| f.write_char(c.unwrap_or(char::REPLACEMENT_CHARACTER))),
+        }
     }
 }
 
@@ -76,7 +92,16 @@ mod tests {
             (lone.len(), lone.unit(1), lone.to_string().as_str()),
             (2, Some(0xD800), "a\u{FFFD}")
         );
-        assert_eq!(Text::from("a\u{1F600}").to_string(), "a\u{1F600}");
+        for text in [
+            "a\u{1F600}",
+            "",
+            "ab",
+            "\u{c3}\u{a9}",
+            "a\u{e9}b\u{ff}\u{fe}c",
+        ] {
+            assert_eq!(Text::from(text).to_string(), text);
+            assert!(Text::from(text).units().eq(text.encode_utf16()));
+        }
         let is = |text: &str, other| Text::from(text).is(other);
         assert!(is("form", "form") && is("caf\u{e9}", "caf\u{e9}") && is("\u{1F600}", "\u{1F600}"));
         assert!(!is("form", "for") && !is("caf\u{e9}", "caf\u{c3}\u{a9}") && !is("", "a"));
