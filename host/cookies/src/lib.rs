@@ -7,6 +7,7 @@ mod cookie_file;
 pub mod cookie_process;
 mod cookie_store;
 mod parts;
+pub mod password;
 mod sealed;
 pub mod server;
 

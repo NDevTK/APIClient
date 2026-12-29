@@ -7,6 +7,7 @@ mod aes_nohw;
 mod aes_test;
 pub mod gcm;
 mod gcm_nohw;
+pub mod key_wrap;
 
 use crate::asm::aes::AesHw;
 use crate::mem::openssl_cleanse;

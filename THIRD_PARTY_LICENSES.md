@@ -61,6 +61,7 @@ behaves as Chrome 159.0.8154.112 does. The test data those projects publish is c
 | GNU C Library `resolv/inet_ntop.c` and `resolv/inet_pton.c` | glibc-2.39 | `host/net_stack/src/quiche/common/quiche_ip_address.rs` | ISC; `inet_pton.c` also LGPL-2.1-or-later |
 | GNU C Library `resolv/resolv.h` and `resolv/bits/types/res_state.h`: the option bits and limits res_ninit uses | glibc-2.39 | `host/net_stack/src/dns/public/res_state.rs` | LGPL-2.1-or-later |
 | Linux man-pages, resolv.conf(5) | man-pages-6.20 | `host/net_stack/src/dns/public/res_state.rs`, written from its description of the format | BSD-4-Clause-UC-style (the man page's PERMISSIVE_MISC notice, below) |
+| IETF RFC 7914, The scrypt Password-Based Key Derivation Function: its C code of the Salsa20/8 core and its test vectors | RFC 7914, August 2016 | `crypto/src/scrypt.rs` | BSD-2-Clause (the IETF Trust Legal Provisions' Simplified BSD License for Code Components) |
 | IETF RFC 9001 Appendix A, Sample Packet Protection (its test vectors) | RFC 9001, May 2021 | `host/net_stack/src/quiche/quic/core/quic_framer_test.rs`, `host/net_stack/src/quiche/quic/core/crypto/crypto_utils_test.rs` | BSD-3-Clause (the IETF Trust Legal Provisions' Revised BSD License for Code Components) |
 | The Unicode CLDR | 48.1 | `renderer/locale/src/collation.bin`, from `common/uca` and `common/collation` of core.zip | Unicode-3.0 |
 | The Unicode CLDR, in the npm packages cldr-core, cldr-bcp47, cldr-numbers-full, cldr-dates-full, cldr-units-full, cldr-misc-full and cldr-cal-{buddhist,chinese,coptic,dangi,ethiopic,hebrew,indian,islamic,japanese,persian,roc}-full, and `common/main/root.xml` of its repository | 48.1.0 | `renderer/locale/src/data.bin` | Unicode-3.0 |
@@ -1849,6 +1850,36 @@ from this software without specific prior written permission.
 THIS SOFTWARE IS PROVIDED ``AS IS'' AND WITHOUT ANY EXPRESS OR
 IMPLIED WARRANTIES, INCLUDING, WITHOUT LIMITATION, THE IMPLIED
 WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE.
+```
+
+### IETF RFC 7914
+
+The Salsa20/8 core and the test vectors are Code Components of RFC 7914, "The scrypt Password-Based Key Derivation Function", licensed under the
+Simplified BSD License of Section 4.e of the IETF Trust Legal Provisions Relating to IETF Documents. This code was derived from IETF RFC 7914.
+
+```text
+Copyright (c) 2016 IETF Trust and the persons identified as authors of the
+code. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+- Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+- Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
 ### IETF RFC 9001

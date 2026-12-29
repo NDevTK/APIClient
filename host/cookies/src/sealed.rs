@@ -2,8 +2,9 @@
 //! for each sealing, all drawn by HKDF-Expand (RFC 5869) from the number that the zone draws for each file.
 
 use apiclient_messages::cookies::{Refused, SiteName};
-use apiclient_messages::sealed::{Cookies, Entry, File, OPEN};
+use apiclient_messages::sealed::{Cookies, Entry, File, OPEN, PASSWORD};
 use apiclient_messages::{Bytes, Field, List, Piece};
+use crypto::aes::key_wrap;
 use crypto::cipher::{AEAD_NONCE_SIZE, EvpAead, EvpAeadCtx};
 use crypto::digest::EvpMd;
 use crypto::hkdf::hkdf_expand;
@@ -19,13 +20,17 @@ fn gcm(key: &Key) -> EvpAeadCtx {
 }
 
 /// Numbers that nobody can guess, no two the same.
-struct Drawn {
+pub struct Drawn {
     from: Key,
     count: u32,
 }
 
 impl Drawn {
-    fn next<const N: usize>(&mut self) -> [u8; N] {
+    pub fn of(from: Key) -> Drawn {
+        Drawn { from, count: 0 }
+    }
+
+    pub fn next<const N: usize>(&mut self) -> [u8; N] {
         self.count += 1;
         let mut out = [0; N];
         let count = self.count.to_le_bytes();
@@ -47,7 +52,7 @@ fn opens<T: Field>(key: &Key, what: &[u8], sealed: &[u8]) -> Result<T, Refused> 
     Piece::whole(&text.ok_or(Refused::Seal)?).map_err(|_| Refused::Form)
 }
 
-/// A block that this version has not the key to. It stands in each file that is written as it stood in the one that was read.
+/// A block that nobody here has the key to: it is behind the person's password, or in a way that this version has not. It stands in each file that is written as it stood in the one that was read.
 pub struct Locked {
     entry: Entry,
     block: Vec<u8>,
@@ -56,6 +61,26 @@ pub struct Locked {
 impl Locked {
     pub fn site(&self) -> Option<&SiteName> {
         self.entry.site.as_ref()
+    }
+
+    /// What a site has behind the password: `own` is the key of its block, and `by` the one of the password.
+    pub fn of(site: SiteName, (by, own): (&Key, &Key), drawn: &mut Drawn, all: &Cookies) -> Locked {
+        Locked {
+            entry: Entry {
+                site: Some(site),
+                lock: PASSWORD,
+                key: Bytes::new(key_wrap::wrapped(by, own)).expect("a key is short"),
+            },
+            block: seals(drawn, own, BLOCK, all),
+        }
+    }
+
+    /// Its own key with what it has, or none where `by` is not the key of the password.
+    pub fn opens(&self, by: &Key) -> Option<(Key, Cookies)> {
+        let own = key_wrap::unwrapped(by, &self.entry.key);
+        let own = own.filter(|_| self.entry.lock == PASSWORD)?;
+        let all = opens(&own, BLOCK, &self.block).ok()?;
+        Some((own, all))
     }
 }
 
@@ -82,11 +107,12 @@ pub fn read(bytes: &[u8], keys: &[Key]) -> Result<(Vec<Cookies>, Vec<Locked>), R
 }
 
 /// The file of these and of what is locked. None where that is more than a file takes.
-pub fn write(key: &Key, drawn: Key, cookies: &Cookies, locked: &[Locked]) -> Option<Vec<u8>> {
-    let mut drawn = Drawn {
-        from: drawn,
-        count: 0,
-    };
+pub fn write<'l>(
+    key: &Key,
+    mut drawn: Drawn,
+    cookies: &Cookies,
+    locked: impl Iterator<Item = &'l Locked>,
+) -> Option<Vec<u8>> {
     let own: Key = drawn.next();
     let entry = Entry {
         site: None,
@@ -94,7 +120,7 @@ pub fn write(key: &Key, drawn: Key, cookies: &Cookies, locked: &[Locked]) -> Opt
         key: Bytes::new(own).expect("a key is short"),
     };
     let block = seals(&mut drawn, &own, BLOCK, cookies);
-    let locked = locked.iter().map(|of| (&of.entry, &of.block));
+    let locked = locked.map(|of| (&of.entry, &of.block));
     let (mut entries, mut blocks) = (Vec::new(), Vec::new());
     for (entry, block) in std::iter::once((&entry, &block)).chain(locked) {
         entries.push(Bytes::new(seals(&mut drawn, key, ENTRY, entry))?);
@@ -120,7 +146,7 @@ mod tests {
 
     #[test]
     fn a_file_opens_with_its_key_alone_and_unchanged() {
-        let bytes = write(&[1; 32], [9; 32], &empty(5), &[]).expect("it is short");
+        let bytes = write(&[1; 32], Drawn::of([9; 32]), &empty(5), [].iter()).expect("it is short");
         let (open, locked) = read(&bytes, &[[2; 32], [1; 32]]).expect("one of them is it");
         assert_eq!((open, locked.len()), (vec![empty(5)], 0));
         assert_eq!(read(&bytes, &[[2; 32]]).err(), Some(Refused::Seal));
@@ -144,9 +170,11 @@ mod tests {
             },
             block: b"sealed by a password".to_vec(),
         };
-        let first = write(&[1; 32], [9; 32], &empty(5), &[locked]).expect("it is short");
+        let first =
+            write(&[1; 32], Drawn::of([9; 32]), &empty(5), [locked].iter()).expect("it is short");
         let (_, locked) = read(&first, &[[1; 32]]).expect("it is ours");
-        let second = write(&[2; 32], [8; 32], &empty(6), &locked).expect("it is short");
+        let second =
+            write(&[2; 32], Drawn::of([8; 32]), &empty(6), locked.iter()).expect("it is short");
         let (open, locked) = read(&second, &[[2; 32]]).expect("it is ours");
         assert_eq!(open, [empty(6)]);
         let [of] = &locked[..] else {

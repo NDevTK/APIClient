@@ -10,6 +10,8 @@ use apiclient_sandbox::os_crypt::{Keys, NoKey};
 use apiclient_seal::MORE;
 use apiclient_seal::profile_files::{Standing, StoreFile, With};
 
+use crate::site;
+
 const MAGIC: &str = "apiclient-history/1";
 
 /// How long a visit is kept: ExpireHistoryBackend's 90 days, in seconds.
@@ -255,6 +257,22 @@ impl HistoryStore {
         if self.all.contains_key(address) {
             self.adds(&Line::Gone(address));
         }
+    }
+
+    /// How many pages are kept that are of the site of this host.
+    pub fn count_of(&self, host: &str) -> usize {
+        let addresses = self.all.keys();
+        addresses
+            .filter(|address| site::is_at(address, host))
+            .count()
+    }
+
+    /// The same for all of these.
+    pub fn forgets_site(&mut self, host: &str) {
+        let addresses = self.all.keys();
+        let gone = addresses.filter(|address| site::is_at(address, host));
+        let gone: Vec<String> = gone.map(ToString::to_string).collect();
+        gone.iter().for_each(|address| self.forgets(address));
     }
 
     /// Nothing of any page is kept.
