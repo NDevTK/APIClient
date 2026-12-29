@@ -50,10 +50,23 @@ struct Open {
     is_text: bool,
 }
 
+/// What a server is sent under a name, by any request.
+enum Sent {
+    /// This, by one to this path, and whether one to another had it too.
+    One {
+        path: String,
+        value: (Kind, String),
+        is_told: bool,
+    },
+    Several,
+}
+
 #[derive(Default)]
 pub(crate) struct Examples {
     /// The first of each key: see [`keys`].
     known: HashMap<String, Known>,
+    /// By the server and the name: see [`Examples::is_sent`].
+    sent: HashMap<String, Sent>,
     open: HashMap<String, Vec<Open>>,
     /// The request that lists the identifiers behind an address, or those of a thing by its name, and the holes for such that wait for one.
     lists: HashMap<String, String>,
@@ -464,19 +477,6 @@ fn places(record: &Record) -> Vec<At> {
     all
 }
 
-/// The path of an address, its unknown parts as `{}`, and the query behind it.
-fn path_of(address: &Runs) -> Option<(String, Runs)> {
-    let mut path = String::new();
-    let mut query: Option<Runs> = None;
-    for run in address {
-        if let Some(query) = &mut query {
-            query.push(run.clone());
-            continue;
-        }
-        match (&run.text, run.from.is_empty()) {
-            (Some(text), true) => {
-                let (own, behind) = text
-                    .split_once('?')
 /// What the document of a GraphQL request says of the variables beside it: of which sort each is, and whether it may be left out, by the run that stands
 /// for it. GraphQL over HTTP §4.1 GraphQL-over-HTTP Request.
 fn declared(record: &Record) -> HashMap<u32, (Option<Sort>, bool)> {
@@ -528,6 +528,19 @@ fn declared(record: &Record) -> HashMap<u32, (Option<Sort>, bool)> {
     found
 }
 
+/// The path of an address, its unknown parts as `{}`, and the query behind it.
+fn path_of(address: &Runs) -> Option<(String, Runs)> {
+    let mut path = String::new();
+    let mut query: Option<Runs> = None;
+    for run in address {
+        if let Some(query) = &mut query {
+            query.push(run.clone());
+            continue;
+        }
+        match (&run.text, run.from.is_empty()) {
+            (Some(text), true) => {
+                let (own, behind) = text
+                    .split_once('?')
                     .map_or((&text[..], None), |(a, b)| (a, Some(b)));
                 path += own;
                 query = behind.map(|behind| {
@@ -661,7 +674,64 @@ fn keys(at: &At, called: Option<&str>, path: &str) -> Vec<String> {
     }
 }
 
+/// Where a value is looked for that is the same wherever this server is sent one of the name.
+fn key_of_server(server: &str, at: &At) -> Option<String> {
+    match at {
+        At::Member(name) if !server.is_empty() => Some(format!("{server} {}", key(name))),
+        _ => None,
+    }
+}
+
+/// The origin that an address begins with, or nothing where a part of it is not known.
+fn server_of(address: &Runs) -> String {
+    let first = address.first().filter(|run| run.from.is_empty());
+    let text = first
+        .and_then(|run| run.text.as_deref())
+        .unwrap_or_default();
+    let host = text.split_once("://").map(|(scheme, rest)| {
+        let end = rest.find('/')?;
+        Some(&text[..scheme.len() + 3 + end])
+    });
+    host.flatten().unwrap_or_default().to_owned()
+}
+
 impl Examples {
+    /// A request to this server has the value there. One that requests to two paths of it have, and none another of, is what the app sends it: the number
+    /// of its account, its key, a language. It stands for what any other request has under the name.
+    ///
+    /// Residual. Not covered: a name that a third request has another value of, once the value was said for a hole. The next diff builds: a `Better`
+    /// that takes it back. Absence shows as: a value said to be as in one request where the app sends several.
+    fn is_sent(&mut self, server: &str, path: &str, at: &At, of: &Known, better: &mut Vec<Better>) {
+        let Some(key) = key_of_server(server, at) else {
+            return;
+        };
+        let value = json(&of.of, of.at).filter(is_value);
+        let Some(value) = value.filter(|(kind, _)| *kind != Kind::Json) else {
+            return;
+        };
+        let one = Sent::One {
+            path: path.to_owned(),
+            value: value.clone(),
+            is_told: false,
+        };
+        match self.sent.entry(key.clone()).or_insert(one) {
+            Sent::One {
+                path: first,
+                value: was,
+                is_told,
+            } if was.1 == value.1 => {
+                if first != path && !std::mem::replace(is_told, true) {
+                    self.learns(vec![key], of, better);
+                }
+            }
+            sent @ Sent::One { .. } => {
+                *sent = Sent::Several;
+                self.known.remove(&key);
+            }
+            Sent::Several => {}
+        }
+    }
+
     /// Puts a value to its keys, and gives those that waited for one.
     fn learns(&mut self, all: Vec<String>, of: &Known, better: &mut Vec<Better>) {
         let Some(value) = json(&of.of, of.at).filter(is_value) else {
@@ -746,7 +816,9 @@ impl Examples {
             "each part has a place in the request"
         );
         let (path, query) = path_of(&record.address).unwrap_or_default();
+        let server = server_of(&record.address);
         let is_bare = record.are_bare();
+        let declared = declared(record);
         let mut holes = Vec::new();
         let in_address = record.method.len() + record.address.len();
         for (i, (run, at)) in runs.iter().zip(&places).enumerate() {
@@ -755,6 +827,10 @@ impl Examples {
             }
             let mut of = knows(run);
             let is_text = !is_bare[i];
+            let declared = declared.get(&(i as u32));
+            if let Some((Some(sort), _)) = declared {
+                of.sort = Some(*sort);
+            }
             let is_query =
                 matches!(at, At::Member(_)) && (record.method.len()..in_address).contains(&i);
             let mut hole = Hole {
@@ -767,7 +843,8 @@ impl Examples {
                     why: Why::Made,
                 },
             };
-            let keys = keys(at, of.called.as_deref(), &path);
+            let mut keys = keys(at, of.called.as_deref(), &path);
+            keys.extend(key_of_server(&server, at));
             let known = keys.iter().filter_map(|key| self.known.get(key));
             let known = known.filter_map(|of| Some((json(&of.of, of.at)?, of.said.clone())));
             let known = { known }.find(|(value, _)| fits(value, of.sort, is_text));
@@ -818,7 +895,6 @@ impl Examples {
                     of.push((record.number, hole.clone(), at.clone()));
                 }
             }
-        let declared = declared(record);
             for key in keys {
                 self.open.entry(key).or_default().push(Open {
                     record: record.number,
@@ -826,10 +902,6 @@ impl Examples {
                     sort: of.sort,
                     is_text,
                 });
-            }
-            let declared = declared.get(&(i as u32));
-            if let Some((Some(sort), _)) = declared {
-                of.sort = Some(*sort);
             }
             holes.push(hole);
         }
@@ -840,7 +912,14 @@ impl Examples {
         if !learns {
             return better;
         }
-        self.learns_of(record, &path, &query, &places, &said, &mut better);
+        self.learns_of(
+            record,
+            (&server, &path),
+            &query,
+            &places,
+            &said,
+            &mut better,
+        );
         self.has_things(&path, &mut better);
         if method == "GET" {
             self.lists(&path, &said, &mut better);
@@ -919,7 +998,7 @@ impl Examples {
     fn learns_of(
         &mut self,
         record: &Record,
-        path: &str,
+        (server, path): (&str, &str),
         query: &Runs,
         places: &[At],
         said: &Rc<str>,
@@ -947,30 +1026,35 @@ impl Examples {
             from.any(|of| record.sources[of.source as usize].class == Class::Person)
         };
         let behind = record.method.len();
-        for (run, at) in record.address.iter().zip(&places[behind..]) {
-            if let At::Segment(_) = at
-                && !run.from.is_empty()
-                && !is_entered(run)
-                && run.text.as_ref().is_some_and(|text| !text.contains('/'))
-            {
-                self.learns(keys(at, None, path), &one(&vec![run.clone()]), better);
+        // What a source has in a segment may be several runs, one for each unit that is spelled another way there.
+        let runs: Vec<_> = record.address.iter().zip(&places[behind..]).collect();
+        let is_one = |(a, at): &(&Run, &At), (b, next): &(&Run, &At)| {
+            at == next && a.from.is_empty() == b.from.is_empty()
+        };
+        for of in runs.chunk_by(is_one) {
+            let at = of[0].1;
+            let is_value = |(run, _): &(&Run, &At)| {
+                let is_part = run.text.as_ref().is_some_and(|text| !text.contains('/'));
+                !run.from.is_empty() && !is_entered(run) && is_part
+            };
+            if matches!(at, At::Segment(_)) && of.iter().all(is_value) {
+                let runs: Runs = of.iter().map(|(run, _)| (*run).clone()).collect();
+                self.learns(keys(at, None, path), &one(&runs), better);
             }
         }
         let mut entries = structure::fields_of(query);
         if let Some(Body::Form { entries: all, .. }) = &record.body {
             entries.extend(all.iter().filter(|of| of.file.is_none()).cloned());
         }
-        for entry in entries {
-            if entry.value.iter().any(is_entered) {
+        let entries = entries.into_iter();
+        let entries = entries.filter_map(|of| Some((whole(&of.name)?, of.value)));
+        for (name, value) in entries.chain(record.headers.iter().cloned()) {
+            if value.iter().any(is_entered) {
                 continue;
             }
-            if let Some(name) = whole(&entry.name) {
-                self.learns(
-                    keys(&At::Member(name), None, path),
-                    &one(&entry.value),
-                    better,
-                );
-            }
+            let (at, value) = (At::Member(name), one(&value));
+            self.is_sent(server, path, &at, &value, better);
+            self.learns(keys(&at, None, path), &value, better);
         }
         if let Some(Body::Json { nodes, .. }) = &record.body {
             let nodes = Rc::new(nodes.clone());
@@ -990,7 +1074,9 @@ impl Examples {
                         at,
                         said: said.clone(),
                     };
-                    self.learns(keys(&At::Member(name), None, path), &of, better);
+                    let name = At::Member(name);
+                    self.is_sent(server, path, &name, &of, better);
+                    self.learns(keys(&name, None, path), &of, better);
                 }
             }
         }
