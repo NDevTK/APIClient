@@ -52,13 +52,16 @@ const second = createSecureServer({ key: readFileSync(key), cert: readFileSync(c
 second.on('session', (session) => { if (session.socket.servername === 'a.test') run.sessions.push(session); });
 second.on('sessionError', () => {});
 second.on('tlsClientError', () => {});
-// Each connection to a.test counts by its first bytes, and its handshake is answered late, so none stands before the last one began.
+// Each connection to a.test counts by its first bytes, and its handshake is answered late, so none stands before the last one began. One that begins once
+// another was answered does not count: as the first session stands, the others are closed, and in 4 of 30 runs Chrome 159 made a connection in such a
+// place for a request that had not heard of the session yet. Both pools have that rule (ProcessPendingRequest), whose race is Chrome's threads'.
 const behind = listener((socket) => socket.once('readable', () => {
   const hello = socket.read();
   if (hello === null) return;
   socket.unshift(hello);
-  if (hello.includes('a.test')) counts(run.phase ?? 'at first').sockets.add(socket);
-  setTimeout(() => second.emit('connection', socket), 100);
+  const of = run, phase = of.phase ?? 'at first', isOne = hello.includes('a.test');
+  if (isOne && !of.answered.has(phase)) counts(phase).sockets.add(socket);
+  setTimeout(() => { if (isOne) of.answered.add(phase); second.emit('connection', socket); }, 100);
 }));
 
 const rows = [];
@@ -70,7 +73,7 @@ for (const [server, scheme, forChrome, forHost] of [
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const seed = `${scheme}://localhost:${server.address().port}/`;
   const ended = () => run.over === true;
-  const begins = () => { run = { counts: {}, sessions: [] }; return run; };
+  const begins = () => { run = { counts: {}, sessions: [], answered: new Set() }; return run; };
   const chrome = begins();
   const c = launchChrome(args.chrome, seed, ['--no-proxy-server', '--host-resolver-rules=MAP * 127.0.0.1', ...forChrome]);
   const until = Date.now() + 30000;
