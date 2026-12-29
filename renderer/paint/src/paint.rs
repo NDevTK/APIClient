@@ -16,7 +16,7 @@ use crate::glyphs::{self, Glyphs};
 use crate::image;
 use crate::marks;
 use crate::outline::Tracing;
-use crate::parts::{self, Key, Parts, Recording};
+use crate::parts::{self, Closes, Key, Parts, Recording};
 use crate::reach::Reach;
 use crate::scrolls::{self, Area, Scrolls};
 use crate::selected::{Chosen, Compared, InLines, Marks, Place, Selected};
@@ -1205,12 +1205,10 @@ impl Drawing {
         // compositing-1 §3.4.3 `mix-blend-mode`.
         let mode = Mode::named(word(style, "mix-blend-mode")).unwrap_or(Mode::SrcOver);
         if mode != Mode::SrcOver {
-            self.isolate(space.group);
-            self.part_is_not_kept();
+            self.closes(space.group, Closes::Own);
         }
         let has_backdrop = self.canvas.is_some() && !is(style.named("backdrop-filter"), "none");
         if has_backdrop {
-            self.part_is_not_kept();
             self.backdrop(page, unit, style, opacity);
         }
         space = self.faded(space, clip, opacity);
@@ -1305,18 +1303,7 @@ impl Drawing {
             }
         }
         // The nearest group around it that is a root is drawn as one, and it is of that.
-        let mut around = unit.space.group;
-        while let Some(at) = around {
-            let held = &mut self.held[at as usize];
-            if held.is_open && held.is_root {
-                self.isolate(around);
-                self.held[at as usize].has = Has::More;
-            }
-            if !self.held[at as usize].is_open {
-                break;
-            }
-            around = self.painted.list.groups[at as usize].parent;
-        }
+        self.closes(unit.space.group, Closes::Roots);
         let space = self.grouped(unit.space, Mode::SrcOver, false);
         let Some(cut) = self.cut(page.laid, unit, style, (space, unit.clip)) else {
             return;
@@ -1429,7 +1416,7 @@ impl Drawing {
 
     /// The group that a stacking context has is drawn as one picture: compositing-1 §2.1 Isolated Groups, of which nobody sees anything
     /// where nothing in it is blended with what is below.
-    fn isolate(&mut self, group: list::Node) {
+    pub(crate) fn isolate(&mut self, group: list::Node) {
         let Some(group) = group else {
             return;
         };
