@@ -5081,6 +5081,7 @@ impl Session {
     fn give_work(&mut self) {
         let shown = self.tabs[self.tabs.active(self.tabs.front())].solved;
         let shown = shown.map(|(page, _)| self.solving.solves(page));
+        self.solving.is_shown(shown);
         self.solving.end_done(shown);
         let now = Instant::now();
         let read = self.room.filter(|(at, _)| now < *at + READING);

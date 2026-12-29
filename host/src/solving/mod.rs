@@ -3715,6 +3715,13 @@ impl Solving {
         pages.filter_map(|(id, page)| Some((*id, page.solver.as_ref()?)))
     }
 
+    /// The person has this page before them, whose solver fetches first.
+    pub fn is_shown(&self, shown: Option<PageId>) {
+        for (id, page) in &self.pages {
+            page.budget.is_shown(Some(*id) == shown);
+        }
+    }
+
     /// What was fetched for the paths of a page that the visit does not take.
     pub fn fetched(&self, id: PageId) -> Fetched {
         let page = self.pages.get(&self.solves(id));
