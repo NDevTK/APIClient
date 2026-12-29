@@ -4,12 +4,13 @@
 //! goes on where it was at the next call. The parser asks for a token again where the grammar's goal symbol is another than
 //! the lexer assumed: a slash that begins a regular expression, and a brace that ends a template's substitution.
 
+use renderer_base::hash::Seeded;
 use renderer_base::number::{Binary, Decimal, Exponent};
 use renderer_base::{Text, Work};
 use renderer_content::store::{Name, Store};
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hash, Hasher};
+use std::hash::Hash;
 use std::sync::Arc;
 
 /// A unit of a source text in one of `Text`'s two forms, so that a lexer is made for each and asks at no unit which it is.
@@ -111,24 +112,8 @@ impl SyntaxError {
 
 const UNEXPECTED: &str = "Invalid or unexpected token";
 
-/// FNV-1a over the units of a name: the table is the parse's own, and its order is never read.
-#[derive(Default)]
-struct UnitHasher(u64);
-
-impl Hasher for UnitHasher {
-    fn finish(&self) -> u64 {
-        self.0 ^ self.0 >> 32
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        for byte in bytes {
-            self.0 = (self.0 ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3);
-        }
-    }
-}
-
 /// The names this source has used, so that one is asked of the store, behind its lock, once.
-type Names<U> = HashMap<Box<[U]>, Name, BuildHasherDefault<UnitHasher>>;
+type Names<U> = HashMap<Box<[U]>, Name, Seeded>;
 
 /// Where a token's reading stands. Every state but `Between` is inside of the token at `Lexer::start`.
 #[derive(Clone, Copy, PartialEq, Debug)]
