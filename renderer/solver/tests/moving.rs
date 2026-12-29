@@ -14,7 +14,7 @@ fn answers(faces: &Shared) {
     };
     let answer = |table: &mut FaceTable, ask: &Ask| match ask {
         Ask::Question(number, _) => table.answered(*number, Some(own)),
-        Ask::File(file) => table.came(*file, AHEM, true),
+        Ask::File(file) => table.came(*file, Some(AHEM.into())),
     };
     let mut table = faces.table();
     loop {

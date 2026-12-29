@@ -1,13 +1,16 @@
 //! The machine's fonts for the renderers, on a thread of its own: listing them reads every font file once, and a font's bytes are
 //! millions, which no page and no person waits for on the session's thread. What is asked while the list is made is answered behind it.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Weak};
 
 use apiclient_fonts::{FontTable, Refused};
 use apiclient_messages::fonts::{File, Font, Question};
 use apiclient_net_stack::json_object;
 use apiclient_sandbox::pump::Waker;
+use apiclient_sandbox::read_only::ReadOnlyMemory;
 
 use crate::solving::Who;
 
@@ -22,7 +25,7 @@ pub enum Asked {
 pub enum Answer {
     Face(u32, Result<Option<Font>, Refused>),
     /// None where the file is there no more.
-    Bytes(File, Option<Vec<u8>>),
+    Bytes(File, Option<Arc<ReadOnlyMemory>>),
 }
 
 pub struct FontService {
@@ -38,6 +41,7 @@ impl FontService {
         let thread = std::thread::Builder::new().name("fonts".to_owned());
         let of = move || {
             let mut table = list(&kept);
+            let mut shared = Shared::default();
             for (who, asked) in asked {
                 let table = table.as_mut();
                 let answer = match asked {
@@ -45,7 +49,7 @@ impl FontService {
                         Answer::Face(ask, table.map_or(Ok(None), |table| table.ask(&question)))
                     }
                     Asked::Bytes(file) => {
-                        Answer::Bytes(file, table.and_then(|table| table.file(file)))
+                        Answer::Bytes(file, table.and_then(|table| shared.bytes(table, file)))
                     }
                 };
                 // The session may have ended.
@@ -66,6 +70,33 @@ impl FontService {
 
     pub fn answers(&self) -> impl Iterator<Item = (Who, Answer)> + '_ {
         self.answers.try_iter()
+    }
+}
+
+/// The bytes of the fonts that some renderer has: whoever has one keeps it (apiclient_renderer::Renderer), and the next is given the same.
+#[derive(Default)]
+struct Shared(HashMap<File, Weak<ReadOnlyMemory>>);
+
+impl Shared {
+    fn bytes(&mut self, table: &mut FontTable, file: File) -> Option<Arc<ReadOnlyMemory>> {
+        if let Some(has) = self.0.get(&file).and_then(Weak::upgrade) {
+            return Some(has);
+        }
+        let bytes = table.file(file).filter(|bytes| !bytes.is_empty())?;
+        match ReadOnlyMemory::of(&bytes) {
+            Ok(memory) => {
+                let memory = Arc::new(memory);
+                self.0.insert(file, Arc::downgrade(&memory));
+                Some(memory)
+            }
+            Err(why) => {
+                eprintln!(
+                    "[host] no memory for a font of {} bytes: {why}",
+                    bytes.len()
+                );
+                None
+            }
+        }
     }
 }
 
