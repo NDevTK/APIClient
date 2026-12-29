@@ -6,12 +6,13 @@
 
 use crate::code::{Code, Op};
 use crate::source::{Entry, Plan, Source};
-use crate::tree::Tree;
+use crate::tree::{Node, Tree};
 use renderer_base::hash::Seeded;
 use renderer_base::{Shelf, Text};
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
-use std::hash::{Hash, Hasher};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// The number of a name: a text, or with the highest bit set a symbol. A key of a property is one or the other.
@@ -545,6 +546,39 @@ struct Indexes {
     /// The texts and the numbers that are constants of the codes that were made, a number by its bits.
     written: HashSet<Name>,
     numbers: HashSet<u64>,
+    /// The texts that stand in a source, whether or not the function that has them was called.
+    literals: HashSet<Name>,
+    /// The digests of each `name=value` that stands whole in one of these, or in an address in the markup, and of the values that the markup has
+    /// for a form.
+    pairs: HashSet<u64>,
+    in_markup: HashSet<u64>,
+}
+
+fn literals(tree: &Tree) -> HashSet<Name> {
+    let text = |node: &Node| match node {
+        Node::Text(name)
+        | Node::Piece {
+            cooked: Some(name), ..
+        } => Some(*name),
+        _ => None,
+    };
+    tree.nodes.iter().filter_map(text).collect()
+}
+
+fn digest(text: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The digests of the pairs of a query, or a part of one, that the text has.
+fn pairs(text: &str) -> Vec<u64> {
+    let pairs = text.split(['?', '&', '#']);
+    let has_value = |pair: &&str| {
+        pair.split_once('=')
+            .is_some_and(|(_, value)| !value.is_empty())
+    };
+    pairs.filter(has_value).map(digest).collect()
 }
 
 pub struct Store {
@@ -553,6 +587,8 @@ pub struct Store {
     sources: Shelf<Source>,
     codes: Shelf<Code>,
     indexes: Mutex<Indexes>,
+    /// Whether the constants are asked for, so that `literals`, `pairs` and `in_markup` are kept.
+    is_asked: AtomicBool,
 }
 
 impl Default for Store {
@@ -569,6 +605,7 @@ impl Store {
             sources: Shelf::new(),
             codes: Shelf::new(),
             indexes: Mutex::default(),
+            is_asked: AtomicBool::new(false),
         };
         for (i, text) in KNOWN.iter().enumerate() {
             assert_eq!(
@@ -724,7 +761,16 @@ impl Store {
         tree: Tree,
         plan: Plan,
     ) -> u32 {
+        let literals = if self.is_asked_constants() {
+            literals(&tree)
+        } else {
+            HashSet::new()
+        };
+        let own = literals.iter().map(|name| self.text(*name).to_string());
+        let own: Vec<u64> = own.flat_map(|text| pairs(&text)).collect();
         let mut indexes = self.indexes();
+        indexes.literals.extend(literals);
+        indexes.pairs.extend(own);
         let known = indexes.digests.get(&digest).into_iter().flatten().copied();
         let same = known.into_iter().find(|source| {
             let source = self.sources.get(*source);
@@ -786,6 +832,38 @@ impl Store {
     /// The same of a number or its negation.
     pub fn is_written_number(&self, number: f64) -> bool {
         self.indexes().numbers.contains(&number.abs().to_bits())
+    }
+
+    /// Keeps from now on what [`Store::is_literal`], [`Store::is_written_pair`] and [`Store::is_in_markup`] answer by.
+    pub fn asks_constants(&self) {
+        self.is_asked.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_asked_constants(&self) -> bool {
+        self.is_asked.load(Ordering::Relaxed)
+    }
+
+    /// The value of an attribute of the page's markup that a form or a link has it send.
+    pub fn put_markup(&self, text: &str) {
+        let mut indexes = self.indexes();
+        indexes.in_markup.insert(digest(text));
+        indexes.pairs.extend(pairs(text));
+    }
+
+    /// Whether the text stands so in a source: it does from when that came on, so that the answer goes by no path.
+    pub fn is_literal(&self, text: &Text) -> bool {
+        let indexes = self.indexes();
+        let name = indexes.names.get(&Units::of(text) as &dyn Sought);
+        name.is_some_and(|name| indexes.literals.contains(name))
+    }
+
+    /// Whether `name=value` of a query stands so in a text of a source, or in the markup.
+    pub fn is_written_pair(&self, pair: &str) -> bool {
+        self.indexes().pairs.contains(&digest(pair))
+    }
+
+    pub fn is_in_markup(&self, text: &str) -> bool {
+        self.indexes().in_markup.contains(&digest(text))
     }
 
     #[inline]
