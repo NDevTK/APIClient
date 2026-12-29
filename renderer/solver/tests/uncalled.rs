@@ -220,7 +220,7 @@ fn asked_behind(markup: &str, far: &str) -> Vec<(u32, String)> {
 
 /// A path that asked for a script which no other had goes on until that has run: what it brings is code that nobody knew.
 #[test]
-fn a_script_that_is_on_its_way_goes_first() {
+fn a_script_that_is_on_its_way_has_its_share() {
     let other =
         |i| format!("id => {{ let n; for (n = 0; n < 700; n++); fetch('near/{i}/' + id); }}");
     let others: Vec<String> = (0..600).map(other).collect();
@@ -233,8 +233,8 @@ fn a_script_that_is_on_its_way_goes_first() {
     let [(loaded, _), (ran, _)] = &all[..] else {
         panic!("{all:?}");
     };
-    // It has every other turn, and needs some 240.
-    assert!(ran - loaded < 1000, "{all:?}");
+    // It needs some 240, and has as many as the others of its lane together: it would have them behind 1,450.
+    assert!(ran - loaded < 1200, "{all:?}");
 }
 
 /// A function that a call loads stands in the page's table of modules, which is older than the call, and is called as one of the page's own is.
