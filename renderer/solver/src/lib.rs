@@ -14,6 +14,7 @@ mod explorer;
 mod fact;
 mod gone;
 mod in_place;
+mod graphql;
 mod inside;
 mod kept;
 mod network;
