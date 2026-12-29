@@ -5076,12 +5076,16 @@ impl Session {
         }
     }
 
+    /// The page whose solver is that of the one that the person has before them.
+    fn shown_solver(&self) -> Option<solving::PageId> {
+        let shown = self.tabs[self.tabs.active(self.tabs.front())].solved;
+        shown.map(|(page, _)| self.solving.solves(page))
+    }
+
     /// Gives the solvers of the pages their next work, as many at once as there are processors beside the one that the person's
     /// page has: the page that they have before them first, and then the one that had least.
     fn give_work(&mut self) {
-        let shown = self.tabs[self.tabs.active(self.tabs.front())].solved;
-        let shown = shown.map(|(page, _)| self.solving.solves(page));
-        self.solving.is_shown(shown);
+        let shown = self.shown_solver();
         self.solving.end_done(shown);
         let now = Instant::now();
         let read = self.room.filter(|(at, _)| now < *at + READING);
@@ -5209,6 +5213,7 @@ impl Session {
             let next_lock = self.locks_go_on(Instant::now());
             // Before the requests, which leave with the cookies that were set before them.
             let next_act = self.take_acts();
+            self.solving.says_place(self.shown_solver(), Instant::now());
             self.zone.start_due(&mut self.net, Instant::now());
             self.downloads_go_on();
             self.files_go_on();
