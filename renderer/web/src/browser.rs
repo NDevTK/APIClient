@@ -347,6 +347,10 @@ pub const ORIENTATION: &[Built] = &[
     does("type", |call| Ok(word(call, "landscape-primary"))),
     does("angle", |_| Ok(Value::int(0))),
     does("lock", |call| {
+        if !frames::flags(call.interpreter, call.mem).may_lock_orientation() {
+            let why = "The window is sandboxed and lacks the 'allow-orientation-lock' flag.";
+            return Err(exception::throw(call, "SecurityError", why));
+        }
         let why = "screen.orientation.lock() is not available on this device.";
         let error = exception::object(call.interpreter, call.mem, "NotSupportedError", why);
         Err(Stop::Throw(Value::object(error)))
