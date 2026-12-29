@@ -24,7 +24,7 @@ pub use census::Census;
 pub use counting::{Counting, taken};
 pub use derived::Derived;
 pub use list::{Cells, Item, List};
-pub use mem::{Mem, Moment};
+pub use mem::{Era, Mem, Moment};
 pub use record::{Field, Head, Kind, Record, Ref, Tail};
 pub use stack::{FRAME, Frame, Stack};
 pub use value::Value;
