@@ -1,14 +1,13 @@
 //! The sites that the person put behind their password. What such a one keeps (cookies, storage, caches) is sealed by a key that the password alone
 //! makes, beside the system's seal, and nothing goes there or to its server until the person opened it in the browser's own box. It is open until its
-//! last tab closes, the person locks it or the browser ends. There is one password, and each site and store has a key of its own of it
+//! last tab closes, the person locks it or leaves the machine, or the browser ends. There is one password, and each site and store has a key of its own of it
 //! (`apiclient_cookies::password`): what opens one site opens no other.
 //!
 //! This file has the names, what the password is known by, and how dear a guess is. A wrong password costs the same time as the right one and says
 //! nothing else, and no count of tries keeps the person out.
 //!
-//! Residual. Not covered: the machine that sleeps or whose screen is locked, and another program of the person's that reads this one's memory while a site
-//! is open. The next diff builds: both as reasons to lock, on Windows first, and there a key that the system gives to this program alone. Absence shows
-//! as: a site that is open still when the person comes back to the machine.
+//! Residual. Not covered: another program of the person's that reads this one's memory while a site is open. The next diff builds: a key that Windows
+//! gives to this program alone, and memory that no other reads. Absence shows as: the cookies of an open site in a dump of the browser's memory.
 //!
 //! Residual. Not covered: another password in the place of the one that is there. The next diff builds: a box that asks for both and wraps the keys of
 //! all stores anew. Absence shows as: a person who takes each site out of the password's reach to have another one.
@@ -40,6 +39,8 @@ pub struct ProtectedSites {
     /// By the registrable domain or the address, each with whether it was isolated before.
     all: BTreeMap<String, bool>,
     open: BTreeSet<String>,
+    /// Those of them that the person left, and that are open yet for what their pages sent as they went.
+    left: BTreeSet<String>,
 }
 
 fn words(text: &str) -> Option<[u32; 8]> {
@@ -93,6 +94,7 @@ impl ProtectedSites {
             known,
             all,
             open: BTreeSet::new(),
+            left: BTreeSet::new(),
         }
     }
 
@@ -102,6 +104,7 @@ impl ProtectedSites {
             known: None,
             all: BTreeMap::new(),
             open: BTreeSet::new(),
+            left: BTreeSet::new(),
         }
     }
 
@@ -119,7 +122,21 @@ impl ProtectedSites {
 
     /// Whether nothing may go there now.
     pub fn is_locked(&self, site: &str) -> bool {
+        self.is_shut(site) || self.left.contains(site)
+    }
+
+    /// Whether what it keeps is shut too, and its keys are nowhere.
+    pub fn is_shut(&self, site: &str) -> bool {
         self.has(site) && !self.open.contains(site)
+    }
+
+    /// The person left it: whoever goes there from now on is asked for the password, though it is not shut yet.
+    pub fn is_left(&mut self, site: &str) {
+        debug_assert!(
+            self.open.contains(site),
+            "nobody was in a site that is shut"
+        );
+        self.left.insert(site.to_owned());
     }
 
     pub fn open(&self) -> impl Iterator<Item = &str> {
@@ -192,12 +209,13 @@ impl ProtectedSites {
 
     pub fn closes(&mut self, site: &str) {
         self.open.remove(site);
+        self.left.remove(site);
     }
 
     /// The site is behind no password any more. Whether it was isolated before it was, or none where it was behind none. With the last one the password
     /// goes.
     pub fn frees(&mut self, site: &str) -> Option<bool> {
-        self.open.remove(site);
+        self.closes(site);
         let was_isolated = self.all.remove(site)?;
         if self.all.is_empty() {
             self.known = None;
@@ -249,8 +267,13 @@ mod tests {
         assert_eq!(again.check, Some([7; 8]));
         all.opens(bank);
         assert!(!all.is_locked(bank));
+        all.is_left(bank);
+        assert!(all.is_locked(bank) && !all.is_shut(bank));
         all.closes(bank);
-        assert!(all.is_locked(bank));
+        assert!(all.is_locked(bank) && all.is_shut(bank));
+        all.opens(bank);
+        assert!(!all.is_locked(bank));
+        all.closes(bank);
         assert_eq!(all.frees(shop), Some(true));
         assert!(all.has_password());
         assert_eq!(all.frees(bank), Some(false));

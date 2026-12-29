@@ -1,5 +1,5 @@
 // Every test of the browser's window that this directory has, testing/window_*_native.mjs and window_native.mjs, several at a time, each with a host and a
-// profile of its own. A new one is run from the day that it is there.
+// profile of its own. A new one is run from the day that it is there. One that takes the screen from all others comes last and alone.
 //
 //   node testing/window_tests.mjs --host <apiclient-host> [--chrome <Chrome's binary>] [--at-once <2>] [--only <name,name>]
 //
@@ -33,16 +33,20 @@ const runs = (name) => new Promise((done) => {
   });
 });
 
-const came = [], waits = [...all];
-await Promise.all(Array.from({ length: Number(args['at-once'] ?? Math.max(1, availableParallelism() >> 1)) }, async () => {
+const LAST = 'window_away', came = [];
+const goes = (waits, atOnce) => Promise.all(Array.from({ length: atOnce }, async () => {
   for (let name; (name = waits.shift());) {
     const of = await runs(name);
     came.push(of);
     const lines = of.said.trim().split('\n');
     const more = { 'passed': [], 'not run': lines.slice(-1), 'red': lines.filter((line) => !/^ *PASS|chrome_launch/.test(line)).slice(0, 150) }[of.came];
+    // What a test measured is said, whatever came of it.
+    lines.filter((line) => line.startsWith('::notice')).forEach((line) => console.log(line));
     console.log([`${of.came.toUpperCase()} ${name} (${of.seconds} s)`, ...more.map((line) => `    ${line.slice(0, 1000)}`)].join('\n'));
   }
 }));
+await goes(all.filter((name) => name !== LAST), Number(args['at-once'] ?? Math.max(1, availableParallelism() >> 1)));
+await goes(all.filter((name) => name === LAST), 1);
 const names = (which) => came.filter((of) => of.came === which).map((of) => of.name).sort();
 const [passed, red, not] = ['passed', 'red', 'not run'].map(names);
 const sum = `${passed.length} passed, ${red.length} red${red.length ? ` (${red.join(', ')})` : ''}, ${not.length} not run${not.length ? ` (${not.join(', ')})` : ''}, of ${all.length}`;

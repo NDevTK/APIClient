@@ -157,14 +157,19 @@ impl Session {
             self.was_tried(tried, answer);
         }
         let open: Vec<String> = self.zone.protected.open().map(str::to_owned).collect();
+        self.lingers.retain(|site, _| open.contains(site));
         for site in open {
-            if self.is_in_use(&site) {
-                self.lingers.remove(&site);
-                continue;
-            }
-            let until = *self.lingers.entry(site.clone()).or_insert(now + LINGERS);
-            if until <= now || !self.is_asked_yet(&site) {
+            // Whoever goes there again is told that it is locked, and so it is then.
+            let is_in_use = self.is_in_use(&site);
+            let is_over = match self.lingers.get(&site) {
+                Some(until) => is_in_use || *until <= now,
+                None => false,
+            };
+            if is_over || !is_in_use && !self.is_asked_yet(&site) {
                 self.locks(&site);
+            } else if !is_in_use && !self.lingers.contains_key(&site) {
+                self.zone.protected.is_left(&site);
+                self.lingers.insert(site, now + LINGERS);
             }
         }
         self.lingers.values().min().copied()
@@ -276,7 +281,7 @@ impl Session {
 
     /// What the site keeps goes behind this, which has the stores free of its lock first where it is open.
     pub(super) fn removes_protection(&mut self, host: &str) {
-        if self.zone.protected.is_locked(host) || self.frees(host).is_err() {
+        if self.zone.protected.is_shut(host) || self.frees(host).is_err() {
             self.is_protected_no_more(host);
         }
     }
@@ -317,18 +322,26 @@ impl Session {
             || self.solving.visits_site(host)
     }
 
-    /// Closes the tabs of the site without a word of their pages, by which it locks once those have ended.
+    /// Every site that is open locks.
+    pub(super) fn locks_all(&mut self) {
+        let open: Vec<String> = self.zone.protected.open().map(str::to_owned).collect();
+        open.iter().for_each(|site| self.locks_now(site));
+    }
+
+    /// Ends the pages of the site without a word of theirs. Their tabs stay, each at the first page of the site, and ask for the password.
     fn locks_now(&mut self, host: &str) {
-        for tab in self.tabs_of(host) {
-            let is_last = self.tabs.of(tab).is_some_and(|at| {
-                let strip = self.tabs.strip(at);
-                strip.ids().count() == 1
-            });
-            if is_last {
-                let at = self.tabs.of(tab).expect("just seen");
-                self.opens_empty(at);
+        let all = self.tabs_of(host);
+        for tab in &all {
+            self.unload(*tab);
+            let of = &mut self.tabs[*tab];
+            of.window = self.solving.parts(of.window);
+        }
+        self.locks(host);
+        for tab in all {
+            let address = self.tabs[tab].history.current_url().map(str::to_owned);
+            if let Some(address) = address {
+                self.goes_on_to(tab, &address);
             }
-            self.closed(tab);
         }
     }
 
