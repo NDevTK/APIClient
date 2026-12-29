@@ -29,8 +29,10 @@ const MODE: &str = "--stand-in";
 const BREAK: &[u8] = b"BREAK";
 /// The path of a request for which they are asked, over which one breaks.
 const BREAKS: &[u8] = b"/BREAK";
+/// The site that none of them closes.
+const BREAKING: &str = "break.test";
 
-/// The real process, but that it breaks as `mode` says over a cookie of that name and a request for that path.
+/// The real process, but that it breaks as `mode` says over a cookie of that name, a request for that path and the closing of that site.
 fn stand_in(mode: &str) -> ! {
     let mut locked = lockdown(Role::Cookies, &[]);
     let mut zone = Zone::new(locked.channel());
@@ -52,6 +54,7 @@ fn stand_in(mode: &str) -> ! {
         is_broken |= match &question {
             Question::Sets { cookie, .. } => cookie.starts_with(BREAK),
             Question::Carries { place, .. } => place.path.as_bytes() == BREAKS,
+            Question::Closes { site, .. } => &**site == BREAKING,
             _ => false,
         };
         if !is_broken {
@@ -293,6 +296,19 @@ fn the_password() {
         assert_eq!(header(&mut store, "bank.test"), "login=kept-secret");
     }
     println!("ok    a password's site is open by its key alone, in the file too");
+    let profile = Profile::new("not-freed");
+    let mut store = profile.store(&[MODE, "ends"], false);
+    sets(&mut store, BREAKING, b"login=kept-secret; Max-Age=9999");
+    assert_eq!(store.opens(BREAKING, key(1)), Ok(true));
+    assert!(store.closes(BREAKING, true).is_err());
+    assert_eq!(header(&mut store, BREAKING), "login=kept-secret");
+    store.ends();
+    drop(store);
+    let mut store = profile.store(&[SWITCH], false);
+    assert_eq!(header(&mut store, BREAKING), "");
+    assert_eq!(store.opens(BREAKING, key(1)), Ok(true));
+    assert_eq!(header(&mut store, BREAKING), "login=kept-secret");
+    println!("ok    and stays behind it where the process ends as it is to be free");
 }
 
 fn the_zone() {
