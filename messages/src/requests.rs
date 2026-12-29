@@ -32,6 +32,16 @@ impl Field for Request {
     }
 }
 
+choice! {
+    /// Local Network Access §2.1 "IP address space", which a script names for a request: Fetch's `targetAddressSpace`.
+    #[derive(Copy)]
+    pub enum AddressSpace {
+        Loopback = 1,
+        Local = 2,
+        Public = 3,
+    }
+}
+
 record! {
     /// How the path came to be that asks. It is the renderer's own word and permits nothing.
     pub struct Way {
