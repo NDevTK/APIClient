@@ -1,8 +1,7 @@
 //! HTML §4.16.3 Pseudo-classes: what an element is, as selectors ask it.
 //!
-//! Residual. Not covered: what only a script's call can change, where no such member is built: full screen, and picture-in-picture. The next
-//! diffs build: each with its member, which answers here too. Absence shows as: `:fullscreen` that does not follow
-//! `requestFullscreen()`.
+//! Residual. Not covered: picture-in-picture, whose member is not built. The next diff builds: it, which answers here too. Absence shows as:
+//! `:picture-in-picture` that no video matches.
 
 use crate::control;
 use crate::reflect::lower;
@@ -19,6 +18,7 @@ use renderer_dom::interface::is_custom_name;
 use renderer_dom::node::{self, Node};
 use renderer_dom::pointed;
 use renderer_dom::raised;
+use renderer_dom::shadow;
 use renderer_dom::{Attributes, Kind, QName, Space, Tree};
 use renderer_heap::{Mem, Ref, Value};
 use renderer_js::store::Store;
@@ -369,6 +369,14 @@ impl Elements for States<'_> {
             State::Target => fragment::of(self.mem, self.mem.get(r).owner()) == Some(r),
             State::Open if self.is_one(r, &["select", "input"]) => self.has_open_picker(r),
             State::Open => self.is_one(r, &["details", "dialog"]) && self.has(r, "open"),
+            State::Fullscreen | State::WebkitFullScreen => {
+                raised::has(self.mem, r, raised::flag::FULL)
+            }
+            State::WebkitFullScreenAncestor => {
+                let full = raised::full(self.mem, self.mem.get(r).owner());
+                let is_in = |full: &Ref<Node>| *full != r && shadow::includes(self.mem, r, *full);
+                raised::has(self.mem, r, raised::flag::AROUND) || full.last().is_some_and(is_in)
+            }
             State::Modal => raised::has(self.mem, r, raised::flag::MODAL),
             State::PopoverOpen => raised::has(self.mem, r, raised::flag::SHOWS),
             State::DialogInTopLayer => {

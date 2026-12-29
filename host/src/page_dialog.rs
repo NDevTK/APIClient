@@ -341,14 +341,20 @@ pub fn for_files(origin: &Origin, top: &Origin) -> String {
     format!("{whose} asks for files")
 }
 
+/// What is seen of an origin: its host and port, or nothing where it has none.
+fn host(origin: &Origin) -> Option<String> {
+    let whole = serialized_origin(origin);
+    let host = whole.split_once("://").map(|(_, host)| host.to_owned());
+    host.filter(|host| !host.is_empty())
+}
+
+pub fn name(origin: &Origin) -> String {
+    host(origin).unwrap_or_else(|| "This page".to_owned())
+}
+
 /// Writer it is, in Chrome's words. `top`: the origin of the page that it stands over.
 pub fn title(origin: &Origin, top: &Origin) -> String {
-    let name = |origin: &Origin| {
-        let whole = serialized_origin(origin);
-        let host = whole.split_once("://").map(|(_, host)| host.to_owned());
-        host.filter(|host| !host.is_empty())
-    };
-    match (origin == top, name(origin)) {
+    match (origin == top, host(origin)) {
         (true, Some(name)) => format!("{name} says"),
         (true, None) => "This page says".to_owned(),
         (false, Some(name)) => format!("An embedded page at {name} says"),

@@ -57,6 +57,7 @@ use crate::fetch::{
 use crate::file_chooser::{self, Accept, FileChooser, Giving};
 use crate::find_bar::{self, Find, ToNext};
 use crate::font_service::FontService;
+use crate::full_screen::{self, FullScreen, Owed};
 use crate::history_page::{self, HistoryPage};
 use crate::history_store::{self, Budget, HistoryStore};
 use crate::marker::{self, MarkerStore, Marking};
@@ -352,8 +353,8 @@ struct View {
     text_pages: [TextPage; 2],
     history_page: HistoryPage,
     is_panel_open: bool,
-    /// The window has the whole screen, by F11, and shows nothing of the browser's own above the page.
-    is_full: bool,
+    /// Whether the window has the whole screen, and shows nothing of the browser's own above the page.
+    full: FullScreen,
     /// The page has the keys, unless something of the browser's own over it has them: the person clicked not in the panel last.
     is_in_page: bool,
     panel_width: PanelWidth,
@@ -496,7 +497,7 @@ impl View {
             text_pages: own_text::ALL.map(TextPage::of),
             history_page: HistoryPage::default(),
             is_panel_open,
-            is_full: false,
+            full: FullScreen::default(),
             is_in_page: true,
             panel_width,
             areas: [[0; 2]; 2],
@@ -592,6 +593,14 @@ impl View {
     }
 
     /// How many pixels of the screen one of the window's own is wide.
+    /// The window has the screen from now on, or no more, where that is another than before.
+    fn has_screen(&mut self, becomes: full_screen::Becomes) {
+        self.changed = true;
+        if let Some(is_full) = becomes {
+            (self.link.full_screen)(is_full);
+        }
+    }
+
     fn scale(&self) -> f64 {
         self.display.map_or(1.0, |display| display.scale_factor)
     }
@@ -622,6 +631,7 @@ impl View {
             owner: Owner::NONE,
             is_hidden: false,
             is_popup: false,
+            is_full: self.full.is_on(),
         })
     }
 }
@@ -2051,6 +2061,7 @@ impl Session {
                 return;
             }
             Did::Places { bounds } => return self.places((page, of), &bounds),
+            Did::Fills { is_on } => return self.fills((page, of), is_on, &document),
             Did::Turns { by } => return self.solving.turns(page, of, by),
             Did::Passes {
                 act,
@@ -2229,6 +2240,7 @@ impl Session {
             | Did::MayLeave { .. }
             | Did::Saves { .. }
             | Did::Places { .. }
+            | Did::Fills { .. }
             | Did::LeavesKey { .. }
             | Did::HadKey { .. }
             | Did::HadPing { .. }
@@ -4116,6 +4128,7 @@ impl Session {
                 self.ends_by,
                 self.views.values().filter_map(View::news_at).min(),
                 self.views.values().filter_map(|view| view.tells_at).min(),
+                self.views.values().filter_map(|view| view.full.due()).min(),
             ];
             let due = due.into_iter().flatten().min();
             let waits = !self.waiting.is_empty()
@@ -4282,6 +4295,7 @@ impl Session {
         }
         view.changed |= view.news_at().is_some_and(|at| at <= Instant::now());
         view.changed |= view.tells_at.is_some_and(|at| at <= Instant::now());
+        view.changed |= view.full.is_said_enough(Instant::now());
         while let Some(asks) = view.panel.take_asks() {
             view.changed = true;
             match asks {
@@ -4324,6 +4338,7 @@ impl Session {
     }
 
     fn resize_in(&mut self, at: BrowserId) {
+        self.keeps_screen(at);
         let active = self.tabs.active(at);
         let address = self.tabs[active].history.current_url();
         let zoom = self.zooms.factor(address.unwrap_or_default());
@@ -4347,6 +4362,102 @@ impl Session {
                 of.told = Some(new.clone());
                 self.solving.window(root, new);
             }
+        }
+        // Behind the size that the window has for it.
+        while let Some(view) = self.views.get_mut(&at) {
+            let (own, now) = (view.areas[0], Instant::now());
+            let size = |of: Owed| match of {
+                Owed::Has(_) | Owed::Left(..) => own,
+                Owed::Frame(root, _) => self.solving.size_of(root),
+            };
+            let Some(owed) = view.full.owes(size, now) else {
+                break;
+            };
+            let framed = match owed {
+                Owed::Frame(root, is_on) => {
+                    self.solving.fills(root, is_on);
+                    None
+                }
+                Owed::Has(root) if self.solving.around(root.0, root.1).is_some() => {
+                    self.solving.frames_fill(root, true);
+                    Some((root, true))
+                }
+                Owed::Has(root) => {
+                    self.solving.fills(root, true);
+                    None
+                }
+                Owed::Left(tab, root) => {
+                    let is_framed = self.solving.around(root.0, root.1).is_some();
+                    let later = is_framed.then_some(root);
+                    if self.tabs.of(tab).is_some() {
+                        self.solving.leave_screen(self.tabs[tab].window, later);
+                    }
+                    later.map(|root| (root, false))
+                }
+            };
+            if let Some((root, is_on)) = framed {
+                let size = self.solving.size_of(root);
+                view.full.frame(root, is_on, size, now);
+            }
+        }
+    }
+
+    /// An element of a document asks for the screen, or the document gives it back. It gets it for an act of the person's just now in the page that
+    /// they have before them, where the policy of the document has it, as FullscreenController of Chrome 159.
+    fn fills(&mut self, root: Root, is_on: bool, document: &DocumentRecord) {
+        let act = self.may_copy(root).ok().filter(|_| is_on);
+        let act = act.filter(|_| document.permissions.has("fullscreen"));
+        let tab = self.tab_of(root);
+        let tab = tab.filter(|tab| self.tabs[*tab].dialog.is_none() || !is_on);
+        let at = tab.and_then(|tab| self.tabs.of(tab));
+        let mut view = at.and_then(|at| self.views.get_mut(&at));
+        let takes = |act: &Instant| {
+            let view = view.as_mut();
+            view.is_some_and(|view| view.full.takes_act(*act))
+        };
+        let act = act.filter(takes);
+        match (tab.filter(|_| act.is_some()), view) {
+            (Some(tab), Some(view)) => {
+                let size = view.areas[0];
+                let becomes =
+                    (view.full).enters((tab, root), document.origin(), size, Instant::now());
+                view.has_screen(becomes);
+            }
+            (_, Some(view)) if !is_on && self.solving.around(root.0, root.1).is_none() => {
+                // Another tab's cannot take it.
+                match view.full.page().filter(|(of, _)| Some(*of) == tab) {
+                    Some(_) => {
+                        let becomes = view.full.leaves(view.areas[0], Instant::now());
+                        view.has_screen(becomes);
+                    }
+                    None => self.solving.fills(root, false),
+                }
+            }
+            (_, Some(view)) if !is_on => {
+                let size = self.solving.size_of(root);
+                view.full.frame(root, false, size, Instant::now());
+                self.solving.frames_fill(root, false);
+            }
+            _ => self.solving.fills(root, false),
+        }
+    }
+
+    /// The page before the person in this window has the screen no more.
+    fn leaves_screen(&mut self, at: BrowserId) {
+        if let Some(view) = self.views.get_mut(&at) {
+            let becomes = view.full.leaves(view.areas[0], Instant::now());
+            view.has_screen(becomes);
+        }
+    }
+
+    /// A page has it as long as it is before the person, the document that asked for it is there and nothing is asked over it.
+    fn keeps_screen(&mut self, at: BrowserId) {
+        let Some((tab, root)) = self.views.get(&at).and_then(|view| view.full.page()) else {
+            return;
+        };
+        let is_there = self.tabs.active(at) == tab && self.tab_of(root) == Some(tab);
+        if !is_there || self.tabs[tab].dialog.is_some() {
+            self.leaves_screen(at);
         }
     }
 
@@ -4473,8 +4584,12 @@ impl Session {
             }
             PersonAct::Clipboard(root, contents) => self.has_clipboard(root, Some(contents)),
             PersonAct::Key(key) => {
-                // No page has a say in what is the browser's own before all.
-                if self.is_reserved(at, &key) {
+                // No page has a say in what is the browser's own before all, and none keeps the screen from the person.
+                if view.full.page().is_some() && Command::of(&key) == Some(Command::Stop) {
+                    if key.pressed {
+                        self.leaves_screen(at);
+                    }
+                } else if self.is_reserved(at, &key) {
                     self.key(at, &key);
                 } else {
                     self.typed.push_back((at, key));
@@ -4594,7 +4709,7 @@ impl Session {
     /// The person writes the marker of the page's origin, in its place.
     fn marks(&mut self, tab: TabId) {
         let view = self.tabs.of(tab).and_then(|at| self.views.get_mut(&at));
-        let Some(view) = view.filter(|view| !view.is_full) else {
+        let Some(view) = view.filter(|view| !view.full.is_on()) else {
             return;
         };
         view.is_in_page = false;
@@ -4878,7 +4993,7 @@ impl Session {
     }
 
     fn is_reserved(&self, at: BrowserId, key: &Key) -> bool {
-        let is_full = self.views.get(&at).is_some_and(|view| view.is_full);
+        let is_full = self.views.get(&at).is_some_and(|view| view.full.is_on());
         Command::of(key).is_some_and(|of| self.page_has_keys(at) && of.is_reserved(is_full))
     }
 
@@ -4906,7 +5021,7 @@ impl Session {
             .views
             .get_mut(&at)
             .expect("the person acts in a window");
-        let is_full = view.is_full;
+        let is_full = view.full.is_on();
         let command = Command::of(key);
         let is_in_page = self.page_has_keys(at);
         // What else has the keys has its own use for Escape, and a line for those of its caret.
@@ -5083,7 +5198,7 @@ impl Session {
             Command::Location | Command::Search => {
                 let view = &self.views[&at];
                 // The bar is not there in full screen, and that of a popup takes nothing.
-                if !view.is_full && !view.is_popup {
+                if !view.full.is_on() && !view.is_popup {
                     let own = self.edits_address(at);
                     own.edit.selects_all();
                     if command == Command::Search {
@@ -5097,9 +5212,8 @@ impl Session {
                     .views
                     .get_mut(&at)
                     .expect("the person acts in a window");
-                view.is_full ^= true;
-                (view.link.full_screen)(view.is_full);
-                return self.is_changed(tab);
+                let becomes = view.full.is_pressed(view.areas[0], Instant::now());
+                return view.has_screen(becomes);
             }
             Command::History => return self.opens_history(at),
             Command::Zoom(zooms) => return self.zooms(tab, zooms),
@@ -5436,7 +5550,8 @@ impl Session {
             page,
             refused: of.refused.clone(),
             is_panel_open: view.is_panel_open,
-            is_full: view.is_full,
+            is_full: view.full.is_on(),
+            full: view.full.words(Instant::now()),
             is_popup: view.is_popup,
             is_panel_gone,
             is_panel_written: view.panel.is_written() && !view.is_in_page,
