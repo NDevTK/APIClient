@@ -1,12 +1,12 @@
-//! A record's detail as the solver panel shows it: every computed fact of one record store row, in labelled lines. A request record states its egress signals, what an attacker's source roots, its minimal input classes
+//! A record's detail as the solver panel shows it: every computed fact of one record store row, in labelled lines. A request record states what it carries, what an attacker's source roots, its minimal input classes
 //! and its params; a finding states its sink, source, the exact payload that fired, its steps (poc_steps.rs) and for a request finding
-//! the request that left with its egress signals.
+//! the request that left with what it carries.
 
 use std::collections::{BTreeSet, HashSet};
 
 use apiclient_view::asked::From;
 use apiclient_view::body::{Encoding, LeafKind, NodeValue};
-use apiclient_view::endpoint::{Answerer, Basis, ObservedRow, Outcome, Part};
+use apiclient_view::endpoint::{Answerer, Basis, ObservedRow, Outcome, Part, Sender};
 use apiclient_view::surface::{
     ApiRow, Attacked, Body, BodyContent, Cookies, Domain, FindingRow, InputClass, LeftRequest,
     Location, Param, Provenance, Reached, RecordClass, Row, UrlAuthority,
@@ -507,8 +507,34 @@ fn answer(l: &mut Lines, o: &Outcome) {
             }
         }
         Outcome::NetworkError(why) => l.field("no answer", why),
-        Outcome::Declined(why) => l.field("not sent", why),
+        Outcome::Unsent(why) => l.field("not sent", why),
     }
+}
+
+/// Who else than the page had a request sent to this endpoint, and what came of the last. What the page sent has a detail of its own.
+pub fn sent(row: &Row) -> Vec<DetailLine> {
+    let mut l = Lines::default();
+    let Row::Group(g) = row else {
+        return l.0;
+    };
+    let others = g.sent.iter().filter(|of| of.by != Sender::Page);
+    for of in others {
+        let by = match (of.by, &of.outcome) {
+            (Sender::Page, _) => unreachable!("it was left out"),
+            (Sender::Person, Outcome::Unsent(_)) => "yours was not sent",
+            (Sender::Person, _) => "you sent it",
+            (Sender::Solver, Outcome::Unsent(_)) => "the solver did not send it",
+            (Sender::Solver, _) => "the solver sent it",
+        };
+        let said = match &of.outcome {
+            Outcome::Answered { status, mime, .. } if mime.is_empty() => status.to_string(),
+            Outcome::Answered { status, mime, .. } => format!("{status}, {mime}"),
+            Outcome::NetworkError(why) => format!("no answer: {why}"),
+            Outcome::Unsent(why) => why.clone(),
+        };
+        l.field(by, &said);
+    }
+    l.0
 }
 
 /// What the person's page sent to an endpoint: each request that carries other names, as it was last sent, and what
@@ -1000,7 +1026,7 @@ fn engine_record(l: &mut Lines, a: &ApiRow) {
             }
         }
     }
-    l.heading("Egress signals");
+    l.heading("What it carries");
     for c in &a.credentials {
         l.field("credentials", c.as_deref().unwrap_or("unstated"));
     }
@@ -1046,7 +1072,7 @@ pub fn title(row: &Row) -> String {
         }
         Row::Finding(f) => finding_title(f),
         Row::Observed(o) => format!("{} {}", o.key.method, observed_address(o)),
-        Row::Gap(_) | Row::Group(_) | Row::Refused(_) => {
+        Row::Gap(_) | Row::Group(_) => {
             unreachable!("a row with no detail was titled")
         }
     }
@@ -1299,15 +1325,14 @@ pub fn copy(row: &Row, form: CopyForm, adds: Option<Adds>) -> Option<String> {
     }
 }
 
-/// `row`'s detail lines, those of the engine's own record where it is `opened`; a row whose list details it (a gap, a refused
-/// request) has none.
+/// `row`'s detail lines, those of the engine's own record where it is `opened`; a row whose list details it (a gap) has none.
 pub fn lines(row: &Row, opened: Opened, adds: Option<Adds>, offers: Offers<'_>) -> Vec<DetailLine> {
     let mut l = Lines::default();
     match row {
         Row::Api(a) => api(&mut l, a, (opened, adds), offers),
         Row::Finding(f) => finding(&mut l, f),
         Row::Observed(o) => observed(&mut l, o, adds, offers),
-        Row::Gap(_) | Row::Group(_) | Row::Refused(_) => {}
+        Row::Gap(_) | Row::Group(_) => {}
     }
     l.folded(opened.engine_record)
 }

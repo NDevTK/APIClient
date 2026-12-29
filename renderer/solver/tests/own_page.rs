@@ -159,7 +159,7 @@ fn what_is_under_the_pointer_stays_there() {
     let comes = Pointer {
         act: Act::Move,
         buttons: 0,
-        ..pressed.clone()
+        ..*pressed
     };
     let comes = Input::Pointer(*window, comes);
     page.does(at, comes);

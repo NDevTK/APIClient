@@ -5,13 +5,14 @@ use apiclient_messages::timing::Timing;
 use apiclient_messages::visit::NavigationType;
 use apiclient_messages::{Credentials, Redirect};
 use apiclient_net::Header;
+use apiclient_net::address_space::Space;
 use apiclient_net_stack::json_object;
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::fetch::Asker;
 use apiclient_view::surface::Reached;
 use apiclient_zone::chrome_request::CacheMode;
-use apiclient_zone::egress_policy::{Actor, Body, Bytes, DocRecord, Driven, Pinned, Reach, Role};
 use apiclient_zone::request_referrer::ReferrerPolicy;
 use csp::Stated;
 use csp::permissions::{Inherited, Policy as Permissions};
@@ -73,6 +74,8 @@ pub fn request(to: To<'_>) -> FetchRequest {
     let headers = form.headers.into_iter();
     FetchRequest {
         is_upgradeable: false,
+        budget: None,
+        target: None,
         asks_for_form: form.is_one,
         // Blink's DetermineCacheMode validates for a form that posts, which the same Chrome sends as `max-age=0`.
         cache_mode: match form.method.as_str() {
@@ -91,31 +94,16 @@ pub fn request(to: To<'_>) -> FetchRequest {
             .by
             .map_or(ReferrerPolicy::UnsafeUrl, |by| by.referrer_policy),
         page_headers: headers
-            .map(|(name, value)| (name.into_bytes(), value.into_bytes(), Bytes::Concrete))
+            .map(|(name, value)| (name.into_bytes(), value.into_bytes()))
             .collect(),
-        body_class: match form.body {
-            Some(_) => Body::Concrete,
-            None => Body::None,
-        },
         body: form.body,
-        provenance: match to.whose {
-            Whose::Person => Reach::Observed,
-            Whose::Page { .. } => Reach::Derived,
-        },
-        pinned: Pinned::Unpinned,
-        driven: Driven::Undriven,
-        address: Bytes::Concrete,
-        actor: match to.whose {
-            Whose::Person => Actor::Tool,
-            Whose::Page { .. } => Actor::Page,
-        },
         use_cors_preflight: false,
         integrity: String::new(),
         not_before: Instant::now(),
         is_behind: false,
         client: to.by.cloned(),
         user_activation: to.whose != Whose::Page { is_active: false },
-        asker: Role::Person.into(),
+        asker: Asker::Person,
         asks_redirects: false,
         is_prefetch: false,
         guards: Arc::new([]),
@@ -147,11 +135,6 @@ pub fn attackers_page() -> DocumentRecord {
         name: ROOT.to_owned(),
         place: DocumentPlace::new(url.to_owned(), origin),
         referrer_policy: ReferrerPolicy::NoReferrer,
-        record: DocRecord {
-            reach: Reach::Observed,
-            driven: false,
-            pinned: false,
-        },
         is_worker: false,
         is_cross_site: false,
         is_without_same_site: false,
@@ -160,6 +143,7 @@ pub fn attackers_page() -> DocumentRecord {
         is_secure: true,
         prohibits_mixed: true,
         permissions: Arc::default(),
+        space: Space::Public,
     }
 }
 
@@ -348,11 +332,6 @@ pub fn document(
             name: ROOT.to_owned(),
             place: DocumentPlace::new(url, origin),
             referrer_policy: stated_policy(&response.headers).unwrap_or_default(),
-            record: DocRecord {
-                reach: Reach::Observed,
-                driven: false,
-                pinned: false,
-            },
             is_worker: false,
             is_cross_site: sandbox.is_alone(),
             is_without_same_site: false,
@@ -361,6 +340,7 @@ pub fn document(
             is_secure,
             prohibits_mixed: own_url.scheme() == "https",
             permissions: Arc::new(permits),
+            space: response.space,
         },
         computed_type: response.computed_type,
         body: response.body,
@@ -450,6 +430,7 @@ mod tests {
                 fetch: None,
                 is_by_worker: false,
                 is_credentialed: false,
+                space: Space::Public,
                 timing: crate::fetch_timing::FetchTiming::now(),
                 length: 0,
             };

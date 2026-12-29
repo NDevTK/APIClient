@@ -5,8 +5,8 @@ use crate::field::choice;
 use crate::fonts::{File, Font, Question, Shared as SharedFont};
 use crate::picture::{Frame, Wanted};
 use crate::requests::{
-    Cache, Client, Credentials, Destination, End, Filter, FrameOf, Mode, Policy, Redirect, Request,
-    Way,
+    AddressSpace, Cache, Client, Credentials, Destination, End, Filter, FrameOf, Mode, Policy,
+    Redirect, Request, Way,
 };
 use crate::sockets::{Hears, Says};
 use crate::streams::{Comes, Wants};
@@ -253,7 +253,7 @@ choice! {
             client: Client,
             /// Checked: the number behind the last.
             request: Request,
-            /// Trusted: it only has the egress decision refuse more. Checked of a visit, which has neither.
+            /// Trusted: it only has the page's solver wait less for the visit. Checked of a visit, which has neither.
             way: Way,
             /// When the path asked, in milliseconds since the page began, by the page's own clock, which may be ahead of the
             /// zone's. Trusted: the request leaves no sooner.
@@ -285,6 +285,8 @@ choice! {
             /// Fetch §2.2.5 "keepalive": it goes on when the document that asks is left. Derived where its body is
             /// longer than Fetch §4.6 has for all such: it ends then. Else trusted.
             keepalive: bool,
+            /// Local Network Access §3.1.2 `targetAddressSpace`. Checked: a script asks for it itself. The request then goes to a server of that space alone, by plain HTTP too.
+            target: Option<AddressSpace>,
             /// Of a request for a frame's document alone. Its number then names what the frame shows, where that is in another renderer. Checked: it
             /// is there where the destination and the mode are a frame's. What it says of the document that comes only takes from what that may.
             frame: Option<FrameOf>,

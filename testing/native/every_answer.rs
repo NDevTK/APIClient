@@ -320,6 +320,7 @@ fn ask(
         referrer: None,
         is_prefetch: is_plain && chance.below(8) == 0,
         keepalive: chance.below(8) == 0,
+        target: None,
         frame: asked.frame,
         integrity: short(integrity),
         guards: guards.len() as u32,
@@ -573,7 +574,7 @@ fn run(programs: &Programs, run: Run, seed: u64, has: Has) -> Result<(), String>
     });
     let mut host = Host::start(
         programs,
-        &format!("{run:?}-{}-{}", has.solver, has.grants),
+        &format!("{run:?}-{}", has.solver),
         server,
         &path,
         has,
@@ -616,16 +617,14 @@ fn main() {
     let programs = Programs::new(env!("CARGO_BIN_EXE_apiclient-host"));
     let seed = number("--seed").unwrap_or(1);
     let rows = (count() * ROUNDS).div_ceil(ROW);
-    let kinds = [(false, false), (true, false), (true, true)];
-    let kinds = kinds.map(|(solver, grants)| Has {
+    let kinds = [false, true].map(|solver| Has {
         solver,
-        grants,
         window: false,
         by_hand: false,
     });
     let of_row = |row| kinds.map(|has| (Run::Row(row), has));
     let mut runs: Vec<_> = (0..rows).flat_map(of_row).collect();
-    runs.extend((0..count()).map(|kind| (Run::Page(kind), kinds[kind % 3])));
+    runs.extend((0..count()).map(|kind| (Run::Page(kind), kinds[kind % 2])));
     if let Some(one) = number("--one") {
         runs = vec![runs[one as usize]];
     }

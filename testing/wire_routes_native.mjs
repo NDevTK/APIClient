@@ -167,5 +167,5 @@ const headers = ['sec-fetch-dest', 'sec-fetch-mode', 'sec-fetch-site', 'referer'
 /* The server's part of a race is given up where the worker answers at once, and may not have left by then. When a script is asked for again, by itself, is
    for `wire_service_workers_native`. */
 const races = (of) => /race(\/slow)?\?(quick|fails)|missing\?pass|referer=\S+\.js/.test(of);
-const { rows } = await pagesBeside(args, { name: 'routes', first: 'a', last: ORDER.at(-1), headers, answers, races, solves: false }, 60);
+const { rows } = await pagesBeside(args, { name: 'routes', first: 'a', last: ORDER.at(-1), headers, answers, races }, 60);
 report(rows);

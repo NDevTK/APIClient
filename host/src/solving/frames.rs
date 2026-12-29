@@ -11,7 +11,6 @@ use apiclient_messages::windows::Navigable;
 use apiclient_messages::{Cache, FrameOf, List, Policy, Request, Str};
 use apiclient_net::Header;
 use apiclient_renderer::Asked;
-use apiclient_zone::egress_policy::DocRecord;
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_referrer};
 use csp::permissions::{Attributes, Inherited, Policy as Permissions, To};
 use csp::sandbox::Flags;
@@ -324,6 +323,7 @@ impl Container<'_> {
             fetch: None,
             is_by_worker: false,
             is_credentialed: false,
+            space: by.space,
         };
         let base = if is_srcdoc || is_blank {
             by.url().to_owned()
@@ -423,10 +423,6 @@ impl Container<'_> {
                 name: self.record.name.clone(),
                 place: DocumentPlace::new(url, origin),
                 referrer_policy: policy,
-                record: DocRecord {
-                    driven: false,
-                    ..self.record.record
-                },
                 is_worker: false,
                 is_cross_site,
                 is_without_same_site: false,
@@ -435,6 +431,7 @@ impl Container<'_> {
                 is_secure,
                 prohibits_mixed: self.record.prohibits_mixed || address.scheme() == "https",
                 permissions: Arc::new(permits),
+                space: response.space,
             },
             computed_type: response.computed_type,
             body: response.body,

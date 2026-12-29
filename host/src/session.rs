@@ -32,17 +32,14 @@ use apiclient_sandbox::platform;
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_seal::profile_files::{ProfileFiles, Standing, StoreFile};
 use apiclient_view::attack::{Gesture, Place, Step};
-use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
-use apiclient_view::surface::{
-    ApiRow, BROWSER, BodyContent, Construct, Param, RefusedRow, RefusedWitness, Row, RowKey,
-};
+use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part, Sender};
+use apiclient_view::surface::{ApiRow, BROWSER, BodyContent, Construct, Param, Row, RowKey};
 use apiclient_view::unknown::{Unknown, spelled};
 use apiclient_window::clipboard::{self, Contents, Markup, Selection, Stamp};
 use apiclient_window::{
     Composes, Cursor, CursorIcon, Display, Key, Modifiers, Rect, Spec, Windows,
 };
 use apiclient_zone::chrome_request::{self, CacheMode};
-use apiclient_zone::egress_url::origin_serialization;
 use apiclient_zone::followed_chromium;
 use apiclient_zone::groups;
 use apiclient_zone::json_fields;
@@ -89,7 +86,7 @@ use crate::panel::{ConfirmLink, Leaving, PanelView};
 use crate::panel_page::PanelPage;
 use crate::panel_state::Solver;
 use crate::panel_width::PanelWidth;
-use crate::permission_store::{Ended, PermissionStore, PermittedOrigin};
+use crate::permission_store::{self, Ended, PermissionStore, PermittedOrigin};
 use crate::person_send::Speaker;
 use crate::picker::Picked;
 use crate::poc_page;
@@ -125,6 +122,7 @@ mod clients;
 mod databases;
 mod locks;
 mod posts;
+mod reaching;
 mod workers;
 
 /// The memory that the machine is left: a page's work is ended before the pages together take the last of it.
@@ -345,13 +343,13 @@ const BESIDE: u32 = 4;
 /// How long a reading of the machine's free memory holds.
 const READING: Duration = Duration::from_millis(100);
 
-/// The names of what a request has in its query, its headers and its body, each parameter with what stands there or was read there.
+/// The names of what a request has in its query, its headers and its body, each parameter with what was read there and what stands there.
 fn asks(row: &ApiRow) -> Vec<String> {
     let param = |of: &Param| {
         let read = of.unknown.as_ref().map(Unknown::spelled);
         let text = of.examples.first().map(|of| of.text.clone());
-        let is = read.or(text).unwrap_or_default();
-        format!("{}={is}", of.name)
+        let is: Vec<String> = read.into_iter().chain(text).collect();
+        format!("{}={}", of.name, is.join(" "))
     };
     let headers = row.headers.iter();
     let headers = headers.map(|of| format!("{}: {}", of.name, spelled(&of.value)));
@@ -525,6 +523,8 @@ pub struct Session {
     /// The password that is tried now.
     trying: Option<locking::Tried>,
     clipboard_reads: ClipboardReads,
+    /// The requests that wait for the person's leave to reach the machine or its network.
+    reaching: Vec<reaching::Waits>,
     copied_picture: CopiedPicture,
     kept: SessionStore,
     engine: SearchEngine,
@@ -554,8 +554,6 @@ pub struct Session {
     heads: BTreeMap<u64, Head>,
     /// The documents that a record was seen in, which the person's send may speak as.
     speakers: Vec<Speaker>,
-    /// The zone's revision of the refused requests that the store has.
-    refused_seen: u64,
     /// `ZoneFetch::cookies_taken` as the documents were told of them last.
     cookies_told: u64,
     /// What of a page had the keys of the person when that was last seen: see `sees_hearer`.
@@ -951,6 +949,7 @@ impl Session {
             walled: Vec::new(),
             trying: None,
             clipboard_reads: ClipboardReads::default(),
+            reaching: Vec::new(),
             copied_picture: CopiedPicture::default(),
             solving,
             tabs,
@@ -965,7 +964,6 @@ impl Session {
             lingers: BTreeMap::new(),
             heads: BTreeMap::new(),
             speakers: Vec::new(),
-            refused_seen: 0,
             cookies_told: 0,
             hearer: None,
             typed: VecDeque::new(),
@@ -1621,7 +1619,9 @@ impl Session {
             return;
         };
         let is_protected = self.zone.protected.has(&Session::site_host(&origin));
-        let Some(row) = site_box::rows(is_protected).get(place).copied() else {
+        let is_said = |what| self.permits_one(&origin, what) != Permitted::Asks;
+        let rows = site_box::rows(is_protected, &is_said);
+        let Some(row) = rows.get(place).copied() else {
             return;
         };
         let dialog = self.tabs[tab].dialog.as_mut();
@@ -2505,7 +2505,7 @@ impl Session {
             self.downloads.page_goes(root);
             self.clipboard_reads.is_gone(root);
             let is_its = |of: &PageDialog| match of.by {
-                By::Permission(of, _) => of.root == root,
+                By::Permission(of, _) => of.is_some_and(|of| of.root == root),
                 by => by.asker().is_some_and(|of| of.root == root),
             };
             // What asked is gone, and nobody waits for the answer.
@@ -3038,7 +3038,7 @@ impl Session {
         }
         if let By::Permission(of, what) = dialog.by {
             let origin = dialog.origin.expect("the question is about it");
-            self.permission_ended((of, what), &origin, Ended::Ignored);
+            self.permission_ended(tab, (of, what), &origin, Ended::Ignored);
             return;
         }
         let asker = dialog.by.asker().filter(|_| !dialog.is_answered);
@@ -3072,7 +3072,7 @@ impl Session {
                     Ended::Blocked
                 };
                 let origin = dialog.origin.expect("the question is about it");
-                self.permission_ended((of, what), &origin, how);
+                self.permission_ended(tab, (of, what), &origin, how);
             }
             By::Files(of) => {
                 self.tabs[tab].chooser = None;
@@ -3138,7 +3138,7 @@ impl Session {
         self.is_changed(tab);
         if let By::Permission(of, what) = dialog.by {
             let origin = dialog.origin.expect("the question is about it");
-            self.permission_ended((of, what), &origin, Ended::Dismissed);
+            self.permission_ended(tab, (of, what), &origin, Ended::Dismissed);
         }
     }
 
@@ -3150,12 +3150,18 @@ impl Session {
 
     fn permits(&self, site: Option<&PermittedOrigin>) -> Permits {
         let of = |what| match site {
-            Some(site) => self.permissions.of(site, what, history_store::now()),
+            Some(site) => self.permits_one(site, what),
             None => Permitted::Blocked,
         };
         Permits {
             clipboard_read: of(Permission::ClipboardRead),
+            local_network: of(Permission::LocalNetwork),
+            loopback_network: of(Permission::LoopbackNetwork),
         }
+    }
+
+    fn permits_one(&self, site: &PermittedOrigin, what: Permission) -> Permitted {
+        self.permissions.of(site, what, history_store::now())
     }
 
     /// What the person says of a site has another answer now: its pages hear of it.
@@ -3167,16 +3173,24 @@ impl Session {
         self.solving.permits(&its, now);
     }
 
-    /// The question about a site ended, for which this document waits.
+    /// The question about a site ended, for which this document waits, or none where it is of what the page asked servers for.
     fn permission_ended(
         &mut self,
-        (of, what): (Asker, Permission),
+        tab: TabId,
+        (of, what): (Option<Asker>, Permission),
         site: &PermittedOrigin,
         how: Ended,
     ) {
         self.permissions
             .ended(site, what, how, history_store::now());
         self.is_permitted_anew(site);
+        let Some(of) = of else {
+            // Those that wait go by what the person said, once it is this turn's work.
+            if matches!(how, Ended::Dismissed | Ended::Ignored) {
+                self.reaches_nothing(tab, what);
+            }
+            return;
+        };
         // The document has the keys again, by which it may read.
         self.sees_hearer();
         match how {
@@ -3209,7 +3223,7 @@ impl Session {
             {
                 let what = Permission::ClipboardRead;
                 let shown = page_dialog::asks_for(what, &site);
-                let by = By::Permission(Asker { root, number }, what);
+                let by = By::Permission(Some(Asker { root, number }), what);
                 let mut dialog = PageDialog::of(shown, by);
                 dialog.origin = Some(site);
                 self.shows_dialog(tab, dialog);
@@ -3987,13 +4001,6 @@ impl Session {
             let word = if is_allowed { "allowed" } else { "blocked" };
             all.has(&origin.to_string(), format!("{what} {word}"));
         }
-        let (granted, standing) = self.zone.granted();
-        for (origin, name, values) in granted {
-            all.has(
-                &origin,
-                format!("granted there: {name} {}", values.join(" or ")),
-            );
-        }
         for (origin, count) in self.store.splits().all() {
             let more = if count == 1 { "" } else { "s" };
             all.has(origin, format!("{count} address part{more} split"));
@@ -4008,7 +4015,6 @@ impl Session {
         for (what, standing) in [
             ("markers", self.markers.standing()),
             ("permissions", self.permissions.standing()),
-            ("what the solver may send", standing),
             ("split address parts", self.splits_file.standing()),
             ("zoom", self.zooms.standing()),
         ] {
@@ -4032,10 +4038,11 @@ impl Session {
         }
         if let Some(origin) = PermittedOrigin::read(name) {
             self.markers.marks(origin.clone(), None);
-            self.permissions.forgets(&origin, Permission::ClipboardRead);
+            for (what, _) in permission_store::NAMES {
+                self.permissions.forgets(&origin, what);
+            }
             self.is_permitted_anew(&origin);
         }
-        self.zone.revokes(name);
         self.store.forgets_splits(Some(name));
         self.keeps_splits();
         self.zooms.forgets(name);
@@ -4057,7 +4064,6 @@ impl Session {
         for origin in permitted {
             self.is_permitted_anew(&origin);
         }
-        self.zone.revokes_all(&keys);
         self.store.forgets_splits(None);
         self.keeps_splits();
         self.splits_file.clears(&keys);
@@ -5203,6 +5209,7 @@ impl Session {
             self.downloads_go_on();
             self.files_go_on();
             self.asks_credentials();
+            self.reaches_go_on();
             let next_silent = self.asks_about_silent();
             let next_news = self.solving.tells_windows();
             let next_picture = self.take_pictures();
@@ -5400,7 +5407,6 @@ impl Session {
     /// Brings what the zone recorded since the last fold to the store.
     fn fold(&mut self) {
         fold_passive(&mut self.store, &mut self.zone, &mut self.speakers);
-        fold_refused(&mut self.store, &self.zone, &mut self.refused_seen);
         for message in self.zone.cookies.news() {
             (self.store).lacks(BROWSER, Construct { message }, true, false);
         }
@@ -5443,6 +5449,8 @@ impl Session {
         let solver = self.solver(at);
         let solved = self.tabs[self.tabs.active(at)].solved;
         let done = solved.map(|(page, _)| (self.solving.number(page), solver == Solver::Done));
+        let spent = solved.map(|(page, _)| self.solving.fetched(page));
+        let spent = spent.filter(|of| of.is_spent);
         let view = self.views.get_mut(&at).expect("just seen");
         let tab = self.tabs.active(at);
         let page = self.tabs[tab].history.current_url();
@@ -5451,7 +5459,7 @@ impl Session {
             &mut self.zone,
             &self.speakers,
             page,
-            (solver, done),
+            (solver, spent, done),
         );
         if let Some(copied) = view.panel.take_copied() {
             (view.copied, view.changed) = (Some(copied), true);
@@ -6958,44 +6966,14 @@ fn hints(of: &followed_chromium::Hints) -> Option<Hints> {
     })
 }
 
-/// The requests the zone's egress decision refused that changed after revision `*seen`, recorded or restated in
-/// `store` as refused rows, each keyed by the zone's order of its first refusal.
-fn fold_refused(store: &mut RecordStore, zone: &ZoneFetch, seen: &mut u64) {
-    for (seq, s) in zone.refused_since(*seen) {
-        let url =
-            Url::parse(&s.url, None).expect("the zone's egress decision parsed the URL it refused");
-        store.refused(RefusedRow {
-            seq,
-            method: s.method.clone(),
-            url: s.url.clone(),
-            origin: origin_serialization(&url),
-            signal: s.signal.to_owned(),
-            value: s.value.to_owned(),
-            sightings: s.sightings,
-            witnesses: s
-                .witnesses
-                .iter()
-                .map(|w| RefusedWitness {
-                    fetch: w.fetch.number(),
-                    leg: w.leg.to_owned(),
-                    redirect: w.redirect,
-                    destination: w.destination.name().to_owned(),
-                    requester: w
-                        .requester
-                        .as_ref()
-                        .map(|d| (d.url().to_owned(), serialized_origin(d.origin()))),
-                    signals: w.signals(),
-                })
-                .collect(),
-        });
-    }
-    *seen = zone.refused_revision();
-}
-
-/// The person's world's exchanges the zone recorded since the last fold, added to `store`'s observed rows beside the
+/// The exchanges the zone recorded since the last fold: whose each was, and the visit's added to `store`'s observed rows beside the
 /// solver's rows, each request of a shape its endpoint had not seen as one `[host] @OBSERVED <json>` line.
 fn fold_passive(store: &mut RecordStore, zone: &mut ZoneFetch, speakers: &mut Vec<Speaker>) {
     for s in zone.take_passive() {
+        store.is_sent(&s.exchange, s.by, s.at);
+        if s.by != Sender::Page {
+            continue;
+        }
         let speaker = s.sender.as_ref().and_then(sender);
         let document = speaker.map(|d| numbered(speakers, d));
         for key in store.observed(s.exchange, document) {
@@ -7008,7 +6986,7 @@ fn fold_passive(store: &mut RecordStore, zone: &mut ZoneFetch, speakers: &mut Ve
                 .expect("a new shape is the last request");
             let status = match &r.outcome {
                 ObservedOutcome::Answered { status, .. } => Some(*status),
-                ObservedOutcome::NetworkError(_) | ObservedOutcome::Declined(_) => None,
+                ObservedOutcome::NetworkError(_) | ObservedOutcome::Unsent(_) => None,
             };
             eprintln!(
                 "[host] @OBSERVED {}",

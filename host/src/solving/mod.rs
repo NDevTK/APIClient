@@ -83,6 +83,7 @@ use url::Url;
 use crate::accelerators::Command;
 use crate::document_place::DocumentPlace;
 use crate::embedder_policy;
+use crate::fetch::pace::{Budget, Fetched};
 use crate::fetch::{
     Brought, DocumentRecord, FetchId, Navigation, Outcome, Response, ZoneFetch, address_of,
     origin_of_url, serialized_origin, stated_policy,
@@ -460,6 +461,8 @@ struct Again {
 /// A page, from its visit's beginning until nothing of it runs: HTML §8.1.2 "agent clusters" has the documents of one origin in a tab in one,
 /// whose first is the one that it began with.
 struct Visited {
+    /// What its solver may have fetched, and what it had.
+    budget: Arc<Budget>,
     /// What it was asked for by, and what came.
     address: String,
     body: Vec<u8>,
@@ -898,7 +901,11 @@ fn is_near(a: &Url, b: &Url) -> bool {
 /// What a document finds as it opens in a solver: its paths are no person's, and none is another for what the person allowed.
 fn of_no_person(opens: &Opens) -> Opens {
     let mut opens = opens.clone();
-    opens.permits.clipboard_read = Permitted::Asks;
+    opens.permits = Permits {
+        clipboard_read: Permitted::Asks,
+        local_network: Permitted::Asks,
+        loopback_network: Permitted::Asks,
+    };
     opens
 }
 
@@ -1676,6 +1683,7 @@ impl Solving {
         };
         let from = page.from.and_then(|from| self.pages.get(&from));
         let new = Visited {
+            budget: Arc::default(),
             address: page.document.url().to_owned(),
             body: page.body,
             length: page.length,
@@ -3629,6 +3637,12 @@ impl Solving {
         }
     }
 
+    /// The document of a visit whose WebSocket the network process has by this id.
+    pub fn root_of_socket(&self, id: u64) -> Option<Root> {
+        let mut pages = self.pages.iter();
+        pages.find_map(|(page, of)| Some((*page, of.sockets.all.get(&id)?.asked.document)))
+    }
+
     /// This came of the socket that the network process has by this id.
     pub fn hear_socket(&mut self, id: u64, event: FromSocket) {
         let mut pages = self.pages.values_mut();
@@ -3699,6 +3713,12 @@ impl Solving {
     fn solvers(&self) -> impl Iterator<Item = (PageId, &Worker)> {
         let pages = self.pages.iter();
         pages.filter_map(|(id, page)| Some((*id, page.solver.as_ref()?)))
+    }
+
+    /// What was fetched for the paths of a page that the visit does not take.
+    pub fn fetched(&self, id: PageId) -> Fetched {
+        let page = self.pages.get(&self.solves(id));
+        page.map_or(Fetched::default(), |page| page.budget.fetched())
     }
 
     pub fn standing(&self, id: PageId) -> Standing {
@@ -4757,7 +4777,7 @@ impl Visited {
         }
         let told = self.events.values().flat_map(|told| &told.headers);
         for (name, value) in told {
-            let is_it = |(own, of, _): &(Vec<u8>, Vec<u8>, _)| {
+            let is_it = |(own, of): &(Vec<u8>, Vec<u8>)| {
                 own.eq_ignore_ascii_case(name.as_bytes()) && of == value
             };
             request.page_headers.retain(|of| !is_it(of));
@@ -4781,6 +4801,7 @@ impl Visited {
             request.cache_mode = CacheMode::Reload;
         }
         request.is_behind = who.is_visits && !self.acts.is_empty();
+        request.budget = (!who.is_visits).then(|| self.budget.clone());
         if let Some(among) = among {
             request.around = among.origins.clone();
         }

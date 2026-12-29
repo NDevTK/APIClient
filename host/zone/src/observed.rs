@@ -1,11 +1,11 @@
-//! What the person's page sent, exchange by exchange as the zone's egress recorded it, gathered by endpoint
+//! What the person's page sent, exchange by exchange as the zone recorded it, gathered by endpoint
 //! (docs/spec/tool-output.md). An endpoint holds one request for each set of names the page sent it, so an exchange that
 //! repeats one changes a count and adds nothing.
 
 use fetch_metadata::Destination;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use crate::egress_url::origin_serialization;
+use crate::origin::origin_serialization;
 use apiclient_view::body::{Composed, NodeValue};
 use apiclient_view::endpoint::{
     Basis, GroupKey, ObservedRequest, ObservedRow, Outcome, Part, RequestKind,
