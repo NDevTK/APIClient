@@ -371,6 +371,7 @@ fn window(([width, height], scale): ([u32; 2], f64)) -> Window {
         owner: Owner::NONE,
         is_hidden: false,
         is_popup: false,
+        is_full: false,
     }
 }
 

@@ -58,6 +58,7 @@ pub mod form_data;
 pub mod forms;
 mod fragment;
 pub mod frames;
+mod fullscreen;
 pub mod gauges;
 pub mod geometry;
 pub mod given;
@@ -464,6 +465,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
                 fonts::SOURCE,
                 player::DOCUMENT,
                 permissions_policy::DOCUMENT,
+        fullscreen::DOCUMENT,
+        fullscreen::SCOPE,
         selection::DOCUMENT,
         editing::exec::DOCUMENT,
         focus::SCOPE,
@@ -503,6 +506,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::Element, &[
         animation::effects::ANIMATABLE,
         element::MEMBERS,
+        fullscreen::ELEMENT,
         attr::ELEMENT,
         view::ELEMENT,
         capture::ELEMENT,
@@ -654,7 +658,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::ResizeObserverSize, &[resize::SIZE]),
     (Home::Response, &[body::RESPONSE, body::MADE_OF_JSON, body::BODY]),
     (Home::Selection, &[selection::MEMBERS]),
-    (Home::ShadowRoot, &[animation::members::SCOPE, shadow::ROOT, focus::SCOPE, view::SCOPE, markup::INNER, stylesheet::SCOPE]),
+    (Home::ShadowRoot, &[animation::members::SCOPE, shadow::ROOT, focus::SCOPE, fullscreen::SCOPE, view::SCOPE, markup::INNER, stylesheet::SCOPE]),
         (Home::Screen, &[ambient::SCREEN, browser::SCREEN]),
     (Home::ScreenOrientation, &[browser::ORIENTATION]),
         (Home::StaticRange, &[range::STATIC]),

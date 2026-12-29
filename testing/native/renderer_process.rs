@@ -879,6 +879,7 @@ fn a_visit_finds_what_another_left() {
             owner: Owner::NONE,
             is_hidden: false,
             is_popup: false,
+            is_full: false,
         },
         referrer: text("https://b.test/"),
         cookies: List::new(vec![text("c=1; Path=/")]).expect("short"),
