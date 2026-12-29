@@ -439,6 +439,9 @@ fn write(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
 
 /// Whether the document sets a cookie by this set-cookie-string.
 pub fn sets(interpreter: &mut Interpreter<'_>, mem: &mut Mem, given: Value) -> bool {
+    if Address::of(interpreter, mem).is_none() {
+        return false;
+    }
     let said = text::whole(interpreter.store, mem, given);
     visit::happened(interpreter, mem, || Happened::Cookie(said.to_string()));
     let site = window::site(interpreter, mem);

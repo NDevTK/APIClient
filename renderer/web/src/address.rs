@@ -117,7 +117,8 @@ pub fn base_of(interpreter: &mut Interpreter<'_>, mem: &mut Mem, document: Ref<N
 }
 
 /// HTML §7.2.4: what the getters of a Location answer for this address, written as URL §4.5 "URL serializing" writes it:
-/// a scheme, `//` and a host where it has one, a path, a query and a fragment.
+/// a scheme, `//` and a host where it has one, a path, a query and a fragment. The origin of a `blob:` address is that of the one within it: §4.7
+/// Origin.
 pub fn parts(address: &str) -> [(&'static str, Cow<'_, str>); 9] {
     // One that is there and empty is answered as one that is not.
     let told = |part: &'_ str| part.len() > 1;
@@ -135,6 +136,9 @@ pub fn parts(address: &str) -> [(&'static str, Cow<'_, str>); 9] {
     let is_tuple = matches!(protocol, "http:" | "https:" | "ws:" | "wss:" | "ftp:");
     let origin = match is_tuple {
         true => Cow::Owned(format!("{protocol}//{host}")),
+        false if protocol == "blob:" && path.starts_with("http") => {
+            Cow::Owned(parts(path)[8].1.to_string())
+        }
         false => Cow::Borrowed("null"),
     };
     let parts = [
@@ -158,12 +162,7 @@ pub fn parts(address: &str) -> [(&'static str, Cow<'_, str>); 9] {
 /// Whether an address is of an origin, or of whoever asks for it.
 pub fn is_of_origin(address: &str, origin: &str) -> bool {
     match &parts(address)[8].1[..] {
-        "null" => {
-            address.starts_with("data:")
-                || address
-                    .strip_prefix("blob:")
-                    .is_some_and(|own| own.starts_with(origin))
-        }
+        "null" => address.starts_with("data:") || address.starts_with("blob:") && origin == "null",
         own => own == origin,
     }
 }

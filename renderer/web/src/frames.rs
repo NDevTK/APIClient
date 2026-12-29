@@ -13,6 +13,7 @@
 //! saves nothing, and an `object` that shows what stands in it.
 
 use crate::address::{self, Resolved};
+use crate::blob;
 use crate::body;
 use crate::boxes::{self, View, content_size};
 use crate::document;
@@ -97,7 +98,8 @@ record! {
         /// `history::Steps` of the page, of the outermost, and how many entries its documents here made of which who runs the page is told.
         pub steps: [u32; 2],
         pub pushed: u32,
-        gap: u32,
+        /// `given` as the navigation to its next document began: §7.4.2.1 "target snapshot params".
+        next_flags: u32,
         /// Its container, or none for the page's own.
         pub element: Ref<Node>,
         /// The navigable around one whose container is in another renderer, or none for the outermost.
@@ -671,18 +673,38 @@ fn begin(
 
 /// The document that the frame shows now has what its container and that one's document give it.
 fn sandboxes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
-    let flags = given(interpreter, mem, frame);
+    let of = mem.get(frame);
+    let flags = match of.element.is_none() {
+        true => given(interpreter, mem, frame),
+        false => Flags::held(of.next_flags),
+    };
     keeps(interpreter, mem, flags);
     permissions_policy::of_frame(interpreter, mem, frame, None);
 }
 
 /// §7.1.5 "determining the creation sandboxing flags" of a document of the frame: by its container, and by what is around that.
-pub fn given(interpreter: &Interpreter<'_>, mem: &Mem, frame: Ref<Frame>) -> Flags {
+fn given(interpreter: &Interpreter<'_>, mem: &Mem, frame: Ref<Frame>) -> Flags {
     let element = mem.get(frame).element;
     let words = attribute_of(interpreter, mem, element, "sandbox");
     let words = words.map(|words| text::whole(interpreter.store, mem, words).to_string());
     let around = around(mem, frame).map_or(0, |around| mem.get(mem.get(around).frame).flags);
     Flags::of(words.as_deref()).with(Flags::held(around))
+}
+
+/// The frame begins to go to another document: true where that has an origin of its own whatever its address.
+fn begins(interpreter: &Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) -> bool {
+    let flags = given(interpreter, mem, frame);
+    begins_with(mem, frame, flags)
+}
+
+fn begins_with(mem: &mut Mem, frame: Ref<Frame>, flags: Flags) -> bool {
+    mem.edit(frame).next_flags = flags.into();
+    flags.is_alone()
+}
+
+/// What a sandbox forbids the document that the frame goes to.
+pub fn next_flags(mem: &Mem, frame: Ref<Frame>) -> Flags {
+    Flags::held(mem.get(frame).next_flags)
 }
 
 /// What a sandbox forbids the document whose realm runs.
@@ -832,7 +854,7 @@ pub fn enters(
     new.state = Value::HOLE;
     let frames = std::mem::take(&mut mem.edit(site).frames).push(mem, value(frame));
     mem.edit(site).frames = frames;
-    if given(interpreter, mem, frame).is_alone() {
+    if begins(interpreter, mem, frame) {
         // No script sees into the `about:blank` that it begins with.
         let of = mem.edit(frame);
         (of.is_far, of.shown) = (FAR, 0);
@@ -961,7 +983,7 @@ fn process(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, 
             cancel(interpreter, mem, frame);
             mem.edit(frame).way = way(is_new) as u16;
             let address = about_srcdoc(interpreter);
-            if given(interpreter, mem, frame).is_alone() {
+            if begins(interpreter, mem, frame) {
                 let aim = aim_of(interpreter, mem, element, is_new);
                 let r = history::request(interpreter, mem, address, &aim);
                 let text = body::encoded(interpreter.store, mem, text);
@@ -990,6 +1012,11 @@ fn process(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, 
                 mem.edit(frame).request = r;
                 return rendering::waits_near(interpreter, mem, r);
             }
+            let aim = Aim {
+                sandbox: Some(given(interpreter, mem, frame)),
+                ..aim
+            };
+            aim.give(interpreter.store, mem, r);
             let src = attribute_of(interpreter, mem, element, "src");
             if let Some(src) = src.filter(|src| text::has_parts(interpreter.store, mem, *src)) {
                 let task = [value(frame), request::value(r), src];
@@ -1333,6 +1360,9 @@ pub fn navigate(
         let store: &Store = interpreter.store;
         let whole = text::whole(store, mem, to).to_string();
         if whole.starts_with("about:") {
+            let sandbox = aim.sandbox;
+            let sandbox = sandbox.unwrap_or_else(|| given(interpreter, mem, frame));
+            begins_with(mem, frame, sandbox);
             let (empty, number) = (Value::name(Name::EMPTY.0), number(interpreter, mem));
             return show(
                 interpreter,
@@ -1397,11 +1427,32 @@ pub fn goes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: (u32, bool), n
     });
 }
 
+/// The document at a `blob:` address is of another renderer where the sandbox gives it an origin of its own. This one alone has the bytes, which go
+/// with the request as the text of an `srcdoc` does.
+fn brings_blob(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+    let store: &Store = interpreter.store;
+    let of = mem.get(r);
+    let is_get = text::whole(store, mem, of.method).to_string() == "GET";
+    let address = text::whole(store, mem, of.address).to_string();
+    let is_its = address.starts_with("blob:") && is_get && of.body == Value::NULL;
+    if is_its && let Some((bytes, kind)) = blob::found(interpreter, mem, &address) {
+        let name = Value::name(store.name("content-type").0);
+        let headers = Headers::of_pairs(store, mem, [(name, kind)].into_iter());
+        let of = mem.edit(r);
+        (of.body, of.headers) = (bytes, headers);
+    }
+}
+
 /// Asks for the next document of the frame, whose container is in the window that runs. Who runs the page says whether it is one of this
 /// renderer.
 fn asks(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, r: Ref<Request>) {
     let store: &Store = interpreter.store;
     let mut aim = Aim::of(store, mem, r);
+    let sandbox = aim.sandbox;
+    let sandbox = sandbox.unwrap_or_else(|| given(interpreter, mem, frame));
+    if begins_with(mem, frame, sandbox) {
+        brings_blob(interpreter, mem, r);
+    }
     aim.window = target_name(interpreter, mem, frame);
     aim.give(store, mem, r);
     let (own, element) = (interpreter.realm, mem.get(frame).element);
@@ -1805,6 +1856,7 @@ pub fn goes_blank(
     let markup = text::of_str(mem, &String::from_utf8_lossy(markup));
     mem.edit(frame).way = Way::Returns as u16;
     within(interpreter, mem, realm, |interpreter, mem| {
+        begins(interpreter, mem, frame);
         let number = number(interpreter, mem);
         let shown = (address, markup, Encoding::UTF_8);
         show(interpreter, mem, frame, shown, number);
