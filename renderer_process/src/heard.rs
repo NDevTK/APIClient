@@ -1,11 +1,11 @@
 //! What the thread of the documents hears, by which alone a visit goes one way and not another: the messages of the zone, the word of the
 //! thread that draws, and the time. A program that counts keeps it, and runs the same visit again with nobody around it:
-//! testing/native/heard_renderer.rs. Each word is kept with how much work was done and how many messages were said before it, and is heard
-//! again no sooner than both are so, which holds for a program that takes other turns than the one that kept it.
+//! testing/native/heard_renderer.rs. Each word is kept with how much work was done and how much was asked before it, and is heard again no
+//! sooner than both are so, which holds for a program that takes other turns than the one that kept it.
 
 use crate::Hears;
 use apiclient_messages::fonts::File;
-use apiclient_messages::{Document as Number, Reader, ToRenderer, frame};
+use apiclient_messages::{Document as Number, Reader, ToHost, ToRenderer, frame};
 use std::cell::Cell;
 use std::sync::mpsc::Receiver;
 
@@ -18,12 +18,31 @@ const TIME: u64 = 2;
 const FONT: u64 = 3;
 
 thread_local! {
-    /// How many messages this thread said.
-    static SAID: Cell<u64> = const { Cell::new(0) };
+    /// How many requests this thread asked, and how much about fonts: the zone's words may answer them.
+    static ASKED: Cell<[u32; 2]> = const { Cell::new([0; 2]) };
 }
 
-pub fn says_one() {
-    SAID.set(SAID.get() + 1);
+/// This thread says it to the zone.
+pub fn says(message: &ToHost) {
+    let [requests, fonts] = ASKED.get();
+    ASKED.set(match message {
+        ToHost::Ask { .. } => [requests + 1, fonts],
+        ToHost::AskFace { .. } | ToHost::AskFont { .. } => [requests, fonts + 1],
+        _ => return,
+    });
+}
+
+/// These two in one number.
+fn asked() -> u64 {
+    let [requests, fonts] = ASKED.get().map(u64::from);
+    requests << 32 | fonts
+}
+
+/// Whether so much was asked by now.
+fn is_asked(before: u64) -> bool {
+    let halves = |of: u64| [of >> 32, of & u64::from(u32::MAX)];
+    let (now, before) = (halves(asked()), halves(before));
+    now[0] >= before[0] && now[1] >= before[1]
 }
 
 /// Where it comes from.
@@ -86,7 +105,7 @@ impl Ears {
 }
 
 fn put(keeps: Keeps, (kind, done): (u64, u64), word: &[u8]) {
-    let head = [kind, done, SAID.get(), word.len() as u64];
+    let head = [kind, done, asked(), word.len() as u64];
     keeps(&head.map(u64::to_le_bytes).concat());
     keeps(word);
 }
@@ -107,14 +126,15 @@ impl Again {
         }
     }
 
-    /// The next of what was kept, with its kind, and what was done and said before it. This program ends behind the last.
+    /// The next of what was kept, with its kind, and what was done and asked before it. This program ends behind the last.
     fn first(&self) -> ([u64; 3], &[u8]) {
         let Some((head, rest)) = self.all[self.at..].split_at_checked(32) else {
             std::process::exit(0);
         };
         let (head, _) = head.as_chunks::<8>();
-        let [kind, done, said, length] = [0, 1, 2, 3].map(|at: usize| u64::from_le_bytes(head[at]));
-        ([kind, done, said], &rest[..length as usize])
+        let [kind, done, asked, length] =
+            [0, 1, 2, 3].map(|at: usize| u64::from_le_bytes(head[at]));
+        ([kind, done, asked], &rest[..length as usize])
     }
 
     fn passes(&mut self) {
@@ -134,8 +154,8 @@ impl Again {
 
     fn next(&mut self, waits: bool, done: u64) -> Option<Hears> {
         self.time_at(if waits { u64::MAX } else { done });
-        let ([kind, was, said], word) = self.first();
-        if !waits && (kind == TIME || was > done || said > SAID.get()) {
+        let ([kind, was, before], word) = self.first();
+        if !waits && (kind == TIME || was > done || !is_asked(before)) {
             return None;
         }
         let word = match kind {

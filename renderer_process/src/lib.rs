@@ -66,7 +66,7 @@ pub fn says(message: &ToHost, mut zone: &Channel) -> std::io::Result<()> {
 
 /// Sends a message. Where that fails the zone has closed the channel, and this process ends as where it reads that.
 fn say(message: &ToHost) {
-    heard::says_one();
+    heard::says(message);
     let (channel, says) = CHANNEL.get().expect("it is set before anything runs");
     let _says = SAYS.lock().unwrap_or_else(PoisonError::into_inner);
     if says(message, channel).is_err() {
