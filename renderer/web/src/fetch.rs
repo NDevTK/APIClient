@@ -9,7 +9,7 @@ use crate::abort;
 use crate::address::{self, Resolved};
 use crate::body::{self, Whose, extracted};
 use crate::given::Given;
-use crate::headers::{self, Guard, Headers, is_token};
+use crate::headers::{self, Guard, Headers, Method};
 use crate::member::{Built, NEW, does, steps, type_error};
 use crate::platform;
 use crate::referrer;
@@ -151,27 +151,17 @@ fn wanted(call: &mut Call<'_, '_>, input: Value, init: Value) -> Result<Ref<Requ
         call.mem.edit(r).integrity = integrity;
     }
     if let Some(method) = of(call.mem, Init::Method) {
-        let said = text::whole(store, call.mem, method).to_string();
-        if !is_token(&said) {
-            return Err(type_error(
-                call,
-                &format!("'{said}' is not a valid HTTP method."),
-            ));
+        let (said, why) = match headers::method(store, call.mem, method) {
+            Method::Is(method) => {
+                call.mem.edit(r).method = method;
+                (String::new(), "")
+            }
+            Method::Wrong(said) => (said, "is not a valid HTTP method"),
+            Method::Forbidden(said) => (said, "HTTP method is unsupported"),
+        };
+        if !why.is_empty() {
+            return Err(type_error(call, &format!("'{said}' {why}.")));
         }
-        // §2.2.1 Methods: "normalize", and "forbidden method".
-        let large = said.to_ascii_uppercase();
-        if matches!(&large[..], "CONNECT" | "TRACE" | "TRACK") {
-            return Err(type_error(
-                call,
-                &format!("'{said}' HTTP method is unsupported."),
-            ));
-        }
-        let is_known = matches!(
-            &large[..],
-            "DELETE" | "GET" | "HEAD" | "OPTIONS" | "POST" | "PUT"
-        );
-        let method = Value::name(store.name(if is_known { &large } else { &said }).0);
-        call.mem.edit(r).method = method;
     }
     let method = text::whole(store, call.mem, call.mem.get(r).method).to_string();
     let guard = match how.mode {

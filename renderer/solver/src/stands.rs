@@ -2,6 +2,7 @@
 //! is taken, in the order of `Why`: what the same key had in another request or a reply, what the page compares the value with, and else a filler
 //! that says so. A value that comes later than the record is told behind it.
 
+use crate::callers::Callers;
 use crate::fact::{Asks, Fact, Step, Wanted};
 use crate::record::{
     self, Better, Body, Entry, Hole, Kind, Node, Record, Run, Runs, Stands, Value, Why, Wired,
@@ -9,8 +10,8 @@ use crate::record::{
 use crate::structure;
 use crate::way::Way;
 use renderer_content::code::Compare;
-use renderer_content::tree::{List, Node as Syntax, Tree};
-use renderer_js::spot::Sort;
+use renderer_content::tree::{self, List, Node as Syntax, Tree};
+use renderer_js::spot::{self, Sort};
 use renderer_js::store::{Name, Store};
 use renderer_page::source::Class;
 use renderer_string_domain::Test;
@@ -95,13 +96,17 @@ fn json(nodes: &[Node], at: usize) -> Option<(Kind, String)> {
 }
 
 /// What the page's code says of what stands at a place of a function's arguments, of which there are `argument 1` and so on: the name that it has
-/// for that, where it was not shortened, and what it takes by default.
+/// for that, where it was not shortened, what it takes by default, and what the most calls of the function have there.
 pub(crate) struct Parameter {
     pub called: Option<String>,
     pub default: Option<(Kind, String)>,
+    pub given: Option<(Kind, String)>,
 }
 
-pub(crate) fn parameter(store: &Store, tree: &Tree, function: u32, pointer: &str) -> Parameter {
+/// `code`: that of the function.
+pub(crate) fn parameter(store: &Store, callers: &Callers, code: u32, pointer: &str) -> Parameter {
+    let (script, function) = store.source_of(code);
+    let tree = &script.tree;
     let parts = pointer.split('/').skip(1);
     let parts: Vec<String> = parts
         .map(|part| part.replace("~1", "/").replace("~0", "~"))
@@ -110,7 +115,7 @@ pub(crate) fn parameter(store: &Store, tree: &Tree, function: u32, pointer: &str
     let called = parts
         .iter()
         .rev()
-        .find(|part| part.parse::<u32>().is_err() && *part != "()");
+        .find(|part| part.parse::<u32>().is_err() && *part != "()" && *part != spot::TEXT);
     let called = called.map(|part| {
         part.strip_prefix('(')
             .and_then(|part| part.strip_suffix(')'))
@@ -135,18 +140,7 @@ pub(crate) fn parameter(store: &Store, tree: &Tree, function: u32, pointer: &str
         }
         match (tree.node(of), next) {
             (Syntax::ObjectPattern(all), Some(name)) => {
-                at = tree
-                    .items(all)
-                    .iter()
-                    .find_map(|item| match tree.node(*item) {
-                        Syntax::Property { key, value, .. } => match tree.node(key) {
-                            Syntax::Text(key) if store.text(key).to_string() == *name => {
-                                Some(value)
-                            }
-                            _ => None,
-                        },
-                        _ => None,
-                    });
+                at = named(store, tree, all, name);
             }
             (Syntax::Identifier { name, .. }, None) => {
                 let name = store.text(name).to_string();
@@ -158,18 +152,43 @@ pub(crate) fn parameter(store: &Store, tree: &Tree, function: u32, pointer: &str
             default = None;
         }
     }
-    let default = default.and_then(|at| {
-        Some(match tree.node(at) {
-            Syntax::Text(name) => (Kind::Text, store.text(name).to_string()),
-            Syntax::Number(of) => (Kind::Number, renderer_js::number::text(of)),
-            Syntax::Boolean(of) => (Kind::Truth, of.to_string()),
-            Syntax::Array(List { count: 0, .. }) => (Kind::Json, "[]".to_owned()),
-            Syntax::Object(List { count: 0, .. }) => (Kind::Json, "{}".to_owned()),
-            _ => return None,
-        })
-    });
-    let default = default.filter(|(_, text)| !text.is_empty());
-    Parameter { called, default }
+    let default = default.and_then(|at| literal(store, tree, at));
+    let place = place.and_then(|place| place.checked_sub(1));
+    // What a function gives is in no call of another.
+    let is_member = parts.iter().all(|part| !part.starts_with('('));
+    let place = place.filter(|_| is_member);
+    let given =
+        place.and_then(|place| callers.give(store, (code - function, code), place, &parts[1..]));
+    Parameter {
+        called,
+        default,
+        given,
+    }
+}
+
+/// A value that the text of the page has at a place, but for an empty text.
+pub(crate) fn literal(store: &Store, tree: &Tree, at: tree::At) -> Option<(Kind, String)> {
+    let value = match tree.node(tree.bare(at)) {
+        Syntax::Text(name) => (Kind::Text, store.text(name).to_string()),
+        Syntax::Number(of) => (Kind::Number, renderer_js::number::text(of)),
+        Syntax::Boolean(of) => (Kind::Truth, of.to_string()),
+        Syntax::Array(List { count: 0, .. }) => (Kind::Json, "[]".to_owned()),
+        Syntax::Object(List { count: 0, .. }) => (Kind::Json, "{}".to_owned()),
+        _ => return None,
+    };
+    Some(value).filter(|(_, text)| !text.is_empty())
+}
+
+/// The value of the member of this name of an object, or of a pattern for one.
+pub(crate) fn named(store: &Store, tree: &Tree, all: List, name: &str) -> Option<tree::At> {
+    let value = |item: &tree::At| match tree.node(*item) {
+        Syntax::Property { key, value, .. } => match tree.node(key) {
+            Syntax::Text(key) if store.text(key).to_string() == *name => Some(value),
+            _ => None,
+        },
+        _ => None,
+    };
+    tree.items(all).iter().find_map(value)
 }
 
 const ARGUMENT: &str = "argument ";

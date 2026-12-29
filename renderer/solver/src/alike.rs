@@ -220,11 +220,10 @@ pub(crate) fn folded(runs: &Runs) -> Vec<&Run> {
 /// The place of a value in JSON, whichever element of a list it is of, and of a list that was joined whichever member.
 fn any_element(path: &str, is_joined: bool) -> String {
     let last = path.matches('/').count();
-    let one =
-        |(at, part): (usize, &str)| match part.parse::<u32>().is_ok() || is_joined && at == last {
-            true => "*".to_owned(),
-            false => part.to_owned(),
-        };
+    let one = |(at, part): (usize, &str)| {
+        let is_any = part.parse::<u32>().is_ok() || is_joined && at == last;
+        if is_any { "*" } else { part }.to_owned()
+    };
     path.split('/')
         .enumerate()
         .map(one)

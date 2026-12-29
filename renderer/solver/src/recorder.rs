@@ -1,6 +1,7 @@
 //! What is said of the requests that the paths of a page make: `record.rs`'s facts, taken from a path at the moment it asks.
 
 use crate::alike::{Alike, folded};
+use crate::callers::Callers;
 use crate::explorer::{Explorer, Here};
 use crate::fact::{self, Asks, Fact, Held, Wanted};
 use crate::network::Marks;
@@ -323,7 +324,8 @@ impl<'w> Told<'w> {
             }
             body => body,
         });
-        self.body = body.map(|body| structure::with_open(body, &self.named.names, way));
+        self.body =
+            body.map(|body| structure::with_open(self.named.store, body, &self.named.names, way));
         self
     }
 }
@@ -749,7 +751,7 @@ fn what_of_value(what: &Asks) -> What {
 }
 
 /// What the path knows of a run without a text.
-fn knows(named: &Named<'_>, values: &stands::Values<'_>, run: &Run) -> Knows {
+fn knows(named: &Named<'_>, values: &stands::Values<'_>, callers: &Callers, run: &Run) -> Knows {
     let mut of = match named.holes.get(&run.from) {
         Some(name) => stands::knows(named.way, values, *name),
         None => Knows::default(),
@@ -768,12 +770,14 @@ fn knows(named: &Named<'_>, values: &stands::Values<'_>, run: &Run) -> Knows {
         of.called = names.next().map(str::to_owned);
         return of;
     };
-    let (script, number) = store.source_of(called.code());
-    let parameter = stands::parameter(store, &script.tree, number, pointer);
+    let parameter = stands::parameter(store, callers, called.code(), pointer);
     of.called = parameter.called;
+    let words = || called.words(store);
     let default = parameter.default;
-    let default = default.map(|(kind, text)| (kind, text, Why::Page(called.words(store))));
-    of.asked = of.asked.or(default);
+    let default = default.map(|(kind, text)| (kind, text, Why::Page(words())));
+    let given = parameter.given;
+    let given = given.map(|(kind, text)| (kind, text, Why::Page(format!("a call of {}", words()))));
+    of.asked = of.asked.or(default).or(given);
     of
 }
 
@@ -1042,7 +1046,8 @@ impl Explorer<'_> {
             .into_iter()
             .collect();
         let values = stands::values_of(way);
-        let knows = |run: &Run| knows(&named, &values, run);
+        let callers = &self.uncalled.inside.callers;
+        let knows = |run: &Run| knows(&named, &values, callers, run);
         let better = (self.examples).says(&mut record, knows, learns);
         self.better.extend(better);
         record

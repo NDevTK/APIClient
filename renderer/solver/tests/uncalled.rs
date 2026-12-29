@@ -406,7 +406,9 @@ fn a_hole_has_what_may_stand_there() {
             tables: () => fetch('tables'),
             find: (q, limit) => fetch('rows?q=' + q + (limit === undefined ? '' : '&limit=' + limit)),
             sorts: (page, { order = 'desc' }) => fetch(`rows?order=${order}`),
-        };";
+            touch: () => client.push(7, { method: 'PATCH' }),
+        };
+        window.client = { push: (id, options) => fetch('push/' + id, { method: options.method }) };";
     let store = renderer_page::store();
     let markup = format!("<!doctype html><script>{script}</script>");
     let mut explorer = Explorer::new(&store, &markup, &Visit::of(&[("location.href", ADDRESS)]));
@@ -458,6 +460,7 @@ fn a_hole_has_what_may_stand_there() {
         "folders/{}/update: My folder (as in POST folders/new)",
         "folders/{}/update: folder-id (listed by GET folders/)",
         "folders/{}/update: parent-id (of the server)",
+        "push/{}: PATCH (a call of push)",
         "rows?order={}: desc (as in GET rows, or left out)",
         "rows?q={}&limit={}: 1 (made up, or left out)",
         "rows?q={}&limit={}: text (made up)",
@@ -535,6 +538,42 @@ fn a_list_of_any_length_is_one_request() {
     let expected = ["things/", "things/{}", "things/{},{}"];
     let expected = expected.map(|of| format!("a function: GET {of}"));
     assert_eq!(records(script), expected);
+}
+
+/// A method that is a member of what nobody gave is not known, whatever the page does with its letters, and what the page has where there is none is.
+#[test]
+fn a_method_that_nobody_gave_is_not_known() {
+    let script = "window.api = {
+        opens(o) { const x = new XMLHttpRequest(); x.open((o.method || 'put').toUpperCase(), 'one/' + o.id); x.send(); },
+        fetches(o) { fetch('two/' + o.id, { method: o.method || 'post' }); } };";
+    let all = [
+        "fetches: POST two/{}",
+        "fetches: {} two/{}",
+        "opens: PUT one/{}",
+        "opens: {} one/{}",
+    ];
+    assert_eq!(records(script), all);
+}
+
+/// What a function that nobody called makes a text of is one, or what has a text of its own, and no object whose text says nothing.
+#[test]
+fn an_argument_that_is_joined_is_a_text() {
+    let script = "window.show = o => { fetch('five/' + o + '?m=' + o.mode); };";
+    let all = records(script);
+    assert!(all.contains(&"a function: GET five/{}?m={}".to_owned()));
+    assert!(all.iter().all(|of| !of.contains("bject")), "{all:?}");
+}
+
+/// The names of what a message has beside the members that the page reads are nobody's: a request with all that it has is said for one without any and for
+/// one that has more, and names none.
+#[test]
+fn members_that_nobody_named_are_none_of_a_request() {
+    let script = "window.onmessage = ({ data }) => { if (data.kind) fetch('all', { method: 'POST', body: JSON.stringify(data) }); };";
+    let all = all_parts(script).into_iter().map(|[_, _, body]| body);
+    let mut all: Vec<String> = all.collect();
+    all.sort();
+    // The second has more, and the third is that of the call by nobody.
+    assert_eq!(all, [r#"{"kind":{}}"#, r#"{"kind":{}}"#, "{}"]);
 }
 
 /// What a text begins with decides for each of the unknown what is behind it: whether it is one, and what its first unit is.
