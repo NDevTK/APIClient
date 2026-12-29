@@ -65,7 +65,9 @@ if (args.chrome) {
   });
   // The pages of one site have one renderer there, which the fourth holds, so the fifth does not come.
   const last = ['/there', '/beacon five false,visible', '/hidden five'];
-  compare('Chrome', chrome, wanted.filter((of) => !last.includes(of)));
+  // What is no beacon is given up at the end of the page, mostly but not always after it was sent.
+  const sent = (all) => all.filter((of) => of !== '/plain');
+  compare('Chrome', sent(chrome), sent(wanted).filter((of) => !last.includes(of)));
 }
 rmSync(dir, { recursive: true, force: true });
 if (args.log) writeFileSync(args.log, last.text);
