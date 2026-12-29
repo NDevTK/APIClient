@@ -593,10 +593,15 @@ fn filtered(asked: &Asked, response: Response) -> Reply {
             },
             redirected: false,
             filter: Filter::Opaque,
-            // Whether a text is a script or a style sheet, and in what encoding, and whether an image is a drawing.
+            // Whether a text is a script or a style sheet, and in what encoding, and whether an image is a drawing, and one that another
+            // document may have without asking.
             headers: match asked.destination {
                 Destination::Script | Destination::Style | Destination::Image => all
-                    .filter(|of| of.name.eq_ignore_ascii_case(b"content-type"))
+                    .filter(|of| {
+                        let is_image = asked.destination == Destination::Image;
+                        of.name.eq_ignore_ascii_case(b"content-type")
+                            || is_image && of.name.eq_ignore_ascii_case(b"cache-control")
+                    })
                     .map(|of| (text(&of.name), of.value.clone()))
                     .collect(),
                 _ => Vec::new(),
