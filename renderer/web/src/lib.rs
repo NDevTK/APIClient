@@ -120,6 +120,7 @@ mod player;
 pub mod plugins;
 mod pointer;
 mod popover;
+pub mod push;
 pub mod range;
 pub mod referrer;
 pub mod reflect;
@@ -428,6 +429,13 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::LockManager, &[locks::MANAGER]),
     (Home::MediaDevices, &[devices::DEVICES]),
     (Home::Notification, &[notification::MEMBERS]),
+    (Home::NotificationEvent, &[event::NEW_ONE]),
+    (Home::PushEvent, &[push::EVENT]),
+    (Home::PushManager, &[push::MANAGER]),
+    (Home::PushMessageData, &[push::DATA]),
+    (Home::PushSubscription, &[push::SUBSCRIPTION]),
+    (Home::PushSubscriptionChangeEvent, &[event::NEW_ONE]),
+    (Home::PushSubscriptionOptions, &[push::OPTIONS]),
     (Home::PermissionsPolicy, &[permissions_policy::MEMBERS]),
     (Home::Scheduler, &[scheduler::SCHEDULER]),
     (Home::SpeechSynthesis, &[speech::SYNTHESIS]),

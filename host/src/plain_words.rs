@@ -100,6 +100,12 @@ fn replied(name: &str) -> Option<(&str, &str)> {
     request.split_once(' ')
 }
 
+/// Which part of a notification that its service worker hears of this is.
+fn shown(name: &str) -> Option<&str> {
+    let (_, part) = name.strip_prefix("shown ")?.split_once(' ')?;
+    Some(part)
+}
+
 /// What the renderer's name of a source is, a reply's address shown without `origin` where it is the record's own.
 pub fn source(name: &str, origin: &str) -> String {
     if let Some(reply) = name.strip_prefix(STATUS) {
@@ -129,6 +135,18 @@ pub fn source(name: &str, origin: &str) -> String {
     }
     if name.starts_with("posted ") {
         return "a message that the site posts to its service worker".to_owned();
+    }
+    if name.starts_with("pushed ") {
+        return "what the site's server pushes to its service worker".to_owned();
+    }
+    if let Some(part) = shown(name) {
+        return match part {
+            "action" => "which button of a notification a person clicks".to_owned(),
+            part => format!("the {part} of a notification of the site"),
+        };
+    }
+    if name.ends_with(" of the push subscription") {
+        return format!("the {name}");
     }
     if let Some(function) = name.strip_prefix(ARGUMENTS) {
         return format!("what `{}` is called with", called(function));
@@ -160,6 +178,10 @@ pub fn source(name: &str, origin: &str) -> String {
         "document.referrer" => "the address of the page that linked here",
         "document.cookie" => "the page's cookies",
         "window.name" => "the window's name",
+        "permission to show notifications" | "answer to the question for notifications" => {
+            "whether the person allows notifications"
+        }
+        "whether there is a push subscription" => "whether the site has a push subscription",
         _ => return format!("`{name}`"),
     }
     .to_owned()
@@ -195,6 +217,12 @@ pub fn short_source(name: &str, origin: &str) -> String {
     }
     if name.starts_with("posted ") {
         return "message of the site".to_owned();
+    }
+    if name.starts_with("pushed ") {
+        return "push of the site".to_owned();
+    }
+    if let Some(part) = shown(name) {
+        return format!("notification's {part}");
     }
     if let Some(function) = name.strip_prefix(ARGUMENTS) {
         return format!("argument of `{}`", called(function));
@@ -372,6 +400,19 @@ mod tests {
             (
                 "request 1 query",
                 "the query of a request that the site's service worker hears",
+            ),
+            (
+                "pushed 1",
+                "what the site's server pushes to its service worker",
+            ),
+            (
+                "shown 1 action",
+                "which button of a notification a person clicks",
+            ),
+            ("shown 1 data", "the data of a notification of the site"),
+            (
+                "address of the push subscription",
+                "the address of the push subscription",
             ),
             (
                 "localStorage.token",

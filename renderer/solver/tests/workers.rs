@@ -2,10 +2,11 @@
 
 use renderer_faces::Shared;
 use renderer_solver::record::Run;
-use renderer_solver::service_workers::does::{Registration, Runs, State, Worker};
+use renderer_solver::service_workers::does::{Does, Done, Registration, Runs, State, Worker};
 use renderer_solver::{
-    Act, Answer, Ask, Came, Explorer, Input, Keys, Pointer, Reply, Visit, Waits, Window,
+    Act, Answer, Ask, Came, Explorer, Input, Keys, Own, Pointer, Reply, Visit, Waits, Window,
 };
+use std::collections::BTreeSet;
 
 const ADDRESS: &str = "https://a.test/p/";
 
@@ -220,10 +221,9 @@ onfetch = (e) => {
     if (url.searchParams.get('v') === '2') return e.respondWith(fetch('/api/second'));
 };";
 
-/// What a service worker asks for behind events that nobody has it hear on the visit: a message of its site, a navigation and a request of a page, each
-/// by the text that its listener asks about.
-#[test]
-fn a_service_worker_hears_what_its_listeners_ask_about() {
+/// Has a service worker of this script solved for so many turns, and gives what the paths asked for of the site, each path once, and what the
+/// records say: the address, with a `?` for what no path has, and what tells it apart.
+fn served(script: &str, turns: u32) -> (BTreeSet<String>, Vec<(String, u64)>) {
     let store = renderer_page::asked_store();
     let worker = Worker {
         number: 2,
@@ -247,63 +247,118 @@ fn a_service_worker_hears_what_its_listeners_ask_about() {
         runs: Some(&runs),
         ..Visit::of(&[("location.href", "https://a.test/sw.js")])
     };
-    let mut explorer = Explorer::new(&store, "", &visit);
+    solved(Explorer::new(&store, "", &visit), script, turns)
+}
+
+/// The same of a page.
+fn solved(
+    mut explorer: Explorer<'_>,
+    script: &str,
+    turns: u32,
+) -> (BTreeSet<String>, Vec<(String, u64)>) {
     explorer.calls_uncalled = false;
     explorer.measures_with(Box::new(Shared::default()));
-    let mut asked = std::collections::BTreeSet::new();
-    for turns in 0..4000 {
+    let mut asked = BTreeSet::new();
+    for _ in 0..turns {
         explorer.turn(20_000);
         for ask in explorer.asks() {
             let is_script = ask.sent.address.ends_with("/sw.js");
-            let answer = Answer::Reply(Reply {
+            let reply = Reply {
                 url: ask.sent.address.clone(),
                 status: 200,
                 headers: vec![("content-type".to_owned(), "text/javascript".to_owned())],
-                body: if is_script {
-                    SERVICE.into()
-                } else {
-                    Vec::new()
-                },
+                body: if is_script { script.into() } else { Vec::new() },
                 ..Reply::default()
-            });
-            asked.insert(
-                ask.sent
-                    .address
-                    .trim_start_matches("https://a.test")
-                    .to_owned(),
-            );
+            };
+            // The browser knows of no service worker, and whatever a path does to one is in its own world.
+            let answer = match &ask.sent.own {
+                Some(Own::Workers(Does::Finds)) => Answer::Served(Done::Found(Vec::new())),
+                Some(_) => Answer::Served(Done::Apart),
+                None => Answer::Reply(reply),
+            };
+            let path = ask.sent.address.trim_start_matches("https://a.test");
+            asked.insert(path.to_owned());
             explorer.came(ask.number, Came::Answer { answer, took: 5.0 });
         }
-        if ["sync", "moved", "shell", "second"]
-            .iter()
-            .all(|it| asked.contains(&format!("/api/{it}")))
-            && asked.iter().any(|to| to.starts_with("/app/through/"))
-        {
-            let known = |runs: &Vec<Run>| {
-                let text = runs.iter().map(|run| run.text.as_deref().unwrap_or("?"));
-                text.collect::<String>()
-            };
-            let records = explorer.records.iter().map(|of| known(&of.address));
-            let records = records.collect::<Vec<_>>();
-            // What it only passes on is none.
-            assert!(
-                records.iter().all(|to| !to.contains("/app/")),
-                "{records:?}"
-            );
-            if turns < 1500 {
-                continue;
-            }
-            // Which of the requests that it heard was the one is no other endpoint: with a query, without one, and with one that no path has yet.
-            let moved = explorer
-                .records
-                .iter()
-                .filter(|of| known(&of.address).contains("/api/moved"));
-            let forms = moved
-                .map(|of| of.alike)
-                .collect::<std::collections::BTreeSet<_>>();
-            assert!(forms.len() <= 4, "{forms:?}");
-            return;
-        }
     }
-    panic!("{asked:?}");
+    let known = |runs: &Vec<Run>| {
+        let text = runs.iter().map(|run| run.text.as_deref().unwrap_or("?"));
+        text.collect::<String>()
+    };
+    let records = explorer.records.iter();
+    let records = records.map(|of| (known(&of.address), of.alike)).collect();
+    (asked, records)
+}
+
+/// What a service worker asks for behind events that nobody has it hear on the visit: a message of its site, a navigation and a request of a page, each
+/// by the text that its listener asks about.
+#[test]
+fn a_service_worker_hears_what_its_listeners_ask_about() {
+    let (asked, records) = served(SERVICE, 1500);
+    for it in ["sync", "moved", "shell", "second"] {
+        assert!(asked.contains(&format!("/api/{it}")), "{it}: {asked:?}");
+    }
+    let is_passed = asked.iter().any(|to| to.starts_with("/app/through/"));
+    assert!(is_passed, "{asked:?}");
+    // What it only passes on is no record.
+    let is_own = |(to, _): &(String, u64)| !to.contains("/app/");
+    assert!(records.iter().all(is_own), "{records:?}");
+    // Which of the requests that it heard was the one is no other endpoint: with a query, without one, and with one that no path has yet.
+    let moved = records.iter().filter(|(to, _)| to.contains("/api/moved"));
+    let forms = moved.map(|(_, alike)| alike).collect::<BTreeSet<_>>();
+    assert!(forms.len() <= 4, "{forms:?}");
+}
+
+const PUSHED: &str = "
+onpush = (e) => {
+    const { kind, id, title } = e.data.json();
+    if (kind !== 'news') return;
+    const shown = registration.showNotification(title, { data: { url: '/app/news/' + id }, actions: [{ action: 'like', title: 'Like' }] });
+    e.waitUntil(shown.then(() => fetch('/api/delivered', { method: 'POST', body: id })));
+};
+onnotificationclick = (e) => {
+    e.notification.close();
+    if (e.action === 'like') return fetch('/api/like');
+    e.waitUntil(clients.matchAll({ type: 'window' }).then(() => clients.openWindow(e.notification.data.url)));
+};
+onnotificationclose = (e) => { if (e.notification.tag === 'invoice') fetch('/api/dismissed'); };
+onpushsubscriptionchange = (e) => {
+    const options = { userVisibleOnly: true, applicationServerKey: 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U' };
+    const sends = (now) => fetch('/api/subscribed', { method: 'POST', body: JSON.stringify({ old: e.oldSubscription.endpoint, now }) });
+    e.waitUntil(registration.pushManager.subscribe(options).then(sends));
+};";
+
+/// The same of what no server of the test pushes, of a click on the notification that a path showed for it, and of one from before.
+#[test]
+fn a_service_worker_hears_what_is_pushed_and_clicked() {
+    let (asked, records) = served(PUSHED, 1500);
+    for it in ["delivered", "like", "dismissed", "subscribed"] {
+        assert!(asked.contains(&format!("/api/{it}")), "{it}: {asked:?}");
+    }
+    let is_opened = |(to, _): &(String, u64)| to.starts_with("https://a.test/app/news/");
+    assert!(records.iter().any(is_opened), "{records:?}");
+}
+
+/// What a page sends of a subscription that no visit of the test has: the person said nothing, and there is no push service.
+#[test]
+fn a_page_sends_the_subscription_that_it_gets() {
+    let page = "<script>
+        const applicationServerKey = 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U';
+        const sends = (where) => (now) => fetch('/api/' + where, { method: 'POST', body: JSON.stringify(now) });
+        (async () => {
+            const { pushManager } = await navigator.serviceWorker.register('/sw.js');
+            await navigator.serviceWorker.ready;
+            const had = await pushManager.getSubscription();
+            if (had) return sends('renewed')(had);
+            const may = await Notification.requestPermission();
+            if (may === 'denied') return fetch('/api/denied');
+            if (may === 'granted') pushManager.subscribe({ userVisibleOnly: true, applicationServerKey }).then(sends('subscribed'));
+        })();
+    </script>";
+    let store = renderer_page::asked_store();
+    let visit = Visit::of(&[("location.href", "https://a.test/")]);
+    let (asked, _) = solved(Explorer::new(&store, page, &visit), "", 600);
+    for it in ["renewed", "denied", "subscribed"] {
+        assert!(asked.contains(&format!("/api/{it}")), "{it}: {asked:?}");
+    }
 }
