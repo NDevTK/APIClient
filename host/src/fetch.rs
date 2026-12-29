@@ -15,7 +15,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use url::Url;
 
 use apiclient_check::dfail;
-use apiclient_messages::Credentials;
+use apiclient_messages::{Credentials, Str};
 use apiclient_net::server_auth::{Challenged, ServerAuth};
 use apiclient_net::stream::FromStream;
 use apiclient_net::web_socket::{FromSocket, Open as OpenSocket};
@@ -50,8 +50,9 @@ use crate::embedder_policy;
 use crate::fetch_timing::FetchTiming;
 use crate::grant_store::GrantStore;
 use crate::site::Site;
+use apiclient_cookies::{Carried, CookieStore};
+use apiclient_messages::cookies::{Partition, Place, Sent, Source};
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_origin_header, request_referrer};
-use cookie_jar::{Host, Jar, Partition, Place, Retrieval, Source, Uri};
 use csp::permissions::Policy as Permissions;
 use csp::sandbox::Flags;
 use fetch_metadata::{Destination, Mode, Origin, potentially_trustworthy};
@@ -333,14 +334,6 @@ pub fn origin_of_url(u: &Url) -> Origin {
     }
 }
 
-fn now() -> i64 {
-    let s = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("the host's clock is after the epoch")
-        .as_secs();
-    i64::try_from(s).expect("seconds since the epoch fit i64")
-}
-
 /// The address by which a document reads and writes cookies: HTML §3.1.4 "cookie-averse Document object" has none, nor has one whose origin is no
 /// one else's. One that no server brought has those of its origin.
 fn cookie_url(document: &DocumentRecord) -> Option<Url> {
@@ -354,23 +347,23 @@ fn cookie_url(document: &DocumentRecord) -> Option<Url> {
 /// site than the page.
 fn cookie_partition(top_level: &Site, is_within_another: bool) -> Partition {
     Partition {
-        site: top_level.key(),
+        site: Str::cut(&top_level.key()),
         is_within_another,
     }
 }
 
-fn jar_uri(u: &Url) -> Uri<'_> {
-    let host = match u.host() {
-        Some(url::Host::Domain(_)) => Host::Domain(u.host_str().unwrap_or("")),
-        _ => Host::Ip(u.host_str().unwrap_or("")),
-    };
-    Uri {
-        host,
-        path: u.path(),
-        // Chrome 159 has a cookie that is `Secure` from and for this machine by plain HTTP too.
-        secure: matches!(u.scheme(), "https" | "wss")
-            || fetch_metadata::potentially_trustworthy(&origin_of_url(u)),
-    }
+/// Where the cookies of an address are. None for one that is longer than any that is sent.
+fn cookie_place(u: &Url, partition: &Partition) -> Option<Place> {
+    // Chrome 159 has a cookie that is `Secure` from and for this machine by plain HTTP too.
+    let is_secure = matches!(u.scheme(), "https" | "wss")
+        || fetch_metadata::potentially_trustworthy(&origin_of_url(u));
+    Some(Place {
+        is_secure,
+        is_address: !matches!(u.host(), Some(url::Host::Domain(_))),
+        host: Str::new(u.host_str().unwrap_or_default())?,
+        path: Str::new(u.path())?,
+        partition: partition.clone(),
+    })
 }
 
 /// What one hop is answered with: a reply from the network, the HTTP cache or an earlier answer's record.
@@ -767,16 +760,17 @@ impl Hop {
             && !metadata.any(|(name, value)| *name == NAME && value == "cross-site")
     }
 
-    /// Where the cookie store has this hop's cookies, and how it is asked for them (RFC 6265bis-22 §5.8.3 Retrieval Algorithm).
-    fn place(&self) -> Place<'_> {
-        (jar_uri(&self.current), &self.cookie_partition)
+    /// Where the cookie store has this hop's cookies.
+    fn place(&self) -> Option<Place> {
+        cookie_place(&self.current, &self.cookie_partition)
     }
 
-    fn retrieval(&self) -> Retrieval {
-        Retrieval::Http {
-            same_site: self.same_site,
-            safe_method: self.safe_method,
-            top_level_navigation: self.top_level_navigation,
+    /// How it is asked for them: RFC 6265bis-22 §5.8.3 Retrieval Algorithm.
+    fn sent(&self) -> Sent {
+        Sent {
+            is_same_site: self.same_site,
+            is_safe_method: self.safe_method,
+            is_top_level_navigation: self.top_level_navigation,
         }
     }
 }
@@ -941,35 +935,15 @@ impl Fetch {
             .collect()
     }
 
-    /// The `Cookie` value Fetch §4.6 HTTP-network-or-cache fetch appends to the hop's actual request ("If
-    /// includeCredentials is true, then: Append a request `Cookie` header"), read from `jar` now, at the send;
-    /// None where credentials are not included or the store has none for it.
-    fn send_cookie(&self, jar: &mut Jar) -> Option<Vec<u8>> {
-        let h = self.hop();
-        h.include_credentials
-            .then(|| jar.cookie_string(h.place(), h.retrieval(), now()))
-            .filter(|c| !c.is_empty())
-    }
-
-    /// The names of the cookies `send_cookie` answers from `jar` now.
-    fn cookie_names(&self, jar: &mut Jar) -> Vec<Vec<u8>> {
+    /// Fetch §4.6 HTTP-network-or-cache fetch: "If includeCredentials is true, then: Append a request `Cookie` header", as the store has it now. Nothing
+    /// where credentials are not included. `is_sent`: the request leaves.
+    fn cookies(&self, store: &mut CookieStore, is_sent: bool) -> Result<Carried, String> {
         let h = self.hop();
         if !h.include_credentials {
-            return Vec::new();
+            return Ok(Carried::default());
         }
-        jar.cookie_names(h.place(), h.retrieval(), now())
-    }
-
-    /// Whether the store has fewer of them for the same request of another site's page.
-    fn has_strict_cookies(&self, jar: &mut Jar) -> bool {
-        let h = self.hop();
-        let other = Retrieval::Http {
-            same_site: false,
-            safe_method: h.safe_method,
-            top_level_navigation: h.top_level_navigation,
-        };
-        let has = self.cookie_names(jar).len();
-        has > 0 && jar.cookie_names(h.place(), other, now()).len() < has
+        let place = h.place().ok_or("the address is too long")?;
+        store.carries(place, h.sent(), is_sent)
     }
 
     fn composed(&self, cookie: Option<&[u8]>, validators: &[Field]) -> Composed {
@@ -1059,7 +1033,7 @@ pub struct ZoneFetch {
     opaque: u64,
     /// Where the policy's table persists in the profile.
     grants: GrantStore,
-    pub jar: Jar,
+    pub cookies: CookieStore,
     cache: HttpCache,
     /// Fetch §4.9 CORS-preflight cache, the observed world's.
     preflights: PreflightCache,
@@ -1105,13 +1079,13 @@ pub struct ZoneFetch {
 
 impl ZoneFetch {
     /// The zone over the profile's grant store `grants`, whose table it states before any question reads it.
-    pub fn new(grants: GrantStore) -> ZoneFetch {
+    pub fn new(grants: GrantStore, cookies: CookieStore) -> ZoneFetch {
         let mut policy = Zone::new();
         grants.state(&mut policy);
         ZoneFetch {
             policy,
             grants,
-            jar: Jar::new(),
+            cookies,
             opaque: 0,
             cache: HttpCache::new(platform::machine_memory()),
             preflights: PreflightCache::new(),
@@ -1281,7 +1255,7 @@ impl ZoneFetch {
             return Err(refusal.token());
         }
         f.hop = Some(hop);
-        let cookies = f.cookie_names(&mut self.jar);
+        let cookies = f.cookies(&mut self.cookies, false)?.names;
         let cookies = cookies.iter().map(|n| isomorphic(n)).collect();
         Ok(Preview {
             act: f.act(),
@@ -1351,11 +1325,12 @@ impl ZoneFetch {
     /// Fetch §4.7 HTTP-network fetch: a `Set-Cookie` of the reply to a request that included credentials.
     fn receive_cookie(&mut self, h: &Hop, cookie: &[u8]) {
         let source = Source::Http {
-            same_site: h.same_site,
-            top_level_navigation: h.top_level_navigation,
+            is_same_site: h.same_site,
+            is_top_level_navigation: h.top_level_navigation,
         };
-        // A cookie §5.6 or §5.7 ignores is the standard's own answer, not a failure.
-        let _ignored = self.jar.receive(h.place(), cookie, source, now());
+        if let Some(place) = h.place() {
+            self.cookies.sets(place, source, cookie);
+        }
     }
 
     /// The observed world's exchanges after the first `n` it recorded, in the order they ended.
@@ -1785,18 +1760,19 @@ impl ZoneFetch {
         let Some(url) = cookie_url(document) else {
             return Vec::new();
         };
-        let same_site = !document.is_cross_site;
         let partition = cookie_partition(site, document.is_cross_site);
-        let place = (jar_uri(&url), &partition);
-        let view = self.jar.document_view(place, same_site, now());
+        let Some(place) = cookie_place(&url, &partition) else {
+            return Vec::new();
+        };
+        let view = self.cookies.views(place, !document.is_cross_site);
         view.iter()
             .map(|cookie| String::from_utf8_lossy(cookie).into_owned())
             .collect()
     }
 
-    /// See `Jar::taken`.
+    /// Another number where a cookie was set.
     pub fn cookies_taken(&self) -> u64 {
-        self.jar.taken()
+        self.cookies.set()
     }
 
     /// The document sets a cookie by this set-cookie-string.
@@ -1808,13 +1784,13 @@ impl ZoneFetch {
         let Some(url) = cookie_url(document) else {
             return;
         };
-        let source = Source::NonHttp {
-            same_site: !document.is_cross_site,
+        let source = Source::Document {
+            is_same_site: !document.is_cross_site,
         };
         let partition = cookie_partition(site, document.is_cross_site);
-        let place = (jar_uri(&url), &partition);
-        // A cookie §5.6 or §5.7 ignores is the standard's own answer, not a failure.
-        let _ignored = self.jar.receive(place, cookie.as_bytes(), source, now());
+        if let Some(place) = cookie_place(&url, &partition) {
+            self.cookies.sets(place, source, cookie.as_bytes());
+        }
     }
 
     /// The number of one more origin that is no one else's. None is so small, which `origin_of_url` has for each address that no server has.
@@ -1963,14 +1939,24 @@ impl ZoneFetch {
             self.early_next += 1;
             return;
         }
+        // A preflight's act is its request, since it includes none.
+        let mut carried = Carried::default();
+        if leg == Leg::Actual {
+            carried = match self.fetches[&id].cookies(&mut self.cookies, true) {
+                Ok(carried) => carried,
+                Err(why) => {
+                    return self.failed(net, id, leg, x, None, SendError::Network(why));
+                }
+            };
+        }
+        let cookie = carried.header.as_deref();
         if (x.answerer, leg) == (Answerer::Person, Leg::Actual) {
             let of = self.fetches.get_mut(&id).expect("just seen");
-            of.has_strict_cookies |= of.has_strict_cookies(&mut self.jar);
-            let names = of.cookie_names(&mut self.jar);
-            x.cookies = names.iter().map(|n| isomorphic(n)).collect();
+            of.has_strict_cookies |= carried.has_strict;
+            x.cookies = carried.names.iter().map(|n| isomorphic(n)).collect();
         }
         if self.fetches[&id].is_websocket() {
-            return self.open_socket(net, id, leg, x);
+            return self.open_socket(net, id, leg, x, cookie);
         }
         // Fetch §4.6 HTTP-network-or-cache fetch: "If includeCredentials is true", an authentication entry goes along. What the solver
         // asks has none, and is answered by what the visit was, where that asked the same.
@@ -1980,8 +1966,7 @@ impl ZoneFetch {
             self.server_auth.field(id.0, url, &x.partition)
         });
         let authorization = authorization.flatten();
-        // The request that leaves: the act with the `Cookie` the store answers now, where it includes credentials.
-        // A preflight's act is its request, since it includes none.
+        // The request that leaves: the act with the `Cookie` that the store answered.
         let wire = |zone: &mut ZoneFetch, validators: &[Field]| -> Request {
             if leg == Leg::Preflight {
                 return x.act.request.clone();
@@ -1990,8 +1975,7 @@ impl ZoneFetch {
                 .fetches
                 .get(&id)
                 .expect("an exchange starts on a fetch being made");
-            let cookie = f.send_cookie(&mut zone.jar);
-            let mut headers = f.actual_fields(cookie.as_deref(), validators);
+            let mut headers = f.actual_fields(cookie, validators);
             // HttpNetworkTransaction::BuildRequestHeaders puts it first, and one of the page's own takes its place.
             let is_own = |of: &Header| of.name.eq_ignore_ascii_case(b"authorization");
             if let Some(value) = authorization
@@ -2075,14 +2059,20 @@ impl ZoneFetch {
     }
 
     /// WebSockets Standard §3.1 "establish a WebSocket connection": the handshake leaves, and its fetch is over.
-    fn open_socket(&mut self, net: &mut NetProcess, id: FetchId, leg: Leg, x: Exchange) {
+    fn open_socket(
+        &mut self,
+        net: &mut NetProcess,
+        id: FetchId,
+        leg: Leg,
+        x: Exchange,
+        cookie: Option<&[u8]>,
+    ) {
         assert!(
             x.answerer == Answerer::Person,
             "no setting permits a WebSocket's origin (egress_url.rs's widenable), so the visit alone opens one"
         );
         let f = &self.fetches[&id];
-        let cookie = f.send_cookie(&mut self.jar);
-        let fields = f.actual_fields(cookie.as_deref(), &[]);
+        let fields = f.actual_fields(cookie, &[]);
         let is_protocols = |h: &Header| h.name.eq_ignore_ascii_case(SUBPROTOCOLS.as_bytes());
         let (protocols, headers): (Vec<_>, Vec<_>) = fields.into_iter().partition(is_protocols);
         let text = |h: &Header| format!("{}: {}", isomorphic(&h.name), isomorphic(&h.value));
@@ -3005,6 +2995,11 @@ pub(crate) mod tests {
         })
     }
 
+    /// Where the cookies of this address are for a page of its own site.
+    fn page_place(at: &Url) -> Place {
+        cookie_place(at, &cookie_partition(&Site::of_url(at), false)).expect("it is short")
+    }
+
     /// A zone over a grant store of its own, which holds nothing yet.
     pub(crate) fn zone_fetch() -> ZoneFetch {
         let dir = std::env::temp_dir().join(format!(
@@ -3017,7 +3012,10 @@ pub(crate) mod tests {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        ZoneFetch::new(GrantStore::open(&dir.join("Egress Grants")))
+        ZoneFetch::new(
+            GrantStore::open(&dir.join("Egress Grants")),
+            CookieStore::in_memory(),
+        )
     }
 
     /// A grant no registry row lets name is answered with the registry's reason, and there is none for a value
@@ -3094,16 +3092,14 @@ pub(crate) mod tests {
     #[test]
     fn a_redirect_of_a_send_is_shown_before_it_is_followed() {
         let mut z = zone_fetch();
-        let partition = Partition::default();
         let at = Url::parse("https://b.test/x", None).expect("a URL");
+        let place = page_place(&at);
         let from = Source::Http {
-            same_site: true,
-            top_level_navigation: true,
+            is_same_site: true,
+            is_top_level_navigation: true,
         };
         let cookie = b"b=1; SameSite=None; Secure";
-        let _ = z
-            .jar
-            .receive((jar_uri(&at), &partition), cookie, from, now());
+        z.cookies.sets(place.clone(), from, cookie);
         let mut p = paused_at("https://b.test/x");
         let seen = "https://a.test/";
         let mut r = typed(seen);
@@ -3163,16 +3159,14 @@ pub(crate) mod tests {
     #[test]
     fn a_finding_is_opened_from_another_site() {
         let mut z = zone_fetch();
-        let partition = Partition::default();
         let at = Url::parse("https://a.test/x", None).expect("a URL");
+        let place = page_place(&at);
         let from = Source::Http {
-            same_site: true,
-            top_level_navigation: true,
+            is_same_site: true,
+            is_top_level_navigation: true,
         };
         for cookie in [&b"strict=1; SameSite=Strict"[..], b"lax=1; SameSite=Lax"] {
-            let _ = z
-                .jar
-                .receive((jar_uri(&at), &partition), cookie, from, now());
+            z.cookies.sets(place.clone(), from, cookie);
         }
         let vary = [Header {
             name: b"Vary".to_vec(),
@@ -3199,8 +3193,8 @@ pub(crate) mod tests {
                 hop.varies_by_site(&[]),
             );
             f.hop = Some(hop);
-            let names = f.cookie_names(&mut z.jar);
-            (of, names.len(), f.has_strict_cookies(&mut z.jar))
+            let carried = f.cookies(&mut z.cookies, true).expect("the store answers");
+            (of, carried.names.len(), carried.has_strict)
         };
         let typed = ("none".to_owned(), None, true, false);
         assert_eq!(asked(None), (typed, 2, true));
@@ -3399,11 +3393,11 @@ pub(crate) mod tests {
         let at = Url::parse("https://api.app.test/x", None).expect("a URL");
         let store = |z: &mut ZoneFetch, c: &[u8]| {
             let from = Source::Http {
-                same_site: true,
-                top_level_navigation: true,
+                is_same_site: true,
+                is_top_level_navigation: true,
             };
-            let partition = Partition::default();
-            let _ = z.jar.receive((jar_uri(&at), &partition), c, from, now());
+            let place = page_place(&at);
+            z.cookies.sets(place.clone(), from, c);
         };
         store(&mut z, b"strict=s1; SameSite=Strict; Secure");
         store(&mut z, b"open=o1; SameSite=None; Secure");

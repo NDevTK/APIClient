@@ -156,7 +156,7 @@ fn renderer_filter() -> Filter {
 pub(super) fn filter(role: Role) -> Filter {
     match role {
         Role::Network => network_filter(),
-        Role::Renderer | Role::Fonts => renderer_filter(),
+        Role::Renderer | Role::Fonts | Role::Cookies => renderer_filter(),
     }
 }
 

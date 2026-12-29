@@ -1,8 +1,10 @@
 //! The Linux backend. A sandboxed program holds its channel on descriptor 3 (and, for the network role, the
 //! spawner's stderr on 2) and nothing else; `policy.rs` states each role's grants and seccomp allowlist.
 
+mod dbus;
 pub mod landlock;
 mod lockdown;
+pub(crate) mod os_crypt;
 pub(crate) mod platform;
 mod policy;
 mod pump;
@@ -78,7 +80,7 @@ pub fn no_new_privs() {
 fn kept(role: Role) -> &'static [RawFd] {
     match role {
         Role::Network => &[STDERR_FD, CHANNEL_FD],
-        Role::Renderer | Role::Fonts => &[CHANNEL_FD],
+        Role::Renderer | Role::Fonts | Role::Cookies => &[CHANNEL_FD],
     }
 }
 
