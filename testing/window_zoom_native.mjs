@@ -119,7 +119,7 @@ const found = await goes(({ at, does: how, by, key, ctrl }) => {
   // The wheel makes nothing larger on a Mac, by whichever key.
   does(...at ? [`move ${at[0]} ${TOP + at[1]}`, 'wait 100'] : [], ...held ? command(...all) : all);
 });
-host.kill('SIGTERM');
+host.stdin.end();
 const kill = killsLate(host, 20000);
 const code = await ended;
 clearTimeout(kill);

@@ -138,8 +138,13 @@ jobs:
           sudo cp testing/ci/unhinted.conf /etc/fonts/conf.d/12-unhinted.conf
           [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ] \
             || sudo bash host/sandbox/apparmor/install.sh "$PWD/out/**"
+      - name: Chrome
+        run: echo "CHROME=$(testing/ci/chrome_for_testing.sh "$RUNNER_TEMP/cft")" >> "$GITHUB_ENV"
       - name: Tests of the window
         run: |
-          chrome="$(testing/ci/chrome_for_testing.sh "$RUNNER_TEMP/cft")"
           [ "$RUNNER_OS" = Windows ] && host=out/apiclient-host.exe screen=() || host=out/apiclient-host screen=(xvfb-run -a -s "-screen 0 1280x1024x24")
-          "${screen[@]}" node testing/window_tests.mjs --host "$PWD/$host" --chrome "$chrome"
+          "${screen[@]}" node testing/window_tests.mjs --host "$PWD/$host" --chrome "$CHROME"
+      # What the network process sends, by the same requests that Chrome made.
+      - name: The wire beside Chrome
+        if: "!cancelled()"
+        run: node testing/wire_native.mjs --chrome "$CHROME"
