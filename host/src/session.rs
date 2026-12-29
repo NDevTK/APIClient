@@ -31,8 +31,10 @@ use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_seal::profile_files::{ProfileFiles, Standing, StoreFile};
 use apiclient_view::attack::{Gesture, Place, Step};
 use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
-use apiclient_view::surface::{BROWSER, Construct, RefusedRow, RefusedWitness, Row, RowKey};
-use apiclient_view::unknown::spelled;
+use apiclient_view::surface::{
+    ApiRow, BROWSER, BodyContent, Construct, Param, RefusedRow, RefusedWitness, Row, RowKey,
+};
+use apiclient_view::unknown::{Unknown, spelled};
 use apiclient_window::clipboard::{self, Contents, Markup, Selection, Stamp};
 use apiclient_window::{
     Composes, Cursor, CursorIcon, Display, Key, Modifiers, Rect, Spec, Windows,
@@ -41,6 +43,7 @@ use apiclient_zone::chrome_request::{self, CacheMode};
 use apiclient_zone::egress_url::origin_serialization;
 use apiclient_zone::followed_chromium;
 use apiclient_zone::groups;
+use apiclient_zone::json_fields;
 use apiclient_zone::omnibox::{self, Typed};
 use apiclient_zone::record_store::RecordStore;
 use apiclient_zone::request_referrer::ReferrerPolicy;
@@ -335,6 +338,25 @@ const BESIDE: u32 = 4;
 
 /// How long a reading of the machine's free memory holds.
 const READING: Duration = Duration::from_millis(100);
+
+/// The names of what a request has in its query, its headers and its body, each parameter with what stands there or was read there.
+fn asks(row: &ApiRow) -> Vec<String> {
+    let param = |of: &Param| {
+        let read = of.unknown.as_ref().map(Unknown::spelled);
+        let text = of.examples.first().map(|of| of.text.clone());
+        let is = read.or(text).unwrap_or_default();
+        format!("{}={is}", of.name)
+    };
+    let headers = row.headers.iter();
+    let headers = headers.map(|of| format!("{}: {}", of.name, spelled(&of.value)));
+    let nodes = row.body.iter().flat_map(|body| match &body.content {
+        BodyContent::Composed(of) => json_fields::ways(&of.nodes).collect(),
+        _ => Vec::new(),
+    });
+    let nodes = nodes.map(|way| way.join("."));
+    let params = row.params.iter().map(param);
+    params.chain(headers).chain(nodes).collect()
+}
 
 /// What the page has under the pointer: where a link leads, and words for it, which are shown once the pointer rests there.
 struct Under {
@@ -4897,7 +4919,7 @@ impl Session {
                     "[host] @RECORD {}",
                     json_object!("url": document.url(), "identity": row.identity.to_string(), "kind": format!("{:?}", row.kind),
                                        "method": row.method.spelled(), "address": spelled(&row.address), "resolved": row.resolved.as_ref(),
-                                       "provenance": format!("{:?}", row.provenance),
+                                       "provenance": format!("{:?}", row.provenance), "asks": asks(&row),
                                        "endpoints": groups::endpoints(&row).iter().map(ToString::to_string).collect::<Vec<_>>())
                 );
                 let speaker = Speaker {
