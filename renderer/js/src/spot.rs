@@ -453,24 +453,6 @@ pub fn is_given_fetch(store: &Store, mem: &Mem, v: Value) -> bool {
     name == Some(fetch) && source(store, mem, v).is_some_and(|name| is_of_code(&name))
 }
 
-/// The member of such an object that is the text which the page's own code makes of it.
-pub const TEXT: &str = "(text)";
-
-/// Whether the value is an object with members that an argument of a function has which nobody called, or that is one.
-pub fn is_given_object(store: &Store, mem: &Mem, v: Value) -> bool {
-    let is_object = v.as_object().is_some_and(|r| mem.get(r).is(Class::Json));
-    is_object && may_be_function(store, mem, v)
-}
-
-/// The same value, which is a text on the path from here on.
-pub fn is_text(store: &Store, mem: &mut Mem, v: Value) -> Value {
-    let is_text = Question::Is(v, Sort::Text);
-    if unknown::fixed(store, mem, is_text).is_none() {
-        unknown::settle(store, mem, is_text, true);
-    }
-    v
-}
-
 /// Asks what a value in a JSON text is until the path knows its sort: first that of the text at hand, then each that nothing has left out.
 /// Null and an empty object or array, whose members are questions of their own, are what the path then knows the value to be.
 pub fn find_sort(

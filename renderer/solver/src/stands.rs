@@ -10,7 +10,7 @@ use crate::structure;
 use crate::way::Way;
 use renderer_content::code::Compare;
 use renderer_content::tree::{List, Node as Syntax, Tree};
-use renderer_js::spot::{self, Sort};
+use renderer_js::spot::Sort;
 use renderer_js::store::{Name, Store};
 use renderer_page::source::Class;
 use renderer_string_domain::Test;
@@ -110,7 +110,7 @@ pub(crate) fn parameter(store: &Store, tree: &Tree, function: u32, pointer: &str
     let called = parts
         .iter()
         .rev()
-        .find(|part| part.parse::<u32>().is_err() && *part != "()" && *part != spot::TEXT);
+        .find(|part| part.parse::<u32>().is_err() && *part != "()");
     let called = called.map(|part| {
         part.strip_prefix('(')
             .and_then(|part| part.strip_suffix(')'))

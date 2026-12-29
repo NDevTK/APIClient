@@ -489,6 +489,8 @@ pub struct Explorer<'s> {
     /// How many requests differ in no more than their queries, headers and bodies, by the rest: see `is_another`.
     pub(crate) asked_of: HashMap<Name, u32>,
     spent: u64,
+    /// How much of it the visit's pictures were.
+    painted: u64,
     /// How many arms a text has led to that ran, or waited, with their answers given.
     marked: u32,
     /// The work of all turns, and how far trails were walked in them.
@@ -608,6 +610,9 @@ impl<'s> Explorer<'s> {
         markup: Option<&str>,
         visit: &Visit<'_>,
     ) -> Explorer<'s> {
+        if !visit.is_plain {
+            store.asks_constants();
+        }
         let mut pages = Pages::new(store);
         let of = &mut pages.interpreter;
         (of.start, of.seed) = (
@@ -664,6 +669,7 @@ impl<'s> Explorer<'s> {
             idles: None,
             asked_of: HashMap::new(),
             spent: 0,
+            painted: 0,
             worked: 0,
             walked: 0,
             marked: 0,
@@ -795,6 +801,11 @@ impl<'s> Explorer<'s> {
         self.spent
     }
 
+    /// The work of its paths in the last turn, which is the same however much of a picture is painted anew.
+    pub fn of_paths(&self) -> u64 {
+        self.spent - self.painted
+    }
+
     /// What the last turn cost, as units of work: what it did, and what each turn takes beside that.
     pub fn price(&self) -> u64 {
         self.spent + if self.begun.path.is_none() { BESIDE } else { 0 }
@@ -846,12 +857,11 @@ impl<'s> Explorer<'s> {
 
     /// Takes the next in turn on by as much work. What still waits.
     pub fn turn(&mut self, quantum: u32) -> Waits {
+        (self.spent, self.painted) = (0, 0);
         if self.is_full() {
-            self.spent = 0;
             return Waits::Full;
         }
         if self.begun.is_outside {
-            self.spent = 0;
             return Waits::Answers;
         }
         let next = match self.begun.path.take() {
@@ -1593,7 +1603,9 @@ impl<'s> Explorer<'s> {
                 true => self.paints(work),
                 false => Poll::Ready(()),
             };
-            counted += work.charged() - before;
+            let of_picture = work.charged() - before;
+            counted += of_picture;
+            self.painted += of_picture;
             let rest = match painted {
                 Poll::Pending => Rest::Quantum,
                 Poll::Ready(()) => self.pages.run(&mut self.world, work),

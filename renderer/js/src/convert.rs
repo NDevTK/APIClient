@@ -14,7 +14,7 @@ use crate::object::{Class, Object, ObjectValue, Row};
 use crate::operate::{self, Fault, Kind};
 use crate::property::{self, Descriptor, Got, Key, Place, Put, Refusal};
 use crate::realm::Intrinsic;
-use crate::spot::{self, Sort};
+use crate::spot::Sort;
 use crate::store::{CONFIGURABLE, ENUMERABLE, Name, ShapeId, Store, WRITABLE};
 use crate::text;
 use crate::unknown::{self, Made, Question, as_unknown};
@@ -200,12 +200,6 @@ pub fn to_primitive(s: &mut Step<'_, '_>) -> Next {
     let is_object = |v| matches!(operate::kind(v), Kind::Object(_));
     match s.stage() {
         0 if !is_object(v) => Next::Return(v),
-        // What nobody gave yet has a text of its own where it is made one, as a class for addresses has.
-        0 if hint != Hint::Number && spot::is_given_object(s.interpreter.store, s.mem, v) => {
-            let text = s.interpreter.store.name(spot::TEXT);
-            s.get_name(v, text, OWN, 10)
-        }
-        10 => Next::Return(spot::is_text(s.interpreter.store, s.mem, s.at(OWN))),
         0 if s.at(C) == Value::TRUE => s.to(3),
         0 => s.get_name(v, Name::TO_PRIMITIVE, OWN, 1),
         1 => {

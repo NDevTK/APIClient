@@ -10,6 +10,8 @@ mod hosts;
 
 use apiclient_messages::caches::{Does, Head, Kind, New, Of};
 use apiclient_messages::databases;
+use apiclient_messages::locks;
+use apiclient_messages::own::Own;
 use apiclient_messages::picture::{
     Area, Backdrop, Cut, Embed, Frame, Ground, Group, Layer, Number, Scroller, Step, Tile,
 };
@@ -92,19 +94,21 @@ fn with(mut message: ToHost, does: impl FnOnce(&mut ToHost)) -> ToHost {
     message
 }
 
-/// It asks for something of its caches in these words, and hears of it where `is_heard`.
-fn keeps(request: u32, words: &[u8], is_heard: bool) -> Vec<Act> {
-    stays(request, (Destination::Kept, words), is_heard)
+/// It asks this of the zone itself, one behind the other, and hears of each.
+fn asks_own(all: Vec<Own>) -> Vec<Act> {
+    let all = (1..).zip(all);
+    all.flat_map(|(at, own)| stays(at, &own.bytes(), true))
+        .collect()
 }
 
-/// The same of any request that never leaves the zone.
-fn stays(request: u32, (of, words): (Destination, &[u8]), is_heard: bool) -> Vec<Act> {
+/// It asks in these words, and hears of it where `is_heard`.
+fn stays(request: u32, words: &[u8], is_heard: bool) -> Vec<Act> {
     let ask = with(ask(request, "about:caches"), |message| {
         if let ToHost::Ask {
             destination, bytes, ..
         } = message
         {
-            *destination = of;
+            *destination = Destination::Own;
             *bytes = Some(words.len() as u32);
         }
     });
@@ -155,9 +159,7 @@ fn serves(script: &str, far: &str) -> Vec<Act> {
             address: address(far),
         },
     ];
-    let all = (1..).zip(&all);
-    all.flat_map(|(at, does)| stays(at, (Destination::Serves, &does.bytes()), true))
-        .collect()
+    asks_own(all.map(|does| Own::Workers { does }).into())
 }
 
 /// What a page may not do to its databases: at a turn that is not its own, of a transaction that has no stores, and of stores that are not there.
@@ -196,7 +198,7 @@ fn does_to_databases() -> Vec<Act> {
         reads,
     };
     let (told, holds) = ([7, 1].map(|turn| (name(), turn)), true);
-    let [other, own] = told;
+    let [other, mine] = told;
     let tells = |(name, turn): (databases::Units, u32)| Does::Tells {
         name,
         turn,
@@ -211,7 +213,7 @@ fn does_to_databases() -> Vec<Act> {
             name: name(),
             turn: 7,
         },
-        tells(own.clone()),
+        tells(mine.clone()),
         commits(0, &[1, 1, 2]),
         commits(5, &[1]),
         Does::Locks {
@@ -237,16 +239,37 @@ fn does_to_databases() -> Vec<Act> {
             holds,
         },
         Does::Leaves {
-            name: own.0,
-            turn: own.1,
+            name: mine.0,
+            turn: mine.1,
             holds,
         },
         comes(false),
         comes_of_another(),
     ];
-    let all = (1..).zip(&all);
-    all.flat_map(|(at, does)| stays(at, (Destination::Databases, &does.bytes()), true))
-        .collect()
+    asks_own(all.map(|does| Own::Databases { does }).into())
+}
+
+/// Locks that it asks for twice, shares as it steals, or gives back though it has none.
+fn asks_for_locks() -> Vec<Act> {
+    use locks::{Does, How};
+    let asks = |number, is_exclusive, how| Does::Asks {
+        number,
+        name: Bytes::new(*b"abc").expect("short"),
+        is_exclusive,
+        how,
+    };
+    let all = [
+        Does::Ends { number: 1 },
+        asks(1, true, How::Waits),
+        asks(1, false, How::Steals),
+        asks(2, false, How::Steals),
+        asks(3, true, How::IfFree),
+        Does::Lists,
+        Does::Ends { number: 1 },
+        Does::Ends { number: 2 },
+        Does::Ends { number: 2 },
+    ];
+    asks_own(all.map(|does| Own::Locks { does }).into())
 }
 
 /// A second database, whose name is half a unit.
@@ -343,9 +366,7 @@ fn keeps_what_is_not_there() -> Vec<Act> {
         Does::TakesOut { cache: 1, entries },
         Does::Reads { entry: 9 },
     ];
-    let all = (1..).zip(&all);
-    all.flat_map(|(at, does)| keeps(at, &does.bytes(), true))
-        .collect()
+    asks_own(all.map(|does| Own::Caches { does }).into())
 }
 
 fn for_frame(message: ToHost) -> ToHost {
@@ -991,9 +1012,14 @@ fn lies(own: &str) -> Vec<Lie> {
             ],
         ),
         (
+            "asks the zone for what nobody knows",
+            false,
+            stays(1, &[99, 1], false),
+        ),
+        (
             "asks for its caches in words that nobody knows",
             false,
-            keeps(1, &[99, 1], false),
+            stays(1, &[1, 99, 1], false),
         ),
         (
             "has a cache keep what is not there",
@@ -1018,17 +1044,18 @@ fn lies(own: &str) -> Vec<Lie> {
         (
             "asks for its service workers in words that nobody knows",
             false,
-            stays(1, (Destination::Serves, &[99, 1]), false),
+            stays(1, &[2, 99, 1], false),
         ),
         (
             "does what it may not to databases",
             true,
             does_to_databases(),
         ),
+        ("asks for locks as it may not", true, asks_for_locks()),
         (
             "asks for its databases in words that nobody knows",
             false,
-            stays(1, (Destination::Databases, &[99, 1]), false),
+            stays(1, &[3, 99, 1], false),
         ),
         (
             "reports what is no report",
@@ -1050,6 +1077,7 @@ fn lies(own: &str) -> Vec<Lie> {
         ),
         ("wakes a service worker", speaks_as_a_service()),
         ("does something to databases", does_to_databases()),
+        ("asks for locks", asks_for_locks()),
     ];
     let of_visits = of_visits.into_iter().map(|(what, goes_on, acts)| Lie {
         what,

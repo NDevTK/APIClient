@@ -1,8 +1,8 @@
 //! Service Workers §5.4 `Cache` and §5.5 `CacheStorage`: what stands in the caches of a document's storage key, and what a script does to them. That is a
-//! request (`Destination::Kept`) whose body is a `Does` and whose answer is a `Done`, or the bytes of an entry's body: it never leaves the zone.
+//! request (`own::Own`) that has a `Does` and whose answer is a `Done`, or the bytes of an entry's body: it never leaves the zone.
 
-use crate::field::{choice, record};
-use crate::{Bytes, Field, List, Piece, Request, Str, ToRenderer, Wrong};
+use crate::field::{choice, record, whole};
+use crate::{Bytes, List, Request, Str, ToRenderer};
 
 type Address = Str<{ ToRenderer::ADDRESS }>;
 type Name = Str<{ 64 * 1024 }>;
@@ -170,28 +170,6 @@ impl Does {
             _ => self == other,
         }
     }
-
-    /// The bytes that the body of the request is.
-    pub fn bytes(&self) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        self.write(&mut bytes);
-        bytes
-    }
-
-    pub fn of(bytes: &[u8]) -> Result<Does, Wrong> {
-        Piece::whole(bytes)
-    }
 }
 
-impl Done {
-    /// The bytes that the body of the answer is.
-    pub fn bytes(&self) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        self.write(&mut bytes);
-        bytes
-    }
-
-    pub fn of(bytes: &[u8]) -> Result<Done, Wrong> {
-        Piece::whole(bytes)
-    }
-}
+whole!(Done);

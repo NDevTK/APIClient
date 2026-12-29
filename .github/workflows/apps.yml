@@ -64,7 +64,7 @@ jobs:
           }
           { echo "# $APP at $(git rev-parse HEAD)"; echo; echo '```'; } > "$RUNNER_TEMP/table"
           said="$RUNNER_TEMP/apps/$APP/said.txt"
-          for w in 1000 500 1000 500 1000 500 1000 500; do
+          for w in 400 500 650 800 1000 1500; do
             echo "MEMORY $w MB" >> "$RUNNER_TEMP/table"; before=$(date +%s); rm -f "$said"
             timeout -s INT 420 node testing/apps.mjs --explore target/corpus/examples/explore --dir "$RUNNER_TEMP/apps" --memory $w --seed 0 --at "40,$MILLIONS" "$APP" > "$RUNNER_TEMP/out" 2>&1 || echo "ended with $?" >> "$RUNNER_TEMP/table"
             pkill -x explore || true; sleep 1

@@ -158,6 +158,8 @@ pub struct Document<'s> {
     moves: Option<u32>,
     /// How much work it did.
     pub done: u64,
+    /// How much of that its paths did, by which a recording knows when something was heard.
+    pub of_paths: u64,
     /// The moment that the zone said last, and when it did.
     told: Option<(u32, Instant)>,
 }
@@ -225,6 +227,7 @@ impl<'s> Document<'s> {
             runs: false,
             moves: None,
             done: 0,
+            of_paths: 0,
             told: None,
         }
     }
@@ -702,6 +705,7 @@ impl<'s> Document<'s> {
         }
         let waits = explorer.turn(quantum);
         let spent = u32::try_from(explorer.price()).unwrap_or(u32::MAX);
+        let of_paths = explorer.of_paths();
         let ended = explorer.ended.drain(..);
         let gaps = ended.filter_map(|end| Some((end.gap?.to_owned(), end.is_visits)));
         let mut gaps: Vec<_> = gaps.collect();
@@ -740,6 +744,7 @@ impl<'s> Document<'s> {
         }
         self.work = self.work.saturating_sub(spent);
         self.done += u64::from(spent);
+        self.of_paths += of_paths;
         let waits = match waits {
             renderer_solver::Waits::New => Waits::Paths,
             renderer_solver::Waits::Again(tried) => Waits::Searches {

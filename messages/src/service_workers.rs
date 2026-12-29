@@ -1,14 +1,14 @@
 //! Service Workers: what the zone, which has the registrations, and the renderers say to each other of them (docs/renderer-design.md §12). What a script
-//! does to a registration is a request (`Destination::Serves`) whose body is a `Does` and whose answer is a `Done`: it never leaves the zone. What
+//! does to a registration is a request (`own::Own`) that has a `Does` and whose answer is a `Done`: it never leaves the zone. What
 //! becomes of one is told each document of its storage key (`Stores::Workers`). The worker has a renderer of its own, which hears an `Event` and says
 //! what came of it.
 
 use crate::caches::{Head, Header};
-use crate::field::{choice, record};
+use crate::field::{choice, record, whole};
 use crate::requests::{Cache, Credentials, Mode, Policy, Redirect};
 use crate::visit::{LONGEST, NavigationType, PIECE};
 use crate::windows::Navigable;
-use crate::{Bytes, Field, List, Piece, Request, Str, ToRenderer, Wrong};
+use crate::{Bytes, List, Request, Str, ToRenderer};
 
 type Address = Str<{ ToRenderer::ADDRESS }>;
 
@@ -271,23 +271,7 @@ choice! {
 /// `Event` goes in parts of it, with all that `LONGEST` allows and the body of a request.
 pub const EVENT: usize = LONGEST + Request::BODY;
 
-macro_rules! whole {
-    ($($kind:ident)*) => {
-        $(impl $kind {
-            pub fn bytes(&self) -> Vec<u8> {
-                let mut bytes = Vec::new();
-                self.write(&mut bytes);
-                bytes
-            }
-
-            pub fn of(bytes: &[u8]) -> Result<$kind, Wrong> {
-                Piece::whole(bytes)
-            }
-        })*
-    };
-}
-
-whole!(Does Done Registration);
+whole!(Done Registration);
 
 impl Registration {
     /// §A "Get Newest Worker".

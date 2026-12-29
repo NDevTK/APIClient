@@ -2,21 +2,23 @@
  * instruction the same each time, as valgrind needs it to count what the main thread of a page costs.
  *
  *   cargo build --release -p apiclient-renderer-process --example heard_renderer
- *   node testing/heard.mjs <programs> target/release/examples/heard_renderer <file> <address> [<argument of the host>...]
+ *   node testing/heard.mjs <programs> target/release/examples/heard_renderer <file> <address> [--acts <script>] [<argument of the host>...]
  *   valgrind --tool=callgrind target/release/examples/heard_renderer --again <file>
  *
+ * `--acts`: once the page rests a person does these, the lines of a --scripted-window script, and it is heard until it rests again.
  * It takes the file out of the memory of a process, so on Linux alone. Which visit it is chance says, as long as a page loads; from then on every count is of
  * that one. A build that does the same in the same turns runs any file of an older one. */
 import { execFileSync, spawn } from 'node:child_process';
-import { copyFileSync, closeSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, closeSync, existsSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const [programs, renderer, file, address, ...more] = process.argv.slice(2);
 if (!address) {
-  console.error('usage: node testing/heard.mjs <programs> <heard_renderer> <file> <address> [<argument of the host>...]');
+  console.error('usage: node testing/heard.mjs <programs> <heard_renderer> <file> <address> [--acts <script>] [<argument of the host>...]');
   process.exit(2);
 }
+const [acts] = more[0] === '--acts' ? more.splice(0, 2).slice(1).map((of) => readFileSync(of, 'utf8')) : [null];
 const NAME = 'apiclient-renderer-process', nap = (ms) => new Promise((r) => setTimeout(r, ms));
 const dir = mkdtempSync(join(tmpdir(), 'heard-'));
 for (const name of ['apiclient-host', 'apiclient-net-process']) copyFileSync(join(programs, name), join(dir, name));
@@ -54,15 +56,23 @@ function heard(pid) {
   return bytes;
 }
 
-// The page rests once its main thread ran for less than a sixteenth of each of four seconds.
 let pid = 0, last = 0, quiet = 0, seconds = 0;
-while (quiet < 4 && host.exitCode === null) {
-  await nap(1000);
-  seconds++;
-  pid = visit() ?? 0;
-  const now = pid ? ran(pid) : 0;
-  quiet = now > 0 && now - last < 60 ? quiet + 1 : 0;
-  last = now;
+/** The page rests once its main thread ran for less than a sixteenth of each of four seconds. */
+async function rests() {
+  for (quiet = 0; quiet < 4 && host.exitCode === null; seconds++) {
+    await nap(1000);
+    pid = visit() ?? 0;
+    const now = pid ? ran(pid) : 0;
+    quiet = now > 0 && now - last < 60 ? quiet + 1 : 0;
+    last = now;
+  }
+}
+await rests();
+if (acts !== null) {
+  const last = join(dir, 'done.ppm');
+  host.stdin.write(`${acts.trim()}\npicture ${last}\n`);
+  while (!existsSync(last) && host.exitCode === null) await nap(100);
+  await rests();
 }
 if (host.exitCode === null) {
   const bytes = heard(pid);

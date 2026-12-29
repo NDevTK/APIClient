@@ -108,7 +108,7 @@ impl Ears {
         Ears::Now(from, keeps)
     }
 
-    /// The next word, for which it waits where the documents have nothing to do. `done`: how much work they did.
+    /// The next word, for which it waits where the documents have nothing to do. `done`: how much work their paths did.
     pub fn next(&mut self, waits: bool, done: u64) -> Option<Hears> {
         let (from, keeps) = match self {
             Ears::Again(again) => return again.next(waits, done),

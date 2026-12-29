@@ -10,12 +10,12 @@ use apiclient_zone::record_store::RecordStore;
 use url::Url;
 
 use crate::confirmation::{Answer, Ask, Confirmation};
-use crate::egress_list::{EgressList, Group};
+use crate::egress_list::EgressList;
 use crate::fetch::{
     FetchRequest, Grant, Outcome, Paused, Preview, Response, ZoneFetch, isomorphic,
 };
 use crate::gap_list::GapList;
-use crate::panel_state::{Count, PanelIntent, PanelState, RowRef, Section, Solver, Tab};
+use crate::panel_state::{Count, PanelIntent, PanelState, Refusal, RowRef, Section, Solver, Tab};
 use crate::person_send::Speaker;
 use crate::record_list::{Copied, RecordList};
 use crate::send_form::{Asks, Reply, Sent};
@@ -227,7 +227,7 @@ impl PanelView {
         }
         turned |= page.is_some_and(|url| self.api.on_page(url));
         turned |= self.findings.fold(feed) | self.api.fold(feed);
-        turned | self.egress.fold(feed) | self.gaps.fold(feed)
+        turned | self.egress.fold(store, &self.api) | self.gaps.fold(feed)
     }
 
     /// What was copied since this was asked last.
@@ -395,7 +395,7 @@ impl PanelView {
 
     /// The grant that releases group `g`'s requests, computed now, handed to the window's surface for the person
     /// to confirm; where none does any longer, the ask is refused.
-    fn ask_grant(&mut self, zone: &ZoneFetch, g: Group) {
+    fn ask_grant(&mut self, zone: &ZoneFetch, g: Refusal) {
         let (permits, released) = match zone.grant(&g.0, &g.1, &g.2) {
             Grant::Releases { permits, released } => (permits, released),
             Grant::None(why) => {
