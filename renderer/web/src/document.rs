@@ -157,7 +157,7 @@ pub const MEMBERS: &[Built] = &[
     does("getElementsByClassName", by_class_name),
     does("getElementsByName", |call| {
         let name = call.given(0);
-        collection::live(call, Filter::ByName, [name, Value::HOLE])
+        collection::live(call, Filter::ByName, [name, Value::HOLE], &[])
     }),
     does("createElement", |call| {
         let units = text::units(call.store(), call.mem, call.given(0));
