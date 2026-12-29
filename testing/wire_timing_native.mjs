@@ -109,7 +109,7 @@ await chrome.stop();
 const wants = log;
 log = []; steps = 0;
 let session, gets = wants;
-if (args.host) { session = await hostSession(args, seed, { done: ended, ms: 60000, extra: ['--disable-solver'] }); gets = log; }
+if (args.host) { session = await hostSession(args, seed, { done: ended, ms: 60000 }); gets = log; }
 server.close(); server.closeAllConnections();
 if (args.log) writeFileSync(args.log, JSON.stringify({ wants, gets }, null, 1));
 

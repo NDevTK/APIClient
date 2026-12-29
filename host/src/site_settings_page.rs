@@ -84,7 +84,9 @@ pub fn body(settings: &SiteSettings, Turned { is_asking, .. }: Turned) -> Given 
         }
     }
     if settings.all.is_empty() && !settings.has_unopened() {
-        body.push_str("<p>You set nothing for a site: no isolation, marker, permission, zoom or grant to the solver.</p>");
+        body.push_str(
+            "<p>You set nothing for a site: no isolation, marker, permission or zoom.</p>",
+        );
     }
     if is_asking {
         let walls = match settings.has_isolated {

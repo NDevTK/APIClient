@@ -16,7 +16,6 @@ use apiclient_net_stack::json_object;
 use apiclient_sandbox::pump::Pump;
 use apiclient_view::surface::Reached;
 use apiclient_window::Cursor;
-use apiclient_zone::egress_policy::{DocRecord, Reach};
 use apiclient_zone::request_referrer::ReferrerPolicy;
 use csp::sandbox::Flags;
 use url::Url;
@@ -232,11 +231,6 @@ impl OwnPage {
                 name: self.of.name.to_owned(),
                 place: DocumentPlace::new(self.of.address.to_owned(), origin),
                 referrer_policy: ReferrerPolicy::NoReferrer,
-                record: DocRecord {
-                    reach: Reach::Observed,
-                    driven: false,
-                    pinned: false,
-                },
                 is_worker: false,
                 is_cross_site: false,
                 is_without_same_site: false,

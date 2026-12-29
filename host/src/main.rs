@@ -24,7 +24,6 @@ mod download_name;
 mod downloads;
 mod drag_picture;
 mod edit_line;
-mod egress_list;
 mod embedder_policy;
 mod embeds;
 mod fetch;
@@ -35,7 +34,6 @@ mod find_bar;
 mod font_service;
 mod full_screen;
 mod gap_list;
-mod grant_store;
 mod history_page;
 mod history_store;
 mod hover;
@@ -479,17 +477,15 @@ fn host_main(
         }
     };
     let net = net.unwrap_or_else(|r| refused(&r));
-    // The person's egress grants, which the zone states before any request is judged.
     let says = link.as_ref().map(|((link, _), _)| &link.say);
     let keys = profile_keys(&profile, says);
     let files = ProfileFiles::start();
     let with = (&files, &keys);
-    let grants = grant_store::GrantStore::at(profile.egress_grants(), with);
     let (splits_file, splits) = StoreFile::open(profile.splits(), with, Splits::read);
     let store = RecordStore::with(splits.unwrap_or_default());
     let key = os_crypt::key_of(&keys, cookie_process::STORE);
     let cookies = CookieStore::start(profile.cookies(), key, has("--restore-last-session"));
-    let mut zone = fetch::ZoneFetch::new(grants, cookies);
+    let mut zone = fetch::ZoneFetch::new(cookies);
     zone.isolation = isolation::Isolation::at(profile.isolated_sites(), with);
     zone.strict = StrictTransport::at(profile.strict_hosts(), with, history_store::now());
     zone.protected = protected_sites::ProtectedSites::at(profile.protected_sites(), with);

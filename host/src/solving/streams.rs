@@ -248,6 +248,10 @@ impl Visited {
                 for piece in Comes::bytes(&bytes) {
                     self.tells(&of, piece, took);
                 }
+                if !of.is_visits && !self.budget.has_bytes() {
+                    zone.fetch.drop_stream(zone.net, send);
+                    return self.tells(&of, Comes::Ends(Ends::Failed, 0), took);
+                }
                 if !of.is_visits {
                     zone.fetch.stream_taken(zone.net, send, bytes.len());
                 }

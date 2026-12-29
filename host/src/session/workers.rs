@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::fetch::Asker;
 use apiclient_messages::caches::{self, Head, Kind};
 use apiclient_messages::service_workers::{
     AHEAD, Beside, Change, Does, Done, Event, Of, Registration, Says,
@@ -16,9 +17,6 @@ use apiclient_messages::{Bytes, Credentials, List, Request, Str};
 use apiclient_net::Header;
 use apiclient_net::stream::FromStream;
 use apiclient_zone::chrome_request::CacheMode;
-use apiclient_zone::egress_policy::{
-    Actor, Body, Bytes as Holds, DocRecord, Driven, Pinned, Reach, Role,
-};
 use csp::sandbox::Flags;
 use fetch_metadata::{Destination, Mode, potentially_trustworthy};
 use url::Url;
@@ -203,11 +201,6 @@ pub(super) fn record_of(key: &str, address: &str) -> Option<(DocumentRecord, Sit
         name: "p1".to_owned(),
         place: DocumentPlace::new(address.to_owned(), origin),
         referrer_policy: Default::default(),
-        record: DocRecord {
-            reach: Reach::Observed,
-            driven: false,
-            pinned: false,
-        },
         is_worker: false,
         is_cross_site: key.contains('^'),
         is_without_same_site: false,
@@ -251,13 +244,7 @@ fn request(asks: &Asks, client: DocumentRecord) -> FetchRequest {
         Wants::Module => (Destination::ServiceWorker, Mode::Cors, Credentials::Omit),
     };
     let is_itself = matches!(asks.wants, Wants::Itself { .. });
-    let name = is_itself.then(|| {
-        (
-            b"Service-Worker".to_vec(),
-            b"script".to_vec(),
-            Holds::Concrete,
-        )
-    });
+    let name = is_itself.then(|| (b"Service-Worker".to_vec(), b"script".to_vec()));
     FetchRequest {
         method: "GET".to_owned(),
         url: asks.address.clone(),
@@ -268,12 +255,6 @@ fn request(asks: &Asks, client: DocumentRecord) -> FetchRequest {
         referrer_policy: client.referrer_policy,
         page_headers: name.into_iter().collect(),
         body: None,
-        body_class: Body::None,
-        provenance: Reach::Derived,
-        pinned: Pinned::Unpinned,
-        driven: Driven::Undriven,
-        address: Holds::Concrete,
-        actor: Actor::Page,
         use_cors_preflight: false,
         integrity: String::new(),
         cache_mode: match asks.is_fresh {
@@ -292,8 +273,9 @@ fn request(asks: &Asks, client: DocumentRecord) -> FetchRequest {
         travels: None,
         around: Arc::new([]),
         is_attack: false,
+        budget: None,
         user_activation: false,
-        asker: Role::Person.into(),
+        asker: Asker::Person,
         asks_redirects: is_itself,
         is_prefetch: false,
         guards: Arc::new([]),

@@ -83,6 +83,7 @@ use url::Url;
 use crate::accelerators::Command;
 use crate::document_place::DocumentPlace;
 use crate::embedder_policy;
+use crate::fetch::pace::{Budget, Fetched};
 use crate::fetch::{
     Brought, DocumentRecord, FetchId, Navigation, Outcome, Response, ZoneFetch, address_of,
     origin_of_url, serialized_origin, stated_policy,
@@ -460,6 +461,8 @@ struct Again {
 /// A page, from its visit's beginning until nothing of it runs: HTML §8.1.2 "agent clusters" has the documents of one origin in a tab in one,
 /// whose first is the one that it began with.
 struct Visited {
+    /// What its solver may have fetched, and what it had.
+    budget: Arc<Budget>,
     /// What it was asked for by, and what came.
     address: String,
     body: Vec<u8>,
@@ -1676,6 +1679,7 @@ impl Solving {
         };
         let from = page.from.and_then(|from| self.pages.get(&from));
         let new = Visited {
+            budget: Arc::default(),
             address: page.document.url().to_owned(),
             body: page.body,
             length: page.length,
@@ -3701,6 +3705,12 @@ impl Solving {
         pages.filter_map(|(id, page)| Some((*id, page.solver.as_ref()?)))
     }
 
+    /// What was fetched for the paths of a page that the visit does not take.
+    pub fn fetched(&self, id: PageId) -> Fetched {
+        let page = self.pages.get(&self.solves(id));
+        page.map_or(Fetched::default(), |page| page.budget.fetched())
+    }
+
     pub fn standing(&self, id: PageId) -> Standing {
         let id = self.solves(id);
         let page = self.pages.get(&id);
@@ -4757,7 +4767,7 @@ impl Visited {
         }
         let told = self.events.values().flat_map(|told| &told.headers);
         for (name, value) in told {
-            let is_it = |(own, of, _): &(Vec<u8>, Vec<u8>, _)| {
+            let is_it = |(own, of): &(Vec<u8>, Vec<u8>)| {
                 own.eq_ignore_ascii_case(name.as_bytes()) && of == value
             };
             request.page_headers.retain(|of| !is_it(of));
@@ -4781,6 +4791,7 @@ impl Visited {
             request.cache_mode = CacheMode::Reload;
         }
         request.is_behind = who.is_visits && !self.acts.is_empty();
+        request.budget = (!who.is_visits).then(|| self.budget.clone());
         if let Some(among) = among {
             request.around = among.origins.clone();
         }
