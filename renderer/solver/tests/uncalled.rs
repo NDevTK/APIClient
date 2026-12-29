@@ -496,10 +496,9 @@ fn a_click_behind_no_reply_sends_what_the_page_has() {
             }
         }
         let sent = explorer.records.iter();
-        let sent = sent.filter(|of| of.uncalled.is_none() && of.body.is_some());
-        let sent: Vec<_> = sent.map(|of| parts(of)[2].clone()).collect();
-        let typed = r#"{"email":"{}","role":"viewer"}"#;
-        assert!(sent.iter().any(|body| body == typed), "{sent:?}");
+        let mut sent = sent.filter(|of| of.uncalled.is_none() && of.body.is_some());
+        let sent = parts(sent.next().expect("the click leads there"));
+        assert_eq!(sent[2], r#"{"email":"{}","role":"viewer"}"#);
     }
 }
 

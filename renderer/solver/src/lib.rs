@@ -20,7 +20,6 @@ mod pictures;
 mod plan;
 mod program;
 mod protobuf;
-mod purpose;
 mod queue;
 pub mod record;
 mod recorder;

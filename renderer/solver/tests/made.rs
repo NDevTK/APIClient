@@ -24,7 +24,7 @@ fn within<T>(
     let mut explorer = Explorer::within(ceiling, &store, &markup, &Visit::of(VISIT));
     explorer.calls_uncalled = false;
     for turn in 0.. {
-        assert!(turn < 20_000, "it does not end: {script}");
+        assert!(turn < 100_000, "it does not end: {script}");
         let waits = explorer.turn(1000);
         let asks = explorer.asks();
         if asks.is_empty() && matches!(waits, Waits::Nothing | Waits::Again(4..)) {
@@ -142,7 +142,8 @@ fn a_success_costs_no_path() {
 /// Whatever a page asks of a status, one that a server can send has the answer, or the arm runs with its answer given.
 #[test]
 fn a_status_is_a_status() {
-    let script = "fetch('me').then(r => { const s = r.status;
+    // With credentials a refusal would have a visitor beside it who has another reply.
+    let script = "fetch('me', { credentials: 'omit' }).then(r => { const s = r.status;
         if (!s) print('none'); else if (s >= 500) print('server'); else if (s === 418) print('teapot');
         else if (typeof s === 'string' || s == null) print('never'); else if (s > 599) print('beyond'); else print('is'); });";
     let mut held = explore(script, 404, "", |explorer| {

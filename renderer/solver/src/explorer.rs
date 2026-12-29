@@ -15,7 +15,6 @@ use crate::network::{Given, Left, MADE, Made, Marks, Network, Requests, Then};
 use crate::person::Person;
 use crate::pictures::Pictures;
 use crate::plan::Plan;
-use crate::purpose::Purpose;
 use crate::queue::{BESIDE, Queue, Rank, To, Turn};
 use crate::record::{self, Better, Record};
 use crate::recorder::Recorder;
@@ -515,8 +514,6 @@ pub struct Explorer<'s> {
     pub(crate) uncalled: Uncalled,
     /// How many requests scripts of the page made in this turn that no path had made.
     pub(crate) asked_new: u64,
-    /// Whether this turn brought anything: a request or code that no path had come to, or a value that the page names.
-    pub(crate) has_brought: bool,
     /// The functions, by the numbers of their codes, that a path with no call of ours was in as a turn of it ended.
     /// That no path had its code before says less: calls that nobody makes come to most functions, with arguments that say nothing.
     entered: HashSet<u32>,
@@ -666,7 +663,6 @@ impl<'s> Explorer<'s> {
             known: HashSet::new(),
             uncalled: Uncalled::default(),
             asked_new: 0,
-            has_brought: false,
             entered: HashSet::new(),
             calls_uncalled: true,
             walks_at: 0,
@@ -808,6 +804,14 @@ impl<'s> Explorer<'s> {
                 || renderer_heap::taken().saturating_sub(self.heap.taken()) > self.beside)
     }
 
+    /// Whether the visit's page has still something to do before it waits, and comes to something new by it. What a visitor who was here before
+    /// does meanwhile is the same over again, and whether the server refuses the visit something is not known yet. A page that did as much for
+    /// nothing as it had done until then may go on for ever.
+    fn is_drawing(&self) -> bool {
+        let done = self.visit.as_ref().map(|of| of.stand.way.work);
+        self.idles.is_none() && done.is_some_and(|done| done < 2 * self.brought)
+    }
+
     /// Takes the next in turn on by as much work. What still waits.
     pub fn turn(&mut self, quantum: u32) -> Waits {
         if self.is_full() {
@@ -826,7 +830,8 @@ impl<'s> Explorer<'s> {
             Some(had) => had <= self.queue.now(),
         };
         let composing = self.next_composing();
-        self.queue.has_visitor(self.kept.waits());
+        let may_go = self.kept.was_let_in() || !self.is_drawing();
+        self.queue.has_visitor(self.kept.waits() && may_go);
         self.had_visit =
             composing.is_none() && self.visit.is_some() && (is_due || self.queue.is_empty());
         (self.visits, self.others) = match self.had_visit {
@@ -870,10 +875,9 @@ impl<'s> Explorer<'s> {
         }
         self.spent = work.charged();
         let asked = std::mem::take(&mut self.asked_new);
-        let has_brought = std::mem::take(&mut self.has_brought);
         self.checks_walks();
         if !self.had_visit {
-            self.queue.charge(self.price(), asked, has_brought);
+            self.queue.charge(self.price(), asked);
         } else if let Some(had) = &mut self.idles {
             *had += self.spent + BESIDE;
         }
@@ -1496,8 +1500,7 @@ impl<'s> Explorer<'s> {
                         let calls = interpret::calls(&self.world.mem, &self.world.stack);
                         let new = calls.take_while(|(code, _)| self.entered.insert(*code));
                         let is_new = new.count() > 0;
-                        let brings = is_new && here.rank.visitors.is_some();
-                        self.finds(&mut here, brings);
+                        here.brings |= is_new && here.rank.visitors.is_some();
                     }
                     self.looks_past(&here, false);
                     here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
@@ -1522,7 +1525,7 @@ impl<'s> Explorer<'s> {
                         None => {}
                     }
                     self.meets(&here, code);
-                    self.finds(&mut here, true);
+                    here.brings = true;
                     here.way.is_new = true;
                     self.called.insert(code);
                     self.is_nobodys(&here.way, code);
@@ -1744,12 +1747,6 @@ impl<'s> Explorer<'s> {
             self.counts.strayed += u32::from(aim.attack.is_none());
             self.give(&mut aim);
         }
-    }
-
-    /// The path came to something in this turn that none had come to, if it `is_new` or [`Explorer::has_brought`] says so already.
-    pub(crate) fn finds(&mut self, here: &mut Here, is_new: bool) {
-        self.has_brought |= is_new;
-        here.brings |= self.has_brought;
     }
 
     /// Lets the path rest until the request at this place is answered, or until that moment: see [`Then::Rests`].
@@ -2029,8 +2026,7 @@ impl<'s> Explorer<'s> {
         let place = interpret::asks_at(&self.world.mem, &self.world.stack);
         let place = place.unwrap_or((u32::MAX, 0));
         here.way.asked_at(place);
-        let what = || Purpose::asked(self.store, &self.world.mem, question);
-        let [no, yes] = [false, true].map(|yes| self.queue.arm_of(To::Question(place, yes), what));
+        let [no, yes] = [false, true].map(|yes| self.queue.arm(To::Question(place, yes)));
         let arm_of = |answer| if answer { yes } else { no };
         if here.others.get(number).is_some_and(|other| *other != place) {
             here.from = here.from.min(number);
