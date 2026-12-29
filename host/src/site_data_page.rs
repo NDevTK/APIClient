@@ -13,6 +13,7 @@ use url::Url;
 
 use crate::own_list::{Given, MARK, OwnList, Turned, ago};
 use crate::own_page::Plain;
+use crate::removal;
 use crate::site;
 use crate::site_store::Listed;
 
@@ -26,6 +27,24 @@ struct Row {
     bytes: u64,
     /// In seconds since 1970.
     used: u64,
+}
+
+impl Row {
+    /// What there is of it, in words.
+    fn has(&self) -> String {
+        let mut has = Vec::new();
+        if self.is_locked {
+            has.push("locked".to_owned());
+        }
+        if self.cookies > 0 {
+            let more = if self.cookies == 1 { "" } else { "s" };
+            has.push(format!("{} cookie{more}", self.cookies));
+        }
+        if self.bytes > 0 {
+            has.push(format!("{} stored", size(self.bytes)));
+        }
+        has.join(", ")
+    }
 }
 
 /// What the three stores have, by site.
@@ -83,6 +102,13 @@ impl SiteData {
         }
         data
     }
+
+    /// What the site of this host keeps, in words, which are empty for nothing. None where a store could not say.
+    pub fn of_site(&self, host: &str) -> Option<String> {
+        let is_whole = self.how.troubles.is_empty() && !self.how.has_unopened;
+        let row = self.sites.get(host).map(Row::has);
+        row.or(is_whole.then(String::new))
+    }
 }
 
 fn size(bytes: u64) -> String {
@@ -111,7 +137,13 @@ fn how(kept: Kept) -> &'static str {
     }
 }
 
-pub fn body(data: &SiteData, Turned { is_asking, .. }: Turned, now: u64) -> Given {
+/// `asks`: whether the row of a site does, as `removal` has it. Beside that one the whole page takes it back.
+pub fn body(
+    data: &SiteData,
+    Turned { is_asking, .. }: Turned,
+    asks: impl Fn(&str) -> bool,
+    now: u64,
+) -> Given {
     let mut all: Vec<_> = data.sites.iter().collect();
     all.sort_by_key(|(_, row)| std::cmp::Reverse(row.used));
     let mut body = OwnList::SiteData.head();
@@ -141,25 +173,21 @@ pub fn body(data: &SiteData, Turned { is_asking, .. }: Turned, now: u64) -> Give
     }
     all.truncate(MOST);
     for (at, (site, row)) in all.iter().enumerate() {
-        let mut has = Vec::new();
-        if row.is_locked {
-            has.push("locked".to_owned());
-        }
-        if row.cookies > 0 {
-            let more = if row.cookies == 1 { "" } else { "s" };
-            has.push(format!("{} cookie{more}", row.cookies));
-        }
-        if row.bytes > 0 {
-            has.push(format!("{} stored", size(row.bytes)));
-        }
         let used = match row.used {
             0 => String::new(),
             used => ago(now.saturating_sub(used)),
         };
+        let (class, says, around) = match asks(site) {
+            true => (
+                "row asked",
+                removal::QUESTION.to_owned(),
+                format!("<a class=beside tabindex=-1 href='#{MARK}-keep'></a>"),
+            ),
+            false => ("row", row.has(), String::new()),
+        };
         body.push_str(&format!(
-            "<div class=row><i>{used}</i><span class=page><b>{}</b><span>{}</span></span><a class=gone href='#{MARK}-no{at}'>Remove</a></div>",
+            "{around}<div class='{class}'><i>{used}</i><span class=page><b>{}</b><span>{says}</span></span><a class=gone href='#{MARK}-no{at}'>Remove</a></div>",
             Plain(site),
-            has.join(", "),
         ));
     }
     if count > MOST {
@@ -188,6 +216,7 @@ mod tests {
                 first: 0,
                 is_asking,
             },
+            |_| false,
             now,
         )
     }
