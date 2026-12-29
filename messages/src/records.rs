@@ -146,6 +146,8 @@ record! {
     /// A request that some path made, stated once for all that are the same but for the examples in it.
     pub struct Record {
         pub number: u32,
+        /// The digest of what tells its request apart: two records of one page's origin that have the same are one.
+        pub alike: u64,
         /// The record that this is another example of: the same request where a comparison of the page asked for another text of a source.
         pub example_of: Option<u32>,
         /// The number of its `Ask`, for one that was asked for.
@@ -870,6 +872,7 @@ mod tests {
                 ])
                 .unwrap(),
             }),
+            alike: 7,
             is_page: false,
             written: List::new(vec![text("PUT")]).unwrap(),
             holes: List::new(vec![Hole {
