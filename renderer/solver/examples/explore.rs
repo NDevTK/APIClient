@@ -429,5 +429,7 @@ fn main() {
         println!("{most} MB of memory at most");
     }
     println!("it ended as {end}");
+    let again = explorer.counts.again;
+    println!("{again} units of work to come back to worlds that had gone");
     println!("{count} records, {done} work");
 }

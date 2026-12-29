@@ -73,6 +73,15 @@ impl Pool {
         self.chunks.iter().sum::<usize>() * size_of::<Chunk>()
     }
 
+    fn spare(&self) -> usize {
+        let spare = self.free[WHOLE].len() * cost(WHOLE);
+        assert!(
+            spare <= self.taken(),
+            "a free block is of a chunk that was taken"
+        );
+        spare
+    }
+
     /// How many of its bytes it leaves for the steps that run once it is short.
     fn reserve(&self) -> usize {
         LEAST.max(self.ceiling / 16)
@@ -256,8 +265,12 @@ impl Arena {
     /// Whether the steps that run next have what `take` leaves to them, in whole blocks that are free or not taken yet.
     pub fn has_room(&self) -> bool {
         let pool = self.pool();
-        let free = pool.free[WHOLE].len() * cost(WHOLE);
-        pool.taken() + self.beside.load(Relaxed) + pool.reserve() <= pool.ceiling + free
+        pool.taken() + self.beside.load(Relaxed) + pool.reserve() <= pool.ceiling + pool.spare()
+    }
+
+    /// Bytes of what is taken that are whole blocks and free, which a chunk keeps that has one in use.
+    pub fn spare(&self) -> usize {
+        self.pool().spare()
     }
 
     /// Bytes taken from the system for units.
