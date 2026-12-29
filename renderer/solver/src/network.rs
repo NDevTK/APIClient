@@ -276,6 +276,7 @@ impl Requests {
 }
 
 impl Network {
+    pub fn forget_all(&mut self) { self.entries.clear(); }
     /// What a path knows that begins, by its clock, with a document whose text is still to come. That is as a request with the number 0, of which
     /// nobody is told, and whose pieces come to each path at the moment that they came.
     pub fn page(&mut self, address: &str, start: f64) -> Requests {

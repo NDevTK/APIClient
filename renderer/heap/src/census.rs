@@ -19,6 +19,43 @@ pub struct Census {
     pub runs: usize,
 }
 
+/// For one measurement: bytes of each kind of record, 0 for dead ones, 252 for values, 253 for plain and content, 254 for table nodes.
+#[derive(Default)]
+pub struct Kinds {
+    met: HashSet<u32>,
+    pub bytes: std::collections::BTreeMap<u8, usize>,
+}
+
+impl Kinds {
+    pub fn add(&mut self, heap: &Heap, root: &Root) {
+        for table in root.tables() {
+            let mut left = vec![(table.top, table.height)];
+            while let Some((unit, level)) = left.pop() {
+                if unit == ZERO || !self.met.insert(unit) {
+                    continue;
+                }
+                let bytes = cost(heap.arena.class(unit));
+                if level > 0 {
+                    *self.bytes.entry(254).or_default() += bytes;
+                    left.extend(below(&heap.arena, unit).map(|(_, unit)| (unit, level - 1)));
+                    continue;
+                }
+                match heap.arena.state(unit) & CONTENT {
+                    RECORDS => {}
+                    crate::arena::VALUES => { *self.bytes.entry(252).or_default() += bytes; continue; }
+                    _ => { *self.bytes.entry(253).or_default() += bytes; continue; }
+                }
+                let whole = packed::unpack(&heap.arena, unit);
+                let heads: Vec<_> = packed::heads(&whole).collect();
+                let all: usize = heads.iter().map(|head| head.2).sum::<usize>().max(1);
+                for (_, kind, places) in heads {
+                    *self.bytes.entry(kind).or_default() += bytes * places / all;
+                }
+            }
+        }
+    }
+}
+
 impl Census {
     /// Counts `world` and `roots`. A record of type `T` lives if `lives` says so, any other if it was not reclaimed.
     pub fn of<'a, T: Record + ?Sized>(
