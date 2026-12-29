@@ -312,6 +312,8 @@ pub enum At {
 pub struct Record {
     /// Its number in the document.
     pub number: u32,
+    /// The digest of what tells its request apart, the same in every run of the page: see `alike.rs`.
+    pub alike: u64,
     /// The record that this is another example of: the same request where a comparison of the page asked for another text of a source.
     pub example_of: Option<u32>,
     /// The request that was asked for, where the solver asked for one.
@@ -348,25 +350,27 @@ pub struct Record {
 impl Record {
     /// The values in it that no source has a part in, those of its query as they are read there, and that the page's code has as a constant, or that
     /// stand in one.
-    pub(crate) fn written_values(&self, is_written: impl Fn(&String) -> bool) -> BTreeSet<String> {
+    pub(crate) fn written_values(
+        &self,
+        is_written: impl Fn(&str) -> bool,
+        is_pair: impl Fn(&str) -> bool,
+    ) -> BTreeSet<String> {
         let own = |run: &Run| run.text.clone().filter(|_| run.from.is_empty());
         let query = self.address.iter().filter_map(own).flat_map(|text| {
-            // The page wrote the address as it is, or what of it stands behind its document's.
-            let query = text.find('?').unwrap_or(text.len());
-            let slashes = text[..query].match_indices('/').map(|(at, _)| at);
-            let begins = slashes.flat_map(|at| [at, at + 1]).chain([0, query]);
-            let mut begins = begins.filter(|at| *at < text.len());
-            let is_whole = begins.any(|at| is_written(&text[at..].to_owned()));
             // A part without a `?` may stand in the query all the same: its pieces are texts of the page's too.
-            let text = text.rsplit('?').next().unwrap_or_default().to_owned();
-            let text = text.split('#').next().unwrap_or_default().to_owned();
-            let values = form::parsed(&text).map(|(_, value)| value);
-            let values = values.filter(|value| is_whole || is_written(value));
-            values.collect::<Vec<_>>()
+            let text = text.rsplit('?').next().unwrap_or_default();
+            let text = text.split('#').next().unwrap_or_default();
+            let of = |pair: &str| {
+                let (_, value) = form::parsed(pair).next()?;
+                (is_pair(pair) || is_written(&value)).then_some(value)
+            };
+            text.split('&').filter_map(of).collect::<Vec<_>>()
         });
         let skipped = self.method.len() + self.address.len();
         let others = self.each().skip(skipped).filter_map(|(run, _)| own(run));
-        query.chain(others.filter(&is_written)).collect()
+        query
+            .chain(others.filter(|text| is_written(text)))
+            .collect()
     }
 
     /// Its runs by their numbers: the method's, the address's, those of the headers, and of the body, a name's before its value's and that before
