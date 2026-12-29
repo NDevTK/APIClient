@@ -2,7 +2,7 @@
 
 use crate::fragment::Point;
 use crate::order::{Found, Stuck};
-use crate::place::{Laid, scrolls_to};
+use crate::place::{Held, Laid, scrolls_to};
 use crate::unit::LayoutUnit;
 use renderer_dom::Node;
 use renderer_heap::Ref;
@@ -23,6 +23,15 @@ pub struct Scroller {
     was: Point,
     /// How far it can be scrolled at the least and at the most.
     pub ends: [Point; 2],
+}
+
+/// A box that sticks: its transform, that of what is in the box that scrolls it, or none for the window, and what holds it where that is
+/// not scrolled: along each axis the two of a `Held`, that of its end first, in pixels.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Sticks {
+    pub transform: u32,
+    pub by: Option<u32>,
+    pub held: [[Option<[f64; 2]>; 2]; 2],
 }
 
 fn less(a: Point, b: Point) -> Point {
@@ -56,9 +65,19 @@ impl Scrolls {
         boxes.chain(stuck).for_each(|of| *of = number(*of));
     }
 
-    /// The transforms of what sticks.
-    pub fn stuck(&self) -> impl Iterator<Item = u32> + '_ {
-        self.stuck.iter().map(|of| of.transform)
+    pub fn stuck(&self) -> impl Iterator<Item = Sticks> + '_ {
+        self.stuck.iter().map(|of| {
+            let by = of.by.map(|by| &self.boxes[by as usize]);
+            let was = by.map_or(self.window, |by| by.was);
+            Sticks {
+                transform: of.transform,
+                by: by.map(|by| by.transform),
+                held: [0, 1].map(|axis: usize| {
+                    let Held { end, start } = of.held[axis].before(was[axis]);
+                    [end, start].map(|of| of.map(|of| of.map(LayoutUnit::pixels)))
+                }),
+            }
+        })
     }
 
     /// Whether no transform moves something as it is to be moved: it sticks in another that does.

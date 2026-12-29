@@ -131,6 +131,12 @@ impl Within {
         if style.position != Position::Sticky {
             return at;
         }
+        let by = self.held(style, size, at);
+        [0, 1].map(|axis: usize| at[axis] + by[axis].moved(LayoutUnit::ZERO))
+    }
+
+    /// What holds a box, which would be `at` a place, along each axis.
+    pub fn held(self, style: &BoxStyle, size: Point, at: Point) -> [Held; 2] {
         let ([port, seen], [block, whole]) = (self.port, self.block);
         let zero = LayoutUnit::ZERO;
         let inset = |side: usize, axis: usize| {
@@ -143,19 +149,50 @@ impl Within {
         };
         [(LEFT, RIGHT), (TOP, BOTTOM)].map(|(start, end)| {
             let axis = usize::from(start == TOP);
-            let mut at = at[axis];
-            if let Some(inset) = inset(end, axis) {
-                let over = port[axis] + seen[axis] - inset - size[axis] - at;
-                let room = block[axis] + margin(start) - at;
-                at += over.min(zero).max(room.min(zero));
+            let at = at[axis];
+            Held {
+                end: inset(end, axis).map(|inset| {
+                    let over = port[axis] + seen[axis] - inset - size[axis] - at;
+                    [over, block[axis] + margin(start) - at]
+                }),
+                start: inset(start, axis).map(|inset| {
+                    let room = block[axis] + whole[axis] - margin(end) - size[axis] - at;
+                    [port[axis] + inset - at, room]
+                }),
             }
-            if let Some(inset) = inset(start, axis) {
-                let over = port[axis] + inset - at;
-                let room = block[axis] + whole[axis] - margin(end) - size[axis] - at;
-                at += over.or_zero().min(room.or_zero());
-            }
-            at
         })
+    }
+}
+
+/// What holds a box that sticks along one axis: for an inset of its end and of its start how far it would have to be moved to be inside of
+/// that, and how far it may be, by its containing block. The first is more by as much as what it sticks to is scrolled.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct Held {
+    pub end: Option<[LayoutUnit; 2]>,
+    pub start: Option<[LayoutUnit; 2]>,
+}
+
+impl Held {
+    /// How far the box is moved once that is scrolled so much further.
+    pub fn moved(self, further: LayoutUnit) -> LayoutUnit {
+        let zero = LayoutUnit::ZERO;
+        let back = self.end.map_or(zero, |[over, room]| {
+            (over + further).min(zero).max(room.min(zero))
+        });
+        let on = self.start.map_or(zero, |[over, room]| {
+            let [over, room] = [over + further - back, room - back];
+            over.or_zero().min(room.or_zero())
+        });
+        back + on
+    }
+
+    /// The same said of what is scrolled so much less.
+    pub fn before(self, further: LayoutUnit) -> Held {
+        let of = |of: Option<[LayoutUnit; 2]>| of.map(|[over, room]| [over - further, room]);
+        Held {
+            end: of(self.end),
+            start: of(self.start),
+        }
     }
 }
 

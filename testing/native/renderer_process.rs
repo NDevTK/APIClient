@@ -1100,6 +1100,7 @@ fn stand_in(mode: &str) -> ! {
             lines: List::new(Vec::new()).expect("none"),
             letters: List::new(Vec::new()).expect("none"),
             scrollers: List::new(Vec::new()).expect("none"),
+            stickies: List::new(Vec::new()).expect("none"),
             layers: List::new(vec![layer]).expect("one"),
             tiles: List::new(vec![tile]).expect("short"),
             backdrops: List::new(Vec::new()).expect("none"),

@@ -4,11 +4,12 @@
 
 use crate::hands::Hands;
 use crate::images::Files;
-use crate::layers::{Layer, Layers, Moving, area, layers};
+use crate::layers::{Layer, Layers, Moving, area, layers, under};
 use crate::vectors::Vectors;
 use apiclient_messages::picture::{
-    Area, Backdrop, Cut, Embed, Frame, Ground, Group, HOLDS, LETTERS, LINES, Layer as LayerOf,
-    Letter, Line, Number, Scroller, Step, TILE, TILE_BYTES, Tile as Place, UNSHOWN, Wanted, Writes,
+    Area, Backdrop, Cut, Embed, Frame, Ground, Group, HOLDS, Held, LETTERS, LINES,
+    Layer as LayerOf, Letter, Line, Number, Scroller, Step, TILE, TILE_BYTES, Tile as Place,
+    UNSHOWN, Wanted, Writes,
 };
 use apiclient_messages::windows::Navigable;
 use apiclient_messages::{Document, List, ToHost};
@@ -278,7 +279,7 @@ impl Now {
         holds.extend(others.map(|(_, of)| (of.port, space(of))));
         let at_of = (layers.scrollers.iter())
             .map(|of| scrolled_at(&areas[of.area], &transforms[of.transform as usize].matrix));
-        let at_of = at_of.collect();
+        let at_of: Vec<[f32; 2]> = at_of.collect();
         let [opacities, of_groups] = opacities(&layers, &faded);
         // What is in a box that scrolls may be more than the page.
         let most = layers.scrollers.iter().map(|of| areas[of.area].size);
@@ -290,6 +291,7 @@ impl Now {
         let picture = Arc::new(picture);
         let below = Kept::of(&layers, &picture);
         let embeds = embeds(&list, &layers, scrolled);
+        sticks_as_the_page(&layers, &transforms, scrolled, &at_of);
         Now {
             at,
             embeds,
@@ -439,7 +441,7 @@ impl Now {
                 let area = &self.areas[self.layers.scrollers[at].area];
                 at_of[at] = scrolled_at(area, matrix);
             }
-            own.is_none()
+            own.is_none() && self.layers.stuck.of(*transform).is_none()
         });
         moves.opacities.retain(|(group, opacity)| {
             let mut layers = self.layers.all.iter();
@@ -468,6 +470,7 @@ impl Now {
         };
         let below = Kept::of(&self.layers, &picture);
         let embeds = embeds(&list, &self.layers, further.scrolled);
+        sticks_as_the_page(&self.layers, &transforms, further.scrolled, &at_of);
         Now {
             at,
             embeds,
@@ -604,18 +607,23 @@ impl Now {
 
     /// What moves a layer: whether it stands still, and the element whose box scrolls it.
     fn ground(&self, layer: &Layer) -> (bool, Option<Ref<Node>>) {
-        let of = match layer.on {
+        let of = match *self.under(layer) {
             Ground::Window => return (true, None),
-            Ground::Page => return (false, None),
+            Ground::Page | Ground::Sticky { .. } => return (false, None),
             Ground::Scroller { at } => &self.layers.scrollers[at as usize],
         };
         (false, Some(self.areas[of.area].of))
     }
 
+    /// The ground that a layer is on, or that this one sticks to: a tile of a layer that sticks has its place there.
+    fn under<'a>(&'a self, layer: &'a Layer) -> &'a Ground {
+        under(&layer.on, &self.layers.stuck.all)
+    }
+
     /// How large all is that a layer may show.
     fn size_of(&self, layer: &Layer) -> [u32; 2] {
-        match layer.on {
-            Ground::Window | Ground::Page => self.size,
+        match *self.under(layer) {
+            Ground::Window | Ground::Page | Ground::Sticky { .. } => self.size,
             Ground::Scroller { at } => {
                 let of = &self.layers.scrollers[at as usize];
                 self.areas[of.area].size.map(|side| side as u32)
@@ -635,6 +643,32 @@ impl Now {
             right: x + wide + more * wide,
             bottom: y + high + more * high,
         })
+    }
+
+    /// Where something that sticks would stand of which some is seen in an area of its ground, as far as that is scrolled there.
+    fn of_stuck(&self, sticky: usize, area: &Area) -> Area {
+        let of = &self.layers.stuck.all[sticky];
+        let port = match of.on {
+            Ground::Scroller { at } => {
+                let port = self.layers.scrollers[at as usize].port;
+                [port.right - port.left, port.bottom - port.top]
+            }
+            _ => self.window.map(|side| side as f32),
+        };
+        let along = |held: &Held, [from, to]: [u32; 2], port: f32| {
+            let last = (f64::from(to) - f64::from(port)).max(from.into());
+            // It goes on as much as the ground does at the most, so that it is moved least where that begins.
+            let [least, most] = [f64::from(from), last].map(|at| held.moved(at));
+            [f64::from(from) - most, f64::from(to) - least].map(|at| at.max(0.0) as u32)
+        };
+        let [left, right] = along(&of.across, [area.left, area.right], port[0]);
+        let [top, bottom] = along(&of.down, [area.top, area.bottom], port[1]);
+        Area {
+            left,
+            top,
+            right,
+            bottom,
+        }
     }
 
     /// Where the corner of what a layer shows is in the picture.
@@ -843,6 +877,31 @@ impl Mapped {
     }
 }
 
+/// The window moves what sticks to where the page has it, but for the part of a pixel that the page may be scrolled by.
+fn sticks_as_the_page(
+    layers: &Layers,
+    transforms: &[Transform],
+    scrolled: [u32; 2],
+    at_of: &[[f32; 2]],
+) {
+    for (transform, at) in &layers.stuck.transforms {
+        let of = &layers.stuck.all[*at as usize];
+        let by = match of.on {
+            Ground::Scroller { at } => at_of[at as usize].map(f64::from),
+            _ => scrolled.map(f64::from),
+        };
+        let own = &transforms[*transform as usize].matrix;
+        let is = [own.e, own.f].map(f64::from);
+        let moved = [of.across.moved(by[0]), of.down.moved(by[1])];
+        debug_assert!(
+            is.iter()
+                .zip(&moved)
+                .all(|(is, own)| (is - own).abs() <= 1.0),
+            "what sticks is at {is:?} on the page and at {moved:?} in the window, by {of:?} scrolled {by:?}"
+        );
+    }
+}
+
 /// All of a picture that is so large.
 fn all(size: [u32; 2]) -> Part {
     Part {
@@ -1033,8 +1092,8 @@ impl Drawing {
                 continue;
             }
             let own;
-            let (seen, all) = match layer.on {
-                Ground::Window => (&window, &window),
+            let (mut seen, mut all) = match *now.under(layer) {
+                Ground::Window | Ground::Sticky { .. } => (&window, &window),
                 Ground::Page => (&around(&wants.seen), &wants.all),
                 Ground::Scroller { at } => {
                     let (of, at) = (now.ground(layer).1, at as usize);
@@ -1048,6 +1107,11 @@ impl Drawing {
                     (&own[0], &own[1])
                 }
             };
+            let of_stuck;
+            if let Ground::Sticky { at } = layer.on {
+                of_stuck = [seen, all].map(|area| now.of_stuck(at as usize, area));
+                (seen, all) = (&of_stuck[0], &of_stuck[1]);
+            }
             for [column, row] in tiles_of(all, now.size_of(layer)) {
                 let at = [number, column, row];
                 let is_seen = has(seen, [column, row]);
@@ -1132,6 +1196,7 @@ impl Drawing {
             letters: page.letters(),
             ground: now.ground,
             scrollers: List::new(scrollers).expect("no more than that"),
+            stickies: List::new(now.layers.stuck.all.clone()).expect("no more than that"),
             layers: List::new(layers.collect()).expect("no more than that"),
             groups: List::new(groups.collect()).expect("no more than there are layers"),
             tiles: List::new(tiles.collect()).expect("each has a place of its own"),
