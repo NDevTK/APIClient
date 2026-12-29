@@ -131,11 +131,9 @@ impl Drop for Parted {
 struct Turn {
     young: u64,
     fresh: usize,
-    unpacked: u64,
     /// The depth of the stack below which nothing was written since the last trace.
     traced: u64,
     written: Vec<u64>,
-    loose: Vec<u64>,
     /// `Stack::aside`.
     aside: Vec<(u64, u64)>,
 }
@@ -151,7 +149,6 @@ impl Turn {
     fn none(next: u64, stood: Stood) -> Turn {
         Turn {
             young: next,
-            unpacked: next / PLACES,
             traced: stood.base,
             ..Turn::default()
         }
@@ -377,29 +374,8 @@ impl World {
         self.part()
     }
 
-    /// Reclaims and packs what the world made and wrote since the last fork, before it stands aside for long. A switch
-    /// alone does not, since a world that soon runs again would unpack what it writes.
-    pub fn slim(&mut self) {
-        self.slim_holding(&|_| Vec::new());
-    }
-
-    /// `slim` for a replay: see `collect_holding`.
-    #[doc(hidden)]
-    pub fn slim_holding(&mut self, held: &dyn Fn(bool) -> Vec<Value>) {
-        self.collect_holding(held);
-        self.pack();
-    }
-
-    /// Writes the stack to its table and packs everything.
-    fn pack(&mut self) -> Stood {
-        let stood = self.stack.settle(&mut self.mem);
-        self.stack.pack(&mut self.mem);
-        self.mem.pack();
-        stood
-    }
-
     fn part(&mut self) -> Root {
-        let stood = self.pack();
+        let stood = self.stack.settle(&mut self.mem);
         self.mem.forget();
         let parted = Arc::new(Parted {
             at: self.mem.next,
@@ -453,10 +429,8 @@ impl World {
         let turn = Turn {
             young: self.mem.young,
             fresh: self.mem.fresh,
-            unpacked: self.mem.unpacked,
             traced: self.stack.traced.min(stood.base),
             written: std::mem::take(&mut self.mem.written),
-            loose: std::mem::take(&mut self.mem.loose),
             aside: std::mem::take(&mut self.stack.aside),
         };
         let (records, seen) = self.mem.hand_over();
@@ -487,9 +461,7 @@ impl World {
         self.mem.young = turn.young;
         self.mem.fresh = turn.fresh;
         self.mem.room = YOUNG;
-        self.mem.unpacked = turn.unpacked;
         self.mem.written = turn.written;
-        self.mem.loose = turn.loose;
         self.stack.aside = turn.aside;
         self.anchor = rest.anchor;
         self.parted = rest.parted;
