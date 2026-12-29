@@ -1,6 +1,7 @@
 //! The page as a visitor has it who was here before.
 
 use renderer_page::Visit;
+use renderer_solver::record::Record;
 use renderer_solver::{Came, Explorer, Waits};
 
 const ADDRESS: &str = "https://a.test/p/";
@@ -156,4 +157,65 @@ fn a_page_ends_behind_its_visitor() {
         }
     }
     assert_eq!(explorer.records.len(), 1);
+}
+
+/// A number of which the path knows no more than where it lies is one that lies there, where the page has a timer wait so long.
+#[test]
+fn a_number_that_nobody_knows_is_waited_for() {
+    let script =
+        "if (localStorage.getItem('seen')) fetch('session').then(r => r.json()).then(got => {
+            const ends = got.ends ?? 0;
+            if (ends > 10 && ends < 1000) setTimeout(() => fetch('renewed'), ends - 5);
+        })";
+    let store = renderer_page::asked_store();
+    let markup = format!("<!doctype html><body><script>{script}</script>");
+    let visit = [("location.href", ADDRESS), ("window.name", "")];
+    let mut explorer = Explorer::new(&store, &markup, &Visit::of(&visit));
+    while !matches!(explorer.turn(1000), Waits::Nothing | Waits::Again(4..)) {
+        for ask in explorer.asks() {
+            explorer.came(ask.number, Came::Unsent);
+        }
+    }
+    let gaps: Vec<&str> = explorer.ended.iter().filter_map(|end| end.gap).collect();
+    assert_eq!(gaps, [""; 0]);
+}
+
+/// How much work was done until the page asked for this address.
+fn work_until(script: &str, address: &str) -> u64 {
+    let store = renderer_page::asked_store();
+    let markup = format!("<!doctype html><body><script>{script}</script>");
+    let visit = [("location.href", ADDRESS), ("window.name", "")];
+    let mut explorer = Explorer::new(&store, &markup, &Visit::of(&visit));
+    let mut work = 0;
+    let address = format!("{ADDRESS}{address}");
+    let is_it = |of: &Record| of.address[0].text.as_deref() == Some(&address[..]);
+    while !explorer.records.iter().any(is_it) {
+        let waits = explorer.turn(1000);
+        assert!(!matches!(waits, Waits::Nothing), "it never asked for that");
+        work += explorer.spent();
+        for ask in explorer.asks() {
+            explorer.came(ask.number, Came::Unsent);
+        }
+    }
+    work
+}
+
+/// A page that renews its session with each reply comes to nothing new, for ever, and what else a visitor may find there does not wait for it.
+#[test]
+fn who_renews_a_session_for_ever_has_few_turns() {
+    let slow = "if (localStorage.getItem('plan')) {
+            let steps = 0; const step = () => {
+                for (let i = 0; i < 3000; i++) {}
+                if (++steps < 40) setTimeout(step, 10); else fetch('deep'); };
+            step(); }";
+    let renews = "const renew = async () => {
+            const s = await (await fetch('session')).json(); const ends = s.ends ?? 0; if (ends > 10) setTimeout(renew, ends - 5); };
+        if (localStorage.getItem('token')) renew(); else ";
+    let alone = work_until(slow, "deep");
+    let beside = work_until(&format!("{renews}\n{slow}"), "deep");
+    // The visit has every other turn, and what stands behind an item half a share.
+    assert!(
+        beside < alone * 5 / 2,
+        "{beside} units of work, and {alone} alone"
+    );
 }
