@@ -11,6 +11,7 @@
 
 mod again;
 mod composing;
+mod dragging;
 mod exchange;
 mod fit;
 mod frames;
@@ -87,6 +88,7 @@ use crate::visit;
 use apiclient_zone::chrome_request::CacheMode;
 
 pub use composing::{Composed, Renewed, Set};
+pub use dragging::{Drag, Given};
 pub use frames::Framed;
 use frames::{Around, Container, Far, Going};
 use history::Coming;
@@ -639,6 +641,11 @@ pub struct Solving {
     acts_at: u32,
     hand: VecDeque<Passing>,
     held: Option<Held>,
+    /// What the person drags, and where they had the pointer last, with the buttons that were down behind that.
+    drag: Option<Drag>,
+    /// What the person let go of over a document that is to have its files first.
+    falls: Option<Given>,
+    last_pointer: Option<(apiclient_messages::visit::Pointer, u32)>,
     /// What the person did with the pointer, and when, behind a press whose document is not known yet: see `Solving::keeps_behind`.
     behind: VecDeque<(Root, Input, Instant)>,
     /// When they did what they are told of now, where that is not just now.
@@ -1975,6 +1982,12 @@ impl Solving {
     }
 
     fn gives_person(&mut self, (id, document): Root, mut input: Input) -> bool {
+        if let Input::Pointer { pointer } = &input {
+            self.last_pointer = Some((pointer.clone(), pointer.buttons));
+            if self.drags_on((id, document), pointer) {
+                return true;
+            }
+        }
         if let Input::Pointer { pointer } = &mut input {
             self.acts_at += 1;
             pointer.number = self.acts_at;
@@ -2467,6 +2480,7 @@ impl Solving {
             }
         }
         if is_gone {
+            self.drag_loses(who.page);
             self.pages.remove(&who.page);
         }
         for root in std::mem::take(&mut heard.left) {
@@ -2803,15 +2817,15 @@ impl Solving {
         }
     }
 
-    /// A document of this page did this to the local storage of its origin, by the key that `of` gives a document and the site of its tab.
+    /// A document of this page, or the person where there is none, did this to what a storage key has, by the key that `of` gives a document and the site of its tab.
     pub fn stored(
         &mut self,
-        by: PageId,
+        by: Option<PageId>,
         stores: &Stores,
         mut is_its: impl FnMut(&DocumentRecord, &Site) -> bool,
     ) {
         let mut all = Vec::new();
-        for (id, page) in self.pages.iter().filter(|(id, _)| **id != by) {
+        for (id, page) in self.pages.iter().filter(|(id, _)| Some(**id) != by) {
             let Some(visit) = page.visit.as_ref() else {
                 continue;
             };
@@ -3275,16 +3289,6 @@ impl Solving {
             page.replay.answered(place, answer.clone(), took, None);
         }
         page.answers(owed.who.is_visits, &owed.asked, answer, took);
-    }
-
-    /// The person took away all that the sites keep.
-    pub fn forget_caches(&mut self) {
-        let change = caches::Change::Ends;
-        let stores = Stores::Caches { change };
-        let pages = self.pages.iter();
-        let all = pages.flat_map(|(id, page)| page.roots.keys().map(|root| (*id, *root)));
-        let all = all.map(|root| (root, stores.clone())).collect();
-        self.tells_stores(all);
     }
 
     /// The fetch for a request ended.

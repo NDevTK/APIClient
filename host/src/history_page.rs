@@ -1,19 +1,13 @@
-//! The list of the pages that the person visited, in a tab: a document of the browser's own (own_page.rs), so that a title that a site wrote
-//! is drawn by a process that has nothing. A press on a link of it comes back as an address with a word behind `#`, which names a row of the
-//! list as it was given last, and nothing else.
+//! The list of the pages that the person visited (own_list.rs).
 //!
-//! Residual. Not covered: a search in the list, which the address bar has; a visit for each time of a page, of which the last alone is shown; and
-//! a row that opens in a tab of its own by Ctrl or the middle button. The next diff builds: the last, from the press that the window heard.
-//! Absence shows as: Ctrl and a press that leave the list.
+//! Residual. Not covered: a visit for each time of a page, of which the last alone is shown. The next diff builds: a row for each. Absence shows
+//! as: a page that was read each day of a week and stands under the last alone.
 
-use apiclient_sandbox::pump::Pump;
+use apiclient_seal::profile_files::Standing;
 
 use crate::history_store::HistoryStore;
-use crate::own_page::{OwnPage, Plain, Written};
-use crate::solving::Solving;
-
-const ADDRESS: &str = "https://history.invalid/";
-const DOCUMENT: &str = include_str!("history_page/history.html");
+use crate::own_list::{Given, MARK, OwnList, Turned, ago};
+use crate::own_page::Plain;
 
 /// How many pages are on one side of the list.
 const SIDE: usize = 150;
@@ -26,142 +20,41 @@ const AGES: [(u64, &str); 4] = [
     (u64::MAX, "Before that"),
 ];
 
-pub struct HistoryPage {
-    pub own: OwnPage,
-    /// How many pages stand before the first of the list.
-    first: usize,
-    /// It asks whether all of it is to go.
-    is_asking: bool,
-    /// What it was given last, and by how many lists before. The links name its rows, whose addresses are kept with it.
-    given: Given,
-    count: u64,
-    late: Option<Given>,
-}
-
-/// A list with what is asked beside it.
-#[derive(Default, PartialEq, Eq)]
-struct Given {
-    rows: Vec<String>,
-    body: String,
-    /// Whether it asks if all of it is to go, which it does by an answer to that alone.
-    is_question: bool,
-}
-
-/// What the person asks of it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Asked {
-    Goes(String),
-    Forgets(String),
-    /// Another side of the list was chosen, or whether all of it goes is asked.
-    Turns,
-    /// All of it goes, with the tabs of the last session.
-    Clears,
-}
-
-impl Default for HistoryPage {
-    fn default() -> HistoryPage {
-        HistoryPage {
-            own: OwnPage::of(Written {
-                name: "history",
-                address: ADDRESS,
-                document: DOCUMENT,
-            }),
-            first: 0,
-            is_asking: false,
-            given: Given::default(),
-            count: 0,
-            late: None,
+/// What is wrong with the files of the visits, or of the tabs of the last session.
+fn wrong(standing: Standing) -> &'static str {
+    match standing {
+        Standing::Kept => "",
+        Standing::Unopened => {
+            "<div class='how wrong'>The pages that you visited before, or the tabs of the last session, are in a file that could not be opened. It stays as it is, and what you visit now is forgotten when the browser closes. \u{201c}Remove all\u{201d} deletes it.</div>"
+        }
+        Standing::NoKey => {
+            "<div class='how wrong'>Your system gives no key for the pages that you visit, so they are forgotten when the browser closes.</div>"
+        }
+        Standing::Failing => {
+            "<div class='how wrong'>The disk did not take what was written last of the pages that you visit.</div>"
         }
     }
 }
 
-impl HistoryPage {
-    /// Its process ended.
-    pub fn ended(&mut self) {
-        self.own.ended();
-        self.given = Given::default();
-    }
-
-    /// No tab before the person has it.
-    pub fn leaves(&mut self, solving: &mut Solving) {
-        if self.own.leaves(solving) {
-            (self.first, self.is_asking, self.late) = (0, false, None);
-            self.given = Given::default();
-        }
-    }
-
-    /// Has it show the pages in an area of this size.
-    pub fn show(
-        &mut self,
-        (pump, solving): (&Pump, &mut Solving),
-        history: &HistoryStore,
-        size: ([u32; 2], f64),
-        now: u64,
-    ) {
-        if self.own.stands((pump, solving), size) {
-            let new = body(history, (self.first, self.is_asking), now);
-            if new != self.given {
-                self.late = Some(new);
-            }
-            self.goes_on(solving);
-        }
-    }
-
-    /// Gives it the list that waits, once it is through with the one before.
-    pub fn goes_on(&mut self, solving: &mut Solving) {
-        if self.late.is_some() && self.own.is_ready(solving) {
-            self.given = self.late.take().expect("just seen");
-            self.count += 1;
-            let markup = self.given.body.replace(MARK, &self.count.to_string());
-            self.own.fill(solving, vec![("", vec![markup])], "");
-        }
-    }
-
-    /// What the words of a link ask. None for those of no link of the list that is there.
-    pub fn asked(&mut self, words: &str) -> Option<Asked> {
-        let (count, word) = words.split_once('-')?;
-        if count.parse() != Ok(self.count) {
-            return None;
-        }
-        let row = |at: &str| self.given.rows.get(at.parse::<usize>().ok()?).cloned();
-        match word {
-            "all" => self.is_asking = true,
-            "keep" => self.is_asking = false,
-            "clear" if self.given.is_question => {
-                (self.first, self.is_asking) = (0, false);
-                return Some(Asked::Clears);
-            }
-            "newer" => self.first = self.first.saturating_sub(SIDE),
-            "older" if self.given.rows.len() == SIDE => self.first += SIDE,
-            _ => {
-                return match word.split_at_checked(2)? {
-                    ("go", at) => row(at).map(Asked::Goes),
-                    ("no", at) => row(at).map(Asked::Forgets),
-                    _ => None,
-                };
-            }
-        }
-        Some(Asked::Turns)
-    }
-}
-
-/// What stands for the number of the list in its links until it is given.
-const MARK: &str = "\u{1}";
-
-/// One side of the list.
-fn body(history: &HistoryStore, (first, is_asking): (usize, bool), now: u64) -> Given {
+/// One side of the list. `kept`: how the files of the visits and of the last tabs stand.
+pub fn body(history: &HistoryStore, kept: [Standing; 2], turned: Turned, now: u64) -> Given {
+    let Turned { first, is_asking } = turned;
     let mut all: Vec<_> = history.pages().collect();
     all.sort_by_key(|(_, page)| std::cmp::Reverse(page.last()));
     let count = all.len();
     let side: Vec<_> = all.into_iter().skip(first).take(SIDE).collect();
-    let mut body = "<h1>History</h1>".to_owned();
+    let mut body = OwnList::History.head();
+    let is_wrong = kept.into_iter().find(|of| *of != Standing::Kept);
+    let is_wrong = is_wrong.unwrap_or(Standing::Kept);
+    body.push_str(wrong(is_wrong));
     if side.is_empty() {
         body.push_str("<p>The pages that you visit in this window will stand here.</p>");
-    } else if is_asking {
+    }
+    if is_asking {
         body.push_str(&format!(
-            "<div class=ask><p>Remove all {count} pages with their visits, and the tabs of the last session? Cookies, the cache and the zoom of each site stay.</p><div class=pages><a href='#{MARK}-clear'>Remove all</a><a href='#{MARK}-keep'>Keep them</a></div></div>"
+            "<div class=ask><p>Remove all {count} pages with their visits, and the tabs of the last session? Cookies, site data and the zoom of each site stay.</p><div class=pages><a href='#{MARK}-clear'>Remove all</a><a href='#{MARK}-keep'>Keep them</a></div></div>"
         ));
-    } else {
+    } else if count > 0 || is_wrong == Standing::Unopened {
         body.push_str(&format!(
             "<div class=pages><a href='#{MARK}-all'>Remove all\u{2026}</a></div>"
         ));
@@ -189,11 +82,10 @@ fn body(history: &HistoryStore, (first, is_asking): (usize, bool), now: u64) -> 
             Plain(address),
         ));
     }
-    let turns = [
-        (first > 0, "newer", "Newer"),
-        (first + SIDE < count, "older", "Older"),
-    ];
-    let turns = turns.iter().filter(|(is, ..)| *is);
+    let newer = (first > 0).then(|| first.saturating_sub(SIDE));
+    let older = Some(first + SIDE).filter(|first| *first < count);
+    let turns = [(newer, "newer", "Newer"), (older, "older", "Older")];
+    let turns = turns.iter().filter(|(first, ..)| first.is_some());
     let turns: String = turns
         .map(|(_, word, says)| format!("<a href='#{MARK}-{word}'>{says}</a>"))
         .collect();
@@ -205,19 +97,9 @@ fn body(history: &HistoryStore, (first, is_asking): (usize, bool), now: u64) -> 
         rows: addresses.collect(),
         body,
         is_question: is_asking,
+        newer,
+        older,
     }
-}
-
-/// How long ago so many seconds are.
-fn ago(seconds: u64) -> String {
-    let (count, of) = match seconds {
-        0..60 => return "now".to_owned(),
-        60..3600 => (seconds / 60, "minute"),
-        3600..86_400 => (seconds / 3600, "hour"),
-        _ => (seconds / 86_400, "day"),
-    };
-    let more = if count == 1 { "" } else { "s" };
-    format!("{count} {of}{more} ago")
 }
 
 #[cfg(test)]
@@ -225,43 +107,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_row_is_asked_for_by_its_number_alone() {
-        let path = std::env::temp_dir().join(format!("history-page-{}", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        let mut history = HistoryStore::at(&path, 0);
+    fn each_side_has_its_pages_under_how_long_ago_they_were() {
+        let mut history = HistoryStore::none();
         for at in 0..SIDE as u64 + 1 {
             history.visits(&format!("https://a.test/{at}"), false, at);
         }
         history.is_titled("https://a.test/150", "<b>one</b>");
-        std::fs::remove_file(&path).expect("it was written");
-        let mut page = HistoryPage::default();
-        let given = |page: &mut HistoryPage, now| {
-            page.given = body(&history, (page.first, page.is_asking), now);
-            page.count += 1;
-            page.given.body.clone()
+        let given = |first, is_asking, now| {
+            let turned = Turned { first, is_asking };
+            super::body(&history, [Standing::Kept; 2], turned, now)
         };
-        let first = given(&mut page, 150 + 7200);
-        assert!(first.contains("<h2>The last 24 hours</h2>"));
-        assert!(first.contains("<i>2 hours ago</i>"));
-        assert!(first.contains("<b>&lt;b&gt;one&lt;/b&gt;</b><span>https://a.test/150</span>"));
-        assert!(first.contains("-older'") && !first.contains("-newer'"));
-        let asked = |page: &mut HistoryPage, word: &str| page.asked(word);
-        let there = "https://a.test/149".to_owned();
-        assert_eq!(asked(&mut page, "1-go1"), Some(Asked::Goes(there.clone())));
-        assert_eq!(asked(&mut page, "1-no1"), Some(Asked::Forgets(there)));
-        for word in ["2-go1", "1-go150", "1-newest", "go1", "1-g"] {
-            assert_eq!(asked(&mut page, word), None, "{word}");
-        }
-        assert_eq!(asked(&mut page, "1-older"), Some(Asked::Turns));
-        let second = given(&mut page, 150);
-        assert!(second.contains("https://a.test/0<") && second.contains("-newer'"));
-        assert_eq!(asked(&mut page, "2-older"), None);
-        // All of it goes by a second press alone.
-        assert_eq!(asked(&mut page, "2-clear"), None);
-        assert_eq!(asked(&mut page, "2-all"), Some(Asked::Turns));
-        assert_eq!(asked(&mut page, "2-clear"), None, "nobody was asked yet");
-        let third = given(&mut page, 150);
-        assert!(third.contains("Cookies, the cache") && third.contains("-keep'"));
-        assert_eq!(asked(&mut page, "3-clear"), Some(Asked::Clears));
+        let Given { rows, body, .. } = given(0, false, 150 + 7200);
+        assert_eq!((rows.len(), &rows[1][..]), (SIDE, "https://a.test/149"));
+        assert!(body.contains("<h2>The last 24 hours</h2>"));
+        assert!(body.contains("<i>2 hours ago</i>"));
+        assert!(body.contains("<b>&lt;b&gt;one&lt;/b&gt;</b><span>https://a.test/150</span>"));
+        assert!(body.contains("-older'") && !body.contains("-newer'"));
+        let second = given(SIDE, false, 150);
+        assert_eq!((second.newer, second.older), (Some(0), None));
+        assert!(second.body.contains("https://a.test/0<") && second.body.contains("-newer'"));
+        let asks = given(0, true, 150);
+        assert!(asks.body.contains("Cookies, site data and") && asks.body.contains("-keep'"));
+    }
+
+    #[test]
+    fn what_did_not_open_is_said_and_can_go() {
+        let history = HistoryStore::none();
+        let given = |kept| super::body(&history, kept, Turned::default(), 0).body;
+        assert!(!given([Standing::Kept; 2]).contains("-all'"));
+        let words = given([Standing::Kept, Standing::Unopened]);
+        assert!(words.contains("could not be opened") && words.contains("-all'"));
+        assert!(given([Standing::NoKey; 2]).contains("gives no key"));
     }
 }

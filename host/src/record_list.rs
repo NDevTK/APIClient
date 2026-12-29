@@ -1131,6 +1131,7 @@ mod tests {
     };
     use apiclient_view::unknown::{Span, spelled};
     use apiclient_zone::sent_body;
+    use apiclient_zone::splits::Splits;
 
     /// With no endpoint that lists another's values.
     fn view(l: &RecordList, feed: &Feed) -> PanelState {
@@ -1246,8 +1247,7 @@ mod tests {
         };
         let source = "reply 1 to GET https://a.test/token".to_owned();
         pays.replies = vec![(source, rests_on)];
-        let dir = std::env::temp_dir().join(format!("record-list-{}", std::process::id()));
-        let mut store = RecordStore::open(&dir);
+        let mut store = RecordStore::with(Splits::default());
         store.solved(*token, 0);
         store.solved(*pays, 0);
         let mut l = api_list();
@@ -1292,7 +1292,6 @@ mod tests {
             panic!("the page makes it again at once");
         };
         assert_eq!((of.record, renewed[0].record), (5, 4));
-        std::fs::remove_dir_all(&dir).expect("it was made here");
     }
 
     /// A field offers the values that it has in all requests of its endpoint. A press on one shows the request with it, and in the Send form it
@@ -1313,8 +1312,7 @@ mod tests {
             row.written = ["u1", "owner", "admin"].map(str::to_owned).to_vec();
             *row
         };
-        let dir = std::env::temp_dir().join(format!("record-values-{}", std::process::id()));
-        let mut store = RecordStore::open(&dir);
+        let mut store = RecordStore::with(Splits::default());
         store.solved(of(4, r#"{"user":"u1","role":"owner","transfer":true}"#), 0);
         store.solved(of(5, r#"{"user":"u1","role":"admin"}"#), 0);
         let mut l = api_list();
@@ -1362,7 +1360,6 @@ mod tests {
         assert!(l.goes(), "another request has it");
         let body = r#"{"user":"u9","role":"owner","transfer":true}"#;
         assert_eq!(opens(&mut l), body);
-        std::fs::remove_dir_all(&dir).expect("it was made here");
     }
 
     /// What the page sent to `path`, three times.

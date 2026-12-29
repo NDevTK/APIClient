@@ -57,6 +57,9 @@ pub enum Kind {
     Paste,
     Undo,
     Redo,
+    /// What is dropped, and what goes from where it was dragged.
+    Drop,
+    DragOut,
     InsertHtml,
     InsertRule,
     InsertImage,
@@ -75,7 +78,7 @@ pub enum Kind {
     Unlink,
 }
 
-const KINDS: [(Kind, &str); 29] = [
+const KINDS: [(Kind, &str); 31] = [
     (Kind::InsertText, "insertText"),
     (Kind::InsertParagraph, "insertParagraph"),
     (Kind::InsertLineBreak, "insertLineBreak"),
@@ -89,6 +92,8 @@ const KINDS: [(Kind, &str); 29] = [
     (Kind::Paste, "insertFromPaste"),
     (Kind::Undo, "historyUndo"),
     (Kind::Redo, "historyRedo"),
+    (Kind::Drop, "insertFromDrop"),
+    (Kind::DragOut, "deleteByDrag"),
     // Chrome 159 has no type for these.
     (Kind::InsertHtml, ""),
     (Kind::InsertRule, ""),
@@ -442,8 +447,8 @@ impl Command<'_> {
             Kind::RemoveFormat => self.remove_format(),
             Kind::CreateLink => return self.create_link(given),
             Kind::Unlink => return self.unlink(),
-            Kind::Cut => self.delete_selection(),
-            Kind::Paste => {
+            Kind::Cut | Kind::DragOut => self.delete_selection(),
+            Kind::Paste | Kind::Drop => {
                 let fragment = match is_markup {
                     true => self.fragment_from(nodes),
                     false => self.fragment_of(given),
@@ -846,7 +851,7 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
     let mut nodes = Vec::new();
     // What a paste brings: the text, the markup as it came, what goes in of that, the bytes of a picture and the types of a site's
     // own, or null for what there is none of.
-    let pasted = (kind == Kind::Paste).then(|| {
+    let pasted = matches!(kind, Kind::Paste | Kind::Drop).then(|| {
         let cells = *s.mem.get(Row::at(data)).cells;
         [0, 1, 2, 3, 4].map(|at| cells.get(s.mem, at).expect("each form"))
     });
@@ -1001,7 +1006,7 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
                 return s.run(dispatch, [event, at, Value::int(OUTSIDE)], GOT, BEGINS);
             }
             // A look that is given to a text is told of though the text had it, and a paste that brought a picture to a host of texts.
-            let is_told = matches!(kind, Kind::InsertHtml | Kind::Paste)
+            let is_told = matches!(kind, Kind::InsertHtml | Kind::Paste | Kind::Drop)
                 || kind.gives_look() && chosen[0] != chosen[1];
             let is_quiet = plan.changes.is_empty() && !is_told && !is_composed;
             if !plan.did || is_quiet {
@@ -1104,7 +1109,7 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
             let is_plain = is_plain(States { store, mem: s.mem }, host);
             let carried = match kind {
                 Kind::Compose if given.is_empty() => [Value::NULL; 2],
-                Kind::InsertText | Kind::Compose | Kind::Paste | Kind::CreateLink => {
+                Kind::InsertText | Kind::Compose | Kind::Paste | Kind::Drop | Kind::CreateLink => {
                     carried(s, data, pasted, is_plain)
                 }
                 _ => [Value::NULL; 2],

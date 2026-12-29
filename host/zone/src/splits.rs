@@ -1,12 +1,9 @@
 //! The likely unknowns a reader split (docs/spec/tool-output.md): a segment whose value has an identifier's form is
 //! grouped by a guess, and where the reader says it is wrong each value there is an endpoint of its own. A split is of an
-//! origin, a template and a segment, is the person's own setting, is kept in the profile and is undone the same way. The
-//! file holds one JSON line a change, the last one of a segment standing.
+//! origin, a template and a segment, is the person's own setting, is kept in the profile and is undone the same way. Its
+//! text has a JSON line for each change, the last one of a segment standing.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{File, OpenOptions};
-use std::io::Write;
-use std::path::Path;
 
 use apiclient_net_stack::base::json::json_reader::{ABSOLUTE_MAX_DEPTH, JSON_PARSE_RFC, read_dict};
 use apiclient_net_stack::base::values::Value;
@@ -18,11 +15,9 @@ use crate::template;
 /// A template before any split, with its origin: every segment of an identifier's form an unknown.
 type Whole = (String, Vec<Part>);
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Splits {
     of: BTreeMap<Whole, BTreeSet<usize>>,
-    /// Where a change is kept; None for a test's.
-    file: Option<File>,
 }
 
 fn unknown(before: String, behind: String) -> Part {
@@ -77,19 +72,11 @@ fn read(line: &str) -> Option<(Whole, usize, bool)> {
 }
 
 impl Splits {
-    /// The profile's splits in the file at `path`, made if it does not exist. A last line cut in its writing is dropped.
-    pub fn load(path: &Path) -> Splits {
-        let text = match std::fs::read_to_string(path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(e) => panic!("{} cannot be read: {e}", path.display()),
-        };
-        let complete = text.rfind('\n').map_or("", |at| &text[..=at]);
+    /// Those of a text, or none where it is another's.
+    pub fn read(text: &str) -> Option<Splits> {
         let mut of: BTreeMap<Whole, BTreeSet<usize>> = BTreeMap::new();
-        for l in complete.lines() {
-            let Some((whole, segment, split)) = read(l) else {
-                panic!("{} holds a line that is no split: {l:?}", path.display())
-            };
+        for l in text.lines() {
+            let (whole, segment, split) = read(l)?;
             let at = of.entry(whole).or_default();
             if split {
                 at.insert(segment);
@@ -97,15 +84,39 @@ impl Splits {
                 at.remove(&segment);
             }
         }
-        if complete.len() < text.len() {
-            std::fs::write(path, complete)
-                .unwrap_or_else(|e| panic!("{} cannot be cut: {e}", path.display()));
+        Some(Splits { of })
+    }
+
+    pub fn text(&self) -> String {
+        let all = self.of.iter();
+        all.flat_map(|(whole, at)| at.iter().map(|segment| line(whole, *segment, true)))
+            .collect()
+    }
+
+    /// Each origin that has some, with how many.
+    pub fn all(&self) -> BTreeMap<&str, usize> {
+        let mut all = BTreeMap::new();
+        for ((origin, _), at) in &self.of {
+            *all.entry(&origin[..]).or_default() += at.len();
         }
-        let file = OpenOptions::new().create(true).append(true).open(path);
-        Splits {
-            of,
-            file: Some(file.unwrap_or_else(|e| panic!("{} cannot be opened: {e}", path.display()))),
-        }
+        all.retain(|_, count| *count > 0);
+        all
+    }
+
+    /// Each split of an origin, or of all, by an endpoint that it is of.
+    pub fn of_origin(&self, origin: Option<&str>) -> Vec<(GroupKey, usize)> {
+        let own = self.of.iter();
+        let own = own.filter(|((of, _), _)| origin.is_none_or(|origin| origin == of));
+        let of = |((origin, template), at): (&Whole, &BTreeSet<usize>)| {
+            let key = GroupKey {
+                origin: origin.clone(),
+                template: template.clone(),
+                method: String::new(),
+                operation: None,
+            };
+            at.iter().map(|at| (key.clone(), *at)).collect::<Vec<_>>()
+        };
+        own.flat_map(of).collect()
     }
 
     /// Segment `segment` of `key`'s template split, or its split undone; whether that changed it. Only a segment grouped by
@@ -120,24 +131,11 @@ impl Splits {
             return false;
         }
         let w = whole(key);
-        let at = self.of.entry(w.clone()).or_default();
-        let changed = if split {
+        let at = self.of.entry(w).or_default();
+        if split {
             at.insert(segment)
         } else {
             at.remove(&segment)
-        };
-        if let Some(f) = self.file.as_mut().filter(|_| changed) {
-            f.write_all(line(&w, segment, split).as_bytes())
-                .unwrap_or_else(|e| panic!("a split cannot be written: {e}"));
-        }
-        changed
-    }
-
-    /// No splits, and no file that keeps any: a test's.
-    pub fn none() -> Splits {
-        Splits {
-            of: BTreeMap::new(),
-            file: None,
         }
     }
 

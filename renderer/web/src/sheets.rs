@@ -393,6 +393,9 @@ fn loads(
 
     waits(interpreter, mem, new);
     platform::keep(interpreter, mem, r, key, request::value(new));
+    if mem.get(r).is_a(Kind::Element) {
+        mem.edit(r).set_flag(flag::ASKED_SHEET, true);
+    }
     if !request::at_once(interpreter, mem, new) && !request::is_known(interpreter, mem, new) {
         halts(interpreter, mem, new);
     }
@@ -521,15 +524,16 @@ pub fn is_style(mem: &Mem, r: Ref<Node>) -> bool {
     is_owner(mem, r) && !is_link(mem, r)
 }
 
-/// Whether the element may have a sheet.
+/// Whether the element may have a sheet. Of links it is those that asked for one: a page may have hundreds for its scripts.
 pub fn is_owner(mem: &Mem, r: Ref<Node>) -> bool {
     let node = mem.get(r);
-    let names = [
-        QName::html(Name::STYLE),
-        QName::svg(Name::STYLE),
-        QName::html(Name::LINK),
-    ];
-    node.is_a(Kind::Element) && names.contains(&node.name()) || is_instruction(mem, r)
+    if !node.is_a(Kind::Element) {
+        return is_instruction(mem, r);
+    }
+    match node.name() {
+        name if name == QName::html(Name::LINK) => node.has(flag::ASKED_SHEET),
+        name => [QName::html(Name::STYLE), QName::svg(Name::STYLE)].contains(&name),
+    }
 }
 
 /// The elements of a document or a shadow root that have or may have a sheet, in the order of the tree.
@@ -1441,9 +1445,15 @@ impl Styled {
         let all = self.owners.iter().copied();
         let mut all: Vec<Ref<Node>> = all.filter(in_document).collect();
         let resolver = held(&self.resolver);
-        let changed = changed.iter().filter(|(_, what)| *what == Change::Tree);
-        for r in changed.map(|(r, _)| *r).filter(in_document) {
-            let mut open = vec![r];
+        for (r, what) in changed.iter().filter(|(r, _)| in_document(r)) {
+            if *what != Change::Tree {
+                // The sheet of a link came.
+                if is_owner(mem, *r) && !all.contains(r) {
+                    all.push(*r);
+                }
+                continue;
+            }
+            let mut open = vec![*r];
             while let Some(at) = open.pop() {
                 if is_owner(mem, at) && !all.contains(&at) {
                     all.push(at);
@@ -1473,7 +1483,7 @@ impl Styled {
         }
         let is_of = |r: Ref<Node>| Some(r) == root || shadow::tree_of(mem, r) == root;
         let changed = changed.iter().filter(|(r, _)| is_of(*r));
-        let changed: HashMap<Ref<Node>, Change> = changed.copied().collect();
+        let changed: HashMap<Ref<Node>, Change, Seeded> = changed.copied().collect();
         let resolver = held(&self.resolver);
         let is_reached = |r: &Ref<Node>| {
             if !mem.stands(*r) {

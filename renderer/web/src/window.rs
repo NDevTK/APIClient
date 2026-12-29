@@ -6,6 +6,7 @@ use crate::browser;
 use crate::convert::given_back;
 use crate::cookie;
 use crate::custom_elements;
+use crate::drag::Drag;
 use crate::editing::clipboard_promise::Leave;
 use crate::fonts::FaceSet;
 use crate::frames::{self, Frame};
@@ -95,6 +96,8 @@ record! {
         pub root: Ref<Root>,
         /// `document.fonts`, once a script asked for it.
         pub fonts: Ref<FaceSet>,
+        /// The images that its document asked for: see `image::listed`.
+        pub images: Ref<Map>,
         /// Of `visit::Browser`: the user agent, the platform, and the languages with a space between two.
                 pub browser: [Value; 3],
         /// Of `visit::Hints`: see `browser::hints`.
@@ -165,6 +168,7 @@ record! {
         pub chooses: Ref<Node>,
         /// See `clipboard_promise`.
         pub leave: Ref<Leave>,
+        pub drag: Ref<Drag>,
         /// The picker that is open.
         pub picker: Ref<Picker>,
         /// What the menu of the browser was asked for last: see `context_menu`.

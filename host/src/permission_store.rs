@@ -1,12 +1,14 @@
 //! What the person allows each site beyond what every page may do, in the one place that all such permissions are kept: by the origin of the
 //! page that they have before them, whatever frame of it asks, as Chrome's HostContentSettingsMap has them. Who dismisses a question a few times is
-//! not asked again for a while: PermissionDecisionAutoBlocker of components/permissions, 159.0.8154.112. The profile keeps them in one file, a
-//! line for each, written over by rename so a crash leaves the old ones or the new ones.
+//! not asked again for a while: PermissionDecisionAutoBlocker of components/permissions, 159.0.8154.112. The profile keeps them in one file
+//! (apiclient_seal::profile_files), a line for each.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use apiclient_messages::visit::{Permission, Permitted};
+use apiclient_sandbox::os_crypt::{Keys, NoKey};
+use apiclient_seal::profile_files::{Standing, StoreFile, With};
 use fetch_metadata::Origin;
 use std::fmt;
 use url::Url;
@@ -73,7 +75,7 @@ pub enum Ended {
 }
 
 pub struct PermissionStore {
-    path: PathBuf,
+    file: StoreFile,
     all: BTreeMap<(PermittedOrigin, &'static str), Said>,
 }
 
@@ -111,15 +113,8 @@ impl Said {
 }
 
 impl PermissionStore {
-    /// Those kept at `path`, a file the profile names; it need not exist yet. One that this host did not write in this format is a corrupt
-    /// profile, which the host refuses to start on.
-    pub fn at(path: &Path) -> PermissionStore {
-        let text = match std::fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => format!("{MAGIC}\n"),
-            Err(e) => panic!("{} cannot be read: {e}", path.display()),
-        };
-        let mut lines = text.lines();
+    /// Those kept at `path`, which need not exist yet.
+    pub fn at(path: PathBuf, with: With<'_>) -> PermissionStore {
         let one = |line: &str| {
             let fields: Vec<&str> = line.split('\t').collect();
             let [origin, what, said] = fields[..] else {
@@ -128,14 +123,37 @@ impl PermissionStore {
             let (_, what) = NAMES.iter().find(|(_, name)| *name == what)?;
             Some(((PermittedOrigin::read(origin)?, *what), Said::read(said)?))
         };
-        let is_own = lines.next() == Some(MAGIC);
-        let all: Option<BTreeMap<_, _>> = lines.map(one).collect();
-        let all = all.filter(|_| is_own);
+        let reads = |text: &str| {
+            let mut lines = text.lines();
+            lines.next().filter(|first| *first == MAGIC)?;
+            lines.map(one).collect::<Option<_>>()
+        };
+        let (file, all) = StoreFile::open(path, with, reads);
         PermissionStore {
-            path: path.to_owned(),
-            all: all
-                .unwrap_or_else(|| panic!("{} holds no permissions of this host", path.display())),
+            file,
+            all: all.unwrap_or_default(),
         }
+    }
+
+    /// What each origin may do by the person's word, or may not: the name of the permission, and which of the two.
+    pub fn all(&self) -> impl Iterator<Item = (&PermittedOrigin, &'static str, bool)> {
+        self.all
+            .iter()
+            .filter_map(|((origin, what), said)| match said {
+                Said::Allowed => Some((origin, *what, true)),
+                Said::Blocked => Some((origin, *what, false)),
+                Said::Nothing { .. } => None,
+            })
+    }
+
+    /// Nobody answered for any site.
+    pub fn clears(&mut self, keys: &Result<Keys, NoKey>) {
+        self.all.clear();
+        self.file.clears(keys);
+    }
+
+    pub fn standing(&self) -> Standing {
+        self.file.standing()
     }
 
     /// What holds for a site of this origin at a time in seconds since 1970.
@@ -209,16 +227,14 @@ impl PermissionStore {
         for ((origin, what), said) in &self.all {
             text.push_str(&format!("{origin}\t{what}\t{}\n", said.written()));
         }
-        let new = self.path.with_extension("new");
-        std::fs::write(&new, text)
-            .and_then(|()| std::fs::rename(&new, &self.path))
-            .unwrap_or_else(|e| panic!("{} cannot be written: {e}", self.path.display()));
+        self.file.is(text);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_sessions::Sessions;
 
     const WHAT: Permission = Permission::ClipboardRead;
 
@@ -244,8 +260,8 @@ mod tests {
 
     #[test]
     fn a_site_keeps_what_the_person_said_until_they_take_it_back() {
-        let path = std::env::temp_dir().join(format!("permissions-{}", std::process::id()));
-        let mut all = PermissionStore::at(&path);
+        let mut sessions = Sessions::new("permissions");
+        let mut all = sessions.next(PermissionStore::at);
         all.ended(&site("https://a.test"), WHAT, Ended::Allowed, 10);
         all.ended(&site("https://b.test"), WHAT, Ended::Blocked, 10);
         for (state, holds) in [
@@ -268,7 +284,7 @@ mod tests {
         for _ in 0..3 {
             all.ended(&site("https://d.test"), WHAT, Ended::Ignored, 10);
         }
-        let mut again = PermissionStore::at(&path);
+        let mut again = sessions.next(PermissionStore::at);
         let of = |all: &PermissionStore, now| {
             ["a", "b", "c", "d", "e"]
                 .map(|name| all.of(&site(&format!("https://{name}.test")), WHAT, now))
@@ -289,9 +305,8 @@ mod tests {
             again.forgets(&site(&format!("https://{name}.test")), WHAT);
         }
         assert_eq!(
-            of(&PermissionStore::at(&path), 20),
+            of(&sessions.next(PermissionStore::at), 20),
             [Asks, Asks, Asks, Blocked, Asks]
         );
-        std::fs::remove_file(&path).expect("it was written");
     }
 }
