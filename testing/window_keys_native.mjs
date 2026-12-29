@@ -119,6 +119,7 @@ await c.stop();
 if (!args.host) { for (const [name, of] of chrome) console.log(name, '\n   ', of.join('\n    ')); process.exit(); }
 
 const profile = mkdtempSync(join(tmpdir(), 'window-keys-'));
+log = [];
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^https?_proxy$/i.test(k)));
 const host = spawn(args.host, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', '--disable-solver', '--scripted-window', '-', '--window-size=1440,900', '--seed', seed], { stdio: ['pipe', 'ignore', 'pipe'], env });
 let text = '';
@@ -126,6 +127,9 @@ host.stderr.on('data', (d) => { text += d; });
 host.stdin.on('error', () => { /* it ended, which `close` reads */ });
 const ended = new Promise((r) => host.on('close', (code, signal) => r(signal ?? String(code))));
 const does = (...lines) => host.stdin.write(`${lines.join('\n')}\n`);
+/* A press before the first picture of a page is no press on it. */
+for (const end = Date.now() + 30000; !log.some(([kind, , , said]) => kind === 'note' && said.startsWith('loads')) && Date.now() < end;) await nap(100);
+does('drawn');
 /* The lines of a key's half, with the text that it enters. */
 const half = (codes) => (kind) => (code) => {
   const [, plain, shifted, number] = KEYS[code], shift = codes.includes(S), key = shift ? shifted : plain;
