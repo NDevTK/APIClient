@@ -819,7 +819,7 @@ fn server(changes: &str, asked: &Asked) -> Sends {
         "/dependency.js" | "/dependency.js?later" => is_plain("text/javascript", "export default 1;"),
         "/worker.js" => is_plain(
             "text/javascript",
-            r#"const open = indexedDB.open("d", 1); open.onupgradeneeded = () => open.result.createObjectStore("s").createIndex("i", "a"); open.onsuccess = () => open.result.transaction("s", "readwrite").objectStore("s").put({ a: 1 }, [2, "b"]); fetch("/slow").catch(() => 0); fetch("/text").then((of) => of.text()).then(postMessage); new Worker("/script.js");"#,
+            r#"const open = indexedDB.open("d", 1); open.onupgradeneeded = () => open.result.createObjectStore("s").createIndex("i", "a"); open.onsuccess = () => open.result.transaction("s", "readwrite").objectStore("s").put({ a: 1 }, [2, "b"]); navigator.locks.request("l", () => new Promise(() => 0)); fetch("/slow").catch(() => 0); fetch("/text").then((of) => of.text()).then(postMessage); new Worker("/script.js");"#,
         ),
         "/service.js" => is_plain(
             "text/javascript",
@@ -830,7 +830,7 @@ fn server(changes: &str, asked: &Asked) -> Sends {
               if (url.endsWith("far")) e.respondWith(fetch(e.request)); if (url.endsWith("kept")) e.respondWith(caches.match("/text")); };"#,
         ),
         "/style.css" => is_plain("text/css", r#"@import "/more.css"; p { background: url(/image?style) }"#),
-        "/frame" => is_plain("text/html", r#"<script>document.cookie = "c=d"; history.replaceState(1, "", "/frame?b"); const open = indexedDB.open("d", 1); open.onupgradeneeded = () => open.result.createObjectStore("s").createIndex("i", "a"); open.onsuccess = () => open.result.transaction("s", "readwrite").objectStore("s").put({ a: 1 }, [2, "b"]); fetch("/text")</script>"#),
+        "/frame" => is_plain("text/html", r#"<script>document.cookie = "c=d"; history.replaceState(1, "", "/frame?b"); const open = indexedDB.open("d", 1); open.onupgradeneeded = () => open.result.createObjectStore("s").createIndex("i", "a"); open.onsuccess = () => open.result.transaction("s", "readwrite").objectStore("s").put({ a: 1 }, [2, "b"]); navigator.locks.request("l", { steal: true }, () => navigator.locks.query()); fetch("/text")</script>"#),
         "/image" => is_plain("image/svg+xml", r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>"#),
         "/events" => is_plain("text/event-stream", "data: a\n\n"),
         "/moves" => Sends {
