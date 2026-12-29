@@ -1,7 +1,10 @@
 //! What a row of a request shows at a glance: each part of it that has a name with one value that can be sent there, and what of
 //! an attacker's reaches it. The detail (record_detail.rs) has every value and what each has to be.
 
-use apiclient_view::endpoint::{Basis, GroupParam, GroupRow, ObservedRow};
+use std::cmp::Reverse;
+use std::collections::HashMap;
+
+use apiclient_view::endpoint::{Basis, GroupParam, GroupRow, ObservedRequest, ObservedRow};
 use apiclient_view::surface::{ApiRow, AttackerRoots};
 
 use apiclient_view::unknown::Span;
@@ -72,21 +75,13 @@ fn shown((fields, fixed): (Vec<send_form::Field>, Vec<String>)) -> impl Iterator
         is_made: field.is_made,
         is_open: field.is_open,
         is_left_out: field.is_left_out,
-        values: Vec::new(),
-        more: 0,
-        is_list: false,
+        ..Field::default()
     });
     filled.chain(fixed.into_iter().map(|name| Field {
         part: "body",
         name,
         example: Some("a file or bytes".to_owned()),
-        attacker: None,
-        is_made: false,
-        is_open: false,
-        is_left_out: false,
-        values: Vec::new(),
-        more: 0,
-        is_list: false,
+        ..Field::default()
     }))
 }
 
@@ -128,12 +123,7 @@ fn marked(mut fields: Vec<Field>, records: &[&ApiRow]) -> Vec<Field> {
             name,
             example,
             attacker: Some(by.clone()),
-            is_made: false,
-            is_open: false,
-            is_left_out: false,
-            values: Vec::new(),
-            more: 0,
-            is_list: false,
+            ..Field::default()
         };
         fields.insert(0, whole);
     }
@@ -146,12 +136,7 @@ fn marked(mut fields: Vec<Field>, records: &[&ApiRow]) -> Vec<Field> {
             name: String::new(),
             example: None,
             attacker: Some(by),
-            is_made: false,
-            is_open: false,
-            is_left_out: false,
-            values: Vec::new(),
-            more: 0,
-            is_list: false,
+            ..Field::default()
         };
         fields.insert(
             at.unwrap_or(if part == "body" { fields.len() } else { 0 }),
@@ -165,13 +150,14 @@ pub fn sent(o: &ObservedRow) -> Vec<Field> {
     joined(o.requests.iter().flat_map(|r| shown(parts_sent(r))))
 }
 
-/// Those of an endpoint, whose path is that of its template: its records' unknowns stand there in their order. The rest are the fields of one
-/// request of it, the first that the page itself sent or else the best of the records, and how many of the others have more.
+/// Those of an endpoint, whose path is that of its template: its records' unknowns stand there in their order. The rest are the fields of all that the
+/// page sent there and of all records, those first that the most forms have. Each record is a form of its own, and of what was sent what is
+/// `true`.
 pub fn endpoint(
     g: &GroupRow,
     records: &[&ApiRow],
-    observed: &[&ObservedRow],
-) -> (Vec<Field>, usize) {
+    sent: &[(&ObservedRequest, bool)],
+) -> Vec<Field> {
     let own: Vec<Vec<Field>> = records.iter().map(|a| of(a)).collect();
     let computed: Vec<&str> = {
         let all = g.params.iter().filter(|p| p.basis == Basis::Computed);
@@ -206,36 +192,37 @@ pub fn endpoint(
                 .map(|(_, by)| (*by).clone()),
             is_made: p.values.is_empty() && example.is_some(),
             example,
-            is_open: false,
-            is_left_out: false,
-            values: Vec::new(),
-            more: 0,
-            is_list: false,
+            ..Field::default()
         }
     });
     let path: Vec<Field> = path.collect();
     let is_part = |field: &Field| !is_path(field) && !field.name.is_empty();
-    let all = observed.iter().map(|o| sent(o)).chain(own);
-    let mut all: Vec<Vec<Field>> = all.collect();
-    all.iter_mut().for_each(|fields| fields.retain(is_part));
-    let best = match all.is_empty() {
-        true => Vec::new(),
-        false => all.remove(0),
-    };
-    let is_its = |field: &Field| {
-        let mut own = best.iter();
-        own.any(|own| (own.part, &own.name) == (field.part, &field.name))
-    };
-    let others = all
+    let sent = sent
         .iter()
-        .filter(|fields| !fields.iter().all(is_its))
-        .count();
-    let same = all.iter().flatten().filter(|field| is_its(field)).cloned();
-    let rest = best.iter().cloned().chain(same);
-    (
-        marked(joined(path.into_iter().chain(rest)), records),
-        others,
-    )
+        .map(|(r, is_first)| (joined(shown(parts_sent(r))), *is_first));
+    let own = own.into_iter().map(|fields| (fields, true));
+    let all: Vec<(Vec<Field>, bool)> = sent.chain(own).collect();
+    let forms = all.iter().filter(|(_, is_first)| *is_first).count();
+    let mut counts: HashMap<(&str, &str), usize> = HashMap::new();
+    for field in all.iter().filter(|of| of.1).flat_map(|of| &of.0) {
+        *counts.entry((field.part, &field.name)).or_default() += 1;
+    }
+    let rest = all.iter().flat_map(|of| &of.0);
+    let rest = joined(rest.filter(|field| is_part(field)).cloned()).into_iter();
+    let mut rest: Vec<Field> = rest
+        .map(|field| {
+            // One that is no form of its own may have had another field once.
+            let has = counts.get(&(field.part, &field.name[..]));
+            let has = has.copied().unwrap_or(1);
+            Field {
+                among: (has < forms).then_some((has, forms)),
+                ..field
+            }
+        })
+        .collect();
+    // One that each form has stands with none.
+    rest.sort_by_key(|field| Reverse(field.among.map_or(forms, |(has, _)| has)));
+    marked(joined(path.into_iter().chain(rest)), records)
 }
 
 /// Whether an attacker has the page make one of these requests of an endpoint that it does not make by itself, and by what they put where.
