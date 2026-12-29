@@ -546,9 +546,8 @@ impl Way {
 
     /// Whether the path has these answers and no more.
     pub fn answered(&self, others: &Trail<Answered>) -> bool {
-        let answers =
-            |of: &Trail<Answered>| of.iter().map(|asked| asked.answer).collect::<Vec<_>>();
-        self.answers.len() == others.len() && answers(&self.answers) == answers(others)
+        let answers = self.answers.iter().map(|asked| asked.answer);
+        answers.eq(others.iter().map(|asked| asked.answer))
     }
 
     pub fn answers(&self) -> &Trail<Answered> {
