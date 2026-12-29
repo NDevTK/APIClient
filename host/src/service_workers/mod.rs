@@ -2,12 +2,11 @@
 //! says what is to be done (`Act`): the session has the network, the renderers and the profile. A renderer's word is about its own worker alone, and what
 //! it says that no worker of that state comes to is nothing.
 //!
-//! Residual. Not covered: a push or a sync, of which nothing tells. The next diff builds: the messages of a push service. Absence shows as: a site that
-//! has no word for the person while none of its pages is open.
+//! Residual. Not covered: static routes, and a push or a sync, of which nothing tells. The next diff builds: the routes. Absence shows as: a worker with
+//! `addRoutes()` that fails to install.
 
 mod jobs;
 mod kept;
-mod routes;
 #[cfg(test)]
 mod tests;
 
@@ -15,13 +14,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use apiclient_messages::routes::{Route, Source};
 use apiclient_messages::service_workers::{
-    Asked, Beside, Change, Does, Done, Error, Event, Handles, Preload, Says, State, ViaCache,
-    Worker,
+    Asked, Change, Does, Done, Error, Event, Handles, Preload, Says, State, ViaCache, Worker,
 };
 use apiclient_messages::service_workers::{Registration as Told, Runs as Opens};
-use apiclient_messages::timing;
 use apiclient_messages::{Bytes, List, Mode, Str};
 use apiclient_net::Header;
 
@@ -30,7 +26,6 @@ use crate::fetch::{DocumentRecord, FetchId};
 use crate::solving::{DOCUMENT, Root};
 use jobs::Job;
 pub use jobs::{Asks, Fault, Script, Wants};
-use routes::Routes;
 
 /// ServiceWorkerVersion::kRequestTimeout and kStartNewWorkerTimeout, and kServiceWorkerDefaultIdleDelayInSeconds (159.0.8154.112).
 const EVENT: Duration = Duration::from_mins(5);
@@ -48,9 +43,6 @@ const UPDATE: Duration = Duration::from_secs(1);
 /// How long a document that is loaded asked for nothing by then: kNetworkQuietWindow (idleness_detector.h, 159.0.8154.112). Chrome looks at that with the next
 /// task of its page, or two seconds later.
 const QUIET: Duration = Duration::from_millis(500);
-/// How many requests under way are nothing there: kNetworkQuietMaximumConnections, as Chrome 159 has a worker asked for again beside two that take long,
-/// and not beside three.
-const FEW: usize = 2;
 
 /// §2.3 "stale": a day.
 const STALE: u64 = 24 * 60 * 60;
@@ -84,10 +76,6 @@ pub enum Act {
     Tells(String, Change),
     /// §4.3.4 claim() of this registration of the key: `claims` is owed.
     Claims(String, u32),
-    /// The worker of this fetch has static routes, of which this is the source for it, or none is.
-    Routes(FetchId, Option<timing::Source>),
-    /// A cache of the key answers it, the one of this name or any, or else its server.
-    Looks(FetchId, String, Option<String>),
     /// No worker answers this fetch.
     GoesOn(FetchId),
     /// It is a network error.
@@ -168,7 +156,6 @@ struct Version {
     /// None until its script ran.
     handles: Option<Handles>,
     skips_waiting: bool,
-    routes: Routes,
     run: Option<Run>,
     /// What waits for it to be activated.
     held: Vec<Fetch>,
@@ -201,8 +188,6 @@ pub struct Fetch {
     pub asked: Asked,
     pub client: String,
     pub resulting: String,
-    /// Its server is asked beside the worker: `Beside::Race`.
-    pub is_raced: bool,
 }
 
 pub fn now() -> u64 {
@@ -354,7 +339,6 @@ impl ServiceWorkers {
                 }
                 self.does(Act::Answers(number, Done::Did { is: true }));
             }
-            Does::Routes { routes } => self.adds_routes(number, by.worker, routes),
             // Which there are the session says.
             Does::Names { .. }
             | Does::Matches { .. }
@@ -484,14 +468,14 @@ impl ServiceWorkers {
         }
     }
 
-    /// How many requests of each document are under way. The script of the worker that serves those which did not for a while is asked for again.
-    pub fn are_quiet(&mut self, now: Instant, asks: impl Fn(Root) -> usize) {
+    /// Which of the documents ask for something now. The script of the worker that serves those which did not for a while is asked for again.
+    pub fn are_quiet(&mut self, now: Instant, is_asking: impl Fn(Root) -> bool) {
         let mut quiet = Vec::new();
         for (client, of) in &mut self.loading {
             let (Client::Is(root), Loading::Rests(since)) = (client, of) else {
                 continue;
             };
-            match asks(*root) > FEW {
+            match is_asking(*root) {
                 true => *since = None,
                 false if now >= *since.get_or_insert(now) + QUIET => quiet.push(*client),
                 false => {}
@@ -580,67 +564,10 @@ impl ServiceWorkers {
         })
     }
 
-    /// §4.5.1 addRoutes(), what it does in the "service worker queue".
-    fn adds_routes(
-        &mut self,
-        number: u64,
-        worker: Option<&At>,
-        routes: List<Route, { routes::MOST }>,
-    ) {
-        let version = worker.and_then(|at| self.version(at));
-        let installs = version.filter(|of| of.state == State::Installing);
-        let done = match installs {
-            None => Err((Error::InvalidState, "The worker is installed.")),
-            Some(version) => {
-                let handles = version.handles.is_some_and(|of| of.fetch);
-                let added = version.routes.adds(routes.to_vec(), handles);
-                added.map_err(|why| (Error::Type, why))
-            }
-        };
-        let done = match done {
-            Ok(()) => Done::Did { is: true },
-            Err((error, why)) => Done::Fails {
-                error,
-                why: Str::cut(&format!(
-                    "Failed to execute 'addRoutes' on 'InstallEvent': {why}"
-                )),
-            },
-        };
-        self.does(Act::Answers(number, done));
-    }
-
-    /// "Handle Fetch" of this one, with the static routes of its worker before that itself. One of the acts that follow says what came of it, or
-    /// `answers`.
-    pub fn fetches(&mut self, client: Client, mut fetch: Fetch) {
+    /// "Create Fetch Event and Dispatch" for this one. One of the acts that follow says what came of it, or `answers`.
+    pub fn fetches(&mut self, client: Client, fetch: Fetch) {
         let id = fetch.fetch;
         let of = self.served.get(&client).cloned();
-        let source = of.as_ref().and_then(|(key, number)| {
-            let of = self.registration(key, *number)?;
-            let active = of.active.as_ref()?;
-            let is_run = |run: &Run| run.begins.is_none();
-            let runs = active.run.as_ref().is_some_and(is_run);
-            let source = active.routes.source(&fetch.asked, runs).cloned();
-            (!active.routes.is_empty()).then_some(source)
-        });
-        if let Some(source) = source {
-            let kind = source.as_ref().map(|of| match of {
-                Source::Is { kind } => *kind,
-                Source::Cache { .. } => timing::Source::Cache,
-            });
-            self.does(Act::Routes(id, kind));
-            let key = || of.as_ref().expect("its worker has a key").0.clone();
-            match (source, kind) {
-                (Some(Source::Cache { name }), _) => {
-                    return self.does(Act::Looks(id, key(), Some(name.to_string())));
-                }
-                (_, Some(timing::Source::Cache)) => return self.does(Act::Looks(id, key(), None)),
-                (_, Some(timing::Source::Network)) => return self.does(Act::GoesOn(id)),
-                (_, Some(timing::Source::Race)) => {
-                    fetch.is_raced = &fetch.asked.method[..] == "GET";
-                }
-                (_, Some(timing::Source::FetchEvent) | None) => {}
-            }
-        }
         let active = of.and_then(|(key, number)| {
             let of = self.registration(&key, number)?;
             let active = of.active.as_mut()?;
@@ -664,17 +591,11 @@ impl ServiceWorkers {
             asked,
             client,
             resulting,
-            is_raced,
         } = of;
         let is_enabled = self.of(at).is_some_and(|of| of.preload.is_enabled);
         let is_ahead = is_enabled && asked.mode == Mode::Navigate && &asked.method[..] == "GET";
-        let beside = match (is_raced, is_ahead) {
-            (true, _) => Some(Beside::Race),
-            (false, true) => Some(Beside::Preload),
-            (false, false) => None,
-        };
         self.sends(at, What::Fetches(fetch), |number| Event::Fetches {
-            beside,
+            is_ahead,
             number,
             asked: Box::new(asked),
             client: Str::cut(&client),

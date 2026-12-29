@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
@@ -150,14 +150,7 @@ struct Open<S> {
     files: FilesOver,
     /// X11 has the window, whose keys are said before a method sees them.
     is_x11: bool,
-    /// How large it was before it had the whole screen.
-    before: Option<PhysicalSize<u32>>,
-    /// How many askings for the whole screen, or to give it back, it is still to follow, how large it is by the last, and until when that is waited for.
-    fills: Option<(u32, Option<PhysicalSize<u32>>, Instant)>,
 }
-
-/// How long a system gets that has the window as large as it likes, or leaves it as it is, and says neither.
-const FILLS: Duration = Duration::from_secs(1);
 
 struct App<S> {
     windows: BTreeMap<Number, Open<S>>,
@@ -281,8 +274,6 @@ impl<S: Shell> Open<S> {
             has_keys: false,
             files: FilesOver::default(),
             is_x11: is_x11(el),
-            before: None,
-            fills: None,
         }
     }
 
@@ -403,19 +394,7 @@ impl<S: Shell> Open<S> {
                 if self.window.is_minimized() == Some(false) {
                     self.window.set_minimized(false);
                 }
-                let own = self.window.inner_size();
                 self.window.set_fullscreen(full);
-                let size = match is_full {
-                    true => {
-                        self.before.get_or_insert(own);
-                        let on = self.window.current_monitor();
-                        on.map(|on| on.size())
-                    }
-                    false => self.before.take(),
-                };
-                let count = self.fills.map_or(0, |of| of.0);
-                self.fills = Some((count + 1, size, Instant::now() + FILLS));
-                self.follows(el);
             }
             Told::Stands(bounds) => {
                 // What is around it is no part of the size that winit's window takes.
@@ -460,28 +439,6 @@ impl<S: Shell> Open<S> {
             }
             Told::Named(title) => self.window.set_title(&title),
             Told::Close => unreachable!("who has the windows closes them"),
-        }
-    }
-
-    /// Whether the window is as it was asked last by `Waker::fills_screen`, which some systems say by no more than its size.
-    fn has_followed(&self, size: Option<PhysicalSize<u32>>) -> bool {
-        // Windows has it so before the call returns.
-        cfg!(windows)
-            || size.is_none_or(|size| size == self.window.inner_size())
-            || cfg!(target_os = "linux")
-                && !self.is_x11
-                && self.window.fullscreen().is_some() == self.before.is_some()
-    }
-
-    fn follows(&mut self, el: &ActiveEventLoop) {
-        let is_done = |of: &mut (u32, Option<PhysicalSize<u32>>, Instant)| {
-            self.has_followed(of.1) || of.2 <= Instant::now()
-        };
-        let mut fills = self.fills;
-        if let Some((count, ..)) = fills.take_if(is_done) {
-            self.fills = None;
-            self.is_resized(el);
-            (0..count).for_each(|_| self.shell.followed());
         }
     }
 
@@ -836,10 +793,9 @@ impl<S: Shell + 'static> ApplicationHandler<Wake<S>> for App<S> {
                 open.settles();
             }
             open.carries(el, now);
-            open.follows(el);
         }
         let all = self.windows.values();
-        let due = all.flat_map(|of| [of.method.due(), of.files.due(), of.fills.map(|of| of.2)]);
+        let due = all.flat_map(|of| [of.method.due(), of.files.due()]);
         let due = due.flatten().min();
         el.set_control_flow(due.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }

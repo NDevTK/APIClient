@@ -7,7 +7,6 @@
 
 use super::client;
 use super::does::{Change, Client, Does, Done, Registration, State, VIA_CACHE, Worker};
-use super::routes;
 use super::{Container, Known, container_of, is, matching, object_of, registered, registered_at};
 use super::{changed, comes_ready, state_of};
 use crate::exception;
@@ -43,11 +42,9 @@ pub enum Act {
     Matches,
     /// WindowClient.navigate(), with the name and the address.
     Navigates,
-    /// InstallEvent.addRoutes(), with what `routes::read` reads.
-    Routes,
 }
 
-const ACTS: [Act; 13] = [
+const ACTS: [Act; 12] = [
     Act::Finds,
     Act::All,
     Act::Registers,
@@ -60,7 +57,6 @@ const ACTS: [Act; 13] = [
     Act::Names,
     Act::Matches,
     Act::Navigates,
-    Act::Routes,
 ];
 
 /// The cells of an act: which it is, its promise, and from the last on what it is given.
@@ -194,7 +190,6 @@ pub fn of_request(store: &Store, mem: &Mem, r: Ref<Request>) -> Option<Does> {
         Act::Claims => Does::Claims,
         Act::Names => Does::Names(text(0)),
         Act::Navigates => Does::Navigates(text(0), text(1)),
-        Act::Routes => Does::Routes(routes::read(store, mem, given(0))),
         Act::Matches => {
             let kind = given(0).as_int().expect("a place or none");
             Does::Matches(u8::try_from(kind).ok(), given(1) == Value::TRUE)

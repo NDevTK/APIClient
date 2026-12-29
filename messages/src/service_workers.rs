@@ -6,7 +6,6 @@
 use crate::caches::{Head, Header};
 use crate::field::{choice, record, whole};
 use crate::requests::{Cache, Credentials, Mode, Policy, Redirect};
-use crate::routes::{self, Route};
 use crate::visit::{LONGEST, NavigationType, PIECE};
 use crate::windows::Navigable;
 use crate::{Bytes, List, Request, Str, ToRenderer};
@@ -120,10 +119,8 @@ choice! {
         Matches { kind: Option<Kind>, is_of_all: bool, } = 10,
         /// §4.2.11 navigate().
         Navigates { client: Id, address: Address, } = 11,
-        /// The request of this event, sent beside it: see `Beside`. No `Done` is its answer but the reply of the server.
+        /// §3.6: the request of this event, sent beside it. No `Done` is its answer but the reply of the server.
         Ahead { number: u32, } = 12,
-        /// §4.5.1 addRoutes() of the worker that asks.
-        Routes { routes: List<Route, { routes::MOST }>, } = 13,
     }
 }
 
@@ -209,23 +206,12 @@ record! {
 }
 
 choice! {
-    /// Why a request is sent beside its event.
-    #[derive(Copy)]
-    pub enum Beside {
-        /// §3.6 NavigationPreloadManager: `FetchEvent.preloadResponse` has the reply.
-        Preload = 1,
-        /// §4.5 "race-network-and-fetch-handler": who asks for `FetchEvent.request` has it.
-        Race = 2,
-    }
-}
-
-choice! {
     /// What the worker is told, by numbers of its own that begin anew with each renderer.
     pub enum Event {
         Installs { number: u32, } = 1,
         Activates { number: u32, } = 2,
-        /// `beside`: the request is sent beside the event, of which the worker is to have the reply: `Does::Ahead`.
-        Fetches { number: u32, asked: Box<Asked>, client: Str<64>, resulting: Str<64>, beside: Option<Beside>, } = 3,
+        /// `is_ahead`: the worker is to have the request sent beside the event: `Does::Ahead`.
+        Fetches { number: u32, asked: Box<Asked>, client: Str<64>, resulting: Str<64>, is_ahead: bool, } = 3,
         /// So many more bytes of what it answered this one with are taken: it sends no more than `AHEAD` that are not.
         Takes { number: u32, bytes: u32, } = 4,
         /// Nobody waits any more for what this one is answered with.

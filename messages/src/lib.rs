@@ -17,7 +17,6 @@ pub mod picture;
 pub mod ports;
 pub mod records;
 mod requests;
-pub mod routes;
 pub mod sealed;
 pub mod service_workers;
 pub mod sockets;

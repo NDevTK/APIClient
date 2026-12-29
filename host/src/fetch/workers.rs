@@ -4,7 +4,7 @@
 
 use apiclient_messages::caches::{self, Head, Kind};
 use apiclient_messages::service_workers;
-use apiclient_messages::timing::{Delivery, Source};
+use apiclient_messages::timing::Delivery;
 use apiclient_messages::{Bytes, Cache, List, Mode, Policy, Redirect, Str};
 use apiclient_net::{Header, NetProcess};
 use apiclient_view::endpoint::{Answerer as By, Outcome as ObservedOutcome};
@@ -16,8 +16,8 @@ use std::time::Instant;
 use url::Url;
 
 use super::{
-    Answer, DocumentRecord, Exchange, Fetch, FetchId, Leg, Outcome, Paused, Response, Tainting,
-    ZoneFetch, computed_type, origin_of_url,
+    Answer, DocumentRecord, Exchange, Fetch, FetchId, Leg, Outcome, Response, Tainting, ZoneFetch,
+    computed_type, origin_of_url,
 };
 use crate::embedder_policy;
 use crate::fetch_timing::FetchTiming;
@@ -183,20 +183,6 @@ impl ZoneFetch {
         })
     }
 
-    /// The static routes of its worker were asked, of which this is the source for it.
-    pub fn is_routed(&mut self, id: FetchId, source: Option<Source>) {
-        if let Some(f) = self.fetches.get_mut(&id) {
-            f.timing.is_routed(source);
-        }
-    }
-
-    /// A cache has the answer to it, which was looked for since `at`.
-    pub fn is_of_cache(&mut self, id: FetchId, at: Instant) {
-        if let Some(f) = self.fetches.get_mut(&id) {
-            f.timing.is_of_cache(at);
-        }
-    }
-
     /// A worker is asked for it now.
     pub fn asks_worker(&mut self, id: FetchId) {
         if let Some(f) = self.fetches.get_mut(&id) {
@@ -287,65 +273,18 @@ impl ZoneFetch {
         })
     }
 
-    /// Sends the same request beside the one that a worker is asked for: Service Workers §3.6, with this word for the server, and §4.5
-    /// "race-network-and-fetch-handler", without one.
+    /// Sends the same request beside the one that a worker is asked for, with this word for the server: Service Workers §3.6.
     pub fn sends_ahead(
         &mut self,
         net: &mut NetProcess,
         id: FetchId,
-        value: Option<Vec<u8>>,
+        value: Vec<u8>,
     ) -> Option<FetchId> {
         let mut f = self.fetches.get(&id)?.again();
         f.r.streams = false;
-        if let Some(value) = value {
-            let name = b"Service-Worker-Navigation-Preload".to_vec();
-            f.page.push((name, value, Holds::Concrete));
-        }
+        let name = b"Service-Worker-Navigation-Preload".to_vec();
+        f.page.push((name, value, Holds::Concrete));
         Some(self.begins(net, f))
-    }
-
-    /// The same request that was sent beside this one's worker was led on by its server: this one goes on from there.
-    pub fn is_led_on(&mut self, net: &mut NetProcess, id: FetchId, mut paused: Paused) {
-        let Some(mut f) = self.fetches.remove(&id) else {
-            return;
-        };
-        let act = f.act();
-        f.timing.is_of_race(&paused.f.timing);
-        f.timing.redirects();
-        let next = &mut paused.f;
-        (next.r.asks_redirects, next.r.streams) = (f.r.asks_redirects, f.r.streams);
-        (next.r.travels, next.r.by_worker) = (f.r.travels, f.r.by_worker);
-        (next.asks_worker, next.timing) = (true, f.timing);
-        self.release_behind(net, &act);
-        if next.r.asks_redirects {
-            let outcome = Outcome::Redirect(Box::new(paused));
-            self.finished.push_back((id, outcome));
-        } else if paused.resumable {
-            self.fetches.insert(id, paused.f);
-            self.hop(net, id);
-        } else {
-            let why = format!("no browser follows a redirect to {}", paused.target);
-            self.finished.push_back((id, Outcome::NetworkError { why }));
-        }
-    }
-
-    /// The worker asks for the request of its event, which was led on so: the fetch that follows that, or none where nobody does.
-    pub fn follows(&mut self, net: &mut NetProcess, mut paused: Paused) -> Option<FetchId> {
-        paused.f.r.asks_redirects = false;
-        paused.resumable.then(|| self.begins(net, paused.f))
-    }
-
-    /// What the same request brought that was sent beside this one's worker is the answer to it.
-    pub fn is_raced(&mut self, net: &mut NetProcess, id: FetchId, mut response: Response) {
-        let Some(mut f) = self.fetches.remove(&id) else {
-            return;
-        };
-        let act = f.act();
-        f.timing.is_of_race(&response.timing);
-        response.timing = f.timing;
-        self.release_behind(net, &act);
-        let outcome = Outcome::Response(response);
-        self.finished.push_back((id, outcome));
     }
 
     /// The navigation that a worker is asked for, as it may ask for it itself: Fetch §5.4 Request class has no script make such a request, so it is
@@ -378,7 +317,6 @@ impl ZoneFetch {
     pub fn goes_past_worker(&mut self, net: &mut NetProcess, id: FetchId) {
         if let Some(f) = self.fetches.get_mut(&id) {
             (f.asks_worker, f.is_led_by_worker) = (false, false);
-            f.timing.passes_worker();
             let preflight = f.behind_worker.take();
             let address = f.url_list.last().expect("a URL list is never empty");
             let is_strict = self.strict.secures(address, history_store::now()).is_some();

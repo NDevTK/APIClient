@@ -65,7 +65,7 @@ const more = (a, b) => { const rest = [...b]; return a.filter((of) => { const i 
 
 /* The rows of `report` of both, and the records of the solver: at least so many lines are said. `pages`: `name` of the profiles, the names of the `first`
    and the `last` page, the `headers` that are compared, `answers`, which has the name of what is asked for, and `solves`, a text that
-   the solver is to say, however long that takes the machine, or false for none. `races`: whether a request may be missing, as it is in Chrome at times. */
+   the solver is to say, however long that takes the machine. `races`: whether a request may be missing, as it is in Chrome at times. */
 export async function pagesBeside(args, pages, least) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^https?_proxy$/i.test(k)));
   const maps = 'MAP * 127.0.0.1', stdio = ['ignore', 'ignore', 'pipe'];
@@ -73,14 +73,13 @@ export async function pagesBeside(args, pages, least) {
   const [chrome, wanted] = await told(inChrome, pages, async () => {});
   let said = '';
   const inHost = (profile, address) => {
-    const host = spawn(args.host, ['--user-data-dir', profile, '--disable-popup-blocking', ...(pages.solves === false ? ['--disable-solver'] : []), '--host-resolver-rules', maps, '--seed', address], { stdio, env });
+    const host = spawn(args.host, ['--user-data-dir', profile, '--disable-popup-blocking', '--host-resolver-rules', maps, '--seed', address], { stdio, env });
     host.stderr.on('data', (of) => { said += of; });
     return host;
   };
   /* What the solver says, until it said `solves`, or where that is not given nothing for a while. */
   const isSolved = async () => {
     const nap = (ms) => new Promise((r) => setTimeout(r, ms));
-    if (pages.solves === false) return;
     if (pages.solves) for (const until = Date.now() + 90000; !said.includes(pages.solves) && Date.now() < until;) await nap(500);
     else for (let n = -1, i = 0; n !== said.length && i < 12; i++) { n = said.length; await nap(4000); }
   };

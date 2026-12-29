@@ -269,8 +269,6 @@ pub trait Shell {
     fn opened(&mut self, display: Display);
     /// The window was resized or moved, or its scale factor changed: the display it is now on.
     fn resized(&mut self, display: Display);
-    /// The window is as `Waker::fills_screen` asked, which `resized` said before where it has another size: once for each such asking.
-    fn followed(&mut self) {}
     /// The window's pixels, `width` by `height` `0x00RRGGBB` words, row-major. `has_last`: they are what this gave them last. Answers which
     /// parts are others now.
     fn paint(&mut self, target: &mut [u32], width: u32, height: u32, has_last: bool) -> Vec<Part>;

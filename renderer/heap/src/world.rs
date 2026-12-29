@@ -67,6 +67,11 @@ impl Heap {
         self.arena.has_room()
     }
 
+    /// Bytes of what [`Heap::taken`] counts that no world has, for the next steps.
+    pub fn spare(&self) -> usize {
+        self.arena.spare()
+    }
+
     /// Gives memory nobody uses back to the system. Without it the heap keeps what it once took for what it needs next:
     /// the scheduler asks for it after it dropped or parked many worlds at once.
     pub fn trim(&self) {

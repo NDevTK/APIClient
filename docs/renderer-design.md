@@ -564,9 +564,6 @@ a request of a worker of a `data:` address or of the solver, or one that the per
   answered has its origin and address by the request, and its policies by the head that the worker gave.
 - One that it leaves alone goes on as if there were no worker, from the zone's own copy. So it does where the worker does not begin, or there is
   no room for it; where the worker breaks behind the event, it fails.
-- The static routes of a worker (`addRoutes()`) are kept with it in the zone, which asks them before the worker: a pattern with a regular expression of
-  the page's is none, so the zone needs no machine for these, and the routes of one request have a budget there. A route leads to the server, by the
-  rules of any request, to a cache of the key, or to the server and the worker at once, where the first good answer is the answer.
 - One that the worker sends is the worker's, whatever it was made from: judged by the worker's record, with the referrer of the request that it
   passes on where that is of its own origin. A navigation that it passes on is that one itself, from the zone's copy: its client, its cookies and
   the redirects before it are what they were, and no script can make another. What Chrome sends then (`Sec-Fetch-*`, cookies with SameSite, the referrer) is measured first.
@@ -598,8 +595,7 @@ forced path registers, stores or answers stays in its world.
 3. Registration, `install`, `activate`, `ready`, the controller, and `fetch` for documents and all that they ask for, over WPT `/service-workers/`.
 4. Messages, clients, update, unregister, navigation preload (3.4%).
 5. Its solver, with what others reach of it.
-6. Static routes (2.3%).
-7. Push, sync and notifications stay absent until something can send one.
+6. Static routes (2.3%); push, sync and notifications stay absent until something can send one.
 
 ### Two loops
 

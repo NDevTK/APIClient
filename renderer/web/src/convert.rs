@@ -75,15 +75,10 @@ pub fn now(interpreter: &Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Value) -
                 Picked::None => {
                     let is_view = |of: &TypeId| matches!(TYPES[usize::from(*of)], Type::Buffer(_));
                     let interface = |of: &TypeId| match TYPES[usize::from(*of)] {
-                        Type::Is(home) => Some(home.interface().name.to_owned()),
-                        Type::Fields(of) => Some(of.name.to_owned()),
-                        Type::Sequence(of) => match TYPES[usize::from(of)] {
-                            Type::Fields(of) => Some(format!("sequence<{}>", of.name)),
-                            _ => None,
-                        },
+                        Type::Is(home) => Some(home.interface().name),
                         _ => None,
                     };
-                    let interfaces: Option<Vec<String>> = members.iter().map(interface).collect();
+                    let interfaces: Option<Vec<&str>> = members.iter().map(interface).collect();
                     if let Some(mut names) = interfaces {
                         names.sort_unstable();
                         let names = names.join(" or ");

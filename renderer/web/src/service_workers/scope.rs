@@ -45,7 +45,7 @@ record! {
         /// What it is told before that.
         held: List<Value>,
         /// The `Extended` of the events that did not end.
-        pub events: List<Value>,
+        events: List<Value>,
     }
 }
 
@@ -80,8 +80,6 @@ pub mod flag {
     pub const REJECTED: u16 = 1 << 2;
     /// Nobody waits any more for what it is answered with.
     pub const DROPPED: u16 = 1 << 3;
-    /// Its request is sent beside it, and nobody asked for the reply yet.
-    pub const RACES: u16 = 1 << 4;
 }
 
 pub const GLOBAL: &[Built] = &[
@@ -112,7 +110,7 @@ fn own(call: &Call<'_, '_>) -> Ref<Service> {
 }
 
 /// The service worker whose realm runs, if it is one's.
-pub fn here(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Ref<Service>> {
+fn here(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Ref<Service>> {
     let r = worker::of_realm(mem, interpreter.realm)?;
     mem.get(r).service.some()
 }
@@ -318,8 +316,7 @@ pub fn dispatches(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
     let extended = extended(s.mem, s.object(A)).expect("one that is waited for");
     if s.stage() == 0 {
-        // One whose server was first is heard all the same.
-        if s.mem.get(extended).flags & (flag::DROPPED | flag::RACES) == flag::DROPPED {
+        if s.mem.get(extended).flags & flag::DROPPED != 0 {
             return ends(s, extended);
         }
         s.mem.edit(extended).flags |= flag::DISPATCHES;

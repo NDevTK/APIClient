@@ -1,51 +1,39 @@
 //! Fullscreen §3 between renderers: the zone's answers to the documents that ask for the screen, and what it tells those around them.
 
 use apiclient_messages::visit::Input;
-use apiclient_messages::windows::Navigable;
 
 use super::{Root, Solving, WindowId};
-use crate::full_screen::{Tell, Tells};
 
 impl Solving {
-    /// The document hears that it has the screen, by which its `Did::Fills` is answered, or that it has it no more, or what is in one of its frames.
-    pub fn fills(&mut self, tell: Tell) {
-        let (page, document) = tell.root;
-        let told = match tell.tells {
-            Tells::Own(is_on, number) => Input::Fills { is_on, number },
-            Tells::Frame(window, is_on) => Input::FrameFills { window, is_on },
-        };
-        self.tells(page, document, told);
-        for (window, number) in tell.frames {
-            self.tells(page, document, Input::FrameSettles { window, number });
+    /// The answer to `Did::Fills`, or that the screen is taken from the document.
+    pub fn fills(&mut self, (page, document): Root, is_on: bool) {
+        self.tells(page, document, Input::Fills { is_on });
+    }
+
+    /// The containers of the document hear that it has the screen, the innermost first. That it has it no more is for the innermost alone, whose
+    /// document may have the screen for itself.
+    pub fn frames_fill(&mut self, (page, document): Root, is_on: bool) {
+        let roots = self.pages.get(&page).map(|page| &page.roots);
+        let own = roots.and_then(|roots| roots.get(&document));
+        let mut at = own.map(|own| (page, own.window));
+        while let Some((page, window)) =
+            at.and_then(|(page, own)| self.windows.container(page, own))
+        {
+            self.has(page, Input::FrameFills { window, is_on });
+            let around = self.windows.root_around(page, window);
+            at = around.filter(|_| is_on).map(|around| (page, around));
         }
     }
 
-    /// The document of another renderer that this one is in a frame of, and its number for the window of that.
-    pub fn container(&self, (page, document): Root) -> Option<(Root, Navigable)> {
-        let own = self.pages.get(&page)?.roots.get(&document)?.window;
-        let (page, window) = self.windows.container(page, own)?;
-        let around = self.windows.root_around(page, window)?;
-        Some(((page, self.root_at(page, around)?), window))
-    }
-
-    /// The documents of a tab that are the first of theirs in a renderer, each before those that are in it.
-    pub fn documents_of(&self, tab: WindowId) -> Vec<Root> {
-        let all = self.windows.roots(tab).into_iter();
-        all.filter_map(|(page, window)| Some((page, self.root_at(page, window)?)))
-            .collect()
-    }
-
-    /// The outermost of the documents that its renderer has around it, by which the others know it.
-    pub fn outermost(&self, (page, document): Root) -> Root {
-        let own = self.pages.get(&page);
-        (page, own.map_or(document, |own| own.outer_of(document)))
-    }
-
-    /// Whether the document is there and in the tab that the person has before them, without which it has no layout.
-    pub fn is_seen(&self, (page, document): Root) -> bool {
-        let page = self.pages.get(&page);
-        let own = page.and_then(|page| page.roots.get(&document));
-        own.is_some_and(|own| !own.sizes.is_hidden)
+    /// No document of the tab has the screen any more. They hear of that, but for this one.
+    pub fn leave_screen(&mut self, tab: WindowId, but: Option<Root>) {
+        for (page, window) in self.windows.roots(tab) {
+            let document = self.root_at(page, window);
+            let document = document.filter(|of| but != Some((page, *of)));
+            if let Some(document) = document {
+                self.fills((page, document), false);
+            }
+        }
     }
 
     /// How large the window of a document is, in pixels of the screen.

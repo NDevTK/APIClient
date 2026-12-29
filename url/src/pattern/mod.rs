@@ -4,7 +4,6 @@
 mod canonical;
 mod constructor;
 mod parts;
-pub mod plain;
 mod tokens;
 
 use crate::{Url, default_port, is_special};
@@ -197,18 +196,6 @@ pub fn create(
         ],
         ignores_case,
     })
-}
-
-/// Whether the pattern string of this part, of an address with a host, has a regular expression of its writer's.
-pub fn has_groups(part: usize, pattern: &str) -> bool {
-    let as_is = |text: &str| Ok(text.to_owned());
-    let options = match part {
-        HOSTNAME => OF_HOSTNAME,
-        PATHNAME => OF_PATHNAME,
-        _ => PLAIN,
-    };
-    let parts = parts::parse(pattern, options, &as_is).unwrap_or_default();
-    parts.iter().any(|part| part.kind == Kind::Regexp)
 }
 
 /// Why a URLPatternInit goes with no other base than its own.

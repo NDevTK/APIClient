@@ -27,7 +27,6 @@ names=(
   wire_pieces
   wire_ports
   wire_reports
-  wire_routes
   wire_scripts
   wire_service_workers
   wire_shared_workers

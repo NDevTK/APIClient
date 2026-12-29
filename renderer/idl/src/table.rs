@@ -2964,7 +2964,7 @@ pub static TYPES: &[Type] = &[
     Union(&[T::RouterSourceDict as _, T::RouterSourceEnum as _]),
     Enumeration("RouterSourceEnum", &["cache", "fetch-event", "network", "race-network-and-fetch-handler"]),
     Fields(&RSA_OTHER_PRIMES_INFO),
-    Enumeration("RunningStatusEnum", &["running", "not-running"]),
+    Enumeration("RunningStatus", &["running", "not-running"]),
     Is(Home::SVGAngle),
     Is(Home::SVGAnimatedAngle),
     Is(Home::SVGAnimatedBoolean),
@@ -4305,8 +4305,8 @@ static ROUTER_CONDITION: Dictionary = Dictionary { name: "RouterCondition", pare
     ("urlPattern", T::USVStringOrURLPatternInitOrURLPattern as _, Optional),
 ] };
 static ROUTER_RULE: Dictionary = Dictionary { name: "RouterRule", parent: None, members: &[
-    ("condition", T::RouterCondition as _, Optional),
-    ("source", T::RouterSourceDictOrRouterSourceEnum as _, Optional),
+    ("condition", T::RouterCondition as _, Required),
+    ("source", T::RouterSourceDictOrRouterSourceEnum as _, Required),
 ] };
 static ROUTER_SOURCE_DICT: Dictionary = Dictionary { name: "RouterSourceDict", parent: None, members: &[
     ("cacheName", T::DOMString as _, Optional),
