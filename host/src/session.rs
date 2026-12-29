@@ -3665,6 +3665,8 @@ impl Session {
             (own_list::Asked::RemovesAll, OwnList::History) => {
                 let keys = os_crypt::keys_anew(&self.key_file);
                 self.visited.clears(&keys);
+                // The person was at each of these hosts: Chromium's ClearNetworkingHistorySince.
+                self.zone.strict.clears(&keys);
                 self.kept.forgets_last(&keys);
             }
             (own_list::Asked::Removes(site), OwnList::SiteData) => self.removes_site(Some(&site)),
@@ -3773,13 +3775,14 @@ impl Session {
                 Session::storage_key(document, site).is_some_and(|key| is_its(&key))
             });
         }
-        match site.map(SiteName::new) {
+        match site.map(|site| (site, SiteName::new(site))) {
             None => self.removes_all(),
-            Some(site) => {
+            Some((host, site)) => {
                 // No cookie is of a name that is too long.
                 if let Some(site) = site {
                     self.zone.cookies.removes(site);
                 }
+                self.zone.strict.forgets(host);
                 self.local.removes(is_its.clone());
                 self.sites.removes(is_its);
             }
@@ -3788,7 +3791,7 @@ impl Session {
         self.listing = Some(self.sites.lists());
     }
 
-    /// The files of all three stores go, those that did not open too. A key that is lost for good has nothing left to open then, and another takes its
+    /// The files of all the stores go, those that did not open too. A key that is lost for good has nothing left to open then, and another takes its
     /// place.
     fn removes_all(&mut self) {
         let is_gone = self.zone.cookies.removes_all().is_ok();
@@ -3801,6 +3804,7 @@ impl Session {
             .begins_anew(os_crypt::key_of(&keys, local_storage::STORE));
         self.sites
             .begins_anew(os_crypt::key_of(&keys, site_store::STORE).ok());
+        self.zone.strict.clears(&keys);
     }
 
     /// The files said what the sites keep: with the other two stores it is what the person sees.
@@ -3824,7 +3828,8 @@ impl Session {
             kept: self.zone.cookies.kept(),
             has_unopened: has_unopened
                 || self.local.has_unopened()
-                || self.zone.cookies.has_unopened(),
+                || self.zone.cookies.has_unopened()
+                || self.zone.strict.standing() == Standing::Unopened,
             troubles: self.zone.cookies.troubles().to_vec(),
         };
         self.site_data = Some(SiteData::of(cookies, stored, how));
@@ -4780,6 +4785,7 @@ impl Session {
                 self.keeps_windows(),
                 self.zone.cookies.settles(),
                 self.local.settles(),
+                self.zone.strict.settles(Instant::now()),
             ];
             let next_kept = next_kept.into_iter().flatten().min();
             if self.walls == Walls::Stand {
@@ -4972,6 +4978,7 @@ impl Session {
         self.downloads.end();
         self.zone.cookies.ends();
         self.local.ends();
+        self.zone.strict.ends();
         self.profile_files.ends();
         self.release_profile();
     }

@@ -2,6 +2,7 @@
 # tools/chrome_roll.mjs's list of the cited upstream files that differ, and the next version measured on each platform
 # beside the followed one (measure-chrome.yml). Once a day it looks at Chrome's stable channel and reports when its
 # major version has left the followed one's, once per stable version; started by hand it reports on the version named.
+# The roll takes the hosts that are never asked by plain HTTP along: tools/strict_hosts.mjs writes them, and a test of host/zone holds them to it.
 # The report is committed to the ci-results branch as ci/chrome-<version>/<name>.md. The roll is a commit someone makes.
 name: chrome-roll
 
@@ -58,6 +59,7 @@ jobs:
           step "chrome_roll" bash -c 'node tools/chrome_roll.mjs "$1" "$2" --dir "$3" > "$3.txt"' - \
             "$FOLLOWED" "$NEXT" "$RUNNER_TEMP/roll"
           { echo '```'; cat "$RUNNER_TEMP/roll.txt"; echo '```'; } >> "$out"
+          step "strict_hosts" node tools/strict_hosts.mjs "$NEXT" --to "$RUNNER_TEMP/strict_hosts.txt"
           report_close
       - name: Keep the result
         if: always() && steps.versions.outputs.roll == 'true'

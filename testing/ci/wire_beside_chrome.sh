@@ -24,6 +24,7 @@ names=(
   wire_reports
   wire_scripts
   wire_shared_workers
+  wire_strict
   wire_timing
   wire_websocket
 )

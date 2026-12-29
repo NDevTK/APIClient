@@ -108,6 +108,7 @@ use apiclient_sandbox::{Refused, platform};
 use apiclient_seal::profile_files::{ProfileFiles, StoreFile};
 use apiclient_zone::record_store::RecordStore;
 use apiclient_zone::splits::Splits;
+use apiclient_zone::strict_transport::StrictTransport;
 
 use command_line::{has, option};
 use history_store::HistoryStore;
@@ -480,6 +481,7 @@ fn host_main(
     let cookies = CookieStore::start(profile.cookies(), key, has("--restore-last-session"));
     let mut zone = fetch::ZoneFetch::new(grants, cookies);
     zone.isolation = isolation::Isolation::at(profile.isolated_sites(), with);
+    zone.strict = StrictTransport::at(profile.strict_hosts(), with, history_store::now());
     let fonts = font_service::FontService::start(profile.font_list(), pump.waker());
     // `--download-dir`, a test switch, names where files go in place of the person's own directory for them.
     let downloads = option("--download-dir").map(PathBuf::from);
