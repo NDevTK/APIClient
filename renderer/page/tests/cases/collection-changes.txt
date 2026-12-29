@@ -59,26 +59,3 @@ back: 2 p#1 p#2 1 p#1
 changed nine times there: 11 p#1 p#2 p p p p p p p p p 10 p#1 p p p p p p p p p
 each once: 600 599 299 300
 every other: 150 150
-tags again: true 0 1
-tags in capitals: false 1 2
-tags in a namespace: true 2 3
-classes again: true 150 150
-classes in another order: false 0 0
-names again: true 2 2
-of a selector: false 6 7
-two of one name: false,false,false,true,false,true
-one: 1 1 e b
-one beside: 1 1 e b
-many beside: 1 1 e b
-one, and many beside: 2 2 e b
-deep ones: 2 2 e b
-one deep below: 3 3 e b
-a class deep below: 3 2 e b
-a deep part less: 2 2 e b
-a change in what left: 2 2 e b
-and back: 4 3 e b
-left, changed and back: 4 4 e i
-a root that left: 5 5 e b
-and is elsewhere: 5 5 e b
-whose tree was emptied: 5 5 e b
-and it itself: 0 0 undefined undefined

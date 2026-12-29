@@ -1127,11 +1127,6 @@ impl<'s> Pages<'s> {
         thread(&mut self.interpreter).looks.came_to
     }
 
-    /// The same of targets of IntersectionObservers that were looked at.
-    pub fn crossed(&mut self) -> usize {
-        thread(&mut self.interpreter).looks.targets
-    }
-
     /// Goes on until the page rests.
     pub fn run(&mut self, world: &mut World, work: &mut Work) -> Rest {
         self.interpreter.stand(&world.mem, Self::path(world));

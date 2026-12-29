@@ -88,6 +88,5 @@ step "a page that does not answer the person" node testing/window_silent_native.
 step "whose page it is that the address bar says" node testing/window_address_native.mjs --host "$pkg/apiclient-host$exe"
 step "a window for each popup of a page" node testing/window_popups_native.mjs --host "$pkg/apiclient-host$exe"
 step "a window that the system draws no frame for" node testing/window_frame_native.mjs --host "$pkg/apiclient-host$exe"
-step "the marker that a person gives an origin" node testing/window_marker_native.mjs --host "$pkg/apiclient-host$exe"
 step "the windows that a person opens" node testing/window_browsers_native.mjs --host "$pkg/apiclient-host$exe"
 report_close

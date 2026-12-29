@@ -71,11 +71,6 @@ impl Profile {
         self.dir.join("Zoom Levels")
     }
 
-    /// What the person writes before the address of an origin (marker.rs).
-    pub fn markers(&self) -> PathBuf {
-        self.dir.join("Markers")
-    }
-
     /// The search engine that the person chose (search_engine.rs).
     pub fn search_engine(&self) -> PathBuf {
         self.dir.join("Search Engine")

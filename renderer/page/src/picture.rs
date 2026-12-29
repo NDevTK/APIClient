@@ -13,7 +13,6 @@ use renderer_js::interpret::Interpreter;
 use renderer_layout::fragment::Point;
 use renderer_layout::lines::There;
 use renderer_layout::place::Laid;
-use renderer_layout::stood::Known;
 use renderer_layout::style::word;
 use renderer_layout::unit::LayoutUnit;
 pub use renderer_paint::Area as ScrollArea;
@@ -336,7 +335,6 @@ impl One {
                 false => (true, None),
             };
             waits = wait;
-            let known = Known::default();
             let page = Page {
                 around,
                 is_lit,
@@ -349,7 +347,6 @@ impl One {
                 look: &|r, part| boxes::look(store, mem, r, part),
                 laid: Laid {
                     base,
-                    known: &known,
                     ..view.laid()
                 },
                 body,

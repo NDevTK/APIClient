@@ -54,7 +54,6 @@ what becomes of the page that they exit.
 one goes on when another is closed and the session ends with the last. `testing/window_browsers_native.mjs` opens windows as the person does, takes a tab
 off its strip and into that of another window, and looks that its page goes on as it stood. It begins with no address, as the desktop's menu starts it.
 `testing/window_frame_native.mjs` has a window that the system draws no frame for, whose buttons and strip the person uses.
-`testing/window_marker_native.mjs` gives an origin a marker, and looks for it before its address, on its tab and in its popup, and before no other address.
 
 `testing/window_clipboard_native.mjs` copies and pastes beside the system's own programs, under X11 on Linux. `cargo test -p apiclient-window --test wayland`
 has another program beside a window in a session of Wayland, whose compositor, a `sway` without a screen, it starts itself.

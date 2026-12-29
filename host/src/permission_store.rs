@@ -36,7 +36,7 @@ impl PermittedOrigin {
     }
 
     /// As `Display` wrote it.
-    pub fn read(text: &str) -> Option<PermittedOrigin> {
+    fn read(text: &str) -> Option<PermittedOrigin> {
         let of = PermittedOrigin::of(&origin_of_url(&Url::parse(text, None)?));
         of.filter(|of| of.0 == text)
     }

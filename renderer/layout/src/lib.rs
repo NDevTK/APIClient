@@ -33,7 +33,6 @@ pub mod place;
 pub mod scrolls;
 pub mod shape;
 pub mod stacking;
-pub mod stood;
 pub mod stops;
 pub mod store;
 pub mod style;

@@ -44,8 +44,6 @@ pub enum Command {
     FindNext(bool),
     FullScreen,
     Zoom(Zooms),
-    /// The marker of the page's origin, to be written: this browser's own.
-    Marker,
     /// The solver panel, which stands where Chrome's developer tools do.
     Panel,
 }
@@ -146,7 +144,6 @@ impl Command {
                 ("v", _) => Command::Paste,
                 ("g", _) => Command::FindNext(false),
                 ("w", _) => Command::CloseWindow,
-                ("l", _) => Command::Marker,
                 ("r", _) => Command::ReloadAnew,
                 (_, "Tab") => Command::Beside(-1),
                 (_, "PageDown") => Command::MovesTab(1),

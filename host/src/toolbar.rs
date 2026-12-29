@@ -8,7 +8,6 @@ use url::Url;
 
 use crate::edit_line::{EditLine, Field};
 use crate::lettering::{Sheet, Type, plain};
-use crate::marker;
 use crate::own_text::{OwnTexts, Writer};
 use crate::record_row::counted;
 use crate::screen::{Above, Act, BLUE, CHOSEN, FAINT, INK, MUTED, PAPER, RED, Shown, TabShown};
@@ -79,12 +78,12 @@ pub fn buttons(frame: Frame, scale: f64) -> u32 {
     }
 }
 
-/// What is laid out: where an act on it asks something, the last one uppermost, the lines that are written in, and the parts of the window's frame, of
+/// What is laid out: where an act on it asks something, the last one uppermost, the line of the address, and the parts of the window's frame, of
 /// which the grip is what nothing else has.
 #[derive(Default)]
 pub struct Laid {
     pub places: Vec<(Rect, Act)>,
-    pub lines: Vec<EditLine>,
+    pub line: Option<EditLine>,
     pub frame: Vec<(Rect, Part)>,
 }
 
@@ -152,18 +151,6 @@ const SITE: Sign = &[
         [-0.3, 0.95],
         [-0.9, 0.95],
     ],
-];
-/// A label on a string.
-const NO_MARKER: Sign = &[
-    &[
-        [-0.9, -0.65],
-        [0.25, -0.65],
-        [0.95, 0.0],
-        [0.25, 0.65],
-        [-0.9, 0.65],
-        [-0.9, -0.65],
-    ],
-    &[[0.25, -0.05], [0.25, 0.05]],
 ];
 /// How wide each side of what has the zoom is.
 const SIDE: f32 = 26.0;
@@ -293,15 +280,9 @@ impl Bar<'_> {
         if to - left < LEAST_TAB + CROSS {
             return;
         }
-        match (of.is_loading, of.marker) {
-            (true, _) => self.turning([left + 18.0, middle], 5.5, BLUE),
-            (false, Some(colour)) => {
-                let sides = [left + 12.5, middle - 5.5, left + 23.5, middle + 5.5];
-                let disc = self.area(sides);
-                let radius = (disc.bottom - disc.top) / 2.0;
-                self.sheet.fill_round(disc, [radius; 2], colour.strong());
-            }
-            (false, None) => self.leaf([left + 18.0, middle]),
+        match of.is_loading {
+            true => self.turning([left + 18.0, middle], 5.5, BLUE),
+            false => self.leaf([left + 18.0, middle]),
         }
         let address = of.address.as_ref().map_or("", Url::as_str);
         let title = match (&of.title[..], address) {
@@ -479,99 +460,6 @@ impl Bar<'_> {
         }
     }
 
-    /// The marker of the page's origin, before its address, which is `wide`: what of the area is left. It is cut before that is, and has a place that
-    /// says so where there is none. One that is written has room whatever becomes of the address.
-    fn marker(&mut self, shown: &Shown, wide: f32, area: Rect) -> Rect {
-        /// How wide one is at the most, and the least that is one; how wide it is while it is written, and what stands for none.
-        const MOST: f32 = 170.0;
-        const LEAST: f32 = 14.0;
-        const WRITTEN: f32 = 160.0;
-        const TAG: f32 = 22.0;
-        const PAD: f32 = 8.0;
-        let by = self.scale;
-        let middle = f32::midpoint(area.top, area.bottom);
-        let place = |width: f32| Rect {
-            left: area.left,
-            top: (middle - 10.0 * by).round(),
-            right: (area.left + width).round(),
-            bottom: (middle + 10.0 * by).round(),
-        };
-        let behind = |of: Rect, beside: f32| Rect {
-            left: (of.right + beside * by).min(area.right),
-            ..area
-        };
-        let room = area.right - area.left - wide - PAD * by;
-        let own = self.of(12.5);
-        match &shown.marker {
-            None => area,
-            Some(marker::Shown::None) if room < TAG * by => area,
-            Some(marker::Shown::None) => {
-                let place = place(TAG * by);
-                let at = [place.left / by + 7.0, middle / by];
-                self.sign(at, 6.0, NO_MARKER, 1.3, FAINT);
-                self.laid.places.push((place, Act::Marker));
-                behind(place, 0.0)
-            }
-            Some(marker::Shown::Has(of)) => {
-                let most = (MOST - 2.0 * PAD) * by;
-                let text = (&of.text[..], INK);
-                let high = 20.0 * by;
-                let words = self.texts.wide(own, Writer::Person, [high, most], text);
-                let width = (words.unwrap_or(0.0) + 2.0 * PAD * by).min(room);
-                if width < LEAST * by {
-                    return area;
-                }
-                let place = place(width);
-                let radius = (place.bottom - place.top) / 2.0;
-                let colour = of.colour;
-                self.sheet.fill_round(place, [radius; 2], colour.ground());
-                self.sheet.frame_round(place, radius, by, colour.strong());
-                let inner = Rect {
-                    left: place.left + PAD * by,
-                    right: place.right - PAD * by,
-                    ..place
-                };
-                if !inner.is_empty() {
-                    let within = Rect {
-                        right: inner.left + most,
-                        ..inner
-                    };
-                    self.sheet.keep_in(Some(inner));
-                    let texts = &mut *self.texts;
-                    texts.says((self.sheet, own), Writer::Person, within, text);
-                    self.sheet.keep_in(None);
-                }
-                self.laid.places.push((place, Act::Marker));
-                behind(place, PAD)
-            }
-            Some(marker::Shown::Written(edit, colour)) => {
-                let place = place((WRITTEN * by).min(area.right - area.left));
-                let radius = (place.bottom - place.top) / 2.0;
-                self.sheet.fill_round(place, [radius; 2], colour.ground());
-                self.sheet.frame_round(place, radius, 1.5 * by, BLUE);
-                self.laid.places.push((place, Act::MarkerField));
-                let inner = Rect {
-                    left: place.left + PAD * by,
-                    right: place.right - PAD * by,
-                    ..place
-                };
-                if !inner.is_empty() {
-                    let to = (&mut *self.sheet, &mut *self.texts);
-                    let line = EditLine::draw(Field::Marker, to, (own, by), inner, Ok(edit));
-                    self.laid.lines.push(line);
-                    if edit.text.is_empty() {
-                        let baseline = own.baseline(inner.top, inner.bottom);
-                        let from = [inner.left + 4.0 * by, baseline];
-                        self.sheet.keep_in(Some(inner));
-                        self.sheet.text(own, from, "Words for this origin", MUTED);
-                        self.sheet.keep_in(None);
-                    }
-                }
-                behind(place, PAD)
-            }
-        }
-    }
-
     /// The address of a popup, which nobody edits. The end of its host is always there, since that says whose the page is.
     fn origin(&mut self, shown: &Shown, [beside, right]: [f32; 2]) {
         let bottom = POPUP as f32;
@@ -585,7 +473,6 @@ impl Bar<'_> {
         let area = self.warns(shown, own, area);
         let parts = parts(shown.front_tab().address.as_ref());
         let host: f32 = parts[..2].iter().map(|(part, _)| own.width(part)).sum();
-        let area = self.marker(shown, host, area);
         let mut x = area.left.min(area.right - host);
         self.sheet.keep_in(Some(area));
         for (part, ink) in parts {
@@ -637,13 +524,6 @@ impl Bar<'_> {
             self.act([left, sides[1], left + 32.0 + words, sides[3]], Act::Site);
         }
         let parts = parts(shown.front_tab().address.as_ref());
-        let within = match is_edited {
-            true => within,
-            false => {
-                let address = parts.iter().map(|(part, _)| own.width(part)).sum();
-                self.marker(shown, address, within)
-            }
-        };
         let edit = shown.editing.as_ref().ok_or(&parts[..]);
         let line = EditLine::draw(
             Field::Address,
@@ -652,7 +532,7 @@ impl Bar<'_> {
             within,
             edit,
         );
-        self.laid.lines.push(line);
+        self.laid.line = Some(line);
         let baseline = own.baseline(area.top, area.bottom);
         let is_empty = shown.editing.as_ref().is_some_and(|of| of.text.is_empty());
         if let Some(engine) = shown.search.as_ref().filter(|_| is_empty) {

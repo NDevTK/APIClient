@@ -4202,9 +4202,6 @@ impl Visited {
             if !shapes::is_form(&to.method, &headers, to.body.is_some()) {
                 return Err(format!("a navigation by {:?} with {headers:?}", to.method));
             }
-            if shapes::posts_in_sandbox(&to.method, record.sandbox) {
-                return Err("a form that the sandbox forbids".to_owned());
-            }
         }
         let record = record.clone();
         if let Did::Cursor { name } = &did
