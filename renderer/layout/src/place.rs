@@ -572,11 +572,26 @@ impl<'a> Laid<'a> {
         advances: Advances<'_>,
     ) -> Vec<Rect> {
         let (mut full, mut touched) = (Vec::new(), Vec::new());
+        let is_whole = [from, to] == [0, u32::MAX];
         let finds = self.finds(r, Asks::Own).map_while(|found| {
             let Found::Inline(areas, stages, texts) = found else {
                 return None;
             };
-            let places = text_places(self, r, texts.of, self.boxes.items(r)?)?;
+            let items = self.boxes.items(r)?;
+            let places = || text_places(self, r, texts.of, items.clone());
+            // Every piece of it is in all of it.
+            if is_whole {
+                let all = &texts.of.items[items.start as usize..items.end as usize];
+                let is_own = |item: &Item| matches!(item, Item::Text(..) | Item::Break(_));
+                let is_there = all.iter().any(is_own);
+                debug_assert_eq!(
+                    is_there,
+                    places().is_some(),
+                    "a text has places by its items"
+                );
+                return is_there.then(|| (areas, stages, texts, vec![0, u32::MAX]));
+            }
+            let places = places()?;
             Some((areas, stages, texts, places))
         });
         let finds: Vec<Placed<'a>> = finds.collect();

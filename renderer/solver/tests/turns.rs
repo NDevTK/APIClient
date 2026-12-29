@@ -172,14 +172,21 @@ fn a_path_costs_the_same_in_other_turns() {
 fn no_turn_tells_what_the_thread_keeps() {
     let rows = "<div class=row><b>one</b> two <i>three</i></div>".repeat(1500);
     let page = format!(
-        "<!doctype html><style>.row {{ width: 50% }} b {{ padding: 1px }}</style><p id=p></p>{rows}<script>
+        "<!doctype html><style>.row {{ width: 50% }} b {{ padding: 1px }}</style>
+        <svg id=drawn width=9 height=9><circle r=9 /><rect width=4 height=4 /></svg><p id=p></p>{rows}<script>
+        const seen = [];
+        for (const type of ['layout-shift', 'largest-contentful-paint'])
+          new PerformanceObserver(list => seen.push(list.getEntries().length)).observe({{ type, buffered: true }});
+        new IntersectionObserver(all => seen.push(all.length)).observe(document.querySelector('b'));
         async function goes(i) {{
           const p = document.getElementById('p');
           p.style.fontSize = i + 'px';
           p.textContent = 'x'.repeat(i + (localStorage.a === 'b' ? 1 : 2));
+          for (let frame = 0; frame < 2; frame++) await new Promise(requestAnimationFrame);
+          const at = document.elementFromPoint(12, 12).id;
           const high = document.body.offsetHeight, wide = getComputedStyle(p).width;
           if (localStorage['k' + i]) await fetch('/k' + i + '?high=' + high);
-          await fetch('/n' + i + '?wide=' + wide + matchMedia('(min-width: ' + i + 'px)').matches + document.querySelectorAll('.row b').length);
+          await fetch('/n' + i + '?wide=' + wide + at + '&seen=' + seen + matchMedia('(min-width: ' + i + 'px)').matches + document.querySelectorAll('.row b').length);
           if (i < 9) goes(i + 1);
         }}
         goes(1);

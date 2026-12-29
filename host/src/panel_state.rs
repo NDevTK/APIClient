@@ -1,6 +1,7 @@
 //! What the solver panel shows: the state the zone keeps of it, which panel_page.rs writes as a document, and what the person asks of it by
 //! an act on a part of it. A selected record's detail stands in the place of the list (record_detail.rs).
 
+use apiclient_view::endpoint::GroupKey;
 use apiclient_view::surface::{Construct, RowKey};
 
 use crate::record_detail::{CopyForm, DetailLine};
@@ -78,19 +79,25 @@ pub enum Sort {
     Learned,
 }
 
-/// What a row shows: a row of the store, the refused requests at one origin that one signal value refused, a gap
-/// construct runs crossed, or a section's heading.
+/// What a row shows: a row of the store, the refused requests to one endpoint, a gap construct runs crossed, or a section's heading.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum RowRef {
     Row(RowKey),
-    Refusal {
-        origin: String,
-        signal: String,
-        value: String,
-    },
+    Refused(RefusedAt),
     Gap(Construct),
     Section(Heading),
 }
+
+/// Where requests went that the zone kept back.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum RefusedAt {
+    Endpoint(GroupKey),
+    /// By the method: no record names an endpoint that takes it, or several operations have it.
+    Address(String, String),
+}
+
+/// The requests that one signal value had the zone keep back at one origin: that, the signal and its value.
+pub type Refusal = (String, String, String);
 
 /// What a row's colour says beside its words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,7 +112,7 @@ pub enum RowTone {
 
 /// A part of a request that has a name, with one value that can be sent there. None where no run saw one. Without a name it is all of a
 /// `part`, of which something is an attacker's and nothing says what.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Field {
     /// `address`, `path`, `query` or `body`.
     pub part: &'static str,
@@ -124,6 +131,8 @@ pub struct Field {
     pub is_open: bool,
     /// The page leaves it out where it has none.
     pub is_left_out: bool,
+    /// Where not each form of the request has it, how many have, and of how many.
+    pub among: Option<(usize, usize)>,
 }
 
 /// What became of a request.
@@ -169,7 +178,7 @@ pub struct Detail {
     /// Whether the record has left the store since it was selected.
     pub gone: bool,
     /// The refusal group whose grant the detail's Grant control asks the zone to confirm; None hides it.
-    pub grant: Option<RowRef>,
+    pub grant: Option<Refusal>,
     /// The forms its request can be copied in; none hides the row of buttons.
     pub copies: Vec<CopyForm>,
     /// The Send button's word; None hides it.
@@ -203,6 +212,8 @@ pub struct PanelState {
     /// Whether the list holds only what an attacker chooses a part of, where the tab offers that.
     pub attacker: Option<bool>,
     pub rows: Vec<RowView>,
+    /// What holds for them but where one says something else, or nothing.
+    pub above: String,
     /// The place of the selected row among them.
     pub selected: Option<usize>,
     /// The selected row's detail, shown in place of the list; None while the list is shown.
@@ -259,6 +270,7 @@ impl PanelState {
             typing: None,
             sort: None,
             attacker: None,
+            above: String::new(),
             selected: None,
             rows,
             detail: None,

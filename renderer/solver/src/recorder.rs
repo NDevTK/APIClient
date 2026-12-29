@@ -1,5 +1,6 @@
 //! What is said of the requests that the paths of a page make: `record.rs`'s facts, taken from a path at the moment it asks.
 
+use crate::alike::Alike;
 use crate::explorer::{Explorer, Here};
 use crate::fact::{self, Asks, Fact, Held, Wanted};
 use crate::network::Marks;
@@ -30,23 +31,6 @@ use std::rc::Rc;
 /// What the page asks of a parameter by its name, whose value has questions of its own.
 const IS_THERE: &str = "is there";
 const HAS_VALUE: &str = "has a value";
-
-/// What two requests have in common that are one record: their texts, but for what stands in the place of a source.
-#[derive(PartialEq, Eq, Hash)]
-struct Shape {
-    method: Vec<Bit>,
-    address: Vec<Bit>,
-    headers: Vec<(String, Vec<Bit>)>,
-    body: Option<(String, Vec<Bit>)>,
-    is_page: bool,
-}
-
-#[derive(PartialEq, Eq, Hash)]
-enum Bit {
-    Known(Option<String>),
-    /// Of which sources, and of which values where they are JSON.
-    From(Vec<(Name, Option<String>)>),
-}
 
 struct Said {
     /// The number of the record that was said last of it, and what the paths rest on of which one was said.
@@ -89,7 +73,8 @@ impl RestsOn {
 
 #[derive(Default)]
 pub(crate) struct Recorder {
-    said: HashMap<Rc<Shape>, Said>,
+    /// By what tells the requests of each apart: see `alike.rs`.
+    said: HashMap<u64, Said>,
     count: u32,
     /// Where requests went, each with the names in them: see [`Told::names`].
     names: HashSet<(String, String)>,
@@ -161,7 +146,7 @@ fn plain(runs: &Runs) -> String {
 }
 
 /// The members that say which operation of its server a request is for, as host/view/src/endpoint.rs has them.
-const OPERATIONS: [&str; 4] = ["operationName", "query", "sha256Hash", "method"];
+pub(crate) const OPERATIONS: [&str; 4] = ["operationName", "query", "sha256Hash", "method"];
 
 /// The names of the members of JSON in a text, one text or many: each string before a colon. Of one of the
 /// [`OPERATIONS`] the value too.
@@ -233,6 +218,19 @@ struct Told<'w> {
 }
 
 impl<'w> Told<'w> {
+    /// Whether a service worker of this scope asks for the address of a request that a path had it hear, which says nothing of the site.
+    fn passes_on(&self, scope: &str) -> bool {
+        let Some((front, rest)) = self.address.split_first() else {
+            return false;
+        };
+        let sources = self.named.sources();
+        let is_its = |place: &Place| {
+            place.kept == Kept::Same && sources[place.source as usize].name.starts_with("request ")
+        };
+        let is_heard = |run: &Run| !run.from.is_empty() && run.from.iter().all(is_its);
+        front.from.is_empty() && front.text.as_deref() == Some(scope) && rest.iter().all(is_heard)
+    }
+
     /// Where the request goes, without its parameters, and the names of these, of its headers and of the members of its body: what it says of
     /// the API beside its values.
     fn names(&self) -> (String, Vec<String>) {
@@ -289,43 +287,21 @@ impl<'w> Told<'w> {
             .collect()
     }
 
-    /// What it has in common with others that are one record with it.
-    fn shape(&self) -> Shape {
-        let bits = |runs: &Runs| self.named.bits(runs);
-        let mark = |mark: &str| Bit::Known(Some(mark.to_owned()));
-        Shape {
-            is_page: self.is_page,
-            method: bits(&self.method),
-            address: bits(&self.address),
-            headers: (self.headers.iter())
-                .map(|(name, runs)| (name.clone(), bits(runs)))
-                .collect(),
-            body: self.body.as_ref().map(|body| match body {
-                Body::Text { kind, runs } => (kind.clone(), bits(runs)),
-                Body::Bytes { length } => (length.to_string(), Vec::new()),
-                Body::Json { kind, nodes } => {
-                    let mut all = Vec::new();
-                    for node in nodes {
-                        all.extend(node.name.iter().flat_map(bits));
-                        match &node.value {
-                            record::Value::Object { is_open, .. } => {
-                                let open = if *is_open { "{ and more" } else { "{" };
-                                all.push(mark(&format!("{} {open}", node.depth)));
-                            }
-                            record::Value::List(_) => all.push(mark(&format!("{} [", node.depth))),
-                            record::Value::Leaf { kind, runs } => {
-                                all.push(mark(&format!("{} {kind:?}", node.depth)));
-                                all.extend(bits(runs));
-                            }
-                        }
-                    }
-                    (kind.clone(), all)
-                }
-                Body::Form { .. } | Body::Wire { .. } => {
-                    unreachable!("a request is told apart by the text of such a body")
-                }
-            }),
+    /// The digest of what it has in common with others that are one record with it.
+    fn alike(&self) -> u64 {
+        let of = &self.named;
+        let names = of.names.iter().map(|name| of.store.text(*name).to_string());
+        let mut alike = Alike::new(of.store, names);
+        alike.says(self.is_page);
+        alike.method(&self.method);
+        alike.address(&self.address);
+        for (name, runs) in &self.headers {
+            alike.header(name, runs);
         }
+        if let Some(body) = &self.body {
+            alike.body(body);
+        }
+        alike.digest()
     }
 
     /// The same with its body read as what its type says it is.
@@ -583,17 +559,6 @@ impl<'w> Named<'w> {
         });
         sources.collect()
     }
-
-    fn bits(&self, runs: &Runs) -> Vec<Bit> {
-        let bit = |run: &Run| match &run.from[..] {
-            [] => Bit::Known(run.text.clone()),
-            from => {
-                let of = |place: &Place| (self.names[place.source as usize], place.path.clone());
-                Bit::From(from.iter().map(of).collect())
-            }
-        };
-        runs.iter().map(bit).collect()
-    }
 }
 
 impl Questions {
@@ -821,8 +786,12 @@ impl Explorer<'_> {
         let (way, parts, made) = self.reads_request(here, asked);
         let way = &way;
         let told = self.told(way, parts, &made);
-        let shape = Rc::new(told.shape());
+        if (self.scope.as_ref()).is_some_and(|scope| told.passes_on(scope)) {
+            return false;
+        }
         let found = told.found();
+        let told = told.structured(way);
+        let alike = told.alike();
         let rests = RestsOn {
             marks: Marks::of(way),
             lacks: told.named.lacks,
@@ -830,11 +799,7 @@ impl Explorer<'_> {
             changed: way.sources.count_changed(),
         };
         let next = self.recorder.count;
-        let said = self
-            .recorder
-            .said
-            .entry(shape.clone())
-            .or_insert(Said::of(next));
+        let said = self.recorder.said.entry(alike).or_insert(Said::of(next));
         let mut is_new = false;
         for of in found {
             is_new |= said.texts.insert(of);
@@ -846,7 +811,6 @@ impl Explorer<'_> {
             if is_new {
                 let example_of = Some(said.number);
                 self.recorder.count += 1;
-                let told = told.structured(way);
                 let record = Record {
                     example_of,
                     ..self.states(way, told, (next, number), true)
@@ -857,26 +821,9 @@ impl Explorer<'_> {
             return false;
         }
         said.paths.push(rests);
-        // Two bodies that differ in what is no field alone are one.
-        let told = told.structured(way);
-        let mut number_of_it = next;
-        if let Some(Body::Json { .. }) = &told.body {
-            let of = self.recorder.said.entry(Rc::new(told.shape()));
-            let of = of.or_insert(Said::of(next));
-            if of.paths.iter().any(|of| of.covers(&rests)) {
-                number_of_it = of.number;
-            } else {
-                of.paths.push(rests);
-                of.number = next;
-            }
-        }
-        let said = self.recorder.said.get_mut(&shape);
-        said.expect("it was put there").number = number_of_it;
+        said.number = next;
         if let Some(number) = number {
-            self.recorder.asked.insert(number, number_of_it);
-        }
-        if number_of_it != next {
-            return false;
+            self.recorder.asked.insert(number, next);
         }
         self.recorder.count += 1;
         let (to, all) = told.names();
@@ -897,8 +844,8 @@ impl Explorer<'_> {
     /// The number of the record that the request has.
     pub(crate) fn number_of(&self, here: &Here, asked: Asked) -> Option<u32> {
         let (way, parts, made) = self.reads_request(here, asked);
-        let shape = self.told(&way, parts, &made).shape();
-        self.recorder.said.get(&shape).map(|said| said.number)
+        let alike = self.told(&way, parts, &made).structured(&way).alike();
+        self.recorder.said.get(&alike).map(|said| said.number)
     }
 
     /// What the path was asked, each said unless it was: the number of the last, and how many of the answers were given.
@@ -1022,6 +969,7 @@ impl Explorer<'_> {
         learns: bool,
     ) -> Record {
         let store = self.store;
+        let alike = told.alike();
         let Told {
             mut named,
             method,
@@ -1034,6 +982,7 @@ impl Explorer<'_> {
         let (needs, given) = self.chain(&mut named, way);
         let mut record = Record {
             number: next,
+            alike,
             example_of: None,
             asked: number,
             is_page,
@@ -1074,12 +1023,15 @@ impl Explorer<'_> {
                 *reply_to = entry.and_then(|entry| self.recorder.record_of(*entry));
             }
         }
-        let is_written = |text: &String| {
+        let is_written = |text: &str| {
             let number = text.parse::<f64>().ok();
-            store.is_written(&text.as_str().into())
+            store.is_written(&text.into())
                 || number.is_some_and(|number| store.is_written_number(number))
         };
-        record.written = record.written_values(is_written).into_iter().collect();
+        record.written = record
+            .written_values(is_written, |pair| store.is_written_pair(pair))
+            .into_iter()
+            .collect();
         let knows = |run: &Run| knows(&named, run);
         let better = (self.examples).says(&mut record, knows, learns);
         self.better.extend(better);

@@ -368,6 +368,24 @@ impl Groups {
             .cloned()
     }
 
+    /// Those that take requests to the address: one, or one for each operation there that a record states. Where none does it is one of which the
+    /// solver knows no text for an unknown.
+    pub fn at(&self, address: &GroupKey) -> Vec<GroupKey> {
+        if let Some(of) = self.closest(address) {
+            return vec![of];
+        }
+        let there = || self.groups.keys().filter(|of| shape(of) == shape(address));
+        let is_at = |of: &&GroupKey| {
+            of.template == address.template || template::takes(&of.template, &address.template)
+        };
+        let all: Vec<GroupKey> = there().filter(is_at).cloned().collect();
+        if !all.is_empty() {
+            return all;
+        }
+        let is_empty = |of: &&GroupKey| template::takes_empty(&of.template, &address.template);
+        there().filter(is_empty).cloned().collect()
+    }
+
     /// `address` taken by `group` from now on.
     fn join(
         &mut self,

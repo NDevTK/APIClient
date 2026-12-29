@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod act;
+mod alike;
 mod attack;
 mod attacked;
 mod breakout;
@@ -11,6 +12,7 @@ mod callers;
 mod compose;
 mod explorer;
 mod fact;
+mod gone;
 mod in_place;
 mod inside;
 mod kept;
@@ -27,6 +29,7 @@ mod shared;
 mod sources;
 mod stand;
 mod stands;
+mod station;
 mod step;
 mod structure;
 mod table;
@@ -34,6 +37,7 @@ mod tally;
 mod trail;
 mod uncalled;
 mod units;
+mod warm;
 mod way;
 
 pub use attack::{Finding, Sink};

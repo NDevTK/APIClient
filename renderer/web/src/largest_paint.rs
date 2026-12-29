@@ -183,8 +183,14 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
     let (fresh, from) = (*s.mem.get(s.row(FRESH)).cells, s.number(AT) as u32);
     let end = (from + PIECE).min(fresh.len());
     let of = |at| node::of_value(fresh.get(s.mem, at).expect("one of them"));
-    let all: Vec<Ref<Node>> = (from..end).map(of).collect();
     let store = s.interpreter.store;
+    let painted = s.mem.get(r).painted;
+    // The texts of one count where they are painted for the first time.
+    let has_text = |of: Ref<Node>| {
+        let own = (!painted.is_none()).then(|| Map::get(store, s.mem, painted, Value::object(of)));
+        own.flatten().is_some_and(|own| own.value == Value::TRUE)
+    };
+    let all: Vec<_> = (from..end).map(of).map(|of| (of, has_text(of))).collect();
     let images = Images::of(s.interpreter, s.mem);
     let key = thread(s.interpreter).image;
     let found = need!(view::asked_with_faces(s, document, |view, advances| {
@@ -195,10 +201,13 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
             all: Vec::new(),
             awaits: Vec::new(),
         };
-        for r in all {
+        for (r, has_text) in all {
             // One that waited for its picture may have no box any more.
             if view.is_shown(r) {
-                looking.at(store, r, (key, images), advances);
+                looking.pictures(store, r, (key, images));
+                if !has_text {
+                    looking.texts(r, advances);
+                }
             }
         }
         (looking.all, looking.awaits)
@@ -212,7 +221,7 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
         let all = List::default().extend(s.mem, all);
         s.mem.edit(r).awaits = all;
     }
-    s.work.charge(found.len() as u64);
+    // How many were looked at goes by what this thread remembers, so it is no work of the path.
     for of in found {
         if is_new(s.interpreter, s.mem, &of) && best(s, BEST).is_none_or(|size| of.size > size) {
             let picture = of.picture.as_ref();
@@ -229,6 +238,7 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
     }
     s.set_number(AT, end.into());
     if end < fresh.len() {
+        s.work.rest();
         return Next::More;
     }
     if s.at(BEST) != Value::HOLE {
@@ -248,14 +258,8 @@ struct Looking<'a> {
 }
 
 impl Looking<'_> {
-    /// An element that has a box.
-    fn at(
-        &mut self,
-        store: &Store,
-        r: Ref<Node>,
-        (key, images): (Name, Images),
-        advances: Advances<'_>,
-    ) {
+    /// Those of an element that has a box.
+    fn pictures(&mut self, store: &Store, r: Ref<Node>, (key, images): (Name, Images)) {
         let (view, window, mem) = (self.view, self.window, self.view.mem());
         let style = view.style(r);
         if word(&style, "visibility") == "visible" && view.own(r).is_some() {
@@ -283,7 +287,11 @@ impl Looking<'_> {
                 }
             }
         }
-        // The texts that lie in lines of its own.
+    }
+
+    /// The texts that lie in lines of its own.
+    fn texts(&mut self, r: Ref<Node>, advances: Advances<'_>) {
+        let (view, window, mem) = (self.view, self.window, self.view.mem());
         let mut around = None::<[f64; 4]>;
         for text in view.laid().boxes.placed(r) {
             if mem.get(text).is_a(Node_::Element) {
