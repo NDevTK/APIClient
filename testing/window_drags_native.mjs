@@ -97,8 +97,8 @@ const ALONE = {
   links_to_strip: ['"FALLS"', 'page asks for it from site none, undefined'],
   link_to_strip: ['"UP"', 'page asks for it from site undefined, undefined'],
   link_to_tab: ['"UP"', 'page asks for it from site undefined, undefined'],
-  goes_out: ['"UP"', 'x'],
-  comes_back: ['"UP"', 'x'],
+  goes_out: ['"UP"', 'page dragend a 210,50 0 copyMove|copy|text/plain+x/y|string text/plain +string x/y ||  false, page pointerover b, page mouseout a, page mouseover b, page pointermove b, page mousemove b'],
+  comes_back: ['"UP"', 'page drop b 225,50 1 copyMove|move|text/plain+x/y|string text/plain +string x/y ||mine  true, page dragend a 225,50 0 copyMove|move|text/plain+x/y|string text/plain +string x/y ||  false, page pointerover b, page mouseout a, page mouseover b, page pointermove b, page mousemove b'],
   files_leave: [null, `page dragenter a, page dragover a, page dragenter b, page dragleave a, ${IS_WINDOWS ? 'page dragover b, ' : ''}page dragleave b`],
 };
 const names = Object.keys(CASES).filter((name) => !args.only || args.only.split(',').includes(name));
