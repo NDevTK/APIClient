@@ -60,6 +60,14 @@ case "${RUNNER_OS:-}" in
 esac
 # What a person needs of a download: it starts, its sandbox holds and it shows a page. The steps behind this are tests of the browser.
 [ "$red" -ne 0 ] || touch "$(dirname "$out")/opens"
+# The entry of the desktop's menu: written, of the programs where they were unpacked, and gone again.
+in_menu() {
+  export XDG_DATA_HOME="$2"
+  local entry="$2/applications/apiclient.desktop" icon="$2/icons/hicolor/scalable/apps/apiclient.svg"
+  "$1/menu/install.sh" && cat "$entry" && grep -qxF "Exec=\"$1/run.sh\" %u" "$entry" && [ -x "$1/run.sh" ] && cmp "$1/menu/apiclient.svg" "$icon" || return 1
+  "$1/menu/install.sh" remove && [ ! -e "$entry" ] && [ ! -e "$icon" ]
+}
+[ "${RUNNER_OS:-}" != "Linux" ] || step "the desktop's menu" bash -c "$(declare -f in_menu); in_menu \"\$@\"" - "$pkg" "$data/menu"
 window=("$pkg/apiclient-host$exe" --user-data-dir "$data/two" --window)
 display=()
 [ "${RUNNER_OS:-}" = "Linux" ] && display=(xvfb-run -a -s "-screen 0 1280x800x24")
