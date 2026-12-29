@@ -91,6 +91,46 @@ pub enum Does {
     Matches(Option<u8>, bool),
     /// The client of this name goes to the address.
     Navigates(String, String),
+    /// The worker that asks has these static routes behind those that it stated before.
+    Routes(Vec<Route>),
+}
+
+/// §4.5 RouterRule.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Route {
+    /// Each part behind those that it is made of.
+    pub condition: Vec<Condition>,
+    pub source: Source,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Condition {
+    Is(Box<Is>),
+    /// One of so many before it.
+    Or(u32),
+    /// Not the one before it.
+    Not,
+}
+
+/// What a request is to be: all that is said.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Is {
+    /// The pattern strings of the parts of an address in their order, and whether the case of its letters is nothing.
+    pub pattern: Option<([String; 8], bool)>,
+    pub method: Option<String>,
+    /// A word of `request::MODES`.
+    pub mode: Option<String>,
+    pub destination: Option<String>,
+    /// Whether the worker runs.
+    pub runs: Option<bool>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Source {
+    /// The word of RouterSourceEnum.
+    Is(String),
+    /// The cache of this name.
+    Cache(String),
 }
 
 /// Which exception a promise is rejected with.
@@ -187,13 +227,21 @@ pub enum Event {
         asked: Box<Asked>,
         client: String,
         resulting: String,
-        /// The request is sent beside the event, for `preloadResponse`.
-        is_ahead: bool,
+        beside: Option<Beside>,
     },
     /// So many more bytes were taken of what it answered this one with: it sends no more than `AHEAD` that are not.
     Takes(u32, u32),
     /// Nobody waits any more for what this one is answered with.
     Drops(u32),
+}
+
+/// The request is sent beside its event.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Beside {
+    /// For `preloadResponse`.
+    Preload,
+    /// For who asks for the event's request, and for who made it, whichever of the two is first.
+    Race,
 }
 
 /// How many bytes of the body of an answer may be on their way.

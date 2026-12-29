@@ -393,6 +393,7 @@ pub struct Web {
     pub service_ran: Machine,
     pub service_waited: Machine,
     pub service_done: Machine,
+    pub url_pattern: Machine,
     pub service_answers: Machine,
     pub service_reads: Machine,
     pub message: Machine,
@@ -1197,6 +1198,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let service_ran = service("service ran", 0, service_workers::scope::ran);
     let service_waited = service("service waited", 2, service_workers::scope::waited);
     let service_done = service("service done", 0, service_workers::scope::done);
+    let url_pattern = service("URL pattern", 6, crate::url_pattern::makes);
     let service_answers = service("service answers", 0, service_workers::scope::answers);
     let service_reads = service("service reads", 0, crate::streams::body::sends_on);
     let message = machine(&mut tables, "message", 2, crate::channel::from_outside);
@@ -1812,6 +1814,7 @@ pub fn tables(is_asked: bool) -> Tables {
         service_ran,
         service_waited,
         service_done,
+        url_pattern,
         service_answers,
         service_reads,
         message,
