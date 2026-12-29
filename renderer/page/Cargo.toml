@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+media.workspace = true
 encoding.workspace = true
 renderer-base.workspace = true
 renderer-compile.workspace = true
@@ -29,4 +30,3 @@ url.workspace = true
 apiclient-images.workspace = true
 csp.workspace = true
 fonts.workspace = true
-media.workspace = true

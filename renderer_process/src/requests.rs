@@ -779,6 +779,5 @@ fn played(status: u16, body: &[u8]) -> Answer {
     if !(200..300).contains(&status) {
         return Answer::Failed;
     }
-    let facts = media::facts(body);
-    Answer::Media(facts.map(|of| (of.size.unwrap_or_default(), of.duration)))
+    Answer::Media(media::facts(body))
 }

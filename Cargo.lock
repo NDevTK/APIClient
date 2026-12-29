@@ -1544,6 +1544,7 @@ dependencies = [
  "encoding",
  "fonts",
  "math",
+ "media",
  "mime_sniff",
  "raster",
  "renderer-base",

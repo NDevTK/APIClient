@@ -12,7 +12,6 @@ video/webm; codecs="nonsense" =>
 audio/mpeg => probably
 audio/wav; codecs=1 => probably
 video/ogg; codecs=theora => 
-application/x-mpegURL => maybe
 VIDEO/MP4 => maybe
 image/png => 
  => 
