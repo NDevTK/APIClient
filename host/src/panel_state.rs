@@ -212,6 +212,8 @@ pub struct PanelState {
     /// Whether the list holds only what an attacker chooses a part of, where the tab offers that.
     pub attacker: Option<bool>,
     pub rows: Vec<RowView>,
+    /// What holds for them but where one says something else, or nothing.
+    pub above: String,
     /// The place of the selected row among them.
     pub selected: Option<usize>,
     /// The selected row's detail, shown in place of the list; None while the list is shown.
@@ -268,6 +270,7 @@ impl PanelState {
             typing: None,
             sort: None,
             attacker: None,
+            above: String::new(),
             selected: None,
             rows,
             detail: None,
