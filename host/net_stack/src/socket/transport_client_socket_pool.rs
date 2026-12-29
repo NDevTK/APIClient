@@ -954,6 +954,19 @@ impl Pool {
         self.check_for_stalled_socket_groups(&pool);
     }
 
+    /// HttpNetworkSession::CloseIdleConnections: the HTTP/2 sessions without a stream, and the sockets that wait for a request.
+    pub fn close_idle_connections(&self) {
+        self.spdy_session_pool.close_current_idle_sessions();
+        for group in self.groups.borrow_mut().values_mut() {
+            for mut idle in group.idle.drain(..) {
+                idle.socket.disconnect();
+            }
+        }
+        self.groups
+            .borrow_mut()
+            .retain(|_, group| !group.is_empty());
+    }
+
     /// CleanupIdleSockets(false): each idle socket past its timeout, or no longer usable, is closed.
     fn cleanup_idle_sockets(&self) {
         let now = Instant::now();
