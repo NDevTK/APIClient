@@ -536,7 +536,7 @@ whether it hears `fetch`; and the caches. The jobs of a scope (register, update,
 
 **The caches.** What stands in them, but the bodies, a path asks for as it first needs it, and has in its own world from then on, and it is told of
 each change of another before anything that this one says later. So one algorithm finds an entry, on every path. A change, and a body that a script
-wants, is a request to the zone that never leaves (`Destination::Kept`): a change holds once it is answered. So the solver's unforced path has the
+wants, is a request to the zone that never leaves (`Destination::Own`): a change holds once it is answered. So the solver's unforced path has the
 visit's answers as it has all others, and the change of another path is not made and stays in its world.
 - A put of a server's reply names the request that the zone answered with it. Its address, type, status and headers are those of the zone's
   record of that answer, so no renderer keeps words of its own as those of a server. The bytes are the renderer's, which could read them.
@@ -547,6 +547,12 @@ visit's answers as it has all others, and the change of another path is not made
 - In the profile a body is a file that a page filled: its name is a number of the zone's, never a word of a page, and it is nothing but bytes
   that are read back. Each key has a quota and all have one. An entry stands in the list only once its file is whole and written, and a file that no
   entry names is deleted as the profile is opened.
+
+**The databases and the locks.** The zone has both by the storage key, and the pages of the person's visits have the same ones. What stands in a
+database a page has whole from the moment it opens it, and works on it in its own world; the zone says whose turn it is to open, to upgrade or to
+delete one and which transactions may go on beside one another, keeps what each leaves changed, and tells the pages that have it too. Of a lock the zone
+says when a request has it: in the order in which they came, whatever page they are of. A page's word is about its own turn, transaction and request
+and no other's, and what a page holds goes with it. A path of the solver's has its own from what stood there, and no other hears of it.
 
 **Which requests a worker has.** The zone decides it, by its record of the client and never by what a renderer says: for a navigation the active
 version of the longest scope that the address begins with, unless the person loads it past the cache; for all else of a document the version that

@@ -57,10 +57,17 @@ pub fn not_asked(differ: &[RequestPart]) -> Option<String> {
 /// Why the egress decision sent no request that `signal` read `value` (zone/src/egress_policy.rs's registry).
 pub fn refusal(signal: &str, value: &str) -> String {
     match (signal, value) {
+        ("method", "OPTIONS") => "it has to be asked for first, with an OPTIONS request".to_owned(),
         ("method", m) => format!("a {m} may change something there"),
         ("provenance" | "doc-reach", "forced") => {
             "this visit's own page would not send it".to_owned()
         }
+        ("provenance" | "doc-reach", "derived") => {
+            "what the solver learned from a reply leads to it".to_owned()
+        }
+        ("destination", "program") => "it asks for code to run".to_owned(),
+        ("destination", "subresource") => "it asks for a part of a page".to_owned(),
+        ("destination", _) => "it asks for data".to_owned(),
         ("actor", "drive") => "the solver ran the code that sends it, not the page".to_owned(),
         ("actor", _) => "the solver composed it, not the page".to_owned(),
         ("cookies", "yes") => "it would spend your session".to_owned(),
@@ -72,7 +79,7 @@ pub fn refusal(signal: &str, value: &str) -> String {
         ("bytes", "unknown") => "a part of it has no known value".to_owned(),
         ("bytes", _) => "it holds an example value".to_owned(),
         ("reaches", _) => "it goes to someone else's server".to_owned(),
-        _ => format!("{signal} is {value}"),
+        _ => format!("no permission names {signal} {value}"),
     }
 }
 

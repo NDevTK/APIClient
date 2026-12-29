@@ -347,6 +347,20 @@ fn parts_of_a_picture_are_those_of_the_next() {
         "inner.style.mixBlendMode = 'multiply'",
         "inner.style.mixBlendMode = ''",
         "held.parentNode.style.position = 'relative'",
+        "under.style.background = 'blue'",
+        "glass.textContent = 'xx'",
+        "glass.style.opacity = '.5'",
+        "root.style.clipPath = 'inset(1px)'",
+        "under.style.background = 'red'",
+        "root.style.opacity = '.9'",
+        "glass.parentNode.style.zIndex = 1",
+        "under.style.background = 'blue'",
+        "root.style.cssText = 'will-change: filter'",
+        "blended.style.color = 'red'",
+        "glass.style.backdropFilter = 'none'",
+        "under.style.background = 'red'",
+        "glass.style.backdropFilter = 'blur(2px)'",
+        "blended.style.mixBlendMode = 'normal'",
         "turned.style.transform = 'none'",
         "turned.style.zIndex = 'auto'",
         "deep.style.position = 'fixed'",
@@ -382,6 +396,9 @@ fn parts_of_a_picture_are_those_of_the_next() {
             <div id=inner style='opacity: .5; overflow: hidden; width: 30px'><b>xx</b>
                 <i id=deep style='position: absolute; left: 9px; clip: rect(0 5px 5px 0)'>x</i></div>
             <div style='position: relative; z-index: -1; clip-path: inset(1px)'>x <s>x</s></div></div>
+        <div id=root><div id=under style='position: relative; z-index: 0'><p>x</p></div>
+            <div style='position: relative; z-index: 0'><p>x</p><p id=glass style='backdrop-filter: invert(1); width: 9px'>x</p></div>
+            <div style='position: relative; z-index: 0'><b>x</b><p id=blended style='mix-blend-mode: multiply'>x</p></div></div>
         <div style='opacity: .9'><b id=held style='position: absolute; top: 90px; left: 5px'>x</b> xx</div>
         <script>[{}].forEach((change, at) => setTimeout(change, at * 100 + 50))</script>",
         changes.map(|change| format!("() => {{ {change}; document.body.offsetWidth }}")).join(","),
@@ -551,6 +568,56 @@ fn a_page_without_a_box_is_blank() {
     let mut opened = Opened::new(&store, markup);
     opened.run(&store);
     assert_eq!(opened.painted(1 << 20).items().count(), 0);
+}
+
+/// What stands far down or across a page is drawn as at its top. Edges are placed in numbers of 16.16 bits by a square of the page, so these places
+/// are before, on and behind each length at which such a number has one bit less. A turned or curved edge is worked out where it stands, in
+/// numbers of 24 bits, and a gradient has its dither by the pixel's place.
+#[test]
+fn a_page_is_alike_at_each_place() {
+    const FAR: [i32; 4] = [8100, 12_000, 16_300, 33_000];
+    let markup = include_str!("pictures/far.html");
+    check(markup, include_str!("pictures/far.txt"), 1);
+    let store = renderer_page::asked_store();
+    let mut opened = Opened::new(&store, markup);
+    opened.run(&store);
+    let list = opened.painted(1 << 20);
+    let page = Area {
+        left: 0,
+        top: 0,
+        right: 40_000,
+        bottom: 40_000,
+    };
+    let picture = Picture::new(&list, page);
+    let drawn = |[left, top]: [i32; 2]| {
+        let mut tile = Tile::new(Area {
+            left,
+            top,
+            right: left + SIZE[0],
+            bottom: top + SIZE[1],
+        });
+        tile.pixels.fill([255; 4]);
+        picture.draw(&mut tile);
+        tile.take()
+    };
+    let near = drawn([0, 0]);
+    let across = FAR.map(|at| [at.min(page.right - SIZE[0]), 0]);
+    let mut others = String::new();
+    for at in FAR
+        .map(|at| [0, at])
+        .into_iter()
+        .chain(across)
+        .chain([[33_000; 2]])
+    {
+        let far = drawn(at);
+        let by = |(a, b): (&[u8; 4], &[u8; 4])| (0..3).map(|i| a[i].abs_diff(b[i])).max();
+        let by: Vec<u8> = far.iter().zip(&near).filter_map(by).collect();
+        let count = by.iter().filter(|by| **by > 8).count();
+        if count > 0 {
+            others += &format!("{at:?}: {count} pixels, {:?} at most\n", by.iter().max());
+        }
+    }
+    assert!(others.is_empty(), "{others}");
 }
 
 /// Of a box that a sibling's background is over: what a replaced element shows is in front of that, and its own background is not.

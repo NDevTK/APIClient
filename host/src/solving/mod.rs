@@ -46,6 +46,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use apiclient_messages::caches::{self, Does, Of};
 use apiclient_messages::databases;
+use apiclient_messages::locks;
+use apiclient_messages::own::{Own, Weighs};
 use apiclient_messages::picture::{Frame, Wanted};
 use apiclient_messages::ports::Does as PortDoes;
 use apiclient_messages::records::Long;
@@ -145,20 +147,6 @@ fn share(machine: u64, free: u64) -> u64 {
     (machine / PART).min(free)
 }
 
-/// How many of the bytes that all of so many solvers have are one's: half for that of the page that the person sees, and as much for each of the others.
-/// `seen`: whether it is that one, or `None` where that page has none.
-///
-/// A placeholder: docs/scheduler-policy.md.
-fn part(all: u64, live: usize, seen: Option<bool>) -> u64 {
-    let others = live as u64 - u64::from(seen.is_some());
-    match seen {
-        None => all / others,
-        Some(true) if others == 0 => all,
-        Some(true) => all / 2,
-        Some(false) => all / 2 / others,
-    }
-}
-
 /// How much of the messages that a visit hears its solver keeps for its paths, by `Post::weight`: a page may post for as long as it is there.
 const TOLD: u64 = 64 << 20;
 
@@ -172,10 +160,9 @@ pub fn is_a_scripts(head: &caches::Head) -> bool {
 /// How many replies of a page the zone says something of where a script has a cache keep them.
 const HEADS: usize = 4096;
 
-/// How many solvers go on within so many bytes, each with the least at least: one, and as many more as the half has beside that one.
+/// How many solvers go on within so many bytes.
 fn most(all: u64) -> usize {
-    let others = all / 2 / LEAST;
-    usize::try_from(others + u64::from(all >= LEAST)).unwrap_or(usize::MAX)
+    usize::try_from(all / LEAST).unwrap_or(usize::MAX)
 }
 
 /// How much work the solver of a page that its own script left goes on for without anything new: it is worth less than the page that the
@@ -233,6 +220,8 @@ pub struct Page {
     pub is_anew: bool,
     /// See `fetch::Response::is_for_own_site`.
     pub is_for_own_site: bool,
+    /// See `visit::Document::is_unstored`.
+    pub is_unstored: bool,
     pub reached: Reached,
 }
 
@@ -265,8 +254,8 @@ pub enum Standing {
     Gone,
     /// It was ended for the room it held.
     Paused,
-    /// It ended with more paths left than there is memory for, as it had so many bytes.
-    Full(u64),
+    /// It ended with more paths left than there is memory for.
+    Full,
     /// It has nothing left that leads anywhere.
     Done,
 }
@@ -420,6 +409,9 @@ pub type Root = (PageId, Document);
 struct Shown {
     /// None of one that a tab shows.
     around: Option<Around>,
+    /// See `Page::is_unstored`, and whether a script of the page had such an answer: `Solving::is_let_go`.
+    is_unstored: bool,
+    had_unstored: bool,
     /// The site of the outermost document of its tab.
     site: Site,
     /// The number of its window in its own renderer, and how large it was told that this is.
@@ -536,8 +528,8 @@ struct Visited {
     told: u64,
     /// How many cookies it set, by its visit's word, whose moment has come.
     written: u32,
-    /// How many bytes the solver had as it ended for want of more.
-    full: Option<u64>,
+    /// Whether the solver ended for want of memory.
+    is_full: bool,
     /// Whether the visit has no work for now, whatever is due in it: see `standing`.
     is_frozen: bool,
     /// What the SharedWorkers ask that its solver has beside it.
@@ -635,11 +627,6 @@ impl Owed {
     }
 }
 
-/// Whether what a request asks for is the session's, and no server hears of it.
-fn is_own(asked: &Asked) -> bool {
-    asked.kept.is_some() || asked.serves.is_some() || asked.databases.is_some()
-}
-
 /// What a document asks that no server is asked for.
 pub struct Keeps {
     pub owed: Owed,
@@ -656,6 +643,10 @@ pub enum Asks {
     Workers(service_workers::Does),
     /// The same of its databases: `Solving::databases_did`.
     Databases(databases::Does),
+    /// The same of its locks: `Solving::locks_did`.
+    Locks(locks::Does),
+    /// How much its storage key keeps: `Solving::weighed`.
+    Weighs,
     /// A service worker asks for a script of its own at this address: `Solving::answered`, or `imports` first.
     Script(String),
 }
@@ -1355,6 +1346,8 @@ impl Solving {
         if let Some(id) = self.cluster(tab, page.document.origin()) {
             let shown = Shown {
                 around: None,
+                is_unstored: page.is_unstored,
+                had_unstored: false,
                 site: page.top_level_site,
                 window: Navigable::OWN,
                 sizes: page.opens.window.clone(),
@@ -1453,6 +1446,8 @@ impl Solving {
         };
         let shown = Shown {
             around: None,
+            is_unstored: false,
+            had_unstored: false,
             site: Site::of_origin(document.origin()),
             window,
             sizes: sizes.clone(),
@@ -1662,6 +1657,8 @@ impl Solving {
         let is_of_frame = around.is_some();
         let shown = Shown {
             around,
+            is_unstored: page.is_unstored,
+            had_unstored: false,
             site: page.top_level_site.clone(),
             window: Navigable::OWN,
             sizes: page.opens.window.clone(),
@@ -1713,7 +1710,7 @@ impl Solving {
             reached: page.reached,
             told: 0,
             written: 0,
-            full: None,
+            is_full: false,
             is_frozen: false,
             workers: worker_replay::Asks::default(),
             is_own: false,
@@ -2772,6 +2769,8 @@ impl Solving {
         if let Some(page) = self.cluster(place, document.record.origin()) {
             let shown = Shown {
                 around: Some(around),
+                is_unstored: document.is_unstored,
+                had_unstored: false,
                 site: framed.top_level_site,
                 window: Navigable::OWN,
                 sizes,
@@ -2810,6 +2809,7 @@ impl Solving {
             length: document.length,
             is_anew: self.pages.get(&around.page).is_some_and(|of| of.is_anew),
             is_for_own_site: document.is_for_own_site,
+            is_unstored: document.is_unstored,
             reached: document.reached,
         };
         let nothing = page_view::first([0; 2]);
@@ -3367,18 +3367,23 @@ impl Solving {
         let mut all = Vec::new();
         for page in self.pages.values_mut() {
             while let Some(owed) = page.keeps.pop_front() {
-                let does = owed.asked.kept.as_ref();
+                let does = match &owed.asked.own {
+                    Some(Own::Caches { does }) => Some(does),
+                    _ => None,
+                };
                 if does.is_some_and(|does| page.waits_for_body(does)) {
                     // Those behind it come behind it.
                     page.keeps.push_front(owed);
                     break;
                 }
                 let asked = &owed.asked;
-                let what = match (does, &asked.serves, &asked.databases) {
-                    (Some(does), _, _) => Asks::Caches(page.with_heads(does)),
-                    (None, Some(does), _) => Asks::Workers(does.clone()),
-                    (None, None, Some(does)) => Asks::Databases(does.clone()),
-                    (None, None, None) => Asks::Script(asked.address.clone()),
+                let what = match &asked.own {
+                    Some(Own::Caches { does }) => Asks::Caches(page.with_heads(does)),
+                    Some(Own::Workers { does }) => Asks::Workers(does.clone()),
+                    Some(Own::Databases { does }) => Asks::Databases(does.clone()),
+                    Some(Own::Locks { does }) => Asks::Locks(does.clone()),
+                    Some(Own::Weighs) => Asks::Weighs,
+                    None => Asks::Script(asked.address.clone()),
                 };
                 let worker = match owed.who.is_visits {
                     true => page.visit.as_ref(),
@@ -3406,6 +3411,17 @@ impl Solving {
         self.keeps_did(owed, answer);
     }
 
+    /// So much the storage key of the document keeps that asked.
+    pub fn weighed(&mut self, owed: Owed, of: &Weighs) {
+        self.keeps_did(owed, Answer::of_kept(of.bytes()));
+    }
+
+    /// This came of what a document asked of its locks.
+    pub fn locks_did(&mut self, owed: Owed, done: &locks::Done) {
+        let answer = Answer::of_kept(done.bytes());
+        self.keeps_did(owed, answer);
+    }
+
     fn keeps_did(&mut self, owed: Owed, answer: Answer) {
         let Some(page) = self.pages.get_mut(&owed.who.page) else {
             return;
@@ -3415,11 +3431,6 @@ impl Solving {
             page.replay.answered(place, answer.clone(), took, None);
         }
         page.answers(owed.who.is_visits, &owed.asked, answer, took);
-    }
-
-    /// Whether the person is still on the page, and its renderer goes on.
-    pub fn is_visited(&self, page: PageId) -> bool {
-        self.pages.get(&page).is_some_and(|of| of.visit.is_some())
     }
 
     /// This came of what a document did to its caches.
@@ -3435,7 +3446,7 @@ impl Solving {
     /// The fetch for a request ended.
     /// The document that it brings the visit's renderer, where it is one.
     pub fn answered(&mut self, owed: Owed, outcome: Outcome, zone: &mut Zone<'_>) -> Option<Root> {
-        let Some(page) = self.pages.get_mut(&owed.who.page) else {
+        if !self.pages.contains_key(&owed.who.page) {
             if let Outcome::Response(Response {
                 stream: Some(stream),
                 ..
@@ -3444,7 +3455,22 @@ impl Solving {
                 zone.fetch.drop_stream(zone.net, stream);
             }
             return None;
+        }
+        let of = &owed.asked;
+        // Of `fetch()` and XMLHttpRequest.
+        let is_scripts = of.destination == Destination::None && !of.keepalive && !of.is_prefetch;
+        let is_unstored = owed.who.is_visits
+            && is_scripts
+            && matches!(&outcome, Outcome::Response(of) if crate::visit::is_unstored(&of.headers));
+        let document = (owed.who.page, of.document);
+        let top = match is_unstored {
+            true => self.top_of(document),
+            false => None,
         };
+        if let Some(top) = top {
+            self.had_unstored(top);
+        }
+        let page = self.pages.get_mut(&owed.who.page).expect("just seen");
         if owed.asked.wants != Wants::Whole {
             page.begins(owed, outcome, zone);
             return None;
@@ -3654,12 +3680,10 @@ impl Solving {
         })
     }
 
-    /// Gives a page that is ready its next slice, where the machine has `room` left for the solvers. `shown`: the page that the person sees.
-    pub fn solve(&mut self, page: PageId, shown: Option<PageId>, room: u64) {
+    /// Gives a page that is ready its next slice, where the machine has `room` left for the solvers.
+    pub fn solve(&mut self, page: PageId, room: u64) {
         let (live, all) = self.all(room);
-        let has_shown = shown.and_then(|page| self.pages.get(&page)?.solver.as_ref());
-        let has_shown = has_shown.is_some_and(|of| of.state != State::Ends);
-        let memory = part(all, live, has_shown.then_some(Some(page) == shown));
+        let memory = all / live as u64;
         let page = self.pages.get_mut(&page).expect("a page that is ready");
         let at = page.at(Instant::now());
         let solver = page.solver.as_mut();
@@ -3680,10 +3704,8 @@ impl Solving {
                 true => Standing::Done,
                 false => Standing::Works,
             },
-            _ => match page.and_then(|page| page.full) {
-                Some(memory) => Standing::Full(memory),
-                None => Standing::Gone,
-            },
+            _ if page.is_some_and(|page| page.is_full) => Standing::Full,
+            _ => Standing::Gone,
         }
     }
 
@@ -4208,9 +4230,7 @@ impl Visited {
                 ..
             }) => {
                 if waits == Waits::Memory {
-                    if !is_visits {
-                        self.full = Some(memory);
-                    }
+                    self.is_full |= !is_visits;
                     let worker = self.worker(is_visits).as_mut().expect("just seen");
                     worker.end();
                     return Some("its paths take all the memory that there is for them".into());
@@ -4580,7 +4600,7 @@ impl Visited {
             self.workers.waits.push(replay::summed(&asked));
             return Ok(None);
         }
-        if is_own(&asked) {
+        if asked.own.is_some() {
             // Of what it would put there no more is needed than what tells it from another: a solver keeps nothing.
             self.replay.asks(Box::new(replay::summed(&asked)));
             return Ok(None);
@@ -4628,7 +4648,7 @@ impl Visited {
             Destination::Script => asked.mode == Mode::NoCors,
             _ => false,
         };
-        if is_own(&asked) || self.is_service && is_script {
+        if asked.own.is_some() || self.is_service && is_script {
             self.keeps.push_back(Owed {
                 who,
                 asked,
@@ -4759,7 +4779,7 @@ impl Visited {
 
 #[cfg(test)]
 mod tests {
-    use super::{LEAST, Settled, Waits, most, part, share};
+    use super::{Settled, Waits, most, share};
 
     #[test]
     fn a_page_with_a_frame_due_without_end_is_through_with_a_press_too() {
@@ -4785,20 +4805,7 @@ mod tests {
         const GIB: u64 = 1 << 30;
         assert_eq!(share(32 * GIB, 30 * GIB), 16 * GIB);
         assert_eq!(share(32 * GIB, 2 * GIB), 2 * GIB);
-        assert_eq!(most(2 * GIB), 17);
-        assert_eq!([GIB / 16, GIB / 32].map(most), [1, 0]);
-    }
-
-    #[test]
-    fn the_solver_of_the_page_in_view_has_half() {
-        const GIB: u64 = 1 << 30;
-        assert_eq!(part(4 * GIB, 1, Some(true)), 4 * GIB);
-        assert_eq!(part(4 * GIB, 5, Some(true)), 2 * GIB);
-        assert_eq!(part(4 * GIB, 5, Some(false)), GIB / 2);
-        assert_eq!(part(4 * GIB, 4, None), GIB);
-        for all in [LEAST, 3 * LEAST, 5 * GIB / 3] {
-            let live = most(all);
-            assert!(live == 1 || part(all, live, Some(false)) >= LEAST);
-        }
+        assert_eq!(most(2 * GIB), 32);
+        assert_eq!(most(GIB / 32), 0);
     }
 }

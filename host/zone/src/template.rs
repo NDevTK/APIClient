@@ -179,9 +179,19 @@ fn computed(segment: &[Piece], names: &mut Names) -> (Part, Vec<String>) {
 /// Whether the address whose template is `address` is one of `template`'s: as many segments, each literal the same, and
 /// an unknown of the template's taking one segment whose bytes begin and end as the page's own around it do.
 pub fn takes(template: &[Part], address: &[Part]) -> bool {
+    takes_with(template, address, 1)
+}
+
+/// The same where the unknown may have been the empty text, which the solver's own request has in the place of one that it knows no text of.
+pub fn takes_empty(template: &[Part], address: &[Part]) -> bool {
+    takes_with(template, address, 0)
+}
+
+fn takes_with(template: &[Part], address: &[Part], least: usize) -> bool {
     let segment = |(t, a): (&Part, &Part)| match (t, a) {
         (Part::Param { before, behind, .. }, Part::Literal(s)) => {
-            s.len() > before.len() + behind.len() && s.starts_with(before) && s.ends_with(behind)
+            let around = before.len() + behind.len();
+            s.len() >= around + least && s.starts_with(before) && s.ends_with(behind)
         }
         (t, a) => t == a,
     };
@@ -334,6 +344,7 @@ mod tests {
             assert!(!takes(&file, &of(other)), "{other}");
         }
         assert!(!takes(&of("orders/new"), &of("orders/42")));
+        assert!(takes_empty(&id, &of("orders/")) && !takes_empty(&id, &of("orders")));
     }
 
     #[test]

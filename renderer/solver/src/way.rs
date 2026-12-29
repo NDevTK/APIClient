@@ -3,10 +3,9 @@
 use crate::act::Act;
 use crate::compose::Composing;
 use crate::fact::{Fact, Held, Learned, Step, Wanted, digest};
-use crate::network::{Given, Made, Open, Requests};
+use crate::network::{Made, Requests};
 use crate::shared::Shared;
 use crate::sources::{Read, Source, Sources};
-use crate::station::Station;
 use crate::step;
 use crate::table::Table;
 use crate::trail::Trail;
@@ -15,7 +14,6 @@ use renderer_js::store::{Name, Store};
 use renderer_page::Rest;
 use renderer_page::source::{Class, replied};
 use std::cell::{Cell, RefCell};
-use std::ops::Deref;
 use std::rc::Rc;
 
 /// Whether a text has led a path to an arm that runs, or waits, with its answer given: one that then goes everywhere the arm
@@ -44,15 +42,6 @@ impl Later {
         Later { texts, left }
     }
 
-    /// The same for a path that goes on from there, where it read so many sources already.
-    pub fn from(&self, read: u32) -> Later {
-        let left = self.texts.len() - read;
-        Later {
-            texts: self.texts.clone(),
-            left,
-        }
-    }
-
     pub fn get(&self, source: Name) -> Option<&Text> {
         self.texts.get(source.0)
     }
@@ -61,16 +50,6 @@ impl Later {
     pub fn is_over(&self) -> bool {
         self.left == 0
     }
-}
-
-/// A question that a path was asked, and what it answered.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct Answered {
-    /// Its number among those of all paths. A path that is made again comes by the ones that it was asked before.
-    pub question: u32,
-    /// Where in the page's code it was asked.
-    pub place: (u32, u32),
-    pub answer: bool,
 }
 
 /// How far what an act led to goes.
@@ -100,11 +79,14 @@ impl Acting {
 pub(crate) struct Way {
     pub sources: Sources,
     pub later: Later,
-    /// The questions it was asked that nothing on it had settled.
-    answers: Trail<Answered>,
-    /// The one that it has not answered yet, and where in the page's code that is asked.
-    asks: Option<(u32, (u32, u32))>,
-    /// Which of them had an answer that is not that of its texts: see [`Way::with`].
+    /// The questions it was asked that nothing on it had settled: how many, and what it answered.
+    questions: u32,
+    answers: Trail<bool>,
+    /// Where in the page's code each was asked, as its number.
+    asked_at: Trail<(u32, u32)>,
+    /// How many of the answers are not those of its texts: see [`Way::with`].
+    given: u32,
+    /// Which of the questions had one of those.
     told: Trail<u32>,
     /// How often it went on with what nobody did: see [`Way::force`].
     forces: u32,
@@ -163,107 +145,6 @@ pub(crate) struct Way {
     pub missed: Option<&'static str>,
     /// Whether it is there to make a request again, and how far it is.
     pub composing: Composing,
-    /// The last on its way: see station.rs.
-    pub station: Option<Rc<Station>>,
-}
-
-/// What a path was somewhere on its way. That has what the path was before in it, and so on, as far back as it read sources and stood: one goes behind
-/// the other, since each inside of the next would take the stack their number.
-#[derive(Default)]
-pub(crate) struct Past(Way);
-
-thread_local! {
-    /// What is left of one that goes, and whether one does.
-    static GOES: RefCell<(bool, Vec<Way>)> = const { RefCell::new((false, Vec::new())) };
-}
-
-impl From<Way> for Past {
-    fn from(way: Way) -> Past {
-        Past(way)
-    }
-}
-
-impl Deref for Past {
-    type Target = Way;
-
-    fn deref(&self) -> &Way {
-        &self.0
-    }
-}
-
-impl Drop for Past {
-    #[inline(never)]
-    fn drop(&mut self) {
-        let way = std::mem::take(&mut self.0);
-        let is_inside = GOES.with_borrow_mut(|(goes, left)| {
-            left.push(way);
-            std::mem::replace(goes, true)
-        });
-        if is_inside {
-            return;
-        }
-        while let Some(way) = GOES.with_borrow_mut(|(_, left)| left.pop()) {
-            drop(way);
-        }
-        GOES.with_borrow_mut(|(goes, _)| *goes = false);
-    }
-}
-
-/// What a path is before its first step: what it is to find, what is to be done to it, and what it is of.
-pub(crate) struct Start {
-    later: Later,
-    due: Shared<Act>,
-    page: Option<Open>,
-    marks: Trail<Mark>,
-    lacks: Table<()>,
-    is_kept: bool,
-    is_led: bool,
-}
-
-impl Start {
-    /// One that is to find these texts, and is due the acts of `way`.
-    pub fn of(way: &Way, later: Later) -> Start {
-        Start {
-            later,
-            due: way.all_acts(0),
-            page: way.requests.page(),
-            marks: way.marks.clone(),
-            lacks: way.lacks.clone(),
-            is_kept: way.is_kept,
-            is_led: way.is_led,
-        }
-    }
-
-    pub fn way(self) -> Way {
-        Way {
-            marks: self.marks,
-            later: self.later,
-            due: self.due,
-            requests: Requests::start(self.page),
-            is_kept: self.is_kept,
-            is_led: self.is_led,
-            lacks: self.lacks,
-            ..Way::default()
-        }
-    }
-
-    /// The path as it stood somewhere on its way, `there`, with what it is to find and what is to be done to it from there.
-    pub fn at(&self, there: &Way) -> Way {
-        Way {
-            marks: self.marks.clone(),
-            later: self.later.from(there.sources.texts().len()),
-            due: self.due.iter().skip(there.acts.len()).cloned().collect(),
-            is_kept: self.is_kept,
-            is_led: self.is_led,
-            lacks: self.lacks.clone(),
-            ..there.clone()
-        }
-    }
-
-    /// See [`Way::is_replaced`].
-    pub fn is_replaced(&self) -> bool {
-        self.marks.iter().any(|mark| mark.get())
-    }
 }
 
 impl Way {
@@ -273,24 +154,20 @@ impl Way {
     pub fn with(&self, yes: bool, likely: Option<bool>, learned: Option<Learned>) -> Way {
         let given = likely != Some(yes);
         let mut way = self.clone();
-        let (question, place) = way.asks.take().expect("a question that is answered");
-        let number = self.questions();
-        way.answers = self.answers.with(Answered {
-            question,
-            place,
-            answer: yes,
-        });
+        way.questions += 1;
+        way.answers = self.answers.with(yes);
+        way.given += u32::from(given);
         if given {
-            way.told = way.told.with(number);
+            way.told = way.told.with(self.questions);
         }
         match learned {
             None => {}
             Some(Learned::Text(mut fact)) => {
-                (fact.given, fact.number) = (given, Some(number));
+                (fact.given, fact.number) = (given, Some(self.questions));
                 way.learn(fact);
             }
             Some(Learned::Value(mut wanted)) => {
-                (wanted.given, wanted.number) = (given, Some(number));
+                (wanted.given, wanted.number) = (given, Some(self.questions));
                 wanted.all.iter().for_each(|held| way.know(held));
                 for source in wanted.held.sources() {
                     if let Some(of) = way.sources.get(source) {
@@ -345,7 +222,7 @@ impl Way {
         let (class, read) = of.map_or_else(
             || {
                 let root = RefCell::new(None);
-                let way = Past::default();
+                let way = Way::default();
                 (Class::Other, Rc::new(Read { root, way }))
             },
             |of| (of.class, of.read.clone()),
@@ -457,14 +334,15 @@ impl Way {
 
     /// The path before its first step, which is to find these texts, and is due the acts of `self`.
     pub fn start(&self, later: Later) -> Way {
-        Start::of(self, later).way()
-    }
-
-    /// A path at its start, as [`Way::start`] gives it, where it stood at this station on its way, `there`.
-    pub fn starts_at(&self, there: &Way, station: Rc<Station>) -> Way {
         Way {
-            station: Some(station),
-            ..Start::of(self, self.later.clone()).at(there)
+            marks: self.marks.clone(),
+            later,
+            due: self.all_acts(0),
+            requests: self.requests.start(),
+            is_kept: self.is_kept,
+            is_led: self.is_led,
+            lacks: self.lacks.clone(),
+            ..Way::default()
         }
     }
 
@@ -508,59 +386,39 @@ impl Way {
     }
 
     pub fn questions(&self) -> u32 {
-        self.answers.len()
+        self.questions
     }
 
     /// How much of it is no visit's.
     pub fn given(&self) -> u32 {
-        self.told.len() + self.forces
+        self.given + self.forces
+    }
+
+    pub fn given_answers(&self) -> u32 {
+        self.given
     }
 
     pub fn told(&self) -> &Trail<u32> {
         &self.told
     }
 
-    /// The path is asked its next question, at this place of the page's code.
-    pub fn asks(&mut self, question: u32, place: (u32, u32)) {
-        self.asks = Some((question, place));
+    /// The path at its next question, which is asked at this place of the page's code.
+    pub fn asked_at(&mut self, place: (u32, u32)) {
+        self.asked_at = self.asked_at.with(place);
     }
 
-    /// The question that it has not answered yet.
-    pub fn question(&self) -> Option<u32> {
-        self.asks.map(|(question, _)| question)
-    }
-
-    /// Its questions, with the one that it has not answered yet as if it had.
-    pub fn asked(&self) -> Trail<Answered> {
-        self.asks.map_or_else(
-            || self.answers.clone(),
-            |(question, place)| {
-                self.answers.with(Answered {
-                    question,
-                    place,
-                    answer: false,
-                })
-            },
-        )
+    /// The place of each of its questions, by its number.
+    pub fn places(&self) -> &Trail<(u32, u32)> {
+        &self.asked_at
     }
 
     /// Whether the path has these answers and no more.
-    pub fn answered(&self, others: &Trail<Answered>) -> bool {
-        let answers = self.answers.iter().map(|asked| asked.answer);
-        answers.eq(others.iter().map(|asked| asked.answer))
+    pub fn answered(&self, answers: &Trail<bool>) -> bool {
+        self.answers.iter().eq(answers.iter())
     }
 
-    pub fn answers(&self) -> &Trail<Answered> {
+    pub fn answers(&self) -> &Trail<bool> {
         &self.answers
-    }
-
-    /// It has come to where a path was that was asked these and had these replies, and has them together with that and what parted from it.
-    pub fn joins(&mut self, answers: &Trail<Answered>, told: &Trail<u32>, came: &Trail<Given>) {
-        debug_assert!(self.answered(answers), "it is where that path was");
-        (self.answers, self.told) = (answers.clone(), told.clone());
-        if self.requests.given.len() == came.len() {
-            self.requests.given = came.clone();
-        }
     }
 
     /// Whether a text led another path to one of its arms. `set`: how many marks of all paths are.
@@ -607,42 +465,5 @@ impl Unforced<'_> {
             .filter(|of| of.class != Class::Person)
             .map(|of| of.class.is_attackers().then_some(of))
             .collect()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Past, Way};
-    use crate::sources::{Read, Source};
-    use crate::trail::Trail;
-    use renderer_base::Text;
-    use renderer_js::store::Name;
-    use renderer_page::source::Class;
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
-    #[test]
-    fn a_path_of_many_reads_goes_without_their_number_of_stack() {
-        let mut way = Way::default();
-        for i in 0..100_000 {
-            let held = Text::from("a");
-            let read = Read {
-                root: RefCell::new(None),
-                way: Past::from(std::mem::take(&mut way)),
-            };
-            way.reads(Source {
-                name: Name(i),
-                held: held.clone(),
-                visit: held,
-                is_made: false,
-                class: Class::Other,
-                facts: Trail::default(),
-                is_sought: false,
-                asked: RefCell::default(),
-                digest: 0,
-                read: Rc::new(read),
-                within: None,
-            });
-        }
     }
 }

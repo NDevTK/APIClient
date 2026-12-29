@@ -318,7 +318,7 @@ fn a_body_of_json_is_there() {
 /// What is said of a request does not go through the whole path that makes it, which a build with checks counts.
 #[test]
 fn a_path_of_many_requests_is_not_walked_at_each() {
-    let script = "const each = all => all.map((id, i) => fetch('each/' + i + '/' + id));";
+    let script = "const each = all => all.map(id => fetch('each/' + id));";
     let store = renderer_page::store();
     let markup = format!("<!doctype html><script>{script}</script>");
     let mut explorer = Explorer::new(&store, &markup, &Visit::of(&[("location.href", ADDRESS)]));
@@ -511,42 +511,6 @@ fn no_member_is_a_function() {
     assert_eq!(all.collect::<Vec<_>>(), [format!("{ADDRESS}send")]);
 }
 
-/// What a function that nothing in the page called is given has functions as well as values. The one that it has as `fetch` is the browser's, as
-/// SvelteKit gives it to each `load` of a route, and any other gives what nobody knows, the same for the same.
-#[test]
-fn an_argument_has_functions() {
-    let script = "window.load = async ({ fetch: send, url, params, parent }) => {
-        const { user } = await parent(), sort = url.searchParams.get('sort') ?? 'alpha', query = ['sort=' + encodeURIComponent(sort), 'by=' + url.searchParams.get('by')];
-        await send('user/' + user.id);
-        await send(new Request('/things/' + params.id + '?' + query.join('&'), { method: 'PUT' })); };";
-    let mut all = records(script);
-    all.retain(|of| !of.contains("alpha"));
-    let expected = [
-        "a function: GET user/{}",
-        "a function: PUT https://a.test/things/{}?sort={}&by={}",
-    ];
-    assert_eq!(all, expected);
-}
-
-/// How many a list has that the page joins is no fact of the API: a request that has them is said for one, for two and for no more.
-#[test]
-fn a_list_of_any_length_is_one_request() {
-    let script = "window.show = ids => { const all = []; for (const id of ids) all.push(encodeURIComponent(id.name)); fetch('things/' + all.join(',')); };";
-    let expected = ["things/", "things/{}", "things/{},{}"];
-    let expected = expected.map(|of| format!("a function: GET {of}"));
-    assert_eq!(records(script), expected);
-}
-
-/// What a text begins with decides for each of the unknown what is behind it: whether it is one, and what its first unit is.
-#[test]
-fn the_page_s_own_units_say_what_a_text_begins_with() {
-    let script =
-        "window.show = page => { let query = 'page=' + encodeURIComponent(page) + '&all=1';
-        if (query.startsWith('?')) query = query.substring(1);
-        fetch(query ? 'things?' + query : 'things'); };";
-    assert_eq!(records(script), ["a function: GET things?page={}&all=1"]);
-}
-
 fn all_parts(script: &str) -> Vec<[String; 3]> {
     let store = renderer_page::asked_store();
     let markup = format!("<!doctype html><body><script>{script}</script>");
@@ -633,15 +597,14 @@ fn what_a_caller_gives_leaves_the_address_as_it_is() {
         window.api = { all: (more = {}) => send({ path: 'api/v1/all', method: 'GET', format: 'json', ...more }),
             one: (id, more = {}) => send({ path: `api/v1/one/${id}`, method: 'POST', ...more }) };";
     let all = all_parts(script);
-    let mut first: Vec<_> = all
+    let first: Vec<_> = all
         .iter()
         .take(2)
         .map(|[method, to, _]| (&method[..], &to[..]))
         .collect();
-    first.sort_unstable();
     let expected = [
-        ("GET", "https://a.test/p/api/v1/all"),
         ("POST", "https://a.test/p/api/v1/one/{}"),
+        ("GET", "https://a.test/p/api/v1/all"),
     ];
     assert_eq!(first, expected);
 }
@@ -685,55 +648,4 @@ fn a_call_that_waits_for_ever_ends_beside_answers_of_the_page() {
     assert!(!explorer.called.is_empty());
     assert!(explorer.counts.proven > 0);
     assert_eq!(explorer.records.len(), 0);
-}
-
-/// How many turns it took until so many addresses were asked for, by a page of `count` functions of which `of` says the text.
-fn turns_until(count: u32, of: impl Fn(u32) -> String, before: &str, addresses: usize) -> u32 {
-    let functions: Vec<String> = (0..count)
-        .map(|i| format!("const f{i} = {};", of(i)))
-        .collect();
-    let script = format!("{before} {}", functions.join("\n"));
-    let store = renderer_page::asked_store();
-    let markup = format!("<!doctype html><script>{script}</script>");
-    let visit = [("location.href", ADDRESS), ("window.name", "")];
-    let mut explorer = Explorer::new(&store, &markup, &Visit::of(&visit));
-    let mut turns = 0;
-    let mut asked = std::collections::BTreeSet::new();
-    while asked.len() < addresses {
-        let waits = explorer.turn(1000);
-        assert!(!matches!(waits, Waits::Nothing), "{} asked", asked.len());
-        turns += 1;
-        asked.extend(explorer.records.drain(..).map(|of| spelled(&of)));
-        for ask in explorer.asks() {
-            explorer.came(ask.number, Came::Unsent);
-        }
-    }
-    turns
-}
-
-const CLIENT: &str = "const client = { get: n => fetch(String.fromCharCode(97 + n % 26) + n) };";
-
-/// Where one led to a request, those that read what it reads are called before the others, though nothing in their text is an address.
-#[test]
-fn who_reads_what_one_reads_that_asked_is_next() {
-    let of = |i: u32| match i % 41 {
-        20 => format!("() => client.get({i})"),
-        _ => format!("a => [a, {i}]"),
-    };
-    let turns = turns_until(1600, of, CLIENT, 39);
-    assert!(turns < 300, "{turns} turns");
-}
-
-/// Of two ways to a server the one whose readers all ask for the same is behind the other once that is known.
-#[test]
-fn who_asks_for_the_same_again_waits() {
-    let of = |i: u32| match i % 40 {
-        20 => format!("() => other.get({i})"),
-        0..20 => "() => client.get(0)".to_owned(),
-        _ => format!("a => [a, {i}]"),
-    };
-    let other = CLIENT.replace("client", "other");
-    let before = format!("{CLIENT} {other} client.get(0);");
-    let turns = turns_until(1600, of, &before, 40);
-    assert!(turns < 300, "{turns} turns");
 }

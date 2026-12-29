@@ -62,31 +62,22 @@ jobs:
             return "${PIPESTATUS[0]}"
           }
           { echo "# $APP at $(git rev-parse HEAD)"; echo; echo '```'; } > "$RUNNER_TEMP/table"
-          export WAIT=1
-          one() { # <name> <rev>
-            for app in crates_none open-webui directus nocodb airflow mlflow tensorboard; do
-              [ $app = crates_none ] && continue
-              for seed in 0 1 2; do
-                d="$RUNNER_TEMP/a-$1-$seed"; mkdir -p "$d"
-                node testing/apps.mjs --explore "$RUNNER_TEMP/x-$1" --dir "$d" --memory 4000 --seed $seed --at 60,100 $app > "$d/out-$app" 2>&1 || echo "$1 $app $seed ended with $?" >> "$RUNNER_TEMP/r-$1"
-                grep "M:" "$d/out-$app" | cut -c1-230 | sed "s/^/$1 $app $seed/" >> "$RUNNER_TEMP/r-$1" || true
-                f="$d/$app/said.txt"
-                asked=$(grep -a "^PASK" "$f" | sed 's/.*called [a-z]* //' | sort -u | wc -l)
-                ran=$(grep -a "^PRAN" "$f" | sed 's/^PRAN [a-z]* //' | sort -u | wc -l)
-                recs=$(grep -a "^PREC" "$f" | wc -l)
-                echo "$1 $app $seed parameters: $asked questions of the address, the other arm of $ran ran, $recs records behind one" >> "$RUNNER_TEMP/r-$1"
-                rm -f "$f"
-              done
-            done
-          }
-          for of in b:0ab3efd3c3ae8b5138725aacdce0bad0c3ec4234 s:0c212b19e9e1ff848d981eb50e0020e3eae50e3f t:2bf4ed523b3044e727089eea175f2895e998153e; do
-            git worktree add -q "$RUNNER_TEMP/w-${of%%:*}" "${of#*:}"
-            (cd "$RUNNER_TEMP/w-${of%%:*}" && CARGO_TARGET_DIR="$RUNNER_TEMP/target" cargo build --locked --profile corpus -p renderer-solver --example explore 2>&1 | tail -1)
-            cp "$RUNNER_TEMP/target/corpus/examples/explore" "$RUNNER_TEMP/x-${of%%:*}"
+          for rev in cf7d2b51d1 2b1f4228c7 299727b373; do
+            git worktree add -q "$RUNNER_TEMP/w-$rev" "$rev"
+            (cd "$RUNNER_TEMP/w-$rev" && CARGO_TARGET_DIR="$RUNNER_TEMP/target" cargo build --locked --profile corpus -p renderer-solver --example explore 2>&1 | tail -1)
+            cp "$RUNNER_TEMP/target/corpus/examples/explore" "$RUNNER_TEMP/x-$rev"
+            printf '#!/bin/bash\n/usr/bin/time -a -o %s/times -f "%s $WHAT user %%U s, system %%S s, %%M KB" %s/x-%s "$@"\n' "$RUNNER_TEMP" "$rev" "$RUNNER_TEMP" "$rev" > "$RUNNER_TEMP/t-$rev"
+            chmod +x "$RUNNER_TEMP/t-$rev"
           done
-          one b & one s & one t & wait
-          cat "$RUNNER_TEMP"/r-* | sort -k2,2 -k3,3 -k1,1 -s >> "$RUNNER_TEMP/table"
-          (cd "$RUNNER_TEMP" && tar -czf said.tar.gz r-*) || true
+          for round in 1 2 3; do for app in directus open-webui nocodb; do for m in 40 100; do
+            for rev in cf7d2b51d1 2b1f4228c7 299727b373; do
+              export WHAT="$app $m"
+              node testing/apps.mjs --explore "$RUNNER_TEMP/t-$rev" --dir "$RUNNER_TEMP/apps" --memory 10000 --seed 0 --at $m $app > "$RUNNER_TEMP/out" 2>&1 || rc=$?
+              grep "M:" "$RUNNER_TEMP/out" | cut -c1-120 | sed "s/^/$rev $app /" >> "$RUNNER_TEMP/named" || true
+            done
+          done; done; done
+          sort "$RUNNER_TEMP/times" >> "$RUNNER_TEMP/table"; sort -u "$RUNNER_TEMP/named" >> "$RUNNER_TEMP/table"
+          (cd "$RUNNER_TEMP" && tar -czf said.tar.gz times named) || true
           echo '```' >> "$RUNNER_TEMP/table"
           mv "$RUNNER_TEMP/table" "$RUNNER_TEMP/result/apps-$APP.md"
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/result/apps-$APP.md"

@@ -292,7 +292,7 @@ fn tabs(page: &mut Page, state: &PanelState) {
         Solver::Done => Some(("done", "the solver is done")),
         Solver::Stopped => Some(("stopped", "the solver stopped")),
         Solver::Paused => Some(("stopped", "the solver is paused")),
-        Solver::Full(_) => Some(("stopped", "solver out of memory")),
+        Solver::Full => Some(("stopped", "solver out of memory")),
     };
     if let Some((class, says)) = says {
         put!(
@@ -304,15 +304,12 @@ fn tabs(page: &mut Page, state: &PanelState) {
 }
 
 /// Why the solver ended before it had run what it could reach, if it did.
-fn ended(solver: Solver) -> Option<String> {
+fn ended(solver: Solver) -> Option<&'static str> {
     match solver {
         Solver::None | Solver::Running | Solver::Done => None,
-        Solver::Stopped => Some("The solver\u{2019}s engine ended before it was done.".to_owned()),
-        Solver::Paused => Some("The solver gave its memory back before it was done.".to_owned()),
-        Solver::Full(memory) => Some(format!(
-            "The solver ran out of memory at {} before it was done.",
-            crate::downloads::size(memory)
-        )),
+        Solver::Stopped => Some("The solver\u{2019}s engine ended before it was done."),
+        Solver::Paused => Some("The solver gave its memory back before it was done."),
+        Solver::Full => Some("The solver ran out of memory before it was done."),
     }
 }
 
@@ -328,7 +325,7 @@ fn up_to_there(state: &PanelState) -> String {
         count(Tab::Api, "request", "requests"),
     ];
     let more = match state.solver {
-        Solver::Full(_) => "There may be more.",
+        Solver::Full => "There may be more.",
         _ => "There may be more: reload to try again.",
     };
     format!("Up to there: {}. {more}", found.join(", "))
@@ -374,6 +371,9 @@ fn list(page: &mut Page, state: &PanelState, numbers: &mut HashMap<RowRef, u64>)
     if state.rows.is_empty() {
         put!(page, "<div class=none>{}</div>", Plain(&empty(state)));
         all.push(page.takes());
+    } else if !state.above.is_empty() {
+        put!(page, "<div class=above>{}</div>", Plain(&state.above));
+        all.push(page.takes());
     }
     for (k, row) in state.rows.iter().enumerate() {
         let next = numbers.len() as u64;
@@ -390,7 +390,8 @@ fn list(page: &mut Page, state: &PanelState, numbers: &mut HashMap<RowRef, u64>)
 fn row(page: &mut Page, number: u64, row: &RowView, is_on: bool) {
     let link = format!("#{ROW}{number}");
     let (id, on) = if is_on { (" id=on", " on") } else { ("", "") };
-    let (lead, main, sub) = (Plain(&row.lead), Plain(&row.main), Plain(&row.sub));
+    let main = without_middle(&row.main);
+    let (lead, main, sub) = (Plain(&row.lead), Plain(&main), Plain(&row.sub));
     if let RowTone::Heading { folded } = row.tone {
         let sign = if folded { "shut" } else { "open" };
         put!(
@@ -504,12 +505,30 @@ fn fields(page: &mut Page, fields: &[Field]) {
             if let Some(by) = &field.attacker {
                 put!(page, " <i>by {}</i>", Plain(by));
             }
+            if let Some((has, of)) = field.among {
+                put!(page, " <i>in {has} of {of}</i>");
+            }
             put!(page, "</span>");
         }
         if of.len() > SHOWN {
             put!(page, "<i>and {} more</i>", of.len() - SHOWN);
         }
         put!(page, "</div>");
+    }
+}
+
+/// An address of a few lines at most, whose ends are what tells it from another. The detail has all of it.
+fn without_middle(address: &str) -> String {
+    const FIRST: usize = 170;
+    const LAST: usize = 60;
+    let ends = |from: usize| address.char_indices().nth(from).map(|(at, _)| at);
+    let count = address.chars().count();
+    match (ends(FIRST), count > FIRST + LAST + 10) {
+        (Some(first), true) => {
+            let last = ends(count - LAST).expect("it is longer");
+            format!("{}\u{2026}{}", &address[..first], &address[last..])
+        }
+        _ => address.to_owned(),
     }
 }
 
@@ -702,10 +721,10 @@ fn empty(panel: &PanelState) -> String {
         (_, Solver::None) => "There is no page in this tab yet.",
         (Tab::Findings, Solver::Running) => "Nothing proven yet. The solver is still looking.",
         (Tab::Api, Solver::Running) => "No request found yet. The solver is still looking.",
-        (Tab::Findings, Solver::Stopped | Solver::Paused | Solver::Full(_)) => {
+        (Tab::Findings, Solver::Stopped | Solver::Paused | Solver::Full) => {
             "Nothing was proven up to there. That does not make the page safe."
         }
-        (Tab::Api, Solver::Stopped | Solver::Paused | Solver::Full(_)) => {
+        (Tab::Api, Solver::Stopped | Solver::Paused | Solver::Full) => {
             "No request was found up to there."
         }
         (Tab::Findings, Solver::Done) => {
@@ -753,6 +772,15 @@ mod tests {
 
     /// A text that a site wrote opens no element, ends no attribute and names no link, wherever it stands.
     #[test]
+    fn a_long_address_has_its_ends() {
+        let long = format!("https://a.test/{}\u{e4}/end", "x".repeat(400));
+        let short = without_middle(&long);
+        assert!(short.starts_with("https://a.test/xx") && short.ends_with("x\u{e4}/end"));
+        assert_eq!(short.chars().count(), 231);
+        assert_eq!(without_middle(&long[..240]), long[..240]);
+    }
+
+    #[test]
     fn what_a_site_wrote_is_no_markup() {
         let bad = "</a><a href='#1-send' onclick=x>\"&lt;";
         let mut state = PanelState::of(Tab::Api, vec![request(bad)]);
@@ -766,6 +794,7 @@ mod tests {
             is_made: false,
             is_open: false,
             is_left_out: false,
+            among: None,
             values: Vec::new(),
             more: 0,
             is_list: false,
@@ -819,6 +848,7 @@ mod tests {
             is_made: false,
             is_open: false,
             is_left_out: false,
+            among: None,
             values: Vec::new(),
             more: 0,
             is_list: false,
@@ -850,6 +880,7 @@ mod tests {
             is_made: values.is_empty(),
             is_open: false,
             is_left_out: false,
+            among: None,
             values: values.iter().map(|of| (*of).to_owned()).collect(),
             more: 0,
             is_list: name == "tags",
@@ -907,7 +938,7 @@ mod tests {
         for (solver, why) in [
             (Solver::Stopped, "engine ended"),
             (Solver::Paused, "gave its memory back"),
-            (Solver::Full(5 << 29), "ran out of memory at 2.5 GB"),
+            (Solver::Full, "ran out of memory"),
         ] {
             state.solver = solver;
             let of = markup(&state);

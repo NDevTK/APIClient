@@ -408,6 +408,7 @@ impl Container<'_> {
             },
             length: response.length,
             is_for_own_site: response.is_for_own_site,
+            is_unstored: visit::is_unstored(&response.headers),
             status: if is_brought { response.status } else { 0 },
             referrer: response.referrer.unwrap_or_default(),
             refresh: isomorphic(&get(&response.headers, "Refresh").unwrap_or_default()),

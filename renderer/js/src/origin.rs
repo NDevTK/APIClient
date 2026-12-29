@@ -156,31 +156,6 @@ impl Cutting {
             Cutting::Split(split) => split.of(units),
         }
     }
-
-    /// The units that lie inside of each text which begins with these, as far as they are the same in all, and whether nothing else does.
-    pub fn beginning(self, begins: &[u16]) -> (&[u16], bool) {
-        let length = begins.len();
-        let (from, to) = match self {
-            Cutting::Places(of) if of.last == ALL && of.drop == 0 => (of.skip, of.first),
-            Cutting::Places(_) => return (&[], false),
-            Cutting::Split(split) => {
-                let (from, count) = split.of(begins);
-                let found = begins.iter().filter(|unit| **unit == split.unit).count();
-                // Behind the last of those units that are known there may be more.
-                let is_found = |place: u32| (place as usize).div_ceil(2) <= found;
-                match (is_found(split.from), is_found(split.to)) {
-                    (true, true) => (from, from + count),
-                    (true, false) => (from, ALL),
-                    (false, _) => return (&[], false),
-                }
-            }
-        };
-        let (from, to) = (from as usize, to as usize);
-        (
-            &begins[from.min(length)..to.max(from).min(length)],
-            to <= length,
-        )
-    }
 }
 
 impl Window {
@@ -352,7 +327,7 @@ pub fn steps(store: &Store, mem: &Mem, v: Value) -> Vec<Step> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ALL, Bound, Cutting, Places, Split};
+    use super::{ALL, Bound, Places, Split};
 
     #[test]
     fn a_cut_of_a_cut_is_a_cut() {
@@ -400,36 +375,5 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn a_cut_of_a_beginning_is_that_of_each_text_with_it() {
-        let begins: Vec<u16> = "?a=b&?c".encode_utf16().collect();
-        let bounds = |n| [Bound::Start(n), Bound::End(n)];
-        let all: Vec<Bound> = (0..12).flat_map(bounds).collect();
-        let pairs = all
-            .iter()
-            .flat_map(|from| all.iter().map(move |to| (*from, *to)));
-        let places = pairs.map(|(from, to)| Cutting::Places(Places::between(from, to)));
-        let splits = (0..8).flat_map(|from| (from..9).map(move |to| (from, to)));
-        let unit = u16::from(b'?');
-        let splits = splits.map(|(from, to)| Cutting::Split(Split { unit, from, to }));
-        let mut said = 0;
-        for cutting in places.chain(splits) {
-            let (known, is_all) = cutting.beginning(&begins);
-            said += known.len();
-            for behind in ["", "x", "??", "x?y?z?w?"] {
-                let whole: Vec<u16> = begins
-                    .iter()
-                    .copied()
-                    .chain(behind.encode_utf16())
-                    .collect();
-                let (from, count) = cutting.of(&whole);
-                let inside = &whole[from as usize..(from + count) as usize];
-                assert!(inside.starts_with(known), "{cutting:?} of {behind}");
-                assert!(!is_all || inside == known, "{cutting:?} of {behind}");
-            }
-        }
-        assert!(said > 100);
     }
 }

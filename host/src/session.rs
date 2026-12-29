@@ -31,8 +31,10 @@ use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_seal::profile_files::{ProfileFiles, Standing, StoreFile};
 use apiclient_view::attack::{Gesture, Place, Step};
 use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
-use apiclient_view::surface::{BROWSER, Construct, RefusedRow, RefusedWitness, Row, RowKey};
-use apiclient_view::unknown::spelled;
+use apiclient_view::surface::{
+    ApiRow, BROWSER, BodyContent, Construct, Param, RefusedRow, RefusedWitness, Row, RowKey,
+};
+use apiclient_view::unknown::{Unknown, spelled};
 use apiclient_window::clipboard::{self, Contents, Markup, Selection, Stamp};
 use apiclient_window::{
     Composes, Cursor, CursorIcon, Display, Key, Modifiers, Rect, Spec, Windows,
@@ -41,6 +43,7 @@ use apiclient_zone::chrome_request::{self, CacheMode};
 use apiclient_zone::egress_url::origin_serialization;
 use apiclient_zone::followed_chromium;
 use apiclient_zone::groups;
+use apiclient_zone::json_fields;
 use apiclient_zone::omnibox::{self, Typed};
 use apiclient_zone::record_store::RecordStore;
 use apiclient_zone::request_referrer::ReferrerPolicy;
@@ -118,6 +121,7 @@ use crate::zoom_levels::{ZoomLevels, Zooms};
 
 mod clients;
 mod databases;
+mod locks;
 mod posts;
 mod workers;
 
@@ -145,7 +149,7 @@ enum Then {
         origin: Origin,
     },
     /// The icon at this address, for a tab.
-    Icon(TabId, String),
+    Icon(TabId, String, Option<Root>),
     /// A script that a job of the service workers asked for.
     WorkerScript(Box<service_workers::Asks>),
     /// One that a new service worker imports.
@@ -335,6 +339,25 @@ const BESIDE: u32 = 4;
 /// How long a reading of the machine's free memory holds.
 const READING: Duration = Duration::from_millis(100);
 
+/// The names of what a request has in its query, its headers and its body, each parameter with what stands there or was read there.
+fn asks(row: &ApiRow) -> Vec<String> {
+    let param = |of: &Param| {
+        let read = of.unknown.as_ref().map(Unknown::spelled);
+        let text = of.examples.first().map(|of| of.text.clone());
+        let is = read.or(text).unwrap_or_default();
+        format!("{}={is}", of.name)
+    };
+    let headers = row.headers.iter();
+    let headers = headers.map(|of| format!("{}: {}", of.name, spelled(&of.value)));
+    let nodes = row.body.iter().flat_map(|body| match &body.content {
+        BodyContent::Composed(of) => json_fields::ways(&of.nodes).collect(),
+        _ => Vec::new(),
+    });
+    let nodes = nodes.map(|way| way.join("."));
+    let params = row.params.iter().map(param);
+    params.chain(headers).chain(nodes).collect()
+}
+
 /// What the page has under the pointer: where a link leads, and words for it, which are shown once the pointer rests there.
 struct Under {
     link: String,
@@ -478,6 +501,7 @@ pub struct Session {
     listing: Option<Receiver<Lists>>,
     keeps: HashMap<u64, (solving::Owed, String)>,
     databases: databases::All,
+    locks: locks::All,
     /// What the disk was asked for of these, by the numbers of `sites`.
     on_disk: HashMap<u64, databases::OnDisk>,
     serving: workers::Serving,
@@ -905,6 +929,7 @@ impl Session {
             listing: None,
             keeps: HashMap::new(),
             databases: databases::All::new(),
+            locks: locks::All::default(),
             on_disk: HashMap::new(),
             serving: workers::Serving::default(),
             zooms,
@@ -2198,6 +2223,7 @@ impl Session {
                 length: document.length,
                 is_anew: self.tabs[tab].is_anew,
                 is_for_own_site: document.is_for_own_site,
+                is_unstored: document.is_unstored,
                 reached: document.reached,
             };
             let area = self.view(tab).map_or([0; 2], |view| view.areas[0]);
@@ -3436,6 +3462,14 @@ impl Session {
                     self.asks_workers(owed, (key, document), does);
                     continue;
                 }
+                solving::Asks::Weighs => {
+                    self.asks_weight(owed, key);
+                    continue;
+                }
+                solving::Asks::Locks(does) => {
+                    self.asks_lock(owed, key, does);
+                    continue;
+                }
                 solving::Asks::Databases(does) => {
                     self.asks_database(owed, key, does);
                     continue;
@@ -3477,7 +3511,8 @@ impl Session {
                 }
                 answer @ (Answer::Databases(number, _)
                 | Answer::Database(number, _)
-                | Answer::Committed(number, _)) => {
+                | Answer::Committed(number, _)
+                | Answer::Weighs(number, _)) => {
                     self.disk_said(number, answer);
                     continue;
                 }
@@ -4112,7 +4147,8 @@ impl Session {
         let request = tab_icon::request(&address, document);
         let site = Some(Site::of_origin(document.origin()));
         let fetch = self.zone.begin(&mut self.net, request, site);
-        self.waiting.insert(fetch, Then::Icon(tab, address));
+        let of = self.tabs[tab].solved;
+        self.waiting.insert(fetch, Then::Icon(tab, address, of));
     }
 
     /// The page asks for another document in its place (HTML §7.4.2.2 Beginning navigation).
@@ -4883,7 +4919,7 @@ impl Session {
                     "[host] @RECORD {}",
                     json_object!("url": document.url(), "identity": row.identity.to_string(), "kind": format!("{:?}", row.kind),
                                        "method": row.method.spelled(), "address": spelled(&row.address), "resolved": row.resolved.as_ref(),
-                                       "provenance": format!("{:?}", row.provenance),
+                                       "provenance": format!("{:?}", row.provenance), "asks": asks(&row),
                                        "endpoints": groups::endpoints(&row).iter().map(ToString::to_string).collect::<Vec<_>>())
                 );
                 let speaker = Speaker {
@@ -4957,8 +4993,7 @@ impl Session {
             else {
                 return;
             };
-            self.solving
-                .solve(page, shown, room.saturating_sub(RESERVE));
+            self.solving.solve(page, room.saturating_sub(RESERVE));
         }
     }
 
@@ -5011,7 +5046,12 @@ impl Session {
                     suggested,
                     origin,
                 } => self.keeps_answer(&address, &suggested, &origin, outcome),
-                Then::Icon(tab, address) => {
+                Then::Icon(tab, address, of) => {
+                    if let (Outcome::Response(icon), Some(of)) = (&outcome, of)
+                        && visit::is_unstored(&icon.headers)
+                    {
+                        self.solving.had_unstored(of);
+                    }
                     if let Some(tab) = self.tabs.get_mut(tab) {
                         tab.icon.came(address, &outcome);
                     }
@@ -5078,6 +5118,7 @@ impl Session {
                 }
             }
             self.databases_leave();
+            self.locks_leave();
             self.caches_go_on();
             self.hears_listed();
             let mut zone = solving::Zone {
@@ -5270,7 +5311,7 @@ impl Session {
             Some(solving::Standing::Works) => Solver::Running,
             Some(solving::Standing::Gone) => Solver::Stopped,
             Some(solving::Standing::Paused) => Solver::Paused,
-            Some(solving::Standing::Full(memory)) => Solver::Full(memory),
+            Some(solving::Standing::Full) => Solver::Full,
         }
     }
 
