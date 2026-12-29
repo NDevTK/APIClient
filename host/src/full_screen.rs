@@ -14,6 +14,9 @@ use crate::page_view::Place;
 use crate::solving::{PageId, Root};
 use crate::tab_strip_model::TabId;
 
+/// How much waits for one document at the most, whose renderer may ask as often as it likes. The first is told then, whatever is around it.
+const WAIT: usize = 64;
+
 /// How long the words stand there.
 const SAID: Duration = Duration::from_secs(5);
 
@@ -34,16 +37,17 @@ pub enum For {
 /// What documents are told once the window is as large as it is to be.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Then {
-    /// The document has the screen, and so has each container around it.
-    Has(Root),
-    /// None of the tab has.
-    Left(TabId),
+    /// The document has the screen that it asked for by this number, and so has each container around it.
+    Has(Root, u32),
+    /// None of the tab has, as this one asked by its number, or nobody did.
+    Left(TabId, Option<(Root, u32)>),
 }
 
-/// What a document is told: that it has the screen or has it no more, or that so does what this window of its frames shows.
+/// What a document is told: that it has the screen or has it no more, as the answer to its asking of this number or by 0 to none, or that so does
+/// what this window of its frames shows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tells {
-    Own(bool),
+    Own(bool, u32),
     Frame(Navigable, bool),
 }
 
@@ -97,7 +101,7 @@ impl FullScreen {
     /// F11, which leaves a page's as well.
     pub fn is_pressed(&mut self, now: Instant) -> Becomes {
         match &self.of {
-            Some(For::Page { .. }) => self.leaves(),
+            Some(For::Page { .. }) => self.leaves(None),
             Some(For::Person) => self.ends(),
             None => {
                 (self.of, self.said) = (Some(For::Person), Some(now + SAID));
@@ -121,8 +125,13 @@ impl FullScreen {
         self.act.replace(act) != Some(act)
     }
 
-    /// An element of this document gets it.
-    pub fn enters(&mut self, (tab, root): (TabId, Root), origin: &Origin, now: Instant) -> Becomes {
+    /// An element of this document gets it, for which that asked by this number.
+    pub fn enters(
+        &mut self,
+        (tab, root, number): (TabId, Root, u32),
+        origin: &Origin,
+        now: Instant,
+    ) -> Becomes {
         let was_full = match &self.of {
             Some(For::Page { was_full, .. }) => *was_full,
             of => of.is_some(),
@@ -136,17 +145,17 @@ impl FullScreen {
         });
         self.said = Some(now + SAID);
         let becomes = if is_on { None } else { self.asks(true) };
-        self.then.push_back((self.asked, Then::Has(root)));
+        self.then.push_back((self.asked, Then::Has(root, number)));
         becomes
     }
 
-    /// The page's is over, whoever ended it.
-    pub fn leaves(&mut self) -> Becomes {
+    /// The page's is over. `by`: the document that ended it, and the number of its asking.
+    pub fn leaves(&mut self, by: Option<(Root, u32)>) -> Becomes {
         let Some(For::Page { tab, was_full, .. }) = self.of else {
             return None;
         };
         let becomes = if was_full { None } else { self.asks(false) };
-        self.then.push_back((self.asked, Then::Left(tab)));
+        self.then.push_back((self.asked, Then::Left(tab, by)));
         self.said = None;
         self.of = was_full.then_some(For::Person);
         becomes
@@ -182,7 +191,11 @@ impl FullScreen {
         let is_owed = |of: Root| self.owed.iter().any(|(root, _)| *root == of);
         let mut all = self.owed.iter();
         let at = all.position(|(root, tells)| {
-            let (Tells::Own(is_on) | Tells::Frame(_, is_on)) = tells;
+            let (Tells::Own(is_on, _) | Tells::Frame(_, is_on)) = tells;
+            let its = self.owed.iter().filter(|(of, _)| of == root);
+            if its.count() > WAIT {
+                return true;
+            }
             (*is_on || self.then.is_empty())
                 && !self.waits.contains_key(root)
                 && !around(*root).is_some_and(|(of, _)| is_owed(of))

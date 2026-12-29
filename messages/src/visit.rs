@@ -3,6 +3,7 @@
 
 use crate::caches;
 use crate::custom_data::CUSTOM;
+use crate::databases;
 use crate::field::{choice, record};
 use crate::ports::{self, Port};
 use crate::service_workers::{self, Registration, Runs};
@@ -464,8 +465,9 @@ choice! {
         Connects { port: Port, } = 55,
         /// The worker did not run to which the document connects by this port, or its script threw.
         ConnectFails { port: Port, thrown: Option<Thrown>, } = 56,
-        /// The document has the screen for which `Did::Fills` asked, or has it no more: it did not get it, or gave it back, or the person took it.
-        Fills { is_on: bool, } = 57,
+        /// The document has the screen, or has it no more, or did not get it: the answer to its `Did::Fills` of this number. By 0 the screen is taken
+        /// from it, whatever it asked for since.
+        Fills { is_on: bool, number: u32, } = 57,
         /// The drag that `Did::Drags` began is over, with this of `effect`, where the pointer was then. What it had is on nobody's way any more.
         DragEnds { pointer: Pointer, effect: u32, } = 59,
         /// The same of what another renderer shows in this window, whose container then has it in the document around, or no more.
@@ -673,7 +675,7 @@ choice! {
         /// A frame shows an `about:` document that the renderer made without asking for it. `text`: the markup of an `about:srcdoc`.
         FrameStands { window: Navigable, address: Text, text: Bytes<LONGEST>, replaces: bool, } = 55,
         /// Fullscreen §3: an element of the document asks for the whole screen, or the document gives it back. `Input::Fills` is the answer.
-        Fills { is_on: bool, } = 59,
+        Fills { is_on: bool, number: u32, } = 59,
         /// The person drags this of the document from here on: see `Input::DragEnds`. `area`: where it stands in the window, and `at`: how far from its
         /// corner the pointer is.
         Drags { data: Dragged, area: Option<Bounds>, at: Place, } = 60,
@@ -897,6 +899,8 @@ choice! {
         Workers { change: service_workers::Change, } = 5,
         /// The service worker of this renderer is to do this.
         Event { event: service_workers::Event, } = 6,
+        /// What another renderer's document, or the person, did to its databases.
+        Databases { change: databases::Change, } = 7,
     }
 }
 

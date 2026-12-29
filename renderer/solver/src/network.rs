@@ -8,6 +8,7 @@
 //! an answer is no sooner than, as a visit has it (`person`). It shows as a page with a long poll whose forced paths rest while their
 //! timers are due.
 
+use crate::attacked::Lead;
 use crate::breakout::NOTHING;
 use crate::explorer::{Did, Explorer, Here, Item, Waiting};
 use crate::queue::{Rank, To};
@@ -20,6 +21,7 @@ use crate::way::Way;
 use renderer_heap::Value;
 use renderer_js::store::Name;
 use renderer_page::caches::{Does, Done};
+use renderer_page::databases;
 use renderer_page::service_workers;
 use renderer_page::source::{is_attackers, is_item};
 use renderer_page::{
@@ -537,6 +539,16 @@ impl Explorer<'_> {
                 .answer(&mut self.world, asked.id, 0, Answer::Kept(Done::Apart));
             return true;
         }
+        if let Some(does) = &sent.databases
+            && self.person.is_none()
+            && (here.way.composing.of.is_some() || Marks::of(&here.way) != Marks::default())
+            && !matches!(does, databases::Does::Comes { .. } | databases::Does::Lists)
+        {
+            // Nor what it does to its databases, whatever stood in them.
+            let done = Answer::Databases(databases::Done::Apart);
+            self.pages.answer(&mut self.world, asked.id, 0, done);
+            return true;
+        }
         if let Some(serves) = &sent.serves
             && self.person.is_none()
             && (here.way.composing.of.is_some() || Marks::of(&here.way) != Marks::default())
@@ -570,9 +582,8 @@ impl Explorer<'_> {
                 self.sends(here, written);
             }
         }
-        let attacked = self
-            .may_be_attacked(here, &sent.method)
-            .then(|| sent.clone());
+        let lead = self.led_by(here);
+        let led = (lead == Some(Lead::Attacker)).then(|| sent.clone());
         let marks = Marks::of(&here.way);
         let name = self.without_query(&sent);
         let behind = Behind::of(asked.purpose, sent.mode);
@@ -581,6 +592,7 @@ impl Explorer<'_> {
         // A document that a frame has by itself, as `srcdoc` and `data:` say it, is nothing of a server's, nor is what a page keeps.
         let is_served = sent.kept.is_none()
             && sent.serves.is_none()
+            && sent.databases.is_none()
             && (asked.purpose != Use::Frame || sent.address.starts_with("http"));
         let entry = self.network.entry(
             &mut here.way,
@@ -591,8 +603,12 @@ impl Explorer<'_> {
         if asks && is_served && !here.is_made_again() && asked.purpose != Use::FrameLoads {
             self.assumes(here);
             let is_new = self.record(here, asked, entry) && self.is_another(name);
-            if let Some(sent) = attacked {
-                self.attacked(here, asked, sent);
+            match led {
+                Some(sent) => self.attacked(here, asked, sent),
+                None if lead.is_some() => {
+                    self.asked_unled(here, asked, lead == Some(Lead::Person));
+                }
+                None => {}
             }
             // Where the page goes on with what such a function gave, it asks for what it asks for anyway.
             let is_placed = here
@@ -1232,6 +1248,6 @@ fn leaves(sent: &Sent) -> bool {
         || sent.address.starts_with("https:")
         || matches!(
             sent.destination,
-            Destination::Socket | Destination::Kept | Destination::Serves
+            Destination::Socket | Destination::Kept | Destination::Serves | Destination::Databases
         )
 }

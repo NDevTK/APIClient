@@ -28,7 +28,8 @@ await step('and the page has the keys again', [...type('k')], ['/ key k']);
 holds('but heard none of the words', !told().some((of) => /key [ban]/.test(of)));
 await looks('Escape leaves it as it was', [...PLACE, ...type('other'), ...colour(3), 'key Escape Escape 27'], RED, 'd93025');
 await step('a popup of the origin', click(150, TOP + 150), ['/popup loads']);
-await seen('has it before its address', ['window 2', 'drawn'], [[16, 16]], '400x334 fad2cf');
+// Behind the button for its site.
+await seen('has it before its address', ['window 2', 'drawn'], [[36, 16]], '400x334 fad2cf');
 await step('another origin', ['close', 'window 1', ...click(150, TOP + 50)], ['/other loads']);
 await looks('has none of it', [], NONE, GLOBE);
 await looks('the keys for it write another, which a press on the page keeps', [...command('down Shift ShiftLeft 16', 'key L KeyL 76', 'up Shift ShiftLeft 16'), ...type('two'), ...colour(3), ...click(500, 400)], GREEN, '1e8e3e');

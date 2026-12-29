@@ -238,9 +238,8 @@ pub struct GroupRow {
     pub kind: RequestKind,
     /// The records, by partition and identity.
     pub records: Vec<(String, Identity)>,
-    /// How many of them are observed, derived and forced, and how many are security-relevant.
+    /// How many of them are observed, derived and forced.
     pub grades: [usize; 3],
-    pub security: usize,
     pub params: Vec<GroupParam>,
     /// What the person's page sent here, by its own addresses' endpoints, which stand as their own rows.
     pub observed: Vec<GroupKey>,

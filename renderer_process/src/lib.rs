@@ -2,6 +2,7 @@
 //! thread reads the channel; this one runs the documents and says what comes of them, and where one is seen others draw it. It ends where the channel does.
 
 mod caches;
+mod databases;
 mod document;
 mod faces;
 mod hands;
@@ -498,8 +499,10 @@ fn solves(
                         Asks::Came(came) => of.came(ask.number, came),
                         Asks::Unsaid => {
                             say(&gap("a request that no message holds").of(document));
-                            // What a path does to its caches or its workers is then in its own world alone.
-                            let is_kept = ask.sent.kept.is_some() || ask.sent.serves.is_some();
+                            // What a path does to its caches, workers or databases is then in its own world alone.
+                            let sent = &ask.sent;
+                            let is_kept = sent.kept.is_some() || sent.serves.is_some();
+                            let is_kept = is_kept || sent.databases.is_some();
                             let failed = Came::Answer {
                                 answer: Answer::Failed,
                                 took: 0.0,
@@ -529,6 +532,9 @@ fn solves(
                     of.texts.before(long).for_each(&mut say_long);
                 }
                 // Behind the records, which they name.
+                for (record, by_person) in of.unled() {
+                    say_long(Some(Long::Unled { record, by_person }));
+                }
                 let attacked = of.attacked();
                 attacked
                     .iter()

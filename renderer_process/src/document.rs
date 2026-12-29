@@ -638,6 +638,11 @@ impl<'s> Document<'s> {
         std::mem::take(&mut self.solver().attacked)
     }
 
+    /// See `Explorer::unled`, since this was asked last.
+    pub fn unled(&mut self) -> Vec<(u32, bool)> {
+        std::mem::take(&mut self.solver().unled)
+    }
+
     /// A font came, or the answer that names one. Whether its next turn is due now and was not before.
     pub fn goes_on(&mut self) -> bool {
         let Some(explorer) = &mut self.explorer else {

@@ -23,11 +23,10 @@ pub enum Provenance {
 /// The four classes of a record (docs/spec/tool-output.md).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum RecordClass {
-    /// A request no attacker source roots, or one that can change or reach nothing.
     PlainApi,
-    /// A request whose address, a header or its body an attacker source roots.
-    SecurityApi,
-    /// A request whose origin an attacker source chooses, as Fetch's same-origin test decides it.
+    /// An API record that the page does not ask for by itself and that an attacker has it ask for. It is no finding.
+    ReachableApi,
+    /// A request that brings the attacker's own server what only the page has.
     RequestFinding,
     /// An attacker source reaching a DOM or script sink, proven by firing.
     SinkFinding,
@@ -40,8 +39,6 @@ pub struct AttackerRoots {
     /// By header name.
     pub headers: Vec<(String, Vec<String>)>,
     pub body: Vec<String>,
-    /// Whether every marking sighting's path needed a victim act.
-    pub victim_act: bool,
 }
 
 /// Whether authority rides in the address (the egress signal, zone/egress_url.rs): a marker found is a fact,
@@ -50,26 +47,6 @@ pub struct AttackerRoots {
 pub enum UrlAuthority {
     Found(String),
     Unknown,
-}
-
-/// An attacker's part in a request.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum PartKind {
-    /// A piece of the request is the attacker's (`ApiRow::attacker`).
-    Shaped,
-    /// The request is sent only where an attacker brings something about: `triggers`.
-    Triggered,
-    /// The open page sends it, by itself or after a person's act.
-    Opened,
-    /// No sighting is on a path an attacker reaches.
-    None,
-}
-
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct AttackerPart {
-    pub part: PartKind,
-    /// Whether the open page sends it only after a person's act; None where it does not send it by being open.
-    pub victim_act: Option<bool>,
 }
 
 /// The weakest constraint a record's sightings needed of one attacker source,
@@ -185,14 +162,11 @@ pub struct Body {
     pub content: BodyContent,
 }
 
-/// A request the engine learned: a PlainApi or SecurityApi record, since a request
-/// whose origin an attacker source chooses is the request class's finding and never an endpoint record. A field
-/// the engine states no value for is None, which a panel shows as unknown.
+/// A request the engine learned. A field the engine states no value for is None, which a panel shows as unknown.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ApiRow {
     pub partition: String,
     pub identity: Identity,
-    pub class: RecordClass,
     pub kind: RequestKind,
     pub method: Span,
     /// The address up to its query.
@@ -222,6 +196,14 @@ pub struct ApiRow {
     /// The requests whose replies it has values of, by the names of those sources (`Read::source`): a person who wants new ones sends these first.
     pub replies: Vec<(String, RequestOf)>,
     pub door: String,
+    /// The page asks for it by itself, as it is opened.
+    pub is_default: bool,
+    /// The page asks for it as the person does something there, whatever address opened it.
+    pub is_persons: bool,
+    /// An attacker has the page ask for it, or for a form of it, that the page does not ask for by itself: the zone's word, over all records of its
+    /// endpoint.
+    pub is_reachable: bool,
+    /// Which parts of it an attacker's input decides, where some are.
     pub attacker: Option<AttackerRoots>,
     /// Each Fetch credentials mode a sighting's producer stated; None for one whose producer stated none.
     pub credentials: Vec<Option<String>>,
@@ -229,7 +211,6 @@ pub struct ApiRow {
     /// `cross-origin` or `unknown`.
     pub destinations: Vec<String>,
     pub url_authority: UrlAuthority,
-    pub part: AttackerPart,
     /// Whether the method is safe (RFC 9110 §9.2.1 Safe Methods), so that its request asks for no change.
     pub safe_method: bool,
     /// The minimal input class per attacker source, sorted by source bytewise; None where no flow composed a
@@ -243,13 +224,15 @@ pub struct ApiRow {
     pub sent_here: SentHere,
     /// How many times the runs asked for it, as of the row's last statement: at least so many.
     pub sightings: u64,
-    /// A run where an attacker chose what they can of it.
+    /// A run where an attacker had the page ask for it, and chose what they can of it.
     pub attacked: Option<Attacked>,
 }
 
 /// A request that the page asked for where an attacker did this and each other step was the page's own. It was held back.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Attacked {
+    /// What the attacker put where the page's own address has another text or none, by the names of the sources, a message as its JSON text.
+    pub through: Vec<(String, String)>,
     pub steps: Vec<Step>,
     pub method: String,
     pub url: String,
@@ -295,6 +278,24 @@ pub struct MadeBy {
 }
 
 impl ApiRow {
+    pub fn class(&self) -> RecordClass {
+        match self.is_reachable {
+            true => RecordClass::ReachableApi,
+            false => RecordClass::PlainApi,
+        }
+    }
+
+    /// The run that shows how an attacker reaches it, where it is reachable.
+    pub fn reached(&self) -> Option<&Attacked> {
+        self.attacked.as_ref().filter(|_| self.is_reachable)
+    }
+
+    /// Whether an attacker reaches it only once the person did something on the page, as the run showed it.
+    pub fn needs_person(&self) -> bool {
+        let mut steps = self.attacked.iter().flat_map(|run| &run.steps);
+        steps.any(|step| matches!(step, Step::Act(_)))
+    }
+
     /// What its path rests on that is not the visit's, the less the nearer: a call that nobody made, replies that no server sent, and other
     /// texts and answers. Of two that come to one request the nearer has the examples.
     pub fn rests_on(&self) -> (bool, usize, u32) {

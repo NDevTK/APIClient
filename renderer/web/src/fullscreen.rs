@@ -28,13 +28,14 @@ const KINDS: [&str; 4] = [
 ];
 
 /// The cells of a row of `Layers::screen_asks`: what it is, the element or the document, the promise or undefined, and whether it goes by a name
-/// with `webkit`, and which it is of all those of the documents under one root, which are answered in this order.
+/// with `webkit`, its number among all that the documents under one root asked for, and what came of it: a hole while nobody said so.
 const WHAT: u32 = 0;
 const OF: u32 = 1;
 const PROMISE: u32 = 2;
 const IS_PREFIXED: u32 = 3;
 const NUMBER: u32 = 4;
-const CELLS: u32 = 5;
+const CAME: u32 = 5;
+const CELLS: u32 = 6;
 
 /// What an ask is: for the screen, to give it back, to go back to the element that had it before, which nobody else is asked for, and one for the
 /// screen that no act of a person is behind.
@@ -130,25 +131,34 @@ fn root(mem: &Mem, document: Ref<Node>) -> Ref<Node> {
     all.last().expect("the document itself")
 }
 
-fn put(mem: &mut Mem, document: Ref<Node>, [what, of, promise, is_prefixed]: [Value; 4]) {
+/// The number of another asking.
+fn number(mem: &mut Mem, document: Ref<Node>) -> u32 {
     let root = root(mem, document);
     let count = &mut raised::edit_layers(mem, root).screen_count;
     *count += 1;
+    *count
+}
+
+/// Has it wait, and says its number.
+fn put(mem: &mut Mem, document: Ref<Node>, [what, of, promise, is_prefixed]: [Value; 4]) -> u32 {
+    let number = number(mem, document);
     let row: Row = [
         what,
         of,
         promise,
         is_prefixed,
-        Value::number(f64::from(*count)),
+        Value::number(number.into()),
+        Value::HOLE,
     ];
     let asks = std::mem::take(&mut raised::edit_layers(mem, document).screen_asks);
     let asks = asks.extend(mem, row);
     raised::edit_layers(mem, document).screen_asks = asks;
+    number
 }
 
 fn first(mem: &Mem, document: Ref<Node>) -> Option<Row> {
     let asks = *raised::layers(mem, document)?.screen_asks;
-    let row = [WHAT, OF, PROMISE, IS_PREFIXED, NUMBER].map(|at| asks.get(mem, at));
+    let row = [WHAT, OF, PROMISE, IS_PREFIXED, NUMBER, CAME].map(|at| asks.get(mem, at));
     row[0].map(|_| row.map(|cell| cell.expect("a row is whole")))
 }
 
@@ -176,10 +186,10 @@ fn requests(call: &mut Call<'_, '_>, is_prefixed: bool) -> Value {
         promise,
         Value::boolean(is_prefixed),
     ];
-    put(mem, document, row);
+    let number = put(mem, document, row);
     if is_active {
         window::spends(interpreter, mem);
-        asks(interpreter, mem, true);
+        asks(interpreter, mem, true, number);
     } else {
         goes_on(interpreter, mem, Value::HOLE);
     }
@@ -216,10 +226,42 @@ fn exits(call: &mut Call<'_, '_>, is_prefixed: bool) -> Value {
 }
 
 /// Who runs the page is asked for the screen, or given it back.
-fn asks(interpreter: &mut Interpreter<'_>, mem: &mut Mem, is_on: bool) {
+fn asks(interpreter: &mut Interpreter<'_>, mem: &mut Mem, is_on: bool, number: u32) {
     match thread(interpreter).notes {
-        true => happened(interpreter, mem, || Happened::Fills(is_on)),
-        false => goes_on(interpreter, mem, Value::boolean(is_on)),
+        true => happened(interpreter, mem, || Happened::Fills(is_on, number)),
+        false => {
+            let document = window::document(interpreter, mem);
+            comes(interpreter, mem, document, (is_on, number));
+        }
+    }
+}
+
+/// The screen is given back by the browser itself, for which nothing waits in the document.
+fn asks_apart(interpreter: &mut Interpreter<'_>, mem: &mut Mem, document: Ref<Node>) {
+    let number = number(mem, document);
+    asks(interpreter, mem, false, number);
+}
+
+/// This is the answer to that number, for which nothing waits in the document whose realm runs where it asked by itself.
+fn comes(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    document: Ref<Node>,
+    (is_on, number): (bool, u32),
+) {
+    let asks = raised::layers(mem, document).map(|of| *of.screen_asks);
+    let asks = asks.unwrap_or_default();
+    let mut rows = 0..asks.len() / CELLS;
+    let is_it = |row: &u32| {
+        let own = asks.get(mem, row * CELLS + NUMBER);
+        own.and_then(Value::as_number) == Some(number.into())
+    };
+    match rows.find(is_it) {
+        Some(row) => {
+            asks.set(mem, row * CELLS + CAME, Value::boolean(is_on));
+            goes_on(interpreter, mem, Value::HOLE);
+        }
+        None => goes_on(interpreter, mem, Value::boolean(is_on)),
     }
 }
 
@@ -262,9 +304,9 @@ fn leaves(interpreter: &mut Interpreter<'_>, mem: &mut Mem, document: Ref<Node>,
         promise,
         is_prefixed,
     ];
-    put(mem, document, row);
+    let number = put(mem, document, row);
     match is_whole {
-        true => asks(interpreter, mem, false),
+        true => asks(interpreter, mem, false, number),
         false => goes_on(interpreter, mem, Value::HOLE),
     }
 }
@@ -369,24 +411,25 @@ fn left(interpreter: &mut Interpreter<'_>, mem: &mut Mem, document: Ref<Node>) {
     }
 }
 
-/// The task that goes on with what waits in the document whose realm runs, as far as nobody else is asked. `A`: true where the screen is given
-/// to it, and false where it is given back or was refused, or the person took it. A hole for neither.
+/// The task that goes on with what waits in the document whose realm runs, as far as nobody else is asked. `A` is false where the screen is taken
+/// from the document, which what waits is none of, and a hole otherwise.
 pub fn answers(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
     const HIDDEN: i32 = 1;
     let document = window::document(s.interpreter, s.mem);
-    let answer = s.at(A);
-    let Some(row) = first(s.mem, document) else {
+    if s.at(A) == Value::FALSE {
         // "Fully exit fullscreen": the person's own act, or that of a document around this one.
-        if answer == Value::FALSE {
-            let inner = below(s.interpreter, s.mem, document);
-            for of in [document].into_iter().chain(inner) {
-                gives(s.interpreter, s.mem, of, true);
-            }
+        let inner = below(s.interpreter, s.mem, document);
+        for of in [document].into_iter().chain(inner) {
+            gives(s.interpreter, s.mem, of, true);
         }
+        s.set(A, Value::HOLE);
+    }
+    let Some(row) = first(s.mem, document) else {
         return Next::Return(Value::UNDEFINED);
     };
     let what = row[WHAT as usize].as_int().expect("what it is");
+    let answer = row[CAME as usize];
     if matches!(what, ENTERS | LEAVES) && answer == Value::HOLE {
         return Next::Return(Value::UNDEFINED);
     }
@@ -409,9 +452,6 @@ pub fn answers(s: &mut Step<'_, '_>) -> Next {
     let all = std::mem::take(&mut raised::edit_layers(s.mem, document).screen_asks);
     let rest = all.without_first(s.mem, CELLS);
     raised::edit_layers(s.mem, document).screen_asks = rest;
-    if matches!(what, ENTERS | LEAVES) {
-        s.set(A, Value::HOLE);
-    }
     let promise = row[PROMISE as usize];
     match (why, what) {
         (Some(why), _) => {
@@ -420,7 +460,7 @@ pub fn answers(s: &mut Step<'_, '_>) -> Next {
             // Nobody has the screen that was given for it.
             let root = root(s.mem, document);
             if answer == Value::TRUE && what == ENTERS && raised::full(s.mem, root).is_empty() {
-                asks(s.interpreter, s.mem, false);
+                asks_apart(s.interpreter, s.mem, document);
             }
             return s.to(0);
         }
@@ -449,11 +489,11 @@ pub fn next_event(
                 let (_, is_whole) = around(mem, document);
                 left(interpreter, mem, document);
                 if is_whole {
-                    asks(interpreter, mem, false);
+                    asks_apart(interpreter, mem, document);
                 }
             }
             Some(shown) => frame_leaves(interpreter, mem, shown),
-            None => asks(interpreter, mem, false),
+            None => asks_apart(interpreter, mem, document),
         }
     }
     let events = std::mem::take(&mut raised::edit_layers(mem, document).screen_events);
@@ -566,20 +606,20 @@ pub fn is_laid(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     }
 }
 
-/// Who runs the page gave the document whose realm runs the screen, or takes it: the answer to the one of the documents here that asked first.
-pub fn is_answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, is_on: bool) {
+/// Who runs the page gave the document whose realm runs the screen, or takes it: the answer to the asking of this number by one of the documents
+/// here, or by 0 to none.
+pub fn is_answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, is_on: bool, number: u32) {
     let document = window::document(interpreter, mem);
     let inner = below_where(interpreter, mem, document, |_| true);
-    let waits = |of: Ref<Node>| {
-        let row = first(mem, of)?;
-        let what = row[WHAT as usize].as_int().expect("what it is");
-        let number = row[NUMBER as usize].as_number().expect("its number");
-        matches!(what, ENTERS | LEAVES).then_some((number as u32, of))
+    let has_it = |of: &Ref<Node>| {
+        let asks = raised::layers(mem, *of).map(|of| *of.screen_asks);
+        let asks = asks.unwrap_or_default();
+        let mut own = (0..asks.len() / CELLS).map(|row| asks.get(mem, row * CELLS + NUMBER));
+        own.any(|own| own.and_then(Value::as_number) == Some(number.into()))
     };
-    let all = [document].into_iter().chain(inner);
-    let asked = all.filter_map(waits).min_by_key(|(number, _)| *number);
-    let of = asked.map_or(document, |(_, of)| of);
+    let mut all = [document].into_iter().chain(inner);
+    let of = all.find(has_it).unwrap_or(document);
     frames::within_that_of(interpreter, mem, of, |interpreter, mem| {
-        goes_on(interpreter, mem, Value::boolean(is_on));
+        comes(interpreter, mem, of, (is_on, number));
     });
 }

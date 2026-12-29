@@ -130,8 +130,10 @@ pub enum Act {
 pub enum Tone {
     #[default]
     Plain,
-    /// An attacker chooses it.
+    /// An attacker's input reaches it, which says no more than that.
     Attacker,
+    /// A run showed what an attacker does.
+    Proven,
     /// Nothing the run saw says what it is.
     Unknown,
     /// The same, and something of its kind stands there.
@@ -265,8 +267,8 @@ impl Lines {
 pub fn class_name(c: RecordClass) -> &'static str {
     match c {
         RecordClass::PlainApi => "plain API record",
-        RecordClass::SecurityApi => "security-relevant API record",
-        RecordClass::RequestFinding => "request-class finding",
+        RecordClass::ReachableApi => "attacker reachable API record",
+        RecordClass::RequestFinding => "request finding",
         RecordClass::SinkFinding => "sink finding",
     }
 }
@@ -366,7 +368,7 @@ fn input_value(l: &mut Lines, i: &Input) {
     };
     l.toned(&i.name, &format!("{kind}{}", i.from), tone);
     if i.attacker {
-        l.toned("", "an attacker can choose it", tone);
+        l.toned("", "an attacker's input reaches it", tone);
     }
     if let Some(e) = &i.example {
         l.field("  example", e);
@@ -429,6 +431,9 @@ fn request(
     };
     if !r.body_lines.is_empty() || !r.members.is_empty() {
         l.heading(match body {
+            Some(Encoding::Json) if r.is_message => {
+                "Body, a message as a JSON list: the first item is field 1, and what is null is not set"
+            }
             Some(Encoding::Json) => "Body, JSON",
             Some(Encoding::Form) => "Body, form fields",
             Some(Encoding::Multipart) => "Body, multipart form",
@@ -551,11 +556,11 @@ fn observed(l: &mut Lines, row: &ObservedRow, mut adds: Option<Adds>, offers: Of
     }
 }
 
-/// What an attacker decides of the request, and what it takes for the page to send it.
+/// Whether an attacker reaches the request, through what and how, with the parts that their input reaches, and what it takes for the page to send it.
 fn reach(l: &mut Lines, a: &ApiRow) {
-    if let Some(can) = row_parts::attack(a) {
-        l.heading("What an attacker can do");
-        l.toned("", &can.said, Tone::Attacker);
+    if let Some(said) = row_parts::reach(&[a]) {
+        l.heading("What an attacker reaches");
+        l.toned("", &said, Tone::Attacker);
         if !a.safe_method {
             let method = match a.method.unknown {
                 None => a.method.spelled(),
@@ -577,31 +582,16 @@ fn reach(l: &mut Lines, a: &ApiRow) {
             piece(&format!("header {name}"), names);
         }
         piece("body", &r.body);
-        l.field(
-            "victim",
-            if r.victim_act {
-                "has to act on the page"
-            } else {
-                "only has to open the page"
-            },
-        );
-    }
-    if let Some(run) = a
-        .attacked
-        .as_ref()
-        .filter(|_| row_parts::attack(a).is_some())
-    {
-        attacked(l, run);
-        // Those of its parts, or where it has none what the page asked about before it was sent.
-        let roots = a.attacker.iter().flat_map(|of| {
-            let headers = of.headers.iter().flat_map(|(_, names)| names);
-            of.address.iter().chain(headers).chain(&of.body)
-        });
-        let mut sources: Vec<String> = roots.cloned().collect();
-        if sources.is_empty() {
-            let asked = a.input_class.iter().flatten().map(|of| of.source.clone());
-            sources.extend(asked);
+        if row_parts::aims(a).is_some() {
+            l.field(
+                "goes to",
+                "whichever server that says, the attacker's own too",
+            );
         }
+    }
+    if let Some(run) = a.reached() {
+        attacked(l, run);
+        let sources: Vec<String> = run.through.iter().map(|(name, _)| name.clone()).collect();
         let of = Demo {
             steps: &run.steps,
             sources: &sources,
@@ -611,6 +601,9 @@ fn reach(l: &mut Lines, a: &ApiRow) {
         demo(l, &of, &a.partition);
     }
     l.heading("When the page sends it");
+    if a.is_default {
+        l.field("", "The page sends this by itself when it is opened");
+    }
     l.field("found", plain_words::provenance(a.provenance));
     if a.is_cut {
         l.field(
@@ -631,8 +624,7 @@ fn reach(l: &mut Lines, a: &ApiRow) {
         };
         l.field("rests on", &said);
     }
-    let reachable = row_parts::attack(a).is_some();
-    if reachable {
+    if a.is_reachable {
         let inputs = a.input_class.iter().flatten().map(|i| {
             let from = plain_words::source(&i.source, &a.partition);
             format!("{from}: {}", plain_words::input(i.class))
@@ -782,7 +774,7 @@ fn parts(a: &ApiRow) -> Vec<(String, String)> {
     said.collect()
 }
 
-/// How another site reaches the page, and which cookies go with the request: what decides beside the steps whether an attacker's part in it is a fault.
+/// How another site reaches the page, and which cookies go with the request.
 fn attacked(l: &mut Lines, run: &Attacked) {
     let Reached {
         in_window,
@@ -952,7 +944,7 @@ fn api(l: &mut Lines, a: &ApiRow, (opened, adds): (Opened, Option<Adds>), offers
 /// The record as the engine states it, for a person who follows it into the engine.
 fn engine_record(l: &mut Lines, a: &ApiRow) {
     l.engine_record();
-    l.field("class", class_name(a.class));
+    l.field("class", class_name(a.class()));
     l.field("address", &spelled(&a.address));
     l.field("origin", &a.partition);
     l.field("identity", &a.identity.to_string());
@@ -1019,10 +1011,6 @@ fn engine_record(l: &mut Lines, a: &ApiRow) {
         for name in &r.body {
             l.field("body", name);
         }
-        l.field(
-            "victim act",
-            if r.victim_act { "needed" } else { "not needed" },
-        );
     }
     match &a.input_class {
         None => {}
@@ -1178,7 +1166,7 @@ fn after(f: &FindingRow) -> &'static str {
 pub fn finding_sentence(f: &FindingRow) -> String {
     let from = plain_words::sources(&f.sources, &f.partition);
     if f.request.is_some() {
-        format!("A request goes where the attacker says, from {from}")
+        format!("A request brings the attacker's server what only the page has, from {from}")
     } else {
         format!("The attacker's script runs{}, from {from}", after(f))
     }
@@ -1188,7 +1176,7 @@ pub fn finding_sentence(f: &FindingRow) -> String {
 /// from the attacker's input to the sink. The engine's own record of it is last.
 fn finding(l: &mut Lines, f: &FindingRow) {
     l.heading("Proven");
-    l.toned("", &finding_sentence(f), Tone::Attacker);
+    l.toned("", &finding_sentence(f), Tone::Proven);
     if f.is_apart {
         l.field(
             "reaches",
@@ -1252,8 +1240,7 @@ pub const COPY_FORMS: [(CopyForm, &str); 5] = [
 fn attack_page(row: &Row) -> Option<String> {
     match row {
         Row::Api(a) => {
-            row_parts::attack(a)?;
-            let run = a.attacked.as_ref()?;
+            let run = a.reached()?;
             let page = AttackPage {
                 attack: &run.steps,
                 origin: &a.partition,
@@ -1352,7 +1339,6 @@ pub fn tests_row() -> ApiRow {
             kind: Kind::Endpoint,
             digest: 1,
         },
-        class: RecordClass::SecurityApi,
         kind: apiclient_view::endpoint::RequestKind::Call,
         method: Span::own("GET"),
         address: vec![
@@ -1377,14 +1363,13 @@ pub fn tests_row() -> ApiRow {
         made: None,
         replies: Vec::new(),
         door: "fetch".to_owned(),
+        is_default: false,
+        is_persons: false,
+        is_reachable: false,
         attacker: None,
         credentials: vec![],
         destinations: vec![],
         url_authority: UrlAuthority::Unknown,
-        part: apiclient_view::surface::AttackerPart {
-            part: apiclient_view::surface::PartKind::Opened,
-            victim_act: Some(false),
-        },
         safe_method: true,
         input_class: None,
         params: vec![],
@@ -1509,12 +1494,11 @@ mod tests {
             source: "message 1".to_owned(),
             class: InputClass::Domain,
         }]);
-        a.class = RecordClass::SecurityApi;
+        a.is_reachable = true;
         a.attacker = Some(AttackerRoots {
             address: vec!["message 1".to_owned()],
             headers: Vec::new(),
             body: Vec::new(),
-            victim_act: false,
         });
         let text = |of: &str| Data::Text(of.to_owned());
         let data = vec![
@@ -1522,6 +1506,10 @@ mod tests {
             ("id".to_owned(), text("7")),
         ];
         a.attacked = Some(Attacked {
+            through: vec![(
+                "message 1".to_owned(),
+                r#"{"kind":"rename","id":"7"}"#.to_owned(),
+            )],
             steps: vec![
                 Step::Open {
                     address: "https://a.test/".to_owned(),
@@ -1550,7 +1538,7 @@ mod tests {
         let said = |label: &str| {
             let mut of = lines
                 .iter()
-                .skip_while(|line| line.label != "What an attacker can do");
+                .skip_while(|line| line.label != "What an attacker reaches");
             of.find(|line| line.label == label)
                 .map_or("", |line| &line.value[..])
         };
@@ -1569,6 +1557,21 @@ mod tests {
         assert!(said("cookies").starts_with("all that the person has there"));
         let page = copy(&row, CopyForm::Page, None).expect("a page to host");
         assert!(page.contains("PATCH https://a.test/api/users/7"));
+    }
+
+    /// What a visit sends says so, and nothing says that an attacker does not reach it.
+    #[test]
+    fn a_default_request_says_that_the_page_sends_it() {
+        let mut a = tests_row();
+        a.is_default = true;
+        let mut l = Lines::default();
+        reach(&mut l, &a);
+        let said: Vec<&str> = l.0.iter().map(|line| &line.value[..]).collect();
+        assert!(said.contains(&"The page sends this by itself when it is opened"));
+        assert!(
+            !said.iter().any(|said| said.contains("ttacker")),
+            "{said:?}"
+        );
     }
 
     /// An address some sources supplied states each span with the source it came from; a concrete one states no

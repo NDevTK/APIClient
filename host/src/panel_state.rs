@@ -70,6 +70,9 @@ pub fn section_words(s: Section) -> (&'static str, &'static str) {
 /// What the API list sorts by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sort {
+    /// First what an attacker has the page ask for, then what it asks for by itself, which the browser's network list shows too and which is less
+    /// interesting for that, and last what no input is known to lead to: the user's judgment (29 December 2026). Those of each by their addresses.
+    Asker,
     Address,
     /// The order the product learned the rows in.
     Learned,
@@ -101,7 +104,7 @@ pub enum RowTone {
 }
 
 /// A part of a request that has a name, with one value that can be sent there. None where no run saw one. Without a name it is all of a
-/// `part`, of which an attacker chooses something and nothing says what.
+/// `part`, of which something is an attacker's and nothing says what.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Field {
     /// `address`, `path`, `query` or `body`.
@@ -113,22 +116,14 @@ pub struct Field {
     pub more: usize,
     /// Each request may have several of them at once.
     pub is_list: bool,
-    pub is_attackers: bool,
+    /// The sources of an attacker's that it is made of, in a few words, where it has some.
+    pub attacker: Option<String>,
     /// Nobody has that value: see `unknown::Why::Made`.
     pub is_made: bool,
     /// It is an object of which nothing else is known.
     pub is_open: bool,
     /// The page leaves it out where it has none.
     pub is_left_out: bool,
-}
-
-/// What an attacker can do with a request, and through what. Nothing of it was proven by a run of an attack.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Attack {
-    pub said: String,
-    /// Whether it makes the request a security-relevant record (docs/spec/tool-output.md), which one that asks for no change is not by being
-    /// sent alone.
-    pub is_relevant: bool,
 }
 
 /// What became of a request.
@@ -157,7 +152,8 @@ pub struct RowView {
     pub sub: String,
     /// The parts of a request that have a name.
     pub fields: Vec<Field>,
-    pub attacks: Vec<Attack>,
+    /// Whether an attacker reaches it, and through what: information, which no finding is.
+    pub reach: Option<String>,
     pub tone: RowTone,
 }
 

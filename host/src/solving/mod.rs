@@ -45,6 +45,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use apiclient_messages::caches::{self, Does, Of};
+use apiclient_messages::databases;
 use apiclient_messages::picture::{Frame, Wanted};
 use apiclient_messages::ports::Does as PortDoes;
 use apiclient_messages::records::Long;
@@ -68,7 +69,8 @@ use apiclient_net_stack::json_object;
 use apiclient_renderer::{Answer, Asked, Event, Renderer};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_sandbox::{Exit, Refused, platform};
-use apiclient_view::surface::{ApiRow, Construct, FindingRow, Reached};
+use apiclient_view::identity::Identity;
+use apiclient_view::surface::{ApiRow, Attacked, Construct, FindingRow, Reached};
 use apiclient_window::Cursor;
 use apiclient_window::clipboard::{self, Selection, Stamp};
 use csp::permissions::{Inherited, Policy as Permissions, To};
@@ -259,6 +261,10 @@ pub enum Standing {
 pub enum Said {
     Found(Box<FindingRow>),
     Record(Box<ApiRow>),
+    /// The page asks for that of a record with nothing of an attacker's: as it is opened, or, where that is said, as the person does something there.
+    Unled(Identity, bool),
+    /// An attacker had it ask for that of a record.
+    Attacked(Identity, Box<Attacked>),
     Gap(Construct, On),
     /// A script threw this and nothing caught it.
     Threw(String, On),
@@ -614,6 +620,11 @@ impl Owed {
     }
 }
 
+/// Whether what a request asks for is the session's, and no server hears of it.
+fn is_own(asked: &Asked) -> bool {
+    asked.kept.is_some() || asked.serves.is_some() || asked.databases.is_some()
+}
+
 /// What a document asks that no server is asked for.
 pub struct Keeps {
     pub owed: Owed,
@@ -628,6 +639,8 @@ pub enum Asks {
     Caches(Result<Does, caches::Done>),
     /// The same of its service workers: `Solving::workers_did`.
     Workers(service_workers::Does),
+    /// The same of its databases: `Solving::databases_did`.
+    Databases(databases::Does),
     /// A service worker asks for a script of its own at this address: `Solving::answered`, or `imports` first.
     Script(String),
 }
@@ -2881,6 +2894,26 @@ impl Solving {
         }
     }
 
+    /// The page hears of this about what the storage key has, by the key that `of` gives a document and the site of its tab.
+    pub fn tells_page(
+        &mut self,
+        page: PageId,
+        stores: Stores,
+        mut is_its: impl FnMut(&DocumentRecord, &Site) -> bool,
+    ) {
+        let Some(of) = self.pages.get(&page) else {
+            return;
+        };
+        let Some(visit) = of.visit.as_ref() else {
+            return;
+        };
+        let mut roots = of.roots.iter();
+        let root = roots
+            .find(|(document, shown)| is_its(visit.record(**document, &of.document), &shown.site));
+        let to = root.map(|(document, _)| ((page, *document), stores));
+        self.tells_stores(to.into_iter().collect());
+    }
+
     /// A document of this page, or the person where there is none, did this to what a storage key has, by the key that `of` gives a document and the site of its tab.
     pub fn stored(
         &mut self,
@@ -3325,10 +3358,12 @@ impl Solving {
                     page.keeps.push_front(owed);
                     break;
                 }
-                let what = match (does, &owed.asked.serves) {
-                    (Some(does), _) => Asks::Caches(page.with_heads(does)),
-                    (None, Some(does)) => Asks::Workers(does.clone()),
-                    (None, None) => Asks::Script(owed.asked.address.clone()),
+                let asked = &owed.asked;
+                let what = match (does, &asked.serves, &asked.databases) {
+                    (Some(does), _, _) => Asks::Caches(page.with_heads(does)),
+                    (None, Some(does), _) => Asks::Workers(does.clone()),
+                    (None, None, Some(does)) => Asks::Databases(does.clone()),
+                    (None, None, None) => Asks::Script(asked.address.clone()),
                 };
                 let worker = match owed.who.is_visits {
                     true => page.visit.as_ref(),
@@ -3350,21 +3385,36 @@ impl Solving {
         all
     }
 
-    /// This came of what a document did to its caches.
-    pub fn caches_did(&mut self, owed: Owed, kept: Kept) {
+    /// This came of what a document did to its databases.
+    pub fn databases_did(&mut self, owed: Owed, done: &databases::Done) {
+        let answer = Answer::of_kept(done.bytes());
+        self.keeps_did(owed, answer);
+    }
+
+    fn keeps_did(&mut self, owed: Owed, answer: Answer) {
         let Some(page) = self.pages.get_mut(&owed.who.page) else {
             return;
-        };
-        let answer = match kept {
-            Kept::Done(done) => Answer::of_kept(done.bytes()),
-            Kept::Body(Some(body)) => Answer::of_kept(body),
-            Kept::Body(None) => Answer::Failed,
         };
         let took = took(owed.since);
         if let Some(place) = owed.place {
             page.replay.answered(place, answer.clone(), took, None);
         }
         page.answers(owed.who.is_visits, &owed.asked, answer, took);
+    }
+
+    /// Whether the person is still on the page, and its renderer goes on.
+    pub fn is_visited(&self, page: PageId) -> bool {
+        self.pages.get(&page).is_some_and(|of| of.visit.is_some())
+    }
+
+    /// This came of what a document did to its caches.
+    pub fn caches_did(&mut self, owed: Owed, kept: Kept) {
+        let answer = match kept {
+            Kept::Done(done) => Answer::of_kept(done.bytes()),
+            Kept::Body(Some(body)) => Answer::of_kept(body),
+            Kept::Body(None) => Answer::Failed,
+        };
+        self.keeps_did(owed, answer);
     }
 
     /// The fetch for a request ended.
@@ -4272,13 +4322,12 @@ impl Visited {
                     Said::Record(self.said_by(who, document, &record, row))
                 }
                 Long::Attacked { record, run } => {
-                    let told = worker.told.get_mut(&document);
-                    let record = told.and_then(|told| told.attacked(record, run).cloned())?;
-                    let asked = record.asked.and_then(|number| self.asked.get(&number));
-                    let worker = if is_visits { &self.visit } else { &self.solver };
-                    let told = &worker.as_ref().expect("just seen").told[&document];
-                    let row = self.solved(|of| rows::record(of, &record, asked, told));
-                    Said::Record(self.said_by(who, document, &record, row))
+                    let row = worker.told.get(&document)?.row_of(record)?;
+                    let run = self.solved(|of| rows::attacked(of, &run))?;
+                    Said::Attacked(row, Box::new(run))
+                }
+                Long::Unled { record, by_person } => {
+                    Said::Unled(worker.told.get(&document)?.row_of(record)?, by_person)
                 }
                 Long::Composed { number, end } => match self.composed(document, number, &end) {
                     Some(composed) => Said::Composed(number, composed),
@@ -4510,7 +4559,7 @@ impl Visited {
             self.workers.waits.push(replay::summed(&asked));
             return Ok(None);
         }
-        if asked.kept.is_some() || asked.serves.is_some() {
+        if is_own(&asked) {
             // Of what it would put there no more is needed than what tells it from another: a solver keeps nothing.
             self.replay.asks(Box::new(replay::summed(&asked)));
             return Ok(None);
@@ -4558,7 +4607,7 @@ impl Visited {
             Destination::Script => asked.mode == Mode::NoCors,
             _ => false,
         };
-        if asked.kept.is_some() || asked.serves.is_some() || self.is_service && is_script {
+        if is_own(&asked) || self.is_service && is_script {
             self.keeps.push_back(Owed {
                 who,
                 asked,

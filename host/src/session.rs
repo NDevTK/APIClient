@@ -117,6 +117,7 @@ use crate::web_storage::StorageAreas;
 use crate::zoom_levels::{ZoomLevels, Zooms};
 
 mod clients;
+mod databases;
 mod posts;
 mod workers;
 
@@ -476,6 +477,9 @@ pub struct Session {
     removal: Removal,
     listing: Option<Receiver<Lists>>,
     keeps: HashMap<u64, (solving::Owed, String)>,
+    databases: databases::All,
+    /// What the disk was asked for of these, by the numbers of `sites`.
+    on_disk: HashMap<u64, databases::OnDisk>,
     serving: workers::Serving,
     zooms: ZoomLevels,
     /// Of the splits that the record store has.
@@ -900,6 +904,8 @@ impl Session {
             removal: Removal::default(),
             listing: None,
             keeps: HashMap::new(),
+            databases: databases::All::new(),
+            on_disk: HashMap::new(),
             serving: workers::Serving::default(),
             zooms,
             visited,
@@ -2122,9 +2128,8 @@ impl Session {
         let is_its = |then: &Then| matches!(then, Then::Solving(owed) if owed.is_visits(page) && !owed.is_keepalive());
         let waiting = self.waiting.iter().filter(|(_, then)| is_its(then));
         let mut fetches: BTreeSet<FetchId> = waiting.map(|(fetch, _)| *fetch).collect();
-        match may_leave {
-            true => fetches.retain(|fetch| self.zone.is_out(*fetch)),
-            false => self.zone.withdraw(&mut self.net, &mut fetches),
+        if !may_leave {
+            self.zone.withdraw(&mut self.net, &mut fetches);
         }
         // A WebSocket whose handshake left ends with the others of its page.
         fetches.retain(
@@ -2141,12 +2146,12 @@ impl Session {
     }
 
     /// Gives up what documents asked for that are over: each once the network process has written it, which wakes the pump, or once its time is
-    /// over, as a server that takes no connection would keep it for ever. When the next one's is.
+    /// over: a server that takes no connection would keep it for ever, and it may wait for a service worker or its moment. When the next one's is.
     fn gives_up_written(&mut self, now: Instant) -> Option<Instant> {
         let mut orphans = std::mem::take(&mut self.orphans);
         orphans.retain(|fetch, _| self.waiting.contains_key(fetch));
         for (fetch, until) in orphans {
-            if until > now && self.zone.is_unwritten(&self.net, fetch) {
+            if until > now && self.zone.is_unwritten(|send| self.net.written(send), fetch) {
                 self.orphans.insert(fetch, until);
             } else {
                 self.gives_up(fetch);
@@ -2584,7 +2589,9 @@ impl Session {
                 return;
             }
             Did::Places { bounds } => return self.places((page, of), &bounds),
-            Did::Fills { is_on } => return self.fills((page, of), is_on, &document),
+            Did::Fills { is_on, number } => {
+                return self.fills((page, of), (is_on, number), &document);
+            }
             Did::Drags { data, area, at } => return self.drags((page, of), data, area, at),
             Did::DragIs { act, effect } => {
                 self.solving.drag_is((page, of), act, effect);
@@ -3441,6 +3448,10 @@ impl Session {
                     self.asks_workers(owed, (key, document), does);
                     continue;
                 }
+                solving::Asks::Databases(does) => {
+                    self.asks_database(owed, key, does);
+                    continue;
+                }
                 solving::Asks::Script(address) => {
                     self.asks_script(owed, &address);
                     continue;
@@ -3474,6 +3485,12 @@ impl Session {
                 Answer::Kept(number, kept) => (number, kept),
                 Answer::Workers(key, bytes) => {
                     self.workers_are_known(key, bytes.as_deref());
+                    continue;
+                }
+                answer @ (Answer::Databases(number, _)
+                | Answer::Database(number, _)
+                | Answer::Committed(number, _)) => {
+                    self.disk_said(number, answer);
                     continue;
                 }
                 Answer::Reply(number, reply) => {
@@ -3964,14 +3981,16 @@ impl Session {
                 }
                 self.zone.strict.forgets(host);
                 self.local.removes(is_its.clone());
-                self.sites.removes(is_its);
+                self.sites.removes(is_its.clone());
             }
         }
+        self.databases_end(&is_its);
         self.site_data = None;
         self.listing = Some(self.sites.lists());
     }
 
-    /// The pages of the storage keys of which this is true find nothing any more in what they have of the stores, and their service workers end.
+    /// The pages of the storage keys of which this is true find nothing any more in what they have of the stores, and their service workers end. Behind it the
+    /// disk loses what it has, and then the databases end: whoever waits for its turn is to find nothing there.
     fn loses_stores(&mut self, is_its: &dyn Fn(&str) -> bool) {
         for tab in self.tabs.all().map(|(id, _)| id).collect::<Vec<_>>() {
             self.tabs[tab].session.removes(is_its);
@@ -3998,15 +4017,13 @@ impl Session {
     }
 
     /// Clear Site Data §4.2.4 "Clear DOM-accessible storage for origin".
-    ///
-    /// Residual. Not covered: databases, which each renderer has for itself. The next diff builds: databases of the zone, beside the caches of their key.
-    /// Absence shows as: a page that finds its database behind `Clear-Site-Data: "storage"`, or behind the person's "Remove" while it is open.
     fn clears_storage(&mut self) {
         for own in self.zone.take_cleared() {
             let is_its = move |key: &str| key == own;
             self.loses_stores(&is_its);
             self.local.removes(is_its.clone());
-            self.sites.removes(is_its);
+            self.sites.removes(is_its.clone());
+            self.databases_end(&is_its);
         }
     }
 
@@ -4879,7 +4896,6 @@ impl Session {
                     json_object!("url": document.url(), "identity": row.identity.to_string(), "kind": format!("{:?}", row.kind),
                                        "method": row.method.spelled(), "address": spelled(&row.address), "resolved": row.resolved.as_ref(),
                                        "provenance": format!("{:?}", row.provenance),
-                                       "attacked": row.attacked.as_ref().map(|run| stated(&run.steps)),
                                        "endpoints": groups::endpoints(&row).iter().map(ToString::to_string).collect::<Vec<_>>())
                 );
                 let speaker = Speaker {
@@ -4889,6 +4905,20 @@ impl Session {
                 };
                 let speaker = numbered(&mut self.speakers, speaker);
                 self.store.solved(*row, speaker);
+            }
+            solving::Said::Unled(record, by_person) => {
+                eprintln!(
+                    "[host] @UNLED {}",
+                    json_object!("url": document.url(), "identity": record.to_string(), "byPerson": by_person)
+                );
+                (self.store).unled(&serialized_origin(document.origin()), record, by_person);
+            }
+            solving::Said::Attacked(record, run) => {
+                eprintln!(
+                    "[host] @REACHED {}",
+                    json_object!("url": document.url(), "identity": record.to_string(), "attack": stated(&run.steps))
+                );
+                (self.store).attacked(&serialized_origin(document.origin()), record, *run);
             }
             solving::Said::Gap(construct, on) => {
                 let partition = serialized_origin(document.origin());
@@ -5058,6 +5088,7 @@ impl Session {
                     self.says_gone(who, &document, &gone);
                 }
             }
+            self.databases_leave();
             self.caches_go_on();
             self.hears_listed();
             let mut zone = solving::Zone {
@@ -5369,20 +5400,21 @@ impl Session {
         };
         while let Some(then) = view.full.then() {
             match then {
-                full_screen::Then::Has(root) => {
+                full_screen::Then::Has(root, number) => {
                     let outer = |of: &(Root, _)| self.solving.container(of.0);
                     let all = std::iter::successors(self.solving.container(root), outer);
                     for (root, window) in all.collect::<Vec<_>>().into_iter().rev() {
                         view.full.owes(root, Tells::Frame(window, true));
                     }
-                    view.full.owes(root, Tells::Own(true));
+                    view.full.owes(root, Tells::Own(true, number));
                 }
-                full_screen::Then::Left(tab) if self.tabs.of(tab).is_some() => {
+                full_screen::Then::Left(tab, by) if self.tabs.of(tab).is_some() => {
                     for root in self.solving.documents_of(self.tabs[tab].window) {
-                        view.full.owes(root, Tells::Own(false));
+                        let number = by.filter(|by| by.0 == root).map_or(0, |by| by.1);
+                        view.full.owes(root, Tells::Own(false, number));
                     }
                 }
-                full_screen::Then::Left(_) => {}
+                full_screen::Then::Left(..) => {}
             }
         }
         let solving = &mut self.solving;
@@ -5396,7 +5428,8 @@ impl Session {
 
     /// An element of a document asks for the screen, or the document gives it back. It gets it for an act of the person's just now in the page that
     /// they have before them, where the policy of the document has it, as FullscreenController of Chrome 159.
-    fn fills(&mut self, root: Root, is_on: bool, document: &DocumentRecord) {
+    fn fills(&mut self, root: Root, (is_on, number): (bool, u32), document: &DocumentRecord) {
+        let root = self.solving.outermost(root);
         let act = self.may_copy(root).ok().filter(|_| is_on);
         let act = act.filter(|_| document.permissions.has("fullscreen"));
         let tab = self.tab_of(root);
@@ -5410,25 +5443,26 @@ impl Session {
         let act = act.filter(takes);
         match (tab.filter(|_| act.is_some()), view) {
             (Some(tab), Some(view)) => {
-                let becomes = (view.full).enters((tab, root), document.origin(), Instant::now());
+                let becomes =
+                    (view.full).enters((tab, root, number), document.origin(), Instant::now());
                 view.has_screen(becomes);
             }
             (_, Some(view)) if !is_on => match self.solving.container(root) {
                 // The one around it has it no more by that, or an element of its own again.
                 Some((around, window)) => {
                     view.full.owes(around, Tells::Frame(window, false));
-                    view.full.owes(root, Tells::Own(false));
+                    view.full.owes(root, Tells::Own(false, number));
                 }
                 // Another tab's cannot take it.
                 None if view.full.page().is_some_and(|(of, _)| Some(of) == tab) => {
-                    let becomes = view.full.leaves();
+                    let becomes = view.full.leaves(Some((root, number)));
                     view.has_screen(becomes);
                 }
-                None => view.full.owes(root, Tells::Own(false)),
+                None => view.full.owes(root, Tells::Own(false, number)),
             },
             _ => self.solving.fills(Tell {
                 root,
-                tells: Tells::Own(false),
+                tells: Tells::Own(false, number),
                 frames: Vec::new(),
             }),
         }
@@ -5440,7 +5474,7 @@ impl Session {
     /// The page before the person in this window has the screen no more.
     fn leaves_screen(&mut self, at: BrowserId) {
         if let Some(view) = self.views.get_mut(&at) {
-            let becomes = view.full.leaves();
+            let becomes = view.full.leaves(None);
             view.has_screen(becomes);
         }
     }
@@ -6102,7 +6136,19 @@ impl Session {
         let is_pressed = matches!(pointer.act, OfPointer::Press { .. });
         let is_button = is_pressed || matches!(pointer.act, OfPointer::Release { .. });
         let is_released = matches!(pointer.act, OfPointer::Release { button: 0, .. });
+        // On Windows a window that has no button held any more is told once more where the pointer is, behind ReleaseCapture, and Chrome 159's pages
+        // hear of that as of a move.
+        let is_told_again =
+            cfg!(windows) && is_button && pointer.buttons == 0 && self.solving.dragged().is_none();
+        let again = is_told_again.then(|| Pointer {
+            act: OfPointer::Move,
+            moved: At(0.0, 0.0),
+            ..pointer.clone()
+        });
         self.solving.person(root, Input::Pointer { pointer });
+        if let Some(pointer) = again {
+            self.solving.person(root, Input::Pointer { pointer });
+        }
         let view = self
             .views
             .get_mut(&at)

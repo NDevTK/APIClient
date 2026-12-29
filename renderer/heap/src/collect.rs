@@ -101,6 +101,8 @@ impl Marks {
         };
         let page = match self.near.get(at as usize) {
             Some(page) => *page,
+            // Most blocks behind the last one that is marked.
+            None if at < ROW as u64 => 0,
             None => self.far.get(&at).copied().unwrap_or(0),
         };
         match page.checked_sub(1) {

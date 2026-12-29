@@ -23,6 +23,7 @@ use apiclient_view::surface::{
 use apiclient_view::unknown::{Read, Span, Stands, Unknown, Why};
 
 use apiclient_window::Key;
+use apiclient_zone::json_fields::is_unset;
 use url::percent;
 
 use crate::fetch::FetchRequest;
@@ -65,7 +66,7 @@ pub struct Field {
     pub value: Option<String>,
     /// Where the value it started as comes from.
     pub from: String,
-    pub attacker: bool,
+    pub attacker: Option<String>,
     /// Nobody has this value: it is one of its kind, for a value that is not known.
     pub is_made: bool,
     /// It is an object of which nothing else is known.
@@ -93,7 +94,7 @@ impl Default for Field {
             name: String::new(),
             value: None,
             from: String::new(),
-            attacker: false,
+            attacker: None,
             is_made: false,
             is_open: false,
             is_optional: false,
@@ -189,13 +190,16 @@ fn seen_here(from: String, sent: bool) -> String {
     }
 }
 
-/// Where the first unknown of `spans` comes from, and whether an attacker chooses it; `fixed` where none is unknown.
-fn origin_of(spans: &[Span], origin: &str, fixed: &str) -> (String, bool) {
+/// Where the first unknown of `spans` comes from, and what of an attacker's is in it; `fixed` where none is unknown.
+fn origin_of(spans: &[Span], origin: &str, fixed: &str) -> (String, Option<String>) {
     spans
         .iter()
         .find_map(|s| s.unknown.as_ref())
-        .map_or((fixed.to_owned(), false), |u| {
-            (plain_words::unknown(u, origin), u.is_attackers())
+        .map_or((fixed.to_owned(), None), |u| {
+            (
+                plain_words::unknown(u, origin),
+                plain_words::attackers(u, origin),
+            )
         })
 }
 
@@ -283,17 +287,12 @@ fn leaves(body: Option<&Body>, origin: &str, fixed: &str) -> Leaves {
             while path.last().is_some_and(|(d, _)| *d >= n.depth) {
                 path.pop();
             }
-            let own = n.name.as_ref().map(|m| m.text.clone());
-            let own = own.or_else(|| wire_body::label(n));
+            let own = wire_body::label(n);
             let above = path.iter().map(|(_, m)| m.as_str());
-            let name: Vec<&str> = above
-                .chain(own.as_deref())
-                .filter(|m| !m.is_empty())
-                .collect();
-            let name = match name.is_empty() {
-                true => "body".to_owned(),
-                false => name.join("."),
-            };
+            let mut name = wire_body::joined(above.chain(own.as_deref()));
+            if name.is_empty() {
+                "body".clone_into(&mut name);
+            }
             let leaf = match &n.value {
                 NodeValue::Leaf(leaf) if leaf.kind == LeafKind::File => {
                     // Only a multipart body holds a file's bytes; the others hold its name.
@@ -301,6 +300,7 @@ fn leaves(body: Option<&Body>, origin: &str, fixed: &str) -> Leaves {
                     all.fixed.push(name);
                     continue;
                 }
+                _ if is_unset(n) => continue,
                 NodeValue::Leaf(leaf) => leaf,
                 NodeValue::Bytes(spans) if text_of(n, spans).is_some() => {
                     let unknowns = || spans.iter().filter_map(|of| of.unknown.as_ref());
@@ -314,7 +314,7 @@ fn leaves(body: Option<&Body>, origin: &str, fixed: &str) -> Leaves {
                         name,
                         value: text_of(n, spans),
                         from: from.map_or(fixed.to_owned(), |of| plain_words::unknown(&of, origin)),
-                        attacker: unknowns().any(Unknown::is_attackers),
+                        attacker: unknowns().find_map(|of| plain_words::attackers(of, origin)),
                         depth: n.depth.saturating_sub(1),
                         kind: "text",
                         ..Field::default()
@@ -410,7 +410,7 @@ fn address_fields(row: &ApiRow) -> Vec<Field> {
                 plain_words::unknown(unknown, origin),
                 std::slice::from_ref(of),
             ),
-            attacker: unknown.is_attackers(),
+            attacker: plain_words::attackers(unknown, origin),
             is_made: is_made(std::slice::from_ref(of)),
             is_optional: mark == Mark::LeftOut,
             is_left_out: mark == Mark::LeftOut,
@@ -439,7 +439,10 @@ fn address_fields(row: &ApiRow) -> Vec<Field> {
             is_made: p.stands.as_ref().is_some_and(stands_for_none),
             is_optional: p.is_optional,
             is_left_out: p.is_optional && p.stands.is_some(),
-            attacker: p.unknown.as_ref().is_some_and(Unknown::is_attackers),
+            attacker: p
+                .unknown
+                .as_ref()
+                .and_then(|of| plain_words::attackers(of, origin)),
             ..Field::default()
         });
     }
@@ -513,7 +516,7 @@ impl SendForm {
                 name: "method".to_owned(),
                 from: seen_here(plain_words::unknown(unknown, origin), sent.is_some()),
                 value: sent.or_else(|| row.method.text.clone()),
-                attacker: unknown.is_attackers(),
+                attacker: plain_words::attackers(unknown, origin),
                 ..Field::default()
             });
         }

@@ -11,7 +11,7 @@ impl Solving {
     pub fn fills(&mut self, tell: Tell) {
         let (page, document) = tell.root;
         let told = match tell.tells {
-            Tells::Own(is_on) => Input::Fills { is_on },
+            Tells::Own(is_on, number) => Input::Fills { is_on, number },
             Tells::Frame(window, is_on) => Input::FrameFills { window, is_on },
         };
         self.tells(page, document, told);
@@ -33,6 +33,12 @@ impl Solving {
         let all = self.windows.roots(tab).into_iter();
         all.filter_map(|(page, window)| Some((page, self.root_at(page, window)?)))
             .collect()
+    }
+
+    /// The outermost of the documents that its renderer has around it, by which the others know it.
+    pub fn outermost(&self, (page, document): Root) -> Root {
+        let own = self.pages.get(&page);
+        (page, own.map_or(document, |own| own.outer_of(document)))
     }
 
     /// Whether the document is there and in the tab that the person has before them, without which it has no layout.

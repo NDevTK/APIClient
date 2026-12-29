@@ -147,6 +147,9 @@ const PIECE: u32 = 1 << 10;
 const NO_FONT: &str = "a font, without which nothing has a size";
 /// What a change costs behind which a place is asked for: the boxes that it reaches, their fragments and their lines.
 const CHANGE: u64 = 64;
+/// What a node of the document costs there: docs/scheduler-policy.md, "What a unit of work costs". The boxes themselves are made for all paths
+/// that have the same, so by whether they are there none is charged.
+const NODE: u64 = 2;
 
 /// How large the inside of a container is in its own pixels.
 fn inside(source: &Sized<'_>, of: Ref<Node>, size: InnerSize) -> containers::Size {
@@ -453,9 +456,8 @@ impl Source for Sized<'_> {
     }
 
     fn pseudo(&mut self, element: Ref<Node>, pseudo: Pseudo) -> Option<Arc<Style>> {
-        // css-pseudo-4 §4.1 Generated Content Pseudo-elements: these are there by their `content` alone, which no element has without a rule.
         let is_generated = matches!(pseudo, Pseudo::Before | Pseudo::After);
-        if is_generated && !self.styled.has_pseudo(element, pseudo) {
+        if is_generated && !self.styled.has_content(element, pseudo) {
             return None;
         }
         let work = &mut Work::new(u32::MAX);
@@ -649,18 +651,29 @@ pub fn styles_ready(s: &mut Step<'_, '_>) -> Result<(), Next> {
     }
 }
 
+/// How many nodes the document has, with those of its shadow trees.
+fn nodes(mem: &Mem, document: Ref<Node>) -> u64 {
+    let (mut open, mut count) = (vec![document], 0);
+    while let Some(root) = open.pop() {
+        let next = |at: &Ref<Node>| node::after(mem, root, *at).map(|(next, _)| next);
+        for r in std::iter::successors(Some(root), next) {
+            count += 1;
+            open.extend(node::shadow(mem, r).some());
+        }
+    }
+    count
+}
+
 fn made_ready(s: &mut Step<'_, '_>, until: Until) -> Result<Arc<Styled>, Next> {
     let document = window::document(s.interpreter, s.mem);
     let mut styled = sheets::styled(s.interpreter, s.mem);
     if !styled.boxes.is_done() && fonts::follow(s.interpreter, s.mem, styled.rules()) {
         styled = sheets::styled(s.interpreter, s.mem);
     }
-    let count = Changes::count(s.mem, document);
-    let changes = u64::from(count.wrapping_sub(node::laid(s.mem, document)));
-    if changes != 0 {
-        node::set_laid(s.mem, document, count);
+    if let Some(changes) = Changes::come(s.mem, document, true) {
         pointed::is_laid(s.mem, document);
-        s.work.charge(changes * CHANGE);
+        s.work
+            .charge(u64::from(changes) * CHANGE + nodes(s.mem, document) * NODE);
     }
     if styled.boxes.took_examples() {
         sheets::forget(s.mem);

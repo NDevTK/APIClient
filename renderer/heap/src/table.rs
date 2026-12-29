@@ -177,6 +177,28 @@ impl Table {
         own
     }
 
+    /// Shows the blocks that are there from this number on, each with its unit, until it is told to stop. A run names far more blocks than it
+    /// has.
+    pub fn each_from(&self, arena: &Arena, from: u64, show: &mut dyn FnMut(u64, u32) -> bool) {
+        let mut left = Vec::new();
+        if self.height > 0 && self.top != ZERO {
+            left.push((self.top, self.height - 1, 0));
+        }
+        while let Some((node, level, first)) = left.pop() {
+            for (index, unit) in below(arena, node) {
+                let block = first + ((index as u64) << (BITS * level));
+                if block + (1 << (BITS * level)) <= from {
+                    continue;
+                }
+                match level {
+                    0 if show(block, unit) => {}
+                    0 => return,
+                    _ => left.push((unit, level - 1, block)),
+                }
+            }
+        }
+    }
+
     /// Another holder of the same table.
     pub fn share(&self, arena: &Arena) -> Table {
         if self.top != ZERO {
