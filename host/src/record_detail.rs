@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use apiclient_view::asked::From;
 use apiclient_view::body::{Encoding, LeafKind, NodeValue};
-use apiclient_view::endpoint::{Answerer, Basis, ObservedRow, Outcome, Part};
+use apiclient_view::endpoint::{Answerer, Basis, ObservedRow, Outcome, Part, Sender};
 use apiclient_view::surface::{
     ApiRow, Attacked, Body, BodyContent, Cookies, Domain, FindingRow, InputClass, LeftRequest,
     Location, Param, Provenance, Reached, RecordClass, Row, UrlAuthority,
@@ -509,6 +509,32 @@ fn answer(l: &mut Lines, o: &Outcome) {
         Outcome::NetworkError(why) => l.field("no answer", why),
         Outcome::Unsent(why) => l.field("not sent", why),
     }
+}
+
+/// Who else than the page had a request sent to this endpoint, and what came of the last. What the page sent has a detail of its own.
+pub fn sent(row: &Row) -> Vec<DetailLine> {
+    let mut l = Lines::default();
+    let Row::Group(g) = row else {
+        return l.0;
+    };
+    let others = g.sent.iter().filter(|of| of.by != Sender::Page);
+    for of in others {
+        let by = match (of.by, &of.outcome) {
+            (Sender::Page, _) => unreachable!("it was left out"),
+            (Sender::Person, Outcome::Unsent(_)) => "yours was not sent",
+            (Sender::Person, _) => "you sent it",
+            (Sender::Solver, Outcome::Unsent(_)) => "the solver did not send it",
+            (Sender::Solver, _) => "the solver sent it",
+        };
+        let said = match &of.outcome {
+            Outcome::Answered { status, mime, .. } if mime.is_empty() => status.to_string(),
+            Outcome::Answered { status, mime, .. } => format!("{status}, {mime}"),
+            Outcome::NetworkError(why) => format!("no answer: {why}"),
+            Outcome::Unsent(why) => why.clone(),
+        };
+        l.field(by, &said);
+    }
+    l.0
 }
 
 /// What the person's page sent to an endpoint: each request that carries other names, as it was last sent, and what
