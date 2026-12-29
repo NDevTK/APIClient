@@ -232,7 +232,8 @@ impl Explorer<'_> {
             heap.limit((most - most / SPARE).saturating_sub(beside));
             heap.has_room()
         };
-        self.lets_go(&mut has_room);
+        let let_all = !self.lets_go(&mut has_room);
+        ROOM.with(|room| { let mut room = room.borrow_mut(); room.0 += 1; if let_all { room.1 += 1; room.2 = room.2.max(self.heap.taken() >> 20); } });
         // What there is may do, though less went than was to.
         self.has_memory()
     }
@@ -289,3 +290,6 @@ impl Explorer<'_> {
 ///
 /// A placeholder: a part of what waits goes earlier than it had to, and is made again for that if its turn comes meanwhile.
 const SPARE: usize = 16;
+
+thread_local! { static ROOM: std::cell::RefCell<(u32, u32, usize)> = const { std::cell::RefCell::new((0, 0, 0)) }; }
+pub fn says_room() -> String { ROOM.with(|room| { let of = std::mem::take(&mut *room.borrow_mut()); format!("{} rooms, {} of all, heap then {} MB at most", of.0, of.1, of.2) }) }

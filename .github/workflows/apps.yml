@@ -64,14 +64,14 @@ jobs:
           }
           { echo "# $APP at $(git rev-parse HEAD)"; echo; echo '```'; } > "$RUNNER_TEMP/table"
           said="$RUNNER_TEMP/apps/$APP/said.txt"
-          for w in ${MEMORIES:-5000 1000}; do
-            if [ $w = 1000 ]; then export WEIGH=1; else unset WEIGH; fi
+          for w in ${MEMORIES:-1000}; do
+            if [ $w = 700 ]; then export WEIGHX=1; else unset WEIGH; fi
             echo "MEMORY $w MB" >> "$RUNNER_TEMP/table"
             node testing/apps.mjs --explore target/corpus/examples/explore --dir "$RUNNER_TEMP/apps" --memory $w --seed 0 --at "40,$MILLIONS" "$APP" > "$RUNNER_TEMP/out" 2>&1 || rc=$?
             { grep "M:\|ended\|units" "$RUNNER_TEMP/out" | cut -c1-210; grep -a "panicked\|to come back\|^MEMORY" -A1 "$said" | tail -6 | cut -c1-300; } >> "$RUNNER_TEMP/table" || true
             cp "$said" "$RUNNER_TEMP/apps/$APP/said-$w.txt"
           done
-          { grep -a "^PROF" "$RUNNER_TEMP/apps/$APP/said-1000.txt" | cut -c1-600 | head -300; } >> "$RUNNER_TEMP/table" || true
+          { grep -a "^TIME" "$RUNNER_TEMP/apps/$APP/said-1000.txt" | cut -c1-600 | head -300; } >> "$RUNNER_TEMP/table" || true
           (cd "$RUNNER_TEMP/apps/$APP" && tar -czf "$RUNNER_TEMP/said.tar.gz" said-*.txt) || true
           echo '```' >> "$RUNNER_TEMP/table"
           mv "$RUNNER_TEMP/table" "$RUNNER_TEMP/result/apps-$APP.md"

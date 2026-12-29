@@ -239,75 +239,7 @@ fn served(directory: &Path, origin: &str, address: &str) -> Option<PathBuf> {
 
 /// It ends as the product does where memory ends.
 #[global_allocator]
-static MEMORY: Prof = Prof;
-use std::alloc::{GlobalAlloc, Layout};
-use std::cell::Cell;
-use renderer_heap::Counting;
-struct Prof;
-#[allow(unsafe_code)]
-unsafe impl GlobalAlloc for Prof {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 { let at = unsafe { Counting.alloc(layout) }; made(at, layout.size()); at }
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 { let at = unsafe { Counting.alloc_zeroed(layout) }; made(at, layout.size()); at }
-    unsafe fn dealloc(&self, at: *mut u8, layout: Layout) { gone(at); unsafe { Counting.dealloc(at, layout) } }
-    unsafe fn realloc(&self, at: *mut u8, layout: Layout, size: usize) -> *mut u8 { gone(at); let at = unsafe { Counting.realloc(at, layout, size) }; made(at, size); at }
-}
-
-const EACH: isize = 128 << 10;
-thread_local! {
-    static LEFT: Cell<isize> = const { Cell::new(EACH) };
-    static BUSY: Cell<bool> = const { Cell::new(false) };
-    static MAY: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
-    static LIVE: std::cell::RefCell<std::collections::HashMap<usize, (usize, std::backtrace::Backtrace)>> = std::cell::RefCell::new(Default::default());
-}
-
-fn slot(at: *mut u8) -> usize { ((at as usize >> 4).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 44) & 0xF_FFFF }
-
-fn made(at: *mut u8, size: usize) {
-    if BUSY.get() { return; }
-    let left = LEFT.get() - size as isize;
-    if left > 0 { LEFT.set(left); return; }
-    LEFT.set(EACH);
-    BUSY.set(true);
-    let trace = std::backtrace::Backtrace::force_capture();
-    LIVE.with_borrow_mut(|live| live.insert(at as usize, (size.max(EACH as usize), trace)));
-    MAY.with_borrow_mut(|may| { if may.is_empty() { may.resize(1 << 20, 0); } may[slot(at)] += 1; });
-    BUSY.set(false);
-}
-
-fn gone(at: *mut u8) {
-    if BUSY.get() { return; }
-    let is = MAY.with_borrow(|may| may.get(slot(at)).is_some_and(|n| *n > 0));
-    if !is { return; }
-    BUSY.set(true);
-    if LIVE.with_borrow_mut(|live| live.remove(&(at as usize))).is_some() { MAY.with_borrow_mut(|may| may[slot(at)] -= 1); }
-    BUSY.set(false);
-}
-
-pub fn profile() {
-    BUSY.set(true);
-    LIVE.with_borrow(|live| {
-        let mut by: std::collections::HashMap<String, usize> = Default::default();
-        let mut all = 0;
-        for (size, trace) in live.values() {
-            all += size;
-            let text = trace.to_string();
-            let mut said = Vec::new();
-            for line in text.lines() {
-                let line = line.trim();
-                let Some((n, name)) = line.split_once(": ") else { continue };
-                if n.parse::<u32>().is_err() || !name.contains("renderer") || name.contains("Prof") { continue; }
-                let name = name.replace("renderer_", "");
-                if said.len() < 7 { said.push(name); }
-            }
-            *by.entry(said.join(" < ")).or_default() += size;
-        }
-        let mut by: Vec<_> = by.into_iter().collect();
-        by.sort_by_key(|of| std::cmp::Reverse(of.1));
-        eprintln!("PROF all {:.1} MB in {} samples", all as f64 / 1e6, live.len());
-        for (name, size) in by.iter().take(400) { eprintln!("PROF {:.1} {name}", *size as f64 / 1e6); }
-    });
-}
-
+static MEMORY: renderer_heap::Counting = renderer_heap::Counting;
 
 /// How many megabytes the process had at most, where the system says it in the way of Linux.
 fn most_memory() -> Option<u64> {
@@ -376,7 +308,7 @@ fn main() {
     let mut asked = BTreeSet::new();
     let (mut ended, mut thrown) = (0, 0);
     let (mut taken, mut done, mut count, mut times) = (0, 0, 0, 0);
-    let mut end = "the work that it was given is done";
+    let mut end = "the work that it was given is done"; let mut mark = 0;
     while done < most {
         taken += 1;
         if gone.is_some_and(|each| done >= each * (times + 1)) {
@@ -387,6 +319,9 @@ fn main() {
         }
         let waits = explorer.turn(QUANTUM + late.seed as u32);
         done += explorer.spent();
+        if done >= mark { mark = done + 5_000_000;
+            let hwm = std::fs::read_to_string("/proc/self/status").unwrap(); let rss: Vec<_> = hwm.lines().filter(|l| l.starts_with("VmHWM") || l.starts_with("VmRSS")).map(|l| l.split_whitespace().nth(1).unwrap().parse::<u64>().unwrap() >> 10).collect();
+            println!("TIME {} M, {} again, counted {} heap {} rss {rss:?}, {}; {}", done / 1_000_000, explorer.counts.again / 1_000_000, renderer_heap::taken() >> 20, explorer.heap_taken() >> 20, explorer.says_queue(), renderer_solver::says_room()); }
         let asks = explorer.asks();
         let mut is_idle = asks.is_empty()
             && matches!(
@@ -497,7 +432,6 @@ fn main() {
         println!("{most} MB of memory at most");
     }
     println!("it ended as {end}");
-    if std::env::var_os("WEIGH").is_some() { profile(); }
     let again = explorer.counts.again;
     println!("{again} units of work to come back to worlds that had gone");
     let hwm = std::fs::read_to_string("/proc/self/status").unwrap(); let hwm = hwm.lines().find(|l| l.starts_with("VmHWM")).unwrap().to_owned();
