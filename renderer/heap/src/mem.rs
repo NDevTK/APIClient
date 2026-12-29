@@ -37,9 +37,9 @@ const RUNS: u64 = 1 << (RUN_BITS - ONE_RUN.trailing_zeros());
 /// Which one is made next.
 static MEMS: AtomicU64 = AtomicU64::new(1);
 
-/// The run of a world, and of which `Mem`: none of any by itself.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Seen {
+/// A run of a world, and of which `Mem`: none of any by itself. While [`Mem::era`] gives the same one, each handle names the same record.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct Era {
     number: u64,
     run: u64,
 }
@@ -87,7 +87,7 @@ pub struct Mem {
     near_bytes: Box<[Cell<Near>; BYTE_WAYS]>,
     /// Which of all it is.
     number: u64,
-    /// The run of a world that is on, and the last one of all. A world that comes back has its own again: see [`Seen`].
+    /// The run of a world that is on, and the last one of all. A world that comes back has its own again: see [`Era`].
     this_run: u64,
     runs: u64,
     /// The least run that is told apart from every other by its tag.
@@ -190,9 +190,18 @@ impl Mem {
         self.leaf = None;
     }
 
+    /// What a thread may keep by handles stands as long as this is the same, if it read it of records that are never written again. A path
+    /// cannot tell by it: a trace begins a new one, and so may a turn of another world.
+    pub fn era(&self) -> Era {
+        Era {
+            number: self.number,
+            run: self.this_run,
+        }
+    }
+
     /// Has the world with this table run, which was `seen` so where it ran here before. Its blocks are where they
     /// were, since nothing touches those of a world that nobody runs: a world that is on by turns finds them again.
-    pub(crate) fn take_over(&mut self, table: Table, seen: Seen) {
+    pub(crate) fn take_over(&mut self, table: Table, seen: Era) {
         self.table = table;
         if seen.number == self.number && seen.run >= self.since {
             self.goes_on(seen.run);
@@ -650,12 +659,8 @@ impl Mem {
     }
 
     /// Lets go of the table, for a root that takes it over until another `take_over`.
-    pub(crate) fn hand_over(&mut self) -> (Table, Seen) {
-        let seen = Seen {
-            number: self.number,
-            run: self.this_run,
-        };
-        (std::mem::take(&mut self.table), seen)
+    pub(crate) fn hand_over(&mut self) -> (Table, Era) {
+        (std::mem::take(&mut self.table), self.era())
     }
 }
 

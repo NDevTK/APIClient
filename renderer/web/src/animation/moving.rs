@@ -150,9 +150,9 @@ fn changes(interpreter: &Interpreter<'_>, mem: &Mem, animation: Value) -> Option
     let easing = keyframes::curve(store, mem, cell(mem, own, effect::EASING));
     let is_forwards = timing.is_forwards(at.iteration.unwrap_or(0.0)) == (rate > 0.0);
     let mut next = f64::INFINITY;
-    for (_, points) in points(store, mem, own) {
+    for (_, points) in &*points(store, mem, own) {
         next = next.min(match easing {
-            Curve::Linear => stands(store, mem, &points, progress, is_forwards),
+            Curve::Linear => stands(store, mem, points, progress, is_forwards),
             _ => 0.0,
         });
     }
