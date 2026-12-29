@@ -27,7 +27,6 @@ jobs:
     timeout-minutes: 30
     outputs:
       came_to: ${{ steps.page.outcome }}
-      stands: ${{ steps.page.outputs.stands }}
       built: ${{ steps.build.outcome }}
     # As tests.yml: cargo judges a kept build by its files' content, and these programs reach nobody.
     env:
@@ -54,18 +53,13 @@ jobs:
         run: node tools/host_build.mjs dev
       - name: A page and its solver
         id: page
-        shell: bash
-        run: |
-          node testing/page_alone_native.mjs --host out/apiclient-host | tee "$RUNNER_TEMP/rows" || red=1
-          ! grep -q 'PASS the page is shown' "$RUNNER_TEMP/rows" || echo stands=true >> "$GITHUB_OUTPUT"
-          exit ${red:-0}
+        run: node testing/page_alone_native.mjs --host out/apiclient-host
 
   verdict:
     needs: page
     if: always()
     name: >-
       ${{ needs.page.result == 'success' && 'a page stands on macOS'
-      || needs.page.outputs.stands == 'true' && 'a row is red on macOS'
       || contains(fromJSON('["failure", "cancelled"]'), needs.page.outputs.came_to) && 'no page stands on macOS'
       || needs.page.outputs.built == 'failure' && 'it does not build on macOS'
       || 'not run, no Mac saw it through' }}
