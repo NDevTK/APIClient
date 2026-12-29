@@ -1777,6 +1777,11 @@ fn a_document_is_opened_again_as_in_chrome() {
 }
 
 #[test]
+fn a_script_that_was_prepared_in_a_document_without_a_window_runs_nowhere() {
+    check("scripts-apart");
+}
+
+#[test]
 fn a_document_that_no_window_shows_is_written_as_in_chrome() {
     check("write-apart");
 }
