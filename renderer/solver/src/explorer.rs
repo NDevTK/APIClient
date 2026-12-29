@@ -1602,7 +1602,10 @@ impl<'s> Explorer<'s> {
                 return self.loses(here);
             }
             let is_visit = here.is_visits();
-            self.pages.notes = is_visit;
+            // What the page has to say to who shows it is work, so a path that is made again has it where it was the visit's, and nobody hears it.
+            let is_as_visits =
+                is_visit || here.is_made_again() && Marks::of(&here.way) == Marks::default();
+            self.pages.notes = is_as_visits;
             self.pages.has_person = is_visit && self.person.is_some();
             self.pages.frame = is_visit && self.pictures.is_some();
             if is_visit {
@@ -1634,6 +1637,8 @@ impl<'s> Explorer<'s> {
             self.threw.extend(threw.map(|what| (what, is_visit)));
             if is_visit {
                 self.happened(&here);
+            } else if is_as_visits {
+                drop(self.pages.happened(&mut self.world));
             }
             here.way.work += work.charged() - counted;
             counted = work.charged();
