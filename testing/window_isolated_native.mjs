@@ -69,7 +69,7 @@ const { origin, step, holds, told, startsAgain, ends } = await scripted(args.hos
   if (pathname === '/redirect') return sends(to('bank', `/in?c=${of}`));
   if (pathname === '/meta') return page('', `<meta http-equiv=refresh content="0;url=${to('bank', `/in?c=${of}`)}">`);
   return page(OTHER, pathname === '/link' ? link(to('bank', `/in?c=${of}`)) : '');
-}, [], { isSeeded: false });
+}, [], { isSeeded: false, size: [1000, 700] });
 port = new URL(origin).port;
 const at = (site, rest) => `http://${site}.localhost:${port}${rest}`;
 
@@ -144,7 +144,7 @@ async function table(isOn) {
   holds(`${word}: the window behind it ${isOn ? 'is as good as closed' : 'is reached'}`, since().includes('asked steered GET') === !isOn);
 }
 
-await step('the first page of the site', ['resize 1000 700', ...go(at('bank', '/'))], ['ran  signed=in alone']);
+await step('the first page of the site', [...go(at('bank', '/'))], ['ran  signed=in alone']);
 await table(false);
 /* What a stranger opened there before is gone once the site is isolated. */
 await step('a stranger opens the site, which is isolated then', ['key Escape Escape 27', ...go(at('evil', '/?c=late&run=get'))], ['ran late signed=in alone']);
