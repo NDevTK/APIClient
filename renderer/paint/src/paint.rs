@@ -832,17 +832,24 @@ impl Painter {
 
     fn go_on(&mut self, page: Page<'_>, faces: &mut FaceTable, work: &mut Work) -> Poll<Painted> {
         let Painter { order, drawing } = self;
+        let hand = &mut Hand {
+            page,
+            drawing,
+            faces,
+        };
         loop {
             if work.is_done() {
                 return Poll::Pending;
             }
-            if let Some(outline) = drawing.outline.take() {
+            let drawing = &mut *hand.drawing;
+            // Both are large, and there is seldom one.
+            if let Some(outline) = drawing.outline.take_if(|_| true) {
                 drawing.trace(page, outline, work);
                 continue;
             }
-            if let Some(mut walk) = drawing.walk.take() {
+            if let Some(mut walk) = drawing.walk.take_if(|_| true) {
                 work.charge(1);
-                let letters = (&mut *faces, page.pictures);
+                let letters = (&mut *hand.faces, page.pictures);
                 let mut uses = Uses::default();
                 let has_more = uses.of(page.laid, |laid| {
                     walk.step(&Tree { laid }, drawing, letters)
@@ -861,16 +868,12 @@ impl Painter {
                 }
                 continue;
             }
-            let hand = &mut Hand {
-                page,
-                drawing: &mut *drawing,
-                faces: &mut *faces,
-            };
             let has_more = order.step(page.laid, hand, work);
-            if !has_more && drawing.walk.is_none() && drawing.outline.is_none() {
+            if !has_more && hand.drawing.walk.is_none() && hand.drawing.outline.is_none() {
                 break;
             }
         }
+        let drawing = &mut *hand.drawing;
         drawing.end_reaches(page);
         drawing.painted.scrolls.ends(page.laid, &mut order.found);
         drawing.fold();
