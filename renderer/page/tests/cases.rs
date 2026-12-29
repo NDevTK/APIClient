@@ -1447,6 +1447,11 @@ fn transitions_and_animations_go_and_are_told_of_as_in_chrome() {
 }
 
 #[test]
+fn what_moves_leaves_a_control_the_look_that_the_page_gave_it() {
+    check("animated-look");
+}
+
+#[test]
 fn a_script_animates_as_in_chrome() {
     check("web-animations");
 }
