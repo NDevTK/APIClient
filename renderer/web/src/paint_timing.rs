@@ -6,7 +6,7 @@
 
 use crate::boxes;
 use crate::canvas;
-use crate::image;
+use crate::image::{self, Images};
 use crate::member::thread;
 use crate::performance;
 use crate::rendering;
@@ -23,7 +23,6 @@ use renderer_dom::{Kind, QName, Tree};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{Next, OWN, Step};
-use renderer_js::map::Map;
 use renderer_js::object::{ObjectValue, Row};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
@@ -99,7 +98,7 @@ pub fn marks(s: &mut Step<'_, '_>) -> Next {
         if is_seen && !is_content {
             let pseudo = |of| styled.whole_style(&answers, r, Some(of));
             let kids = [Pseudo::Before, Pseudo::After].map(pseudo);
-            let images = boxes::images(s.interpreter, s.mem);
+            let images = Images::of(s.interpreter, s.mem);
             let of = (store, &*s.mem);
             is_content = names_picture(of, images, &style)
                 || kids.iter().any(|kid| is_shown(of, images, kid))
@@ -145,7 +144,7 @@ fn has_ground(style: &Style) -> bool {
 }
 
 /// Whether the ground or the border of a style has a picture that is there.
-fn names_picture((store, mem): (&Store, &Mem), images: Ref<Map>, style: &Style) -> bool {
+fn names_picture((store, mem): (&Store, &Mem), images: Images, style: &Style) -> bool {
     let has = |name: &str| {
         let value = style.named(name);
         value.items().iter().any(|item| match item {
@@ -161,7 +160,7 @@ fn names_picture((store, mem): (&Store, &Mem), images: Ref<Map>, style: &Style) 
 }
 
 /// Whether what the style of a pseudo-element puts there is a text or has a picture.
-fn is_shown(of: (&Store, &Mem), images: Ref<Map>, style: &Style) -> bool {
+fn is_shown(of: (&Store, &Mem), images: Images, style: &Style) -> bool {
     let content = style.named("content");
     let has_text = |item: &Item| match item {
         Item::String(at) => !content.values().texts[*at as usize]

@@ -17,6 +17,7 @@ names=(
   wire_frame_goes
   wire_frames
   wire_h1
+  wire_images
   wire_mixed
   wire_partitioned
   wire_pieces

@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<body>
+<script>/*print*/</script>
+<script>
+  // Documents of one origin share the images that they load, and none what the policy of another has it say of them.
+  const said = [], named = { 'none': "img-src 'none'", 'any': 'img-src *', 'none again': "img-src 'none'", 'any again': 'img-src *' };
+  function told(name, how) {
+    said.push(`${name}: ${how}`);
+    if (said.length === 4) said.sort().forEach((line) => print(line));
+  }
+  for (const [name, policy] of Object.entries(named)) {
+    const frame = document.createElement('iframe'), says = (how) => `parent.told('${name}', '${how}')`;
+    frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="${policy}"><img src="wide.png?7" onload="${says('loaded')}" onerror="${says('blocked')}">`;
+    document.body.append(frame);
+  }
+</script>
