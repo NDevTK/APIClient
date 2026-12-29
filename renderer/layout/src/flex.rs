@@ -9,6 +9,7 @@ use crate::floats::BesideId;
 use crate::flow::{Frame, Layouter, Set, Space, State, bordered, edges, said_height, shifted};
 use crate::form;
 use crate::fragment::{Edge, FragmentId, Loose, Point, Stand, Way};
+use crate::grid::GivenId;
 use crate::store::{BoxId, Contents};
 use crate::style::{
     Align, Aligned, BOTTOM, Basis, BoxStyle, Flex, LEFT, Overflow, Position, RIGHT, Sides, Size,
@@ -677,6 +678,7 @@ impl Layouter {
                 more: [LayoutUnit::ZERO; 2],
                 page: None,
                 clamp: None,
+                given: [GivenId::default(); 2],
                 is_item: true,
                 justify: None,
                 sets: [Set::To(width), Set::Own],

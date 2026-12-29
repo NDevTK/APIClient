@@ -1,6 +1,6 @@
 //! css-grid-2 §7 Defining the Grid and §8 Placing Grid Items: what the style of a grid container and of an item says, in lists of its own.
 
-use crate::style::{Align, Aligned, Float, Length, aligned, length, word, words};
+use crate::style::{Align, Aligned, Float, Length, aligned, has, is_alone, length, word, words};
 use renderer_content::store::Store;
 use renderer_css::grammar::Grammar;
 use renderer_css::numeric::Unit;
@@ -75,8 +75,12 @@ pub struct Grid {
     pub content: [Aligned; 2],
     pub items: [Aligned; 2],
     pub gaps: [Length; 2],
-    /// It asks to be a part of the grid around it.
-    pub is_subgrid: bool,
+    /// Which of them are `normal`: in a subgrid those of the grid around it.
+    pub is_gap_normal: [bool; 2],
+    /// §7.2.5: along an axis that asks to be a part of the grid around it the names of its lines, each before a track of no size.
+    pub subgrid: [Option<Vec<Run>>; 2],
+    /// A containment has it be no part of another: css-contain-2 §3.3, and as in Chrome 159 that of painting and any container for sizes.
+    pub is_apart: bool,
 }
 
 /// §8.3 Line-based Placement.
@@ -205,18 +209,45 @@ fn repeat<'v>(values: &Values, inner: &'v [Item]) -> (Times, &'v [Item]) {
     (times, &rest[1..])
 }
 
+/// §7.2.5 the `<line-name-list>` behind `subgrid`, or none where the value is another.
+fn line_names(store: &Store, value: &Computed) -> Option<Vec<Run>> {
+    let all = parts(value.items());
+    let Some(([Item::Keyword(word)], all)) = all.split_first() else {
+        return None;
+    };
+    if Grammar::get().keywords.name(*word) != "subgrid" {
+        return None;
+    }
+    let line = |part: &[Item]| -> Vec<Name> {
+        let own = part.iter().filter_map(|item| name(store, item));
+        own.collect()
+    };
+    let of = |times: Times, mut names: Vec<Vec<Name>>| {
+        let tracks = vec![Track::AUTO; names.len()];
+        names.push(Vec::new());
+        Run {
+            times,
+            tracks,
+            names,
+        }
+    };
+    let runs = all.iter().map(|part| match part {
+        [Item::Function(..), inner @ ..] => {
+            let (times, inner) = repeat(value.values(), inner);
+            of(times, parts(inner).into_iter().map(line).collect())
+        }
+        part => of(Times::Of(1), vec![line(part)]),
+    });
+    Some(runs.collect())
+}
+
 /// §7.2: the parts of a `<track-list>` between its repetitions, and those, in none of which is another.
 fn template(store: &Store, value: &Computed) -> Vec<Run> {
     let mut runs = Vec::new();
-    if matches!(words(value).first(), Some(&"none" | &"subgrid")) && value.items().len() == 1 {
+    if words(value).first() == Some(&"none") && value.items().len() == 1 {
         return runs;
     }
     let (values, all) = (value.values(), parts(value.items()));
-    if let Some([Item::Keyword(word)]) = all.first()
-        && Grammar::get().keywords.name(*word) == "subgrid"
-    {
-        return runs;
-    }
     let mut run = Run::new(Times::Of(1));
     for part in all {
         match part {
@@ -289,19 +320,24 @@ fn areas(value: &Computed) -> Areas {
     areas
 }
 
+const TEMPLATES: [&str; 2] = ["grid-template-columns", "grid-template-rows"];
+
 impl Grid {
     pub fn of(store: &Store, style: &Style) -> Grid {
         let normal = (Align::Normal, false);
         let align = |name: &str| aligned(style, name).unwrap_or(normal);
         let flow = words(style.named("grid-auto-flow"));
+        let subgrid = TEMPLATES.map(|name| line_names(store, style.named(name)));
         let auto = |name: &str| {
             let value = style.named(name);
             let own = parts(value.items()).into_iter();
             own.map(|part| track(value.values(), part)).collect()
         };
         Grid {
-            template: ["grid-template-columns", "grid-template-rows"]
-                .map(|name| template(store, style.named(name))),
+            template: [0, 1].map(|axis: usize| match subgrid[axis] {
+                Some(_) => Vec::new(),
+                None => template(store, style.named(TEMPLATES[axis])),
+            }),
             auto: ["grid-auto-columns", "grid-auto-rows"].map(auto),
             areas: areas(style.named("grid-template-areas")),
             by_column: flow.contains(&"column"),
@@ -310,9 +346,11 @@ impl Grid {
             items: ["justify-items", "align-items"].map(align),
             gaps: ["column-gap", "row-gap"]
                 .map(|name| length(style.named(name)).unwrap_or(Length::ZERO)),
-            is_subgrid: ["grid-template-columns", "grid-template-rows"]
-                .iter()
-                .any(|name| word(style, name) == "subgrid"),
+            is_gap_normal: ["column-gap", "row-gap"].map(|name| word(style, name) == "normal"),
+            subgrid,
+            is_apart: is_alone(style)
+                || has(style, "contain", &["paint"])
+                || has(style, "container-type", &["inline-size", "size"]),
         }
     }
 
