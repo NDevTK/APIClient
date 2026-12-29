@@ -66,6 +66,8 @@ pub enum NodeValue {
     Message(usize),
     /// Length-prefixed messages.
     Frames(usize),
+    /// A text that spells the JSON of the one node that it holds.
+    Quoted,
     Leaf(Box<Leaf>),
     Bytes(Vec<ByteSpan>),
 }
@@ -94,6 +96,10 @@ pub enum Wire {
     Field { number: u32, kind: WireKind },
     /// A length-prefixed message.
     Frame { flags: u8 },
+    /// The field of this number of a message that is written as JSON: an item of its list, or a member of the object at the end of that.
+    Place { number: u32 },
+    /// No part of what holds it but what that is: the value that a text spells, and the object at the end of such a list.
+    Within,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]

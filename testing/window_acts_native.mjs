@@ -52,7 +52,7 @@ const ROWS = [
   ['the thumb of a frame of another site, with the pointer out of it', FAR, drag([612, 105], [612, 130], [900, 200]), /told scroll down/],
   ['a link in a tab of its own', '<a class="at a" href="/two" target=_blank>link</a>', click(30, 90), /GET \/two/],
   ['a link by the middle button', '<a class="at a" href="/two">link</a>', click(30, 90, 'auxiliary'), /GET \/two/],
-  ['a drag in the page', '<div id=d draggable=true class="at a">drag</div><div class="at b" ondragover="event.preventDefault()">drop</div>', drag([30, 90], [60, 90], [200, 90], [340, 90]), /told drop/, 'drags'],
+  ['a drag in the page', '<div id=d draggable=true class="at a">drag</div><div class="at b" ondragover="event.preventDefault()">drop</div>', drag([30, 90], [60, 90], [200, 90], [340, 90], [342, 90]), /told drop/],
   ['a selection by a drag', '', drag(TEXT, [100, 30], END), /told selected \S+ beta/],
   ['a word by a double click', '', [...click(...TEXT), 'press', 'release'], /told selected alpha\s*$/m],
   ['a line by three clicks', '', [...click(...TEXT), 'press', 'release', 'press', 'release'], /told selected alpha beta gamma delta/],
@@ -75,6 +75,8 @@ const ROWS = [
   ['undoing in a field', FIELD, [...click(180, 90), key('x', 'KeyX', 88, 'x'), ...control('z')], /told input[^]*told input/],
   ['a cut and a paste in what is edited', EDITED, [...click(40, 90), ...control('a'), ...control('x'), ...control('v')], /told input[^]*told paste[^]*told input/],
   ['typing in what is edited', EDITED, [...click(40, 90), key('x', 'KeyX', 88, 'x')], /told input/],
+  // The browser has a use for the key where a page has none, which is a box that would have the next one.
+  ['italics by Ctrl+I in what is edited', EDITED.replace('contenteditable', 'contenteditable oninput="tell(event.inputType)"'), [...click(40, 90), ...control('a'), ...control('i'), key('x', 'KeyX', 88, 'x')], /told formatItalic[^]*told insertText/],
   ['a select by the pointer', '<select class="at a" size=1><option>first<option>second</select>', [...click(30, 90), 'wait 300', key('ArrowDown', 'ArrowDown', 40), key('Enter', 'Enter', 13, '\\r')], /told change/],
   ['an answer to a question', '<button class="at a" onclick="tell(\'answer\', confirm(\'?\'))">ask</button>', [...click(30, 90), 'wait 800', key('Enter', 'Enter', 13)], /told answer true/],
   ['full screen', '<button class="at a" onclick="document.documentElement.requestFullscreen()">full</button>', click(30, 90), /told fullscreenchange/],

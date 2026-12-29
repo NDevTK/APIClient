@@ -184,7 +184,8 @@ pub fn places() -> &'static [(u8, u16)] {
     })
 }
 
-/// The row of `color` and what else of a text places nothing, and that of borders and backgrounds.
+/// The row of the font and the height of its lines, that of `color` and what else of a text places nothing, and that of borders and backgrounds.
+const FONT: usize = 0;
 const TEXT: usize = 1;
 const EDGES: usize = 4;
 
@@ -248,7 +249,8 @@ pub struct Style {
     pub is_clamped: bool,
     /// The page set its background, its borders or their corners, by which Chrome 159 draws no control for it.
     pub is_styled: bool,
-    /// A property that is not inherited was told to be, so it has what is around it say it: Blink's ChildHasExplicitInheritance.
+    /// A property that is not inherited was told to be, custom ones too, so more of the style around says it than its `Heritage`: Blink's
+    /// ChildHasExplicitInheritance.
     pub takes: bool,
     /// css-color-adjust-1 §2.3: its used colour scheme is the dark one.
     pub is_dark: bool,
@@ -260,6 +262,21 @@ pub struct Style {
     pub(crate) own: Option<Arc<Style>>,
     pub(crate) copy: Copy<Style>,
     pub facts: Facts,
+}
+
+/// css-cascade-5 §7.2 Inheritance: all that a style has from the one around it, as long as it does not have `Style::takes`. The rows and the
+/// custom properties go by their places in memory, so it holds as long as one of the styles does.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub(crate) struct Heritage {
+    rows: [usize; INHERITED],
+    variables: usize,
+    size_keyword: u8,
+    is_sized: bool,
+    is_dark: bool,
+    blockifies: bool,
+    zoom: u64,
+    /// css-align-3 §7.1: `justify-items` where it has `legacy` and a side, which one that says `legacy` alone has too.
+    legacy: Option<Computed>,
 }
 
 /// What was found of a style, once for all elements that have it: whether each of some things is so. A copy is one to be changed, of which
@@ -309,6 +326,27 @@ impl Style {
     #[inline(always)]
     pub fn named(&self, name: &str) -> &Computed {
         self.get(longhand(name))
+    }
+
+    pub(crate) fn heritage(&self) -> Heritage {
+        let sides = self.named("justify-items");
+        let is_legacy = |item: &Item| *item == Item::Keyword(word("legacy"));
+        let is_legacy = sides.items().len() > 1 && sides.items().iter().any(is_legacy);
+        Heritage {
+            rows: std::array::from_fn(|row| Arc::as_ptr(&self.rows[row]) as usize),
+            variables: Arc::as_ptr(&self.variables) as usize,
+            size_keyword: self.size_keyword,
+            is_sized: self.is_sized,
+            is_dark: self.is_dark,
+            blockifies: self.blockifies,
+            zoom: self.zoom.to_bits(),
+            legacy: is_legacy.then(|| sides.clone()),
+        }
+    }
+
+    /// The place in memory of the row that `rem` and the other units of the root's font go by.
+    pub(crate) fn font(&self) -> usize {
+        Arc::as_ptr(&self.rows[FONT]) as usize
     }
 
     /// Whether two styles of a box that is laid out the same have it painted in the same place among the others, cut and moved the same way: they

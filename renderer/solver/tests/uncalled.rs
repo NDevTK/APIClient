@@ -631,3 +631,21 @@ fn what_stands_beside_all_that_was_given_is_a_field() {
     let all = all_parts(script);
     assert_eq!(all[0][2], r#"{"dry":true,"size":3}"#);
 }
+
+/// The call waits for what never comes, and the page set answers aside that it has by itself: where nobody comes to a request, asking the page
+/// about that ends too.
+#[test]
+fn a_call_that_waits_for_ever_ends_beside_answers_of_the_page() {
+    let script = "const asks = async () => { for (;;) await fetch('data:,1'); }; asks(); asks();
+        window.app = { waits() { if (name.length === 3 && name.startsWith('abcd')) fetch('never'); return new Promise(() => {}); } };";
+    let store = renderer_page::asked_store();
+    let markup = format!("<!doctype html><script>{script}</script>");
+    let visit = [("location.href", ADDRESS), ("window.name", "")];
+    let mut explorer = Explorer::new(&store, &markup, &Visit::of(&visit));
+    for _ in 0..2000 {
+        explorer.turn(1000);
+    }
+    assert!(!explorer.called.is_empty());
+    assert!(explorer.counts.proven > 0);
+    assert_eq!(explorer.records.len(), 0);
+}

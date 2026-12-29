@@ -77,9 +77,9 @@ record! {
         realm: Ref<Realm>,
         /// HTML §4.12.3 "appropriate template contents owner document": its own for a document of template contents.
         inert: Ref<Node>,
-        /// See [`styled`] and [`laid`].
-        styled: u32,
-        laid: u32,
+        /// See [`Changes::come`].
+        styled: u64,
+        laid: u64,
         /// Each text that an `id` or a `name` of an element in it ever was, as a name: what is not among them no element goes by,
         /// so who looks for one asks here before it walks.
         names: Ref<Map>,
@@ -119,6 +119,7 @@ record! {
     /// tree is not part of a world, so it remembers the number of the change it was derived at, and asks for those since.
     pub struct Changes = 19 {
         gap: u16,
+        gap_before_log: u32,
         count: u32,
         /// How many of the changes were of children, attributes or text.
         tree: u32,
@@ -131,6 +132,9 @@ record! {
         named: u32,
         /// The number of the last change when nodes last came from another document, where theirs were noted.
         came: u32,
+        /// How many of the changes the parser noted, who adds nodes in pieces: one in what a piece made itself is no change, so their number
+        /// goes by where the pieces end.
+        parsed: u32,
         /// Two words for each entry, by their numbers: the node, which it does not keep, and four times the number of its change with its
         /// `Change`. A node has its last change of each sort, and may have earlier ones until the log is gone through: it is as long as so
         /// many nodes changed, however often they did.
@@ -231,6 +235,8 @@ pub mod flag {
     /// On a script element: HTML §4.12.1.1 "already started", and "force async" turned round.
     pub const STARTED: u8 = 64;
     pub const NOT_ASYNC: u8 = 128;
+    /// On a link element: it asked for a style sheet once.
+    pub const ASKED_SHEET: u8 = 128;
     /// On a document: DOM §4.5 Interface Document, its mode.
     pub const QUIRKS: u8 = 16;
     pub const LIMITED_QUIRKS: u8 = 32;
@@ -1224,28 +1230,6 @@ pub fn set_owner(store: &Store, mem: &mut Mem, r: Ref<Node>, document: Ref<Node>
     }
 }
 
-/// The number of changes the document had when a style was last asked for on this path.
-pub fn styled(mem: &Mem, document: Ref<Node>) -> u32 {
-    mem.get(state::<State>(mem.get(document).own_cell(cell::STATE)))
-        .styled
-}
-
-pub fn set_styled(mem: &mut Mem, document: Ref<Node>, count: u32) {
-    let of = state::<State>(mem.get(document).own_cell(cell::STATE));
-    mem.edit(of).styled = count;
-}
-
-/// The number of changes the document had when a place or a size was last asked for on this path.
-pub fn laid(mem: &Mem, document: Ref<Node>) -> u32 {
-    mem.get(state::<State>(mem.get(document).own_cell(cell::STATE)))
-        .laid
-}
-
-pub fn set_laid(mem: &mut Mem, document: Ref<Node>, count: u32) {
-    let of = state::<State>(mem.get(document).own_cell(cell::STATE));
-    mem.edit(of).laid = count;
-}
-
 /// §4.8 "connected".
 pub fn is_connected(mem: &Mem, r: Ref<Node>) -> bool {
     let mut at = r;
@@ -1586,6 +1570,30 @@ impl Changes {
         Changes::note_tree(mem, r);
         let changes = mem.edit(Changes::of(mem, mem.get(r).owner()));
         changes.rows = changes.rows.wrapping_add(1);
+    }
+
+    /// The same by the parser.
+    pub fn note_parsed(mem: &mut Mem, r: Ref<Node>) {
+        Changes::note_children(mem, r);
+        let changes = mem.edit(Changes::of(mem, mem.get(r).owner()));
+        changes.parsed = changes.parsed.wrapping_add(1);
+    }
+
+    /// Whether the document changed since the path last asked this for a style, or with `is_laid` for a place or a size, and how many of the
+    /// changes it is charged for: those of the parser are not among them, so the number goes by the path and not by its turns.
+    pub fn come(mem: &mut Mem, document: Ref<Node>, is_laid: bool) -> Option<u32> {
+        let changes = mem.get(Changes::of(mem, document));
+        let now = u64::from(changes.count) << 32 | u64::from(changes.parsed);
+        let of = state::<State>(mem.get(document).own_cell(cell::STATE));
+        let of = mem.edit(of);
+        let seen = if is_laid {
+            &mut of.laid
+        } else {
+            &mut of.styled
+        };
+        let was = std::mem::replace(seen, now);
+        let since = |now: u64, was: u64| (now as u32).wrapping_sub(was as u32);
+        (was != now).then(|| since(now >> 32, was >> 32).wrapping_sub(since(now, was)))
     }
 
     /// The attributes by which a live collection has an element, but for those of forms, which go by states too.

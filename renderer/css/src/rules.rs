@@ -1,6 +1,7 @@
 //! The style rules of the sheets a document uses, by what an element must have for them to match, and which of them do.
 
 use crate::cascade::{NO_LAYER, Origin};
+use crate::containers::May;
 use crate::counter_style::CounterStyles;
 use crate::invalidation::{Invalidation, Subjects};
 use crate::matching::{Matcher, Matching};
@@ -193,6 +194,9 @@ pub struct Placed {
     pub layer: u16,
     /// The `@container` rule that it stands in, by its place in the `RuleSet::conditions` of its set and one more, or 0.
     pub within: u32,
+    /// It declares `content`. What `all` says of it is the initial value, or that of another rule.
+    pub has_content: bool,
+    pub(crate) may: May,
 }
 
 /// The rules of all sheets of a tree, in the order in which they appear. They lie in a few sets, each of sheets that stand in a row, so where
@@ -219,7 +223,6 @@ pub struct Rules {
     /// names each.
     pub names_images: bool,
     images: OnceLock<HashMap<String, u32, Seeded>>,
-    pub(crate) has_container_units: bool,
     /// One of them has an animation or a transition begin.
     pub moves: bool,
     /// What the document's faces are by these rules, which whoever makes them derives once.
@@ -506,7 +509,6 @@ impl Rules {
             all.asks_host |= set.asks_host;
             all.asks_context |= set.asks_context;
             all.names_images |= set.names_images;
-            all.has_container_units |= set.has_container_units;
             all.moves |= set.moves;
             registered.extend(set.registered.iter().cloned());
             all.counters.own.extend(set.counters.iter().cloned());
@@ -893,7 +895,9 @@ impl Finding {
                 None => self.done += 1,
             }
         }
-        if let Some(chain) = chain.filter(|_| self.row.is_none()) {
+        let chain = chain.filter(|_| self.row.is_none());
+        let is_first = chain.is_some();
+        if let Some(chain) = chain {
             let mut row = std::mem::take(&mut self.making);
             settle(&mut row.found);
             let row = Arc::new(row);
@@ -902,22 +906,27 @@ impl Finding {
             self.row = Some(row);
         }
         let of_row = self.row.as_ref().map_or(0, |row| row.found.len());
-        if self.found.len() != of_row {
+        // Those of a row come in their order, and by themselves they are in it.
+        if is_first || self.found.len() != of_row {
             settle(&mut self.found);
         }
+        debug_assert!(
+            self.found.is_sorted_by_key(order),
+            "the same rules are found in the same order, whatever was known of the chain",
+        );
         Poll::Ready(&self.found)
     }
 }
 
+/// The order of what is found.
+fn order(found: &Found) -> (Option<(u8, u32)>, u8, u32) {
+    let pseudo = found.pseudo;
+    let pseudo = pseudo.map(|(element, argument)| (element as u8, argument));
+    (pseudo, found.states, found.rule)
+}
+
 /// Leaves of each rule that was found by several of its selectors, or by several keys of one, that of the highest specificity.
 fn settle(found: &mut Vec<Found>) {
-    let pseudo = |f: &Found| {
-        f.pseudo
-            .map(|(element, argument)| (element as u8, argument))
-    };
-    found.sort_unstable_by_key(|f| {
-        let specificity = std::cmp::Reverse(f.specificity);
-        (pseudo(f), f.states, f.rule, specificity)
-    });
+    found.sort_unstable_by_key(|f| (order(f), std::cmp::Reverse(f.specificity)));
     found.dedup_by_key(|f| (f.pseudo, f.states, f.rule));
 }

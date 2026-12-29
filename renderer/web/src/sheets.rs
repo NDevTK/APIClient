@@ -8,6 +8,7 @@
 use crate::boxes::{Layouts, Making};
 use crate::frames;
 use crate::member::thread;
+use crate::picker::suggestions;
 use crate::request::{self, How, Request, Use, request};
 use crate::select::Answers;
 use crate::state::States;
@@ -132,6 +133,8 @@ pub struct Styled {
     ids: Mutex<Ids>,
     /// Its canvas elements, those of its shadow trees among them.
     canvases: Arc<OnceLock<Vec<Ref<Node>>>>,
+    /// Its fields that name a `datalist`, each with whether that had an option as its boxes were made, by which it has an arrow or none.
+    arrows: Mutex<Vec<(Ref<Node>, bool)>>,
 }
 
 /// An element of the document that has a sheet which imports none, and what it gives: that is so until something of the element is noted as
@@ -393,6 +396,9 @@ fn loads(
 
     waits(interpreter, mem, new);
     platform::keep(interpreter, mem, r, key, request::value(new));
+    if mem.get(r).is_a(Kind::Element) {
+        mem.edit(r).set_flag(flag::ASKED_SHEET, true);
+    }
     if !request::at_once(interpreter, mem, new) && !request::is_known(interpreter, mem, new) {
         halts(interpreter, mem, new);
     }
@@ -525,15 +531,16 @@ pub fn is_style(mem: &Mem, r: Ref<Node>) -> bool {
     is_owner(mem, r) && !is_link(mem, r)
 }
 
-/// Whether the element may have a sheet.
+/// Whether the element may have a sheet. Of links it is those that asked for one: a page may have hundreds for its scripts.
 pub fn is_owner(mem: &Mem, r: Ref<Node>) -> bool {
     let node = mem.get(r);
-    let names = [
-        QName::html(Name::STYLE),
-        QName::svg(Name::STYLE),
-        QName::html(Name::LINK),
-    ];
-    node.is_a(Kind::Element) && names.contains(&node.name()) || is_instruction(mem, r)
+    if !node.is_a(Kind::Element) {
+        return is_instruction(mem, r);
+    }
+    match node.name() {
+        name if name == QName::html(Name::LINK) => node.has(flag::ASKED_SHEET),
+        name => [QName::html(Name::STYLE), QName::svg(Name::STYLE)].contains(&name),
+    }
 }
 
 /// The elements of a document or a shadow root that have or may have a sheet, in the order of the tree.
@@ -1007,8 +1014,19 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
             }
         }
     }
+    let mut arrows = old
+        .as_ref()
+        .map_or(Vec::new(), |old| held(&old.arrows).clone());
     let resolver = match changed.zip(old) {
         Some((mut changed, old)) => {
+            let states = States {
+                store: interpreter.store,
+                mem,
+            };
+            if old.tree != tree {
+                let others = suggestions::turned(states, &mut arrows);
+                changed.extend(others.into_iter().map(|r| (r, Change::State)));
+            }
             let mut resolver = match Arc::try_unwrap(old) {
                 Ok(old) => old
                     .resolver
@@ -1057,6 +1075,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         tree,
         ids: Mutex::new(ids),
         canvases,
+        arrows: Mutex::new(arrows),
     });
     all.push((document, Of::Now(new.clone())));
     mem.keep_derived(Arc::new(All(all)));
@@ -1128,6 +1147,7 @@ pub fn staged(
         tree: Changes::of_tree(mem, document),
         ids: Mutex::new(Ids::default()),
         canvases: Arc::default(),
+        arrows: Mutex::default(),
     });
     let mut all = taken(mem);
     all.retain(|(of, _)| *of != document);
@@ -1377,6 +1397,15 @@ impl Styled {
         !self.fonts.is_old() && !self.fonts.asked().is_empty()
     }
 
+    /// The boxes of a field that names a `datalist` are made, with an arrow or without.
+    pub fn has_arrow(&self, field: Ref<Node>, is_one: bool) {
+        let mut arrows = held(&self.arrows);
+        match arrows.iter_mut().find(|(of, _)| *of == field) {
+            Some(of) => of.1 = is_one,
+            None => arrows.push((field, is_one)),
+        }
+    }
+
     /// The element of an id in the tree of another: `getElementById`.
     pub fn named(&self, answers: &Answers<'_>, near: Ref<Node>, id: &str) -> Option<Ref<Node>> {
         let States { store, mem } = answers.states;
@@ -1446,9 +1475,15 @@ impl Styled {
         let all = self.owners.iter().copied();
         let mut all: Vec<Ref<Node>> = all.filter(in_document).collect();
         let resolver = held(&self.resolver);
-        let changed = changed.iter().filter(|(_, what)| *what == Change::Tree);
-        for r in changed.map(|(r, _)| *r).filter(in_document) {
-            let mut open = vec![r];
+        for (r, what) in changed.iter().filter(|(r, _)| in_document(r)) {
+            if *what != Change::Tree {
+                // The sheet of a link came.
+                if is_owner(mem, *r) && !all.contains(r) {
+                    all.push(*r);
+                }
+                continue;
+            }
+            let mut open = vec![*r];
             while let Some(at) = open.pop() {
                 if is_owner(mem, at) && !all.contains(&at) {
                     all.push(at);
@@ -1478,7 +1513,7 @@ impl Styled {
         }
         let is_of = |r: Ref<Node>| Some(r) == root || shadow::tree_of(mem, r) == root;
         let changed = changed.iter().filter(|(r, _)| is_of(*r));
-        let changed: HashMap<Ref<Node>, Change> = changed.copied().collect();
+        let changed: HashMap<Ref<Node>, Change, Seeded> = changed.copied().collect();
         let resolver = held(&self.resolver);
         let is_reached = |r: &Ref<Node>| {
             if !mem.stands(*r) {
@@ -1732,6 +1767,11 @@ impl Styled {
     /// Whether a rule is about this pseudo-element of an element that has its style.
     pub fn has_pseudo(&self, element: Ref<Node>, pseudo: Pseudo) -> bool {
         held(&self.resolver).has_pseudo(element, pseudo)
+    }
+
+    /// Whether a rule declares the `content` of this pseudo-element of an element that has its style.
+    pub fn has_content(&self, element: Ref<Node>, pseudo: Pseudo) -> bool {
+        held(&self.resolver).has_content(&self.scopes, element, pseudo)
     }
 
     /// The style of that, whose text is in an element that has the other style.

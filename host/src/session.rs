@@ -77,7 +77,7 @@ use crate::opener_policy::{self, Stands};
 use crate::own_list::{self, ListPage, OwnList};
 use crate::own_page::{Own, OwnPage};
 use crate::own_text::{self, TextPage, Writer};
-use crate::page_dialog::{self, Asker, By, PageDialog, SignIn, SiteRow};
+use crate::page_dialog::{self, Asker, By, PageDialog, SignIn};
 use crate::page_leave::{self, Load, PageLeave, Whose, Why};
 use crate::page_view;
 use crate::panel::{ConfirmLink, Leaving, PanelView};
@@ -94,12 +94,14 @@ use crate::process_singleton::ProcessSingleton;
 use crate::quit_watch::Rests;
 use crate::record_detail::COPY_FORMS;
 use crate::record_list::Copied;
+use crate::removal::Removal;
 use crate::screen::{Act, Page, Shown, TabShown};
 use crate::search_engine::SearchEngine;
 use crate::send_form;
 use crate::service_workers;
 use crate::session_store::{self, SessionStore};
-use crate::site::Site;
+use crate::site::{self, Site};
+use crate::site_box::{self, SiteRow};
 use crate::site_data_page::{self, Keeping, SiteData};
 use crate::site_settings_page::{self, SiteSettings};
 use crate::site_store::{self, Answer, Asks, Kept, Lists, SiteStore};
@@ -475,6 +477,7 @@ pub struct Session {
     sites: SiteStore,
     /// What the sites keep, as the person sees it, and the part of it that the disk is to say.
     site_data: Option<SiteData>,
+    removal: Removal,
     listing: Option<Receiver<Lists>>,
     keeps: HashMap<u64, (solving::Owed, String)>,
     databases: databases::All,
@@ -902,6 +905,7 @@ impl Session {
             fonts,
             sites,
             site_data: None,
+            removal: Removal::default(),
             listing: None,
             keeps: HashMap::new(),
             databases: databases::All::new(),
@@ -1523,33 +1527,86 @@ impl Session {
         }
     }
 
-    /// The rows of the box about this site, each with whether it is on.
-    fn site_rows(&self, site: &Site) -> [(SiteRow, bool); 1] {
-        [(SiteRow::Isolated, self.zone.isolation.has(site))]
+    /// The box about the site of a tab's page, as it is now. `row`: the one that the keys are at.
+    fn site_box(&self, tab: TabId, row: usize) -> Option<page_dialog::Shown> {
+        let (origin, site) = (self.site_of(tab)?, self.own_site(tab)?);
+        let host = Session::site_host(&origin);
+        let keeps = self.site_data.as_ref().and_then(|of| of.of_site(&host));
+        let about = site_box::About {
+            origin: &origin,
+            site: &site,
+            may: &|what| self.permissions.of(&origin, what, history_store::now()),
+            is_isolated: self.zone.isolation.has(&site),
+            marker: self.markers.of(&origin),
+            keeps: (&host, keeps.as_deref()),
+            asks: self.removal.asks(tab, &host),
+        };
+        Some(about.shown(row))
     }
 
-    /// The person turns this row of that box on, or off.
+    /// The name by which the stores have the site of an origin.
+    fn site_host(origin: &PermittedOrigin) -> String {
+        let url = Url::parse(&origin.to_string(), None).expect("an origin is an address");
+        let host = site::host(&url).expect("the person can name its origin");
+        host.to_owned()
+    }
+
+    /// The person has a look at what holds for the site of the page before them.
+    fn shows_site(&mut self, tab: TabId) {
+        let of = &self.tabs[tab];
+        if of.solved.is_none() || of.dialog.is_some() || of.leaving.is_some() {
+            return;
+        }
+        self.removal.ends();
+        let Some(shown) = self.site_box(tab, 0) else {
+            return;
+        };
+        let mut dialog = PageDialog::of(shown, By::Site);
+        dialog.origin = self.site_of(tab);
+        self.listing = Some(self.sites.lists());
+        self.shows_dialog(tab, dialog);
+    }
+
+    /// The person presses this row of that box.
     fn turns_site_row(&mut self, tab: TabId, place: usize) {
         let (Some(origin), Some(site)) = (self.site_of(tab), self.own_site(tab)) else {
             return;
         };
-        match self.site_rows(&site).get(place) {
-            Some((SiteRow::Isolated, was_on)) => {
-                self.zone.isolation.isolates(&site, !was_on);
-                self.walled.retain(|of| *of != site);
-                self.walled.extend((!was_on).then(|| site.clone()));
-            }
-            None => return,
-        }
-        let may_read = self.permits(Some(&origin)).clipboard_read;
-        let mut shown = page_dialog::of_site(&origin, may_read, (&site, &self.site_rows(&site)));
-        if let Some(rows) = &mut shown.rows {
+        let Some(row) = site_box::ROWS.get(place) else {
+            return;
+        };
+        let dialog = self.tabs[tab].dialog.as_mut();
+        if let Some(rows) = dialog.and_then(|of| of.shown.rows.as_mut()) {
             rows.at = place;
         }
-        if let Some(dialog) = &mut self.tabs[tab].dialog {
-            dialog.shown = shown;
-        }
         self.is_changed(tab);
+        if *row != SiteRow::Keeps {
+            self.removal.ends();
+        }
+        match *row {
+            SiteRow::May(what) => {
+                let now = history_store::now();
+                match self.permissions.of(&origin, what, now) {
+                    Permitted::Asks => self.permissions.ended(&origin, what, Ended::Blocked, now),
+                    Permitted::Allowed | Permitted::Blocked => {
+                        self.permissions.forgets(&origin, what);
+                    }
+                }
+                self.is_permitted_anew(&origin);
+            }
+            SiteRow::Isolated => {
+                let was_on = self.zone.isolation.has(&site);
+                self.zone.isolation.isolates(&site, !was_on);
+                self.walled.retain(|of| *of != site);
+                self.walled.extend((!was_on).then_some(site));
+            }
+            // It is written in its place at the address.
+            SiteRow::Marker => {
+                self.closes_dialog(tab);
+                self.marks(tab);
+            }
+            SiteRow::Keeps => self.presses_remove(tab, &Session::site_host(&origin)),
+        }
     }
 
     /// The person goes on to this address from what `isolation` stopped. Whatever had a hold on the tab finds it closed from now on, before anything is
@@ -2946,14 +3003,7 @@ impl Session {
                 let given = is_ok.then(|| AuthCredentials::new(&name, &word));
                 self.signs_in(of, given.as_ref());
             }
-            By::Site => {
-                // Else the one button that it has closes it.
-                let is_again = is_ok && dialog.shown.cancel.is_some();
-                if let Some(site) = dialog.origin.filter(|_| is_again) {
-                    self.permissions.forgets(&site, Permission::ClipboardRead);
-                    self.is_permitted_anew(&site);
-                }
-            }
+            By::Site => {}
             By::Stopped => {
                 let of = dialog.stopped.expect("the box is about it");
                 self.begins_apart(tab, &of.first_page());
@@ -3285,6 +3335,7 @@ impl Session {
                 _ => {}
             }
             if rows.at != at {
+                self.removal.ends();
                 return self.is_changed(tab);
             }
         }
@@ -3813,7 +3864,7 @@ impl Session {
         match (asked, list) {
             (own_list::Asked::Goes(address), _) => return self.navigate(tab, &address),
             (own_list::Asked::To(list), _) => return self.opens_list(at, list),
-            (own_list::Asked::Turns, _) => {}
+            (own_list::Asked::Turns, _) => _ = self.removal.ends(),
             (own_list::Asked::GoesOn, _) => return self.begins_without_walls(),
             (own_list::Asked::Removes(address), OwnList::History) => self.visited.forgets(&address),
             (own_list::Asked::RemovesAll, OwnList::History) => {
@@ -3823,7 +3874,7 @@ impl Session {
                 self.zone.strict.clears(&keys);
                 self.kept.forgets_last(&keys);
             }
-            (own_list::Asked::Removes(site), OwnList::SiteData) => self.removes_site(Some(&site)),
+            (own_list::Asked::Removes(site), OwnList::SiteData) => self.presses_remove(tab, &site),
             (own_list::Asked::RemovesAll, OwnList::SiteData) => self.removes_site(None),
             (own_list::Asked::Removes(name), OwnList::SiteSettings) => self.unsets(&name),
             (own_list::Asked::RemovesAll, OwnList::SiteSettings) => self.unsets_all(),
@@ -3911,6 +3962,13 @@ impl Session {
         self.splits_file.clears(&keys);
         self.zooms.clears(&keys);
         self.are_changed();
+    }
+
+    /// The person presses "Remove" in the row of this site.
+    fn presses_remove(&mut self, tab: TabId, host: &str) {
+        if self.removal.is_pressed(tab, host, Instant::now()) {
+            self.removes_site(Some(host));
+        }
     }
 
     /// What this site keeps goes, or what all do, as the stores have it at this moment, and the pages of it that are open find nothing any more.
@@ -4015,8 +4073,10 @@ impl Session {
             troubles: self.zone.cookies.troubles().to_vec(),
         };
         self.site_data = Some(SiteData::of(cookies, stored, how));
-        let is_shown =
-            |(id, tab): (TabId, &Tab)| (tab.page == Page::List(OwnList::SiteData)).then_some(id);
+        let is_shown = |(id, tab): (TabId, &Tab)| {
+            let is_box = tab.dialog.as_ref().is_some_and(|of| of.by == By::Site);
+            (is_box || tab.page == Page::List(OwnList::SiteData)).then_some(id)
+        };
         for tab in self.tabs.all().filter_map(is_shown).collect::<Vec<_>>() {
             self.is_changed(tab);
         }
@@ -4841,7 +4901,6 @@ impl Session {
                     json_object!("url": document.url(), "identity": row.identity.to_string(), "kind": format!("{:?}", row.kind),
                                        "method": row.method.spelled(), "address": spelled(&row.address), "resolved": row.resolved.as_ref(),
                                        "provenance": format!("{:?}", row.provenance),
-                                       "attacked": row.attacked.as_ref().map(|run| stated(&run.steps)),
                                        "endpoints": groups::endpoints(&row).iter().map(ToString::to_string).collect::<Vec<_>>())
                 );
                 let speaker = Speaker {
@@ -4851,6 +4910,20 @@ impl Session {
                 };
                 let speaker = numbered(&mut self.speakers, speaker);
                 self.store.solved(*row, speaker);
+            }
+            solving::Said::Unled(record, by_person) => {
+                eprintln!(
+                    "[host] @UNLED {}",
+                    json_object!("url": document.url(), "identity": record.to_string(), "byPerson": by_person)
+                );
+                (self.store).unled(&serialized_origin(document.origin()), record, by_person);
+            }
+            solving::Said::Attacked(record, run) => {
+                eprintln!(
+                    "[host] @REACHED {}",
+                    json_object!("url": document.url(), "identity": record.to_string(), "attack": stated(&run.steps))
+                );
+                (self.store).attacked(&serialized_origin(document.origin()), record, *run);
             }
             solving::Said::Gap(construct, on) => {
                 let partition = serialized_origin(document.origin());
@@ -5449,6 +5522,18 @@ impl Session {
         if is_elsewhere {
             self.keeps_marking(tab);
         }
+        // The row that asks hears of a press on itself, and the list of all of one beside it.
+        let of_all = self.views.get(&at).expect("the person acts in a window");
+        let of_all = of_all.lists[OwnList::SiteData as usize].page();
+        let may_be_its = match &act {
+            PersonAct::On(act) => matches!(act, Act::DialogRow(_)),
+            PersonAct::Page(root, _) => of_all == Some(root.0),
+            PersonAct::Key(_) => true,
+            _ => false,
+        };
+        if is_press && !may_be_its && self.removal.ends() {
+            self.are_changed();
+        }
         let view = self
             .views
             .get_mut(&at)
@@ -5587,19 +5672,8 @@ impl Session {
                     self.answers_dialog(tab, is_ok);
                 }
             }
-            PersonAct::On(Act::Site) => {
-                let site = self.site_of(tab);
-                let is_free = self.tabs[tab].dialog.is_none() && self.tabs[tab].leaving.is_none();
-                if let Some(site) = site.filter(|_| is_free) {
-                    let may_read = self.permits(Some(&site)).clipboard_read;
-                    let own = self.own_site(tab).expect("the origin has one");
-                    let rows = self.site_rows(&own);
-                    let shown = page_dialog::of_site(&site, may_read, (&own, &rows));
-                    let mut dialog = PageDialog::of(shown, By::Site);
-                    dialog.origin = Some(site);
-                    self.shows_dialog(tab, dialog);
-                }
-            }
+            PersonAct::On(Act::Site) => self.shows_site(tab),
+            PersonAct::On(Act::Beside) => {}
             PersonAct::On(Act::DialogCloses) => {
                 let dialog = self.tabs[tab].dialog.as_ref();
                 if dialog.is_some_and(|of| of.is_meant(Instant::now())) {
@@ -6070,7 +6144,19 @@ impl Session {
         let is_pressed = matches!(pointer.act, OfPointer::Press { .. });
         let is_button = is_pressed || matches!(pointer.act, OfPointer::Release { .. });
         let is_released = matches!(pointer.act, OfPointer::Release { button: 0, .. });
+        // On Windows a window that has no button held any more is told once more where the pointer is, behind ReleaseCapture, and Chrome 159's pages
+        // hear of that as of a move.
+        let is_told_again =
+            cfg!(windows) && is_button && pointer.buttons == 0 && self.solving.dragged().is_none();
+        let again = is_told_again.then(|| Pointer {
+            act: OfPointer::Move,
+            moved: At(0.0, 0.0),
+            ..pointer.clone()
+        });
         self.solving.person(root, Input::Pointer { pointer });
+        if let Some(pointer) = again {
+            self.solving.person(root, Input::Pointer { pointer });
+        }
         let view = self
             .views
             .get_mut(&at)
@@ -6163,6 +6249,7 @@ impl Session {
             }
             Command::Find => return self.opens_find(tab),
             Command::Marker => return self.marks(tab),
+            Command::Site => return self.shows_site(tab),
             Command::FindNext(is_on) => {
                 if self.tabs[tab].find.is_none() {
                     self.opens_find(tab);
@@ -6294,6 +6381,7 @@ impl Session {
             | Act::DialogRow(_)
             | Act::DialogOther
             | Act::DialogCloses
+            | Act::Beside
             | Act::Site
             | Act::Marker
             | Act::MarkerField
@@ -6465,6 +6553,13 @@ impl Session {
         let colours: BTreeMap<TabId, _> = ids.filter_map(|id| Some((id, colour(id)?))).collect();
         let is_settings = self.tabs[active].page == Page::List(OwnList::SiteSettings);
         let settings = is_settings.then(|| self.site_settings());
+        let own = self.tabs[active].dialog.as_ref();
+        let own = own.filter(|of| of.by == By::Site);
+        let row = own.and_then(|of| Some(of.shown.rows.as_ref()?.at));
+        let of_site = row.and_then(|row| self.site_box(active, row));
+        if let (Some(shown), Some(of)) = (of_site, &mut self.tabs[active].dialog) {
+            of.shown = shown;
+        }
         let Some(view) = self.views.get_mut(&at).filter(|view| view.changed) else {
             return;
         };
@@ -6476,6 +6571,7 @@ impl Session {
         (view.changed, view.is_panel_due) = (false, true);
         self.kept.changes(Instant::now());
         (view.has_news, view.told) = (false, Instant::now());
+        self.removal.is_shown(active, Instant::now());
         let dialog = self.tabs[active].dialog.as_mut().map(|of| {
             of.is_shown(Instant::now());
             of.shown.clone()
@@ -6495,7 +6591,8 @@ impl Session {
                     }
                     OwnList::SiteData => {
                         let data = self.site_data.as_ref();
-                        data.map(|data| site_data_page::body(data, turned, now))
+                        let asks = |site: &str| self.removal.asks(active, site);
+                        data.map(|data| site_data_page::body(data, turned, asks, now))
                     }
                     OwnList::SiteSettings => {
                         let settings = settings.as_ref().expect("the list is before the person");

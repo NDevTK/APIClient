@@ -261,6 +261,8 @@ pub struct Web {
     pub clipboard_writes: Machine,
     pub clipboard_type: Machine,
     pub picker_offers: Machine,
+    pub picker_renews: Machine,
+    pub picker_renewed: Machine,
     pub picker_suggests: Machine,
     pub picker_reads: Machine,
     pub picker_sets: Machine,
@@ -510,6 +512,7 @@ pub struct Thread {
     pub listens: Vec<Name>,
     /// The curves of easing functions by their texts.
     pub curves: HashMap<Text, Curve, Seeded>,
+    pub addresses: crate::address::Addresses,
     pub html: Html,
     /// What the sounds of a page are made with.
     pub audio: crate::audio::Made,
@@ -548,6 +551,22 @@ pub struct Thread {
 pub fn thread<'a>(interpreter: &'a mut Interpreter<'_>) -> &'a mut Thread {
     let thread = interpreter.thread.downcast_mut();
     thread.expect("an interpreter of a store with this crate's tables")
+}
+
+/// Lets go of all that the thread made of what it read, and of what is derived from this world: a path goes on as it would have gone with
+/// that, which is for a test to see.
+#[cfg(debug_assertions)]
+pub fn lets_go(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    sheets::forget(mem);
+    let of = thread(interpreter);
+    (of.curves, of.queries) = (HashMap::default(), Queries::default());
+    (of.xpaths, of.styles) = (Default::default(), Blocks::default());
+    (of.sheets, of.canvases) = (sheets::Read::default(), canvas::Canvases::default());
+    (of.policies, of.looks) = (RefCell::default(), Default::default());
+    of.sized.clear();
+    of.addresses.clear();
+    crate::animation::keyframes::lets_go();
+    interpreter.lets_go();
 }
 
 /// Who decodes the images of a page, of which the same bytes are the same at any time.
@@ -1310,6 +1329,8 @@ pub fn tables(is_asked: bool) -> Tables {
     let picker_chose = machine(&mut tables, "picker_chose", 1, picker::chose);
     let picker_draws = machine(&mut tables, "picker_draws", 1, picker::draws);
     let picker_offers = machine(&mut tables, "picker_offers", 0, picker::offers);
+    let picker_renews = machine(&mut tables, "picker_renews", 0, picker::renews);
+    let picker_renewed = machine(&mut tables, "picker_renewed", 4, picker::renewed);
     let picker_suggests = machine(&mut tables, "picker_suggests", 2, picker::suggests);
     let files_chosen = machine(&mut tables, "files_chosen", 1, file_chooser::has_chosen);
     let clipboard_settles = machine(
@@ -1693,6 +1714,8 @@ pub fn tables(is_asked: bool) -> Tables {
         clipboard_type,
         files_chosen,
         picker_offers,
+        picker_renews,
+        picker_renewed,
         picker_suggests,
         picker_reads,
         picker_sets,
@@ -1873,6 +1896,7 @@ pub fn tables(is_asked: bool) -> Tables {
             missed: Vec::new(),
             listens: Vec::new(),
             curves: HashMap::default(),
+            addresses: HashMap::default(),
             notes: false,
             has_person: false,
             has_frame: false,

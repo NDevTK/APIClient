@@ -6,7 +6,6 @@ use crate::object::{Class, ObjectValue};
 use crate::operate::{self, Kind};
 use crate::realm::Intrinsic::*;
 use crate::store::{CONFIGURABLE, Name};
-use crate::text;
 use crate::unknown::{self, Question};
 use renderer_content::store::{Symbol, SymbolSort};
 use renderer_heap::{Mem, Value};
@@ -213,9 +212,6 @@ fn this_boolean(call: &mut Call<'_, '_>, method: &str) -> Result<bool, Stop> {
 impl crate::interpret::Interpreter<'_> {
     /// The store's name of a text.
     pub fn name_of(&self, mem: &renderer_heap::Mem, v: Value) -> Name {
-        match v.as_name() {
-            Some(name) => Name(name),
-            None => text::name(self.store, mem, v),
-        }
+        self.named.of(self.store, mem, v)
     }
 }

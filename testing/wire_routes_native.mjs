@@ -52,9 +52,7 @@ const PAGES = {
     await shot('a redirect that is none', '/leads', { redirect: 'error' });
     await shot('a redirect by hand', '/moves', { redirect: 'manual' });
     await shot('a listener that does not answer', '/handler/pass');`,
-  patterns: `for (const p of ['/h#x', '/h#y', '/h', '/sub/z', '/lower', '/LOWER', '/q?b', '/q?b=1', '/q?', '/q', '/\u00e9', '/%C3%A9', '/a%2Fb', '/u/name', '/u/name/more', '/u/', '/w/', '/w/a/b', '/opt', '/optional', '/rep/a/a/a', '/rep/a/b', '/rep']) await shot(p, p);
-    /* The script is asked for again behind a navigation, once its page was quiet for a while. */
-    await wait(7000);`,
+  patterns: `for (const p of ['/h#x', '/h#y', '/h', '/sub/z', '/lower', '/LOWER', '/q?b', '/q?b=1', '/q?', '/q', '/\u00e9', '/%C3%A9', '/a%2Fb', '/u/name', '/u/name/more', '/u/', '/w/', '/w/a/b', '/opt', '/optional', '/rep/a/a/a', '/rep/a/b', '/rep']) await shot(p, p);`,
   race: `await shot('quick handler', '/race/slow?quick');
     await shot('quick server', '/race/quick?slow');
     await shot('server says no', '/race/missing?slow');
@@ -161,7 +159,8 @@ const answers = (name, { url, res, req, text }) => {
   return text(name.endsWith('.js') ? 'text/javascript' : 'text/html', name.endsWith('.js') ? '1' : 'server ' + req.url, own);
 };
 const headers = ['sec-fetch-dest', 'sec-fetch-mode', 'sec-fetch-site', 'referer', 'origin', 'accept'];
-/* The server's part of a race is given up where the worker answers at once, and may not have left by then. */
-const races = (of) => /race\/slow\?(quick|fails)/.test(of);
+/* The server's part of a race is given up where the worker answers at once, and may not have left by then. When a script is asked for again, by itself, is
+   for `wire_service_workers_native`. */
+const races = (of) => /race\/slow\?(quick|fails)|referer=\S+\.js/.test(of);
 const { rows } = await pagesBeside(args, { name: 'routes', first: 'a', last: ORDER.at(-1), headers, answers, races }, 60);
 report(rows);

@@ -346,7 +346,7 @@ pub fn answers(
     if load.worker != 0.0 {
         let time = Value::number(start + load.worker);
         cells.set(mem, Part::of("workerStart").0, time);
-        if load.routed.by != "network" {
+        if !["cache", "network"].contains(&load.routed.by) {
             cells.set(mem, Part::of("fetchStart").0, time);
         }
     }
