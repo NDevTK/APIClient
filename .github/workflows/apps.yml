@@ -33,8 +33,6 @@ jobs:
       REF: ${{ inputs.ref || github.sha }}
       APP: ${{ inputs.app }}
       MILLIONS: ${{ inputs.millions || '500' }}
-      CARGO_PROFILE_CORPUS_STRIP: none
-      CARGO_PROFILE_CORPUS_DEBUG: 0
     steps:
       - uses: actions/checkout@v4
         with:
@@ -64,15 +62,11 @@ jobs:
           }
           { echo "# $APP at $(git rev-parse HEAD)"; echo; echo '```'; } > "$RUNNER_TEMP/table"
           said="$RUNNER_TEMP/apps/$APP/said.txt"
-          for w in 400 500 650 800 1000 1500; do
-            echo "MEMORY $w MB" >> "$RUNNER_TEMP/table"; before=$(date +%s); rm -f "$said"
-            timeout -s INT 420 node testing/apps.mjs --explore target/corpus/examples/explore --dir "$RUNNER_TEMP/apps" --memory $w --seed 0 --at "40,$MILLIONS" "$APP" > "$RUNNER_TEMP/out" 2>&1 || echo "ended with $?" >> "$RUNNER_TEMP/table"
-            pkill -x explore || true; sleep 1
-            echo "$(( $(date +%s) - before )) s" >> "$RUNNER_TEMP/table"
-            { grep "M:\|ended\|units" "$RUNNER_TEMP/out" | cut -c1-210; grep -a "panicked\|to come back\|^MEMORY" -A1 "$said" | tail -6 | cut -c1-300; grep -a "^TIME" "$said" | cut -c1-600 | tail -12; } >> "$RUNNER_TEMP/table" || true
-            cp "$said" "$RUNNER_TEMP/apps/$APP/said-$w-$before.txt" || true
-          done
-          (cd "$RUNNER_TEMP/apps/$APP" && tar -czf "$RUNNER_TEMP/said.tar.gz" said-*.txt) || true
+          export W_LO=3500000 W_HI=4590286
+          timeout -s INT 420 node testing/apps.mjs --explore target/corpus/examples/explore --dir "$RUNNER_TEMP/apps" --memory 400 --seed 0 --at "40,$MILLIONS" "$APP" > "$RUNNER_TEMP/out" 2>&1 || true
+          { grep "M:" "$RUNNER_TEMP/out" | cut -c1-210; grep -a "^a page that ran" "$said" | cut -c1-400; } >> "$RUNNER_TEMP/table" || true
+          python3 wcmp.py "$said" $((4590286 - 60)) 4590201 >> "$RUNNER_TEMP/table" 2>&1 || true
+          (cd "$RUNNER_TEMP/apps/$APP" && tar -czf "$RUNNER_TEMP/said.tar.gz" said.txt) || true
           echo '```' >> "$RUNNER_TEMP/table"
           mv "$RUNNER_TEMP/table" "$RUNNER_TEMP/result/apps-$APP.md"
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/result/apps-$APP.md"

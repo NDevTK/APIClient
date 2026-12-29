@@ -1615,6 +1615,19 @@ impl<'s> Explorer<'s> {
             if is_visit {
                 self.happened(&here);
             }
+            {
+                use std::sync::OnceLock; static W: OnceLock<(u64, u64)> = OnceLock::new();
+                let (lo, hi) = *W.get_or_init(|| { let of = |n: &str| std::env::var(n).ok().and_then(|v| v.parse().ok()).unwrap_or(0); (of("W_LO"), of("W_HI")) });
+                if hi > 0 {
+                    let end = here.way.work + work.charged() - counted;
+                    let all = renderer_base::LOG.with(|log| std::mem::take(&mut *log.borrow_mut()));
+                    if end >= lo && here.way.work <= hi {
+                        println!("WRUN again {} of {} q {} {} to {end} {rest:?}", here.is_made_again(), here.way.acts.len(), here.way.questions(), here.way.work);
+                        for (c, units, at) in all { let cum = (here.way.work + c).saturating_sub(counted); if cum >= lo && cum <= hi { println!("W {cum} {units} {}:{}", at.file(), at.line()); } }
+                    }
+                }
+                renderer_base::LOGS.set(hi > 0);
+            }
             here.way.work += work.charged() - counted;
             counted = work.charged();
             here.way.acting = here.way.acting.behind(&rest);
