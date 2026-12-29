@@ -123,6 +123,37 @@ pub struct Found {
     top: Vec<(ShownId, BoxId)>,
     /// How often `away` was asked or told of one.
     met: usize,
+    /// The least `Placed::met` of those that were asked for since the last `begins`, or beyond all.
+    oldest: usize,
+}
+
+/// How much a walk had found as a stacking context was come to.
+#[derive(Clone, Copy, Debug)]
+pub struct Began {
+    pub transforms: usize,
+    pub clips: usize,
+    moved: [usize; 2],
+    met: usize,
+    oldest: usize,
+}
+
+impl Found {
+    pub fn begins(&mut self) -> Began {
+        Began {
+            transforms: self.transforms.len(),
+            clips: self.clips.len(),
+            moved: [self.scrolled.len(), self.stuck.len()],
+            met: self.met,
+            oldest: std::mem::replace(&mut self.oldest, usize::MAX),
+        }
+    }
+
+    /// All of the context was met. Whether nothing in it is scrolled or sticks, and what is out of the flow in it is held by a box in it.
+    pub fn ends(&mut self, began: &Began) -> bool {
+        let is_own = self.oldest >= began.met;
+        self.oldest = self.oldest.min(began.oldest);
+        is_own && [self.scrolled.len(), self.stuck.len()] == began.moved
+    }
 }
 
 /// A box, and the transform that moves what is in it as it is scrolled.
@@ -169,6 +200,8 @@ struct Placed {
     clip: Option<u32>,
     within: Within,
     transform: Option<u32>,
+    /// `Found::met` as it was told of.
+    met: usize,
 }
 
 /// The box that leaves a part of what is in it only, in the clip around it.
@@ -425,7 +458,7 @@ impl Walk {
         &mut self,
         laid: Laid<'_>,
         found: &mut Found,
-        spans: Option<&mut Spans>,
+        spans: Option<(&mut Spans, u32)>,
     ) -> Option<Context> {
         let Some((unit, of)) = self.open.pop() else {
             let mut context = std::mem::take(&mut self.context);
@@ -456,10 +489,10 @@ impl Walk {
         }
         let group = self.group(laid, unit, of)?;
         // One that is in the flow of a block.
-        if let Some(spans) = spans
+        if let Some((spans, within)) = spans
             && matches!(of, Of::Child(around) if around == group)
         {
-            if let Some(span) = spans.get(laid, unit) {
+            if let Some(span) = spans.get(laid, unit, within) {
                 self.context.groups[group as usize].has_span(&span);
                 return None;
             }
@@ -877,7 +910,7 @@ impl Walk {
         laid: Laid<'_>,
         found: &Found,
         (unit, group): (Unit, u32),
-        spans: Option<&mut Spans>,
+        spans: Option<(&mut Spans, u32)>,
     ) {
         let was = self.marks.pop().expect("it was made as the box began");
         if self.mark(found, group).others != was.others {
@@ -915,8 +948,8 @@ impl Walk {
             area,
         });
         own.has_span(&span);
-        let spans = spans.expect("it began with them");
-        spans.put(laid, span);
+        let (spans, within) = spans.expect("it began with them");
+        spans.put(laid, span, within);
     }
 }
 
@@ -1008,14 +1041,16 @@ impl Context {
 /// The spans of a page and its frames, from one walk to the next.
 #[derive(Default)]
 pub struct Spans {
-    /// Each with the last walk that had it.
-    all: HashMap<(ShownId, FragmentId), (Known, u32), Seeded>,
+    all: HashMap<(ShownId, FragmentId), Known, Seeded>,
     walk: u32,
     /// Their numbers are in the spans.
     decorations: Decorations,
 }
 
 struct Known {
+    /// The last walk that had it, and the context that it was in then: see `Eye::context`.
+    walk: u32,
+    within: u32,
     /// See `Boxes::stamp`.
     stamp: u64,
     fragment: Arc<Fragment>,
@@ -1023,20 +1058,21 @@ struct Known {
 }
 
 impl Spans {
-    /// The page was walked as a whole: what it has not is let go.
-    pub fn turn(&mut self) {
+    /// The page was walked as a whole: what it has not is let go. `is_kept`: whether nothing of a context came, which has it still.
+    pub fn turn(&mut self, is_kept: impl Fn(u32) -> bool) {
         /// So many decorations are more than any page has, but for one that changes all the time.
         const MOST: usize = 1 << 16;
         let own = self.walk;
-        self.all.retain(|_, (_, last)| *last == own);
+        self.all
+            .retain(|_, known| known.walk == own || is_kept(known.within));
         self.walk = own.wrapping_add(1);
         if self.decorations.all.len() > MOST {
             *self = Spans::default();
         }
     }
 
-    fn get(&mut self, laid: Laid<'_>, unit: Unit) -> Option<Rc<Span>> {
-        let (known, last) = self.all.get_mut(&(unit.shown, unit.fragment))?;
+    fn get(&mut self, laid: Laid<'_>, unit: Unit, within: u32) -> Option<Rc<Span>> {
+        let known = self.all.get_mut(&(unit.shown, unit.fragment))?;
         let was = Unit {
             within: unit.within,
             ..known.span.unit
@@ -1045,20 +1081,21 @@ impl Spans {
             && Arc::ptr_eq(&known.fragment, laid.layouter.get(unit.fragment))
             && known.stamp == laid.boxes.stamp(unit.shown(laid).of);
         is_it.then(|| {
-            *last = self.walk;
+            (known.walk, known.within) = (self.walk, within);
             known.span.clone()
         })
     }
 
-    fn put(&mut self, laid: Laid<'_>, span: Rc<Span>) {
+    fn put(&mut self, laid: Laid<'_>, span: Rc<Span>, within: u32) {
         let unit = span.unit;
         let known = Known {
+            walk: self.walk,
+            within,
             stamp: laid.boxes.stamp(unit.shown(laid).of),
             fragment: laid.layouter.get(unit.fragment).clone(),
             span,
         };
-        let walk = self.walk;
-        self.all.insert((unit.shown, unit.fragment), (known, walk));
+        self.all.insert((unit.shown, unit.fragment), known);
     }
 }
 
@@ -1087,12 +1124,14 @@ impl Found {
                     clip: around.clip,
                     within,
                     transform,
+                    met: self.met,
                 }
             }
             // It is met in each column that has a part of what is around it.
             None => {
                 self.met += 1;
                 let placed = self.away.remove(&shown)?;
+                self.oldest = self.oldest.min(placed.met);
                 let clip = self.clip_of_away(placed.clip, around.clip);
                 Placed { clip, ..placed }
             }
@@ -1247,6 +1286,7 @@ impl Found {
                 clip,
                 within,
                 transform: if is_still { self.still } else { transform },
+                met: self.met,
             };
             self.met += 1;
             let was = self.away.insert(shown, placed);
@@ -1337,6 +1377,14 @@ impl Found {
 
 /// Who a page's boxes are shown to, in the order in which they are painted.
 pub trait Eye {
+    /// A stacking context is next. The number that the spans in it are kept by, or none where nothing of it is to come.
+    fn context(&mut self, _: Laid<'_>, _: &mut Found, _: Unit) -> Option<u32> {
+        Some(0)
+    }
+
+    /// All of one was shown that `context` had come, be it that `enter` saw nothing of it.
+    fn context_ends(&mut self, _: Laid<'_>, _: &mut Found) {}
+
     /// A stacking context begins, in the space of its own transform. The unit as it is to be gone through, or none where nothing of it is
     /// seen.
     fn enter(&mut self, laid: Laid<'_>, found: &mut Found, unit: Unit) -> Option<Unit>;
@@ -1420,6 +1468,8 @@ enum Task {
     Walk(Box<Walk>),
     /// The stacking context of a box ends.
     Leave(Box<Unit>),
+    /// And all that belongs to it, with `Order::within` of what is around it.
+    ContextEnds(u32),
     /// The blocks of a group from the one to before the other.
     Blocks(Row, Range<usize>),
     Floats(Rc<Context>, u32, usize),
@@ -1442,6 +1492,8 @@ pub struct Order {
     spans: Option<Spans>,
     /// The next one last.
     tasks: Vec<Task>,
+    /// What `Eye::context` gave for the innermost context.
+    within: u32,
 }
 
 /// The box of the root element.
@@ -1498,6 +1550,7 @@ impl Order {
             found: Found::default(),
             spans: None,
             tasks: vec![Task::Context(unit)],
+            within: 0,
         }
     }
 
@@ -1546,6 +1599,7 @@ impl Order {
             found,
             spans: None,
             tasks,
+            within: 0,
         }
     }
 
@@ -1572,11 +1626,18 @@ impl Order {
 
     fn go(&mut self, laid: Laid<'_>, task: Task, eye: &mut impl Eye, work: &mut Work) {
         match task {
-            Task::Walk(mut walk) => match walk.step(laid, &mut self.found, self.spans.as_mut()) {
-                None => self.tasks.push(Task::Walk(walk)),
-                Some(context) => self.begin(context.into()),
-            },
+            Task::Walk(mut walk) => {
+                let spans = self.spans.as_mut().map(|spans| (spans, self.within));
+                match walk.step(laid, &mut self.found, spans) {
+                    None => self.tasks.push(Task::Walk(walk)),
+                    Some(context) => self.begin(context.into()),
+                }
+            }
             Task::Leave(unit) => eye.leave(laid, *unit),
+            Task::ContextEnds(around) => {
+                self.within = around;
+                eye.context_ends(laid, &mut self.found);
+            }
             Task::Back => eye.back(),
             Task::Blocks(row, mut range) => {
                 let Some(block) = range.next() else {
@@ -1594,12 +1655,7 @@ impl Order {
                 }
             }
             Task::SpanEnds => eye.span_ends(),
-            Task::Context(unit) => {
-                if let Some(unit) = self.enter(laid, unit, eye) {
-                    self.tasks.push(Task::Leave(Box::new(unit)));
-                    self.tasks.push(Task::Walk(Box::new(Walk::new(unit))));
-                }
-            }
+            Task::Context(unit) => self.context(laid, unit, eye),
             Task::Floats(context, group, float) => {
                 let floats = &context.groups[group as usize].floats;
                 if let Some(of) = floats.get(float).copied() {
@@ -1628,13 +1684,7 @@ impl Order {
                 self.tasks.push(Task::Positioned(context.clone(), range));
                 match of {
                     Positioned::Group(group) => self.group(context, group),
-                    Positioned::Context(unit) => {
-                        let Some(unit) = self.enter(laid, unit, eye) else {
-                            return;
-                        };
-                        self.tasks.push(Task::Leave(Box::new(unit)));
-                        self.tasks.push(Task::Walk(Box::new(Walk::new(unit))));
-                    }
+                    Positioned::Context(unit) => self.context(laid, unit, eye),
                 }
             }
             Task::Lines(row, [lines, line, piece], is_open) => {
@@ -1721,6 +1771,20 @@ impl Order {
                     _ => {}
                 }
             }
+        }
+    }
+
+    fn context(&mut self, laid: Laid<'_>, unit: Unit, eye: &mut impl Eye) {
+        let Some(number) = eye.context(laid, &mut self.found, unit) else {
+            return;
+        };
+        self.tasks.push(Task::ContextEnds(self.within));
+        if number != 0 {
+            self.within = number;
+        }
+        if let Some(unit) = self.enter(laid, unit, eye) {
+            self.tasks.push(Task::Leave(Box::new(unit)));
+            self.tasks.push(Task::Walk(Box::new(Walk::new(unit))));
         }
     }
 

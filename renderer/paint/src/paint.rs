@@ -16,7 +16,7 @@ use crate::glyphs::{self, Glyphs};
 use crate::image;
 use crate::marks;
 use crate::outline::Tracing;
-use crate::parts::{Key, Parts, Recording};
+use crate::parts::{self, Key, Parts, Recording};
 use crate::reach::Reach;
 use crate::scrolls::{self, Area, Scrolls};
 use crate::selected::{Chosen, Compared, InLines, Marks, Place, Selected};
@@ -35,7 +35,7 @@ use raster::path::Rect;
 use renderer_base::Work;
 use renderer_css::style::Style;
 use renderer_css::transform::{self, Flat};
-use renderer_dom::Node;
+use renderer_dom::{Node, QName, Tree as _};
 use renderer_faces::FaceTable;
 use renderer_heap::Ref;
 use renderer_layout::ellipsis;
@@ -45,7 +45,7 @@ use renderer_layout::fragment::{Fragment, Line, Piece, Point, Shows};
 use renderer_layout::lines::{Faces, Units};
 use renderer_layout::lists;
 use renderer_layout::order::{
-    Along, Clip, ClipTo, Eye, Found, Lines, Order, PieceOf, Ringed, Space, Span, Unit,
+    self, Along, Clip, ClipTo, Eye, Found, Lines, Order, PieceOf, Ringed, Space, Span, Unit,
 };
 use renderer_layout::place::Laid;
 use renderer_layout::shape::{self, Cut, Edges};
@@ -288,7 +288,7 @@ pub(crate) struct Drawing {
     pub(crate) painted: Painted,
     pub(crate) reaches: Vec<Reach>,
     /// Whether the page's own background was painted, and whose it was.
-    canvas: Option<Option<Ref<Node>>>,
+    pub(crate) canvas: Option<Option<Ref<Node>>>,
     /// What each group of the list has.
     pub(crate) held: Vec<Held>,
     pub(crate) has_text: bool,
@@ -300,7 +300,7 @@ pub(crate) struct Drawing {
     /// The `svg` that is being painted, the box that it met last, and those which wait for one, if there is more of them.
     walk: Option<Box<svg::Walk>>,
     foreign: Option<Unit>,
-    waits: Vec<Option<Box<svg::Walk>>>,
+    pub(crate) waits: Vec<Option<Box<svg::Walk>>>,
     swatches: Swatches,
     /// The outline that is being painted.
     outline: Option<Box<Tracing>>,
@@ -722,6 +722,44 @@ fn port(laid: Laid<'_>, of: Unit) -> Rounded {
     Rounded::square(rect)
 }
 
+/// The one of the picture's list that a walk found.
+pub(crate) fn clip_of(laid: Laid<'_>, clip: &Clip) -> list::Clip {
+    let shape = match clip.to {
+        ClipTo::Port => port(laid, clip.of).shape(),
+        ClipTo::Sides([left, top, right, bottom]) => {
+            let [x, y] = clip.of.at;
+            let sides = pixels([x + left, y + top], [right - left, bottom - top]);
+            Shape::Rect(sides)
+        }
+    };
+    list::Clip {
+        parent: clip.parent,
+        transform: clip.of.space.transform,
+        shape,
+    }
+}
+
+/// The same of a transform.
+pub(crate) fn transform_of(
+    of: &order::Transform,
+    gaps: &mut BTreeSet<&'static str>,
+) -> list::Transform {
+    let [x, y, shift] = of.map.0.map(|column| column.map(|side| side as f32));
+    if [x[2], y[2], shift[2]] != [0.0, 0.0, 1.0] {
+        gaps.insert("a transform with a perspective");
+    }
+    let matrix = Matrix {
+        a: x[0],
+        b: x[1],
+        c: y[0],
+        d: y[1],
+        e: shift[0],
+        f: shift[1],
+    };
+    let parent = of.parent;
+    list::Transform { parent, matrix }
+}
+
 /// What the background of a box goes by where it is attached to something else.
 fn attached(laid: Laid<'_>, found: &Found, unit: Unit, style: &Style) -> Attached {
     if is(style.named("background-attachment"), "scroll") {
@@ -833,21 +871,6 @@ impl Painter {
                 break;
             }
         }
-        let clip = |clip: &Clip| {
-            let shape = match clip.to {
-                ClipTo::Port => port(page.laid, clip.of).shape(),
-                ClipTo::Sides([left, top, right, bottom]) => {
-                    let [x, y] = clip.of.at;
-                    let sides = pixels([x + left, y + top], [right - left, bottom - top]);
-                    Shape::Rect(sides)
-                }
-            };
-            list::Clip {
-                parent: clip.parent,
-                transform: clip.of.space.transform,
-                shape,
-            }
-        };
         drawing.end_reaches(page);
         drawing.painted.scrolls.ends(page.laid, &mut order.found);
         drawing.fold();
@@ -858,23 +881,10 @@ impl Painter {
         painted.areas = (order.found.scrolled.iter())
             .map(|own| Area::of(page.laid, own, port(page.laid, own.of)))
             .collect();
-        painted.list.clips = order.found.clips.iter().map(clip).collect();
-        let transforms = order.found.transforms.iter().map(|of| {
-            let [x, y, shift] = of.map.0.map(|column| column.map(|side| side as f32));
-            if [x[2], y[2], shift[2]] != [0.0, 0.0, 1.0] {
-                painted.gaps.insert("a transform with a perspective");
-            }
-            let matrix = Matrix {
-                a: x[0],
-                b: x[1],
-                c: y[0],
-                d: y[1],
-                e: shift[0],
-                f: shift[1],
-            };
-            let parent = of.parent;
-            list::Transform { parent, matrix }
-        });
+        let clips = order.found.clips.iter();
+        painted.list.clips = clips.map(|of| clip_of(page.laid, of)).collect();
+        let transforms = order.found.transforms.iter();
+        let transforms = transforms.map(|of| transform_of(of, &mut painted.gaps));
         painted.list.transforms = transforms.collect();
         painted.still = order.found.still;
         if let Some(still) = painted.still {
@@ -969,6 +979,14 @@ impl Hand<'_> {
 }
 
 impl Eye for Hand<'_> {
+    fn context(&mut self, _: Laid<'_>, found: &mut Found, unit: Unit) -> Option<u32> {
+        self.drawing.has_context((self.page, found), unit)
+    }
+
+    fn context_ends(&mut self, laid: Laid<'_>, found: &mut Found) {
+        self.drawing.ends_context(laid, found);
+    }
+
     fn enter(&mut self, laid: Laid<'_>, found: &mut Found, unit: Unit) -> Option<Unit> {
         if self.drawing.canvas.is_none() {
             self.drawing.paint_ground(self.page, unit.shown(laid));
@@ -1042,13 +1060,15 @@ impl Eye for Hand<'_> {
 
     fn span(&mut self, laid: Laid<'_>, found: &Found, span: &Rc<Span>, is_contents: bool) -> bool {
         // Its space is that of the page, and no other part or filter has it.
-        let is_alone = span.unit.space.transform.is_none() && self.drawing.recordings.is_empty();
-        let window = laid.outside(laid.document()).port;
+        let is_alone = span.unit.space.transform.is_none() && self.drawing.is_in_contexts();
+        let window = parts::window(laid);
         if is_alone
             && !self.drawing.is_reached()
             && span.is_beyond(window, LayoutUnit::of(NEAR as f32))
         {
             self.drawing.painted.is_part = true;
+            self.drawing
+                .part_goes_by(|beside| beside.window = Some(window));
             return true;
         }
         let canvas = self.drawing.canvas.flatten();
@@ -1186,9 +1206,11 @@ impl Drawing {
         let mode = Mode::named(word(style, "mix-blend-mode")).unwrap_or(Mode::SrcOver);
         if mode != Mode::SrcOver {
             self.isolate(space.group);
+            self.part_is_not_kept();
         }
         let has_backdrop = self.canvas.is_some() && !is(style.named("backdrop-filter"), "none");
         if has_backdrop {
+            self.part_is_not_kept();
             self.backdrop(page, unit, style, opacity);
         }
         space = self.faded(space, clip, opacity);
@@ -1207,6 +1229,7 @@ impl Drawing {
         }
         self.held[group].is_faded = is_faded;
         if let Some(of) = changing {
+            self.part_is_not_kept();
             let size = unit.fragment(laid).size.map(LayoutUnit::pixels);
             let own = transform::of(style, size).filter(|_| of.is_mapped);
             self.painted.moving.push(Moving {
@@ -1241,6 +1264,7 @@ impl Drawing {
                 let has_element = steps.iter().any(|step| !step.is_function());
                 space = self.filtered((space, clip.take()), steps, true);
                 if has_element {
+                    self.part_is_not_kept();
                     self.begins_reach(Unit {
                         space,
                         clip,
@@ -1956,7 +1980,8 @@ impl Drawing {
         let less = [edge(LEFT) + edge(RIGHT), edge(TOP) + edge(BOTTOM)];
         let size = [0, 1].map(|axis| fragment.size[axis] - less[axis]);
         let own = page.canvases.get(&unit.shown(laid).of);
-        if own.is_some() {
+        let name = laid.mem.get(unit.shown(laid).of).name();
+        if own.is_some() || name == QName::html(laid.store.name("canvas")) {
             // It is drawn on without a change of the page.
             self.part_is_not_kept();
         }
