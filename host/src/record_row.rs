@@ -95,6 +95,8 @@ pub fn marked(mark: &Mark) -> String {
     }
 }
 
+pub const COOKIES: &str = "with cookies";
+
 /// Whether `a` spends the person's session, in a few words.
 fn says(a: &ApiRow) -> Vec<String> {
     let mut said = Vec::new();
@@ -102,7 +104,7 @@ fn says(a: &ApiRow) -> Vec<String> {
         .iter()
         .any(|c| c.as_deref() == Some("include"))
     {
-        said.push("with cookies".to_owned());
+        said.push(COOKIES.to_owned());
     }
     said
 }
@@ -152,7 +154,7 @@ fn page_sent(sent: &[&ObservedRow]) -> (Vec<String>, Mark) {
     let requests = || sent.iter().flat_map(|o| &o.requests);
     let answers = requests().filter_map(answer).collect::<BTreeSet<String>>();
     if requests().any(|r| !r.cookies.is_empty()) {
-        said.push("with cookies".to_owned());
+        said.push(COOKIES.to_owned());
     }
     let mark = match answers.is_empty() {
         true => Mark::Held,

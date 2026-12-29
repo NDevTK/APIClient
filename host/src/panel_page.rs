@@ -371,6 +371,9 @@ fn list(page: &mut Page, state: &PanelState, numbers: &mut HashMap<RowRef, u64>)
     if state.rows.is_empty() {
         put!(page, "<div class=none>{}</div>", Plain(&empty(state)));
         all.push(page.takes());
+    } else if !state.above.is_empty() {
+        put!(page, "<div class=above>{}</div>", Plain(&state.above));
+        all.push(page.takes());
     }
     for (k, row) in state.rows.iter().enumerate() {
         let next = numbers.len() as u64;
@@ -387,7 +390,8 @@ fn list(page: &mut Page, state: &PanelState, numbers: &mut HashMap<RowRef, u64>)
 fn row(page: &mut Page, number: u64, row: &RowView, is_on: bool) {
     let link = format!("#{ROW}{number}");
     let (id, on) = if is_on { (" id=on", " on") } else { ("", "") };
-    let (lead, main, sub) = (Plain(&row.lead), Plain(&row.main), Plain(&row.sub));
+    let main = without_middle(&row.main);
+    let (lead, main, sub) = (Plain(&row.lead), Plain(&main), Plain(&row.sub));
     if let RowTone::Heading { folded } = row.tone {
         let sign = if folded { "shut" } else { "open" };
         put!(
@@ -510,6 +514,21 @@ fn fields(page: &mut Page, fields: &[Field]) {
             put!(page, "<i>and {} more</i>", of.len() - SHOWN);
         }
         put!(page, "</div>");
+    }
+}
+
+/// An address of a few lines at most, whose ends are what tells it from another. The detail has all of it.
+fn without_middle(address: &str) -> String {
+    const FIRST: usize = 170;
+    const LAST: usize = 60;
+    let ends = |from: usize| address.char_indices().nth(from).map(|(at, _)| at);
+    let count = address.chars().count();
+    match (ends(FIRST), count > FIRST + LAST + 10) {
+        (Some(first), true) => {
+            let last = ends(count - LAST).expect("it is longer");
+            format!("{}\u{2026}{}", &address[..first], &address[last..])
+        }
+        _ => address.to_owned(),
     }
 }
 
@@ -752,6 +771,15 @@ mod tests {
     }
 
     /// A text that a site wrote opens no element, ends no attribute and names no link, wherever it stands.
+    #[test]
+    fn a_long_address_has_its_ends() {
+        let long = format!("https://a.test/{}\u{e4}/end", "x".repeat(400));
+        let short = without_middle(&long);
+        assert!(short.starts_with("https://a.test/xx") && short.ends_with("x\u{e4}/end"));
+        assert_eq!(short.chars().count(), 231);
+        assert_eq!(without_middle(&long[..240]), long[..240]);
+    }
+
     #[test]
     fn what_a_site_wrote_is_no_markup() {
         let bad = "</a><a href='#1-send' onclick=x>\"&lt;";

@@ -11,13 +11,14 @@ use apiclient_zone::record_store::RecordStore;
 
 use crate::fetch::Grant;
 use crate::panel_state::{
-    Count, Detail, Mark, PanelIntent, PanelState, Refusal, RefusedAt, RowRef, RowTone, RowView, Tab,
+    Count, Detail, PanelIntent, PanelState, Refusal, RefusedAt, RowRef, RowTone, RowView, Section,
+    Tab,
 };
 use crate::person_send::stripped;
 use crate::plain_words;
 use crate::record_detail::{Act, DetailLine, Lines};
 use crate::record_list::RecordList;
-use crate::record_row::{Asker, counted};
+use crate::record_row::{Asker, COOKIES, counted};
 use crate::text_filter::Words;
 
 /// The policy's grant that releases what a signal value refused at an origin.
@@ -35,7 +36,10 @@ enum Stands {
 #[derive(Debug)]
 struct Line {
     of: Vec<u64>,
+    /// Its `sub` says why it was not sent and whether it goes with cookies only where that is not what the list says above its rows.
     view: RowView,
+    whys: String,
+    has_cookies: bool,
     /// What the text filter reads, in lower case.
     text: String,
 }
@@ -48,6 +52,8 @@ pub struct EgressList {
     refused: BTreeMap<u64, RefusedRow>,
     /// In the order in which they are listed.
     lines: Vec<Line>,
+    /// See `PanelState::above`.
+    above: String,
     words: Words,
     /// The endpoint whose detail is shown, by the first of its refused requests.
     detail: Option<u64>,
@@ -59,6 +65,14 @@ pub struct EgressList {
 
 fn reason(r: &RefusedRow) -> Refusal {
     (r.origin.clone(), r.signal.clone(), r.value.clone())
+}
+
+/// What the most of these are.
+fn most<T: Ord>(all: impl Iterator<Item = T>) -> Option<T> {
+    let mut counts: BTreeMap<T, usize> = BTreeMap::new();
+    all.for_each(|of| *counts.entry(of).or_default() += 1);
+    let most = counts.into_iter().max_by_key(|(_, count)| *count)?;
+    Some(most.0)
 }
 
 /// The address that it stands for, without a query.
@@ -105,6 +119,7 @@ impl EgressList {
             };
             let first = &self.refused[&of[0]];
             let stands = match record {
+                Some(record) if record.section == Section::Assets => Stands::File,
                 Some(record) if record.asker == Asker::Page => Stands::Known,
                 None if store.endpoints_at(&first.method, address(first)).is_empty() => {
                     Stands::File
@@ -115,7 +130,31 @@ impl EgressList {
         });
         let lines: BTreeMap<(Stands, String), Line> = lines.collect();
         self.lines = lines.into_values().collect();
+        self.says_above();
         true
+    }
+
+    /// What holds for the most of the lines stands above them.
+    fn says_above(&mut self) {
+        let whys = most(self.lines.iter().map(|line| line.whys.clone()));
+        let has_cookies = most(self.lines.iter().map(|line| line.has_cookies));
+        let (Some(whys), Some(has_cookies)) = (whys, has_cookies) else {
+            return self.above.clear();
+        };
+        let with = |has_cookies: bool| if has_cookies { "with" } else { "without" };
+        for line in &mut self.lines {
+            let cookies = format!("{} cookies", with(line.has_cookies));
+            let why = format!("not sent: {}", line.whys);
+            let own = [line.view.sub.clone()].into_iter();
+            let own = own.chain((line.has_cookies != has_cookies).then_some(cookies));
+            let own = own.chain((line.whys != whys).then_some(why));
+            let own: Vec<String> = own.filter(|of| !of.is_empty()).collect();
+            line.view.sub = own.join(" \u{B7} ");
+        }
+        self.above = format!(
+            "Not sent: {whys}. Each would go {} cookies. A line says where that is different.",
+            with(has_cookies)
+        );
     }
 
     fn line(&self, at: RefusedAt, of: Vec<u64>, api: &RecordList) -> Line {
@@ -128,8 +167,13 @@ impl EgressList {
         let whys = whys.map(|r| plain_words::refusal(&r.signal, &r.value));
         let whys: BTreeSet<String> = whys.collect();
         let whys = whys.into_iter().collect::<Vec<_>>().join("; ");
-        let said = record.iter().flat_map(|record| &record.said).cloned();
-        let sub: Vec<String> = said.chain([format!("not sent: {whys}")]).collect();
+        let said = record.iter().flat_map(|record| &record.said);
+        let sub: Vec<&str> = said
+            .map(String::as_str)
+            .filter(|of| *of != COOKIES)
+            .collect();
+        let own = of.iter().flat_map(|seq| &self.refused[seq].witnesses);
+        let has_cookies = { own }.any(|way| way.signals.split(' ').any(|of| of == "cookies=yes"));
         let main = match record.map(|record| &record.view.main) {
             Some(path) if path.starts_with('/') => format!("{}{path}", first.origin),
             Some(whole) => whole.clone(),
@@ -150,9 +194,11 @@ impl EgressList {
                 lead: first.method.clone(),
                 main,
                 sub: sub.join(" \u{B7} "),
-                mark: Some(Mark::Held),
+                mark: None,
                 tone: RowTone::Plain,
             },
+            whys,
+            has_cookies,
             text,
         }
     }
@@ -282,6 +328,7 @@ impl EgressList {
         });
         PanelState {
             detail,
+            above: self.above.clone(),
             ..PanelState::of(Tab::NotSent, rows)
         }
     }
@@ -391,18 +438,17 @@ mod tests {
         let shown = l.view(&grants);
         let of = |r: &RowView| (r.main.clone(), r.sub.clone());
         let post = "a POST may change something there";
-        let said = |main: &str, sub: String| (main.to_owned(), format!("not sent: {sub}"));
+        let own = format!("not sent: {post}; a PUT may change something there");
+        let said = |main: &str, sub: &str| (main.to_owned(), sub.to_owned());
         assert_eq!(
             shown.rows.iter().map(of).collect::<Vec<_>>(),
             [
-                said("https://a.test/api", post.to_owned()),
-                said(
-                    "https://b.test/api",
-                    format!("{post}; a PUT may change something there")
-                ),
-                said("https://b.test/other", post.to_owned()),
+                said("https://a.test/api", ""),
+                said("https://b.test/api", &own),
+                said("https://b.test/other", ""),
             ]
         );
+        assert!(shown.above.starts_with(&format!("Not sent: {post}. ")));
         l.filter(&Words::of("method=post b.test"));
         assert_eq!((l.count(), l.view(&grants).rows.len()), ((3, 2), 2));
         l.filter(&Words::default());
