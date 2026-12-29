@@ -66,7 +66,7 @@ jobs:
             for app in $APP; do
               for seed in 0 1 2; do
                 d="$RUNNER_TEMP/a-$1-$seed"; mkdir -p "$d"
-                node testing/apps.mjs --explore "$RUNNER_TEMP/x-$1" --dir "$d" --memory 4000 --seed $seed --at 100,200 $app > "$d/out-$app" 2>&1 || echo "$app $seed $1 ended with $?" >> "$RUNNER_TEMP/r-$1"
+                node testing/apps.mjs --explore "$RUNNER_TEMP/x-$1" --dir "$d" --memory 1500 --seed $seed --at 100,200 $app > "$d/out-$app" 2>&1 || echo "$app $seed $1 ended with $?" >> "$RUNNER_TEMP/r-$1"
                 grep "M:" "$d/out-$app" | cut -c1-330 | sed "s/^/$app $seed $1/" >> "$RUNNER_TEMP/r-$1" || true
                 f="$d/$app/said.txt"
                 grep -a "panicked\|^it ended\|MB of memory\|units of work to come\|functions called\|files asked" "$f" | cut -c1-200 | sed "s/^/$app $seed $1 S /" >> "$RUNNER_TEMP/r-$1" || true
@@ -74,7 +74,7 @@ jobs:
               done
             done
           }
-          for of in b:60c5b4b4f0 m:37ce4688ae t:85e6b945dc; do
+          for of in b:60c5b4b4f0 m:85e6b945dc t:385c468f67f4ad1f873b4d3065fc327695484b94; do
             git worktree add -q "$RUNNER_TEMP/w-${of%%:*}" "${of#*:}"
             (cd "$RUNNER_TEMP/w-${of%%:*}" && CARGO_TARGET_DIR="$RUNNER_TEMP/target" cargo build --locked --profile corpus -p renderer-solver --example explore 2>&1 | tail -1)
             cp "$RUNNER_TEMP/target/corpus/examples/explore" "$RUNNER_TEMP/x-${of%%:*}"
