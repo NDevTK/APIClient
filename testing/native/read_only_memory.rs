@@ -139,7 +139,8 @@ mod acts {
     use super::{LEN, Outcome, last_error, write_at};
     use windows_sys::Win32::Foundation::{DuplicateHandle, HANDLE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Security::{
-        DACL_SECURITY_INFORMATION, SE_DACL_PRESENT, SECURITY_DESCRIPTOR, SetKernelObjectSecurity,
+        DACL_SECURITY_INFORMATION, SE_DACL_PRESENT, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR,
+        SetKernelObjectSecurity,
     };
     use windows_sys::Win32::Storage::FileSystem::WRITE_DAC;
     use windows_sys::Win32::System::Memory::{
@@ -183,12 +184,7 @@ mod acts {
             }
         }),
         ("whoever may use it written anew", |of, _| {
-            let security = SECURITY_DESCRIPTOR {
-                Revision: 1,
-                // A list that is stated and is none lets everybody in.
-                Control: SE_DACL_PRESENT,
-                ..Default::default()
-            };
+            let security = everybody();
             let (mut lists, mut more) = (std::ptr::null_mut(), std::ptr::null_mut());
             // SAFETY: handles of this process and writable ones, and a descriptor that lives as long as the call.
             let ok = unsafe {
@@ -220,18 +216,33 @@ mod acts {
         u64::from_le_bytes(handle.try_into().expect("a handle")) as usize as HANDLE
     }
 
-    /// The same that may be written.
+    /// A list of whoever may use something that is stated and is none, which lets everybody in.
+    fn everybody() -> SECURITY_DESCRIPTOR {
+        SECURITY_DESCRIPTOR {
+            Revision: 1,
+            Control: SE_DACL_PRESENT,
+            ..Default::default()
+        }
+    }
+
+    /// The same that may be written. It has a list, since a section without one takes none.
     pub fn writable() -> Raw {
+        let mut security = everybody();
+        let of = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: (&raw mut security).cast(),
+            bInheritHandle: 0,
+        };
         let none = std::ptr::null();
-        // SAFETY: a section without a name.
+        // SAFETY: a section without a name, and a descriptor that lives until it is made.
         unsafe {
             CreateFileMappingW(
                 INVALID_HANDLE_VALUE,
-                none,
+                &of,
                 PAGE_READWRITE,
                 0,
                 LEN as u32,
-                none.cast(),
+                none,
             )
         }
     }
