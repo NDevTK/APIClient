@@ -1,9 +1,15 @@
-//! ISO/IEC 14496-12 ISO base media file format: the movie box.
+//! ISO/IEC 14496-12 ISO base media file format: the boxes, and what the movie box says of a file.
+
+pub mod fragment;
+pub mod movie;
+pub mod tables;
+#[cfg(test)]
+mod tests;
 
 use crate::{Facts, number};
 
 /// The boxes of a run of bytes: the name of each, and what is in it.
-struct Boxes<'a>(&'a [u8]);
+pub(crate) struct Boxes<'a>(pub(crate) &'a [u8]);
 
 impl<'a> Iterator for Boxes<'a> {
     type Item = (&'a [u8], &'a [u8]);
@@ -24,7 +30,7 @@ impl<'a> Iterator for Boxes<'a> {
 }
 
 /// The first box of that way of names.
-fn find<'a>(mut bytes: &'a [u8], way: &[&[u8; 4]]) -> Option<&'a [u8]> {
+pub(crate) fn find<'a>(mut bytes: &'a [u8], way: &[&[u8; 4]]) -> Option<&'a [u8]> {
     for name in way {
         bytes = Boxes(bytes).find(|of| of.0 == *name)?.1;
     }
