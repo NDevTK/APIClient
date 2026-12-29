@@ -212,7 +212,7 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
         let all = List::default().extend(s.mem, all);
         s.mem.edit(r).awaits = all;
     }
-    s.work.charge(found.len() as u64);
+    // How many were looked at goes by what this thread remembers, so it is no work of the path.
     for of in found {
         if is_new(s.interpreter, s.mem, &of) && best(s, BEST).is_none_or(|size| of.size > size) {
             let picture = of.picture.as_ref();
