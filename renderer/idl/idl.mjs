@@ -233,6 +233,7 @@ const INTERFACES = `
     NodeList
   NodeRange
   Notification
+  NotificationEvent
   OfflineAudioCompletionEvent
   OfflineAudioContext
   OffscreenCanvas
@@ -266,6 +267,12 @@ const INTERFACES = `
   PopStateEvent
   ProcessingInstruction
   ProgressEvent
+  PushEvent
+  PushManager
+  PushMessageData
+  PushSubscription
+  PushSubscriptionChangeEvent
+  PushSubscriptionOptions
   PromiseRejectionEvent
   RadioNodeList
   Range
@@ -611,6 +618,9 @@ const UNREAD = new Set(["ClipboardItemOptions.presentationStyle"]);
 // Members that a standard requires and Chrome 159 looks for itself: testing/wire_routes_native.mjs.
 const LOOKED_FOR = new Set(["RouterRule.condition", "RouterRule.source"]);
 
+// Members that take null in a standard and as any other value in Chrome 159.
+const NEVER_NULL = new Set(["PushEventInit.data"]);
+
 // Rust's name of a dictionary, which is written once and may lead back to itself.
 function dictionaryOf(node) {
   const constant = node.name.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase();
@@ -621,6 +631,10 @@ function dictionaryOf(node) {
   const members = declared("dictionary", node.name).flatMap(node => node.members).filter(read).sort((a, b) => (a.name < b.name ? -1 : 1));
   const rows = members.map(member => {
     const given = member.required && !LOOKED_FOR.has(`${node.name}.${member.name}`) ? "Required" : defaultOf(member);
+    if (NEVER_NULL.has(`${node.name}.${member.name}`)) {
+      const type = Object.create(member.idlType, { nullable: { value: false } });
+      return `    (${quote(member.name)}, ${typeNumber(type, member.extAttrs)}, Optional),\n`;
+    }
     return `    (${quote(member.name)}, ${typeNumber(member.idlType, member.extAttrs)}, ${given}),\n`;
   });
   dictionaries.set(constant, `static ${constant}: Dictionary = Dictionary { name: ${quote(node.name)}, parent: ${parent}, members: &[\n${rows.join("")}] };\n`);

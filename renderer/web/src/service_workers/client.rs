@@ -1,13 +1,16 @@
 //! Service Workers §4.2 Client and §4.3 Clients: the documents and workers of the storage key, of which who runs the page says what they are as somebody
-//! asks. No event that lets a worker open a window or give one the focus comes to any, so those are refused, with the words of Chrome
+//! asks. A window opens or has the focus behind a click on a notification alone, which only a path has (`made`), with the words of Chrome
 //! (service_worker_clients.cc and service_worker_window_client.cc, 159.0.8154.112).
 
 use super::acts::{self, Act};
 use super::does::{Client, KINDS};
+use super::scope;
+use crate::address;
 use crate::channel::{self, Kind};
 use crate::given::Given;
 use crate::member::{Built, does, steps};
 use crate::platform;
+use crate::request::{self, How, Request, Use};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
@@ -108,6 +111,11 @@ pub const WINDOW: &[Built] = &[
     }),
     does("focused", |call| Ok(own(call, FOCUSED))),
     does("focus", |call| {
+        if scope::interacts(call.interpreter, call.mem) {
+            let promise = call.interpreter.new_promise(call.mem);
+            acts::settles(call.interpreter, call.mem, promise, call.this, false);
+            return Ok(promise);
+        }
         let why = "Not allowed to focus a window.";
         Ok(super::rejected(call, "InvalidAccessError", why))
     }),
@@ -133,6 +141,19 @@ pub const WINDOW: &[Built] = &[
         ))
     }),
 ];
+
+/// §4.3.3 openWindow(): the navigation of a window that no path has, so the promise has null as for one of another origin.
+fn opens(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: Value) {
+    let how = How {
+        mode: How::NAVIGATE,
+        credentials: How::INCLUDE,
+        redirect: How::MANUAL,
+        ..How::FETCH
+    };
+    let r = Request::new(interpreter, mem, to, how);
+    mem.edit(r).set_purpose(Use::Window);
+    request::send(interpreter, mem, r, false);
+}
 
 pub const CLIENTS: &[Built] = &[
     does("get", |call| {
@@ -169,6 +190,13 @@ pub const CLIENTS: &[Built] = &[
         {
             let why = format!("'{address}' cannot be opened.");
             return Ok(super::rejected(call, "", &why));
+        }
+        if scope::interacts(call.interpreter, call.mem) {
+            let to = address::written(call.interpreter, call.mem, &address, given);
+            opens(call.interpreter, call.mem, to);
+            let promise = call.interpreter.new_promise(call.mem);
+            acts::settles(call.interpreter, call.mem, promise, Value::NULL, false);
+            return Ok(promise);
         }
         let why = "Not allowed to open a window.";
         Ok(super::rejected(call, "InvalidAccessError", why))

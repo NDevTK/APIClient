@@ -294,11 +294,7 @@ impl Network {
             heard: 0,
             behind: Behind::Nothing,
         };
-        Requests {
-            page: Some(page),
-            ..Requests::default()
-        }
-        .start()
+        Requests::start(Some(page))
     }
 
     /// The place of the entry for the request of a path, which asks at this moment and behind so many acts. Without them, none is asked that nobody asked yet.
@@ -522,6 +518,11 @@ impl Explorer<'_> {
             self.says(here, asked, says, sent);
             return true;
         }
+        if asked.purpose == Use::Window {
+            // Behind a click that only a path makes, so no visit has its window open.
+            self.leaves_to(here, asked, &sent);
+            return true;
+        }
         let names = matches!(
             sent.destination,
             Destination::Style
@@ -733,18 +734,26 @@ impl Explorer<'_> {
         true
     }
 
+    /// Says the request of a navigation, whose answer the page hears nothing of. Whether the path is there for all it does, and not for one request.
+    fn leaves_to(&mut self, here: &mut Here, asked: Asked, sent: &Sent) -> bool {
+        if here.way.composing.of.is_some() {
+            self.comes_to(here, asked);
+            return false;
+        }
+        if leaves(sent) && !here.is_made_again() {
+            self.assumes(here);
+            here.brings |= self.record(here, asked, None);
+        }
+        true
+    }
+
     /// The page goes to another document. The path goes on as long as it has work, as a page does until the other one is there.
     pub(crate) fn leaves(&mut self, here: &mut Here, to: Leaves, is_visit: bool) {
         let left = match to {
             Leaves::To(asked) => {
                 let sent = self.pages.sent(&self.world, asked);
-                if here.way.composing.of.is_some() {
-                    self.comes_to(here, asked);
+                if !self.leaves_to(here, asked, &sent) {
                     return;
-                }
-                if leaves(&sent) && !here.is_made_again() {
-                    self.assumes(here);
-                    here.brings |= self.record(here, asked, None);
                 }
                 Left::To {
                     sent: Box::new(sent),
@@ -1166,12 +1175,17 @@ impl Network {
 
 impl Requests {
     /// What the same path knew as it began.
-    pub fn start(&self) -> Requests {
+    /// `page`: see [`Requests::page`].
+    pub fn start(page: Option<Open>) -> Requests {
         Requests {
-            page: self.page,
-            open: self.page.into_iter().collect(),
+            page,
+            open: page.into_iter().collect(),
             ..Requests::default()
         }
+    }
+
+    pub fn page(&self) -> Option<Open> {
+        self.page
     }
 
     /// Whether the request of this number may have an answer to come.

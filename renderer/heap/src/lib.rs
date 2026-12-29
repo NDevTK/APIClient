@@ -11,6 +11,7 @@ mod counting;
 mod derived;
 mod list;
 mod mem;
+mod pages;
 mod park;
 mod record;
 #[cfg(doctest)]
@@ -25,6 +26,7 @@ pub use counting::{Counting, taken};
 pub use derived::Derived;
 pub use list::{Cells, Item, List};
 pub use mem::{Era, Mem, Moment};
+pub use pages::rests;
 pub use record::{Field, Head, Kind, Record, Ref, Tail};
 pub use stack::{FRAME, Frame, Stack};
 pub use value::Value;

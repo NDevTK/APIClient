@@ -152,6 +152,8 @@ pub enum ToProcess {
         id: u64,
         bytes: u64,
     },
+    /// Each connection that no send has now is closed.
+    ClosesIdle,
     Socket {
         id: u64,
         message: ToSocket,
@@ -226,6 +228,7 @@ const CANCEL: u8 = 8;
 const SOCKET: u8 = 9;
 const RESOLVED: u8 = 10;
 const TAKEN: u8 = 11;
+const CLOSES_IDLE: u8 = 12;
 
 /// A Send's body kinds.
 const NO_BODY: u8 = 0;
@@ -710,6 +713,7 @@ impl ToProcess {
                 w.u64(*id);
                 w.frame()
             }
+            ToProcess::ClosesIdle => Writer::new(CLOSES_IDLE).frame(),
             ToProcess::Taken { id, bytes } => {
                 let mut w = Writer::new(TAKEN);
                 w.u64(*id);
@@ -838,6 +842,7 @@ impl ToProcess {
             },
             CANCEL_AUTH => ToProcess::CancelAuth { job: r.u64()? },
             CANCEL => ToProcess::Cancel { id: r.u64()? },
+            CLOSES_IDLE => ToProcess::ClosesIdle,
             TAKEN => ToProcess::Taken {
                 id: r.u64()?,
                 bytes: r.u64()?,
@@ -1178,6 +1183,7 @@ mod tests {
             ToProcess::CancelAuth { job: 9 },
             ToProcess::Resolved { job: 9 },
             ToProcess::Cancel { id: 9 },
+            ToProcess::ClosesIdle,
             ToProcess::Taken {
                 id: 9,
                 bytes: 70000,

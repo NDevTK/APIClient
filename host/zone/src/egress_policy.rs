@@ -1,8 +1,9 @@
 //! The trusted zone's egress decision: one rule over one computed signal vector, for every act that reaches
 //! another party (a fetch, a navigation, a program or subresource load, a cross-document post). Whose act it is
 //! rests on its role: a visit's, which is the person's, or a solving path's, which is the tool's own. A request leaves
-//! by a default arm (the person's own act, or one reaching the attacker site this zone answers) or because the person
-//! permitted every gating signal's value at its origin; otherwise it is refused, naming the fact that decided.
+//! by a default arm (the person's own act, one reaching the attacker site this zone answers, or a script that a solving path
+//! loads, without cookies) or because the person permitted every gating signal's value at its origin; otherwise it is
+//! refused, naming the fact that decided.
 
 use crate::egress_url::{EgressUrl, widenable};
 use fetch_metadata::Destination;
@@ -182,7 +183,8 @@ const SIGNALS: [SignalDecl; SIGNAL_COUNT] = [
     },
     // Fetch §2.2.5 Requests' destination in three classes: `program` (CORB's script-like set, asked first since
     // §2.2.5's sets overlap), a document's other `subresource`, and every other request, a navigation included,
-    // as `value`. No default arm reads it: whose act a request is does not depend on what its reply becomes.
+    // as `value`. Whose act a request is does not depend on what its reply becomes. A default arm reads it for the scripts
+    // that a solving path loads: what the page's code does is in them, and the caller sends them without cookies.
     SignalDecl {
         name: "destination",
         gates: true,
@@ -313,13 +315,14 @@ fn value_index(s: &SignalDecl, value: &str) -> Option<usize> {
 }
 
 /// The default arms: permissions only, each a conjunction of signal conditions. The attacker-site arm reaches
-/// no other party; the person's arm is this browser being a browser, whatever its page or the person asks.
+/// no other party; the person's arm is this browser being a browser, whatever its page or the person asks; the last is the
+/// tool's own reading of the page's program, which asks nothing of what the page wrote.
 struct DefaultArm {
     when: &'static [(Signal, &'static [&'static str])],
     why: &'static str,
 }
 
-const ARMS: [DefaultArm; 3] = [
+const ARMS: [DefaultArm; 4] = [
     DefaultArm {
         when: &[(Signal::Reaches, &["attacker-site"])],
         why: "the request reaches the attacker site, which this zone answers itself as the attacker's server, and no \
@@ -333,6 +336,15 @@ const ARMS: [DefaultArm; 3] = [
     DefaultArm {
         when: &[(Signal::Role, &["person-send"])],
         why: "the person sent this one request from the solver panel, as the zone composed and showed it",
+    },
+    DefaultArm {
+        when: &[
+            (Signal::Role, &["solving"]),
+            (Signal::Destination, &["program"]),
+            (Signal::Method, &["GET"]),
+            (Signal::Cookies, &["no"]),
+        ],
+        why: "a path of the solver loads a script, without the person's cookies: what the page does stands in its scripts",
     },
 ];
 
@@ -885,8 +897,8 @@ mod tests {
     }
 
     /// The unconfigured default sends the visit's act, whatever kind of act it is; the tool's own act is refused, naming
-    /// the stated fact that makes it the tool's, until the person widens the origin; a part with no example never leaves,
-    /// widened or not.
+    /// the stated fact that makes it the tool's, until the person widens the origin, but for a script without cookies; a part
+    /// with no example never leaves, widened or not.
     #[test]
     fn the_default_sends_the_person_own_act_only() {
         let mut zone = Zone::new();
@@ -899,6 +911,21 @@ mod tests {
             let tool = decided(&zone, &own_act(Role::Solving, d));
             assert_eq!(tool.answerer, Answerer::Tool);
             assert!(!tool.may_leave());
+        }
+        let script = |method, credentialed, provenance| Facts {
+            method,
+            credentialed,
+            provenance,
+            address: Bytes::Example,
+            url: "https://other.test/a.js?b=c",
+            ..own_act(Role::Solving, Script)
+        };
+        for provenance in [Reach::Derived, Reach::Forced] {
+            let d = decided(&zone, &script("GET", false, provenance));
+            assert!(matches!(d.admitted, Admission::Default(3, _)));
+            assert_eq!(d.answerer, Answerer::Tool);
+            assert!(!decided(&zone, &script("GET", true, provenance)).may_leave());
+            assert!(!decided(&zone, &script("POST", false, provenance)).may_leave());
         }
         let composed = Facts {
             actor: Actor::Tool,
@@ -979,7 +1006,8 @@ mod tests {
     /// classes) beside every record the zone keeps of the asking document, and every host-stamped fact: whether an
     /// act may reach another party is decided by the role, the origin and the person's grant there. A stated value
     /// only chooses among what those already allow: a person's act leaves unless a part has no bytes, and a solving
-    /// instance's act leaves only where the person granted its origin or it reaches the attacker site.
+    /// instance's act leaves only where the person granted its origin, it reaches the attacker site or it loads a script without
+    /// cookies.
     #[test]
     fn no_stated_fact_widens_what_leaves() {
         let mut unconfigured = Zone::new();
@@ -1025,6 +1053,9 @@ mod tests {
                                 for destination in [Destination::None, Destination::Script] {
                                     let host =
                                         (role, actor, url, method, credentialed, destination);
+                                    let is_script = destination == Destination::Script
+                                        && method == "GET"
+                                        && !credentialed;
                                     for provenance in reaches {
                                         for &doc in &records {
                                             for pinned in [Pinned::Pinned, Pinned::Unpinned] {
@@ -1072,7 +1103,9 @@ mod tests {
                                                                          bytes: {host:?}"
                                                                     ),
                                                                     Role::Solving => assert!(
-                                                                        !other_party || zi != 0,
+                                                                        !other_party
+                                                                            || zi != 0
+                                                                            || is_script,
                                                                         "a solving instance's act reached another \
                                                                          party at an origin nobody widened: {host:?}"
                                                                     ),
