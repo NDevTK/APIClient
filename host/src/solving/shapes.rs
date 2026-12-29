@@ -29,6 +29,9 @@ pub fn lie(asked: &Asked, sandbox: Flags) -> Option<&'static str> {
     if asked.destination == Destination::Frame && posts_in_sandbox(method, sandbox) {
         return Some("a form that the sandbox forbids");
     }
+    if asked.target.is_some() && asked.destination != Destination::None {
+        return Some("an address space for what no script asks itself");
+    }
     let is_named = match asked.destination {
         Destination::Script
         | Destination::Image

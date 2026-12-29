@@ -5,7 +5,7 @@
 "use strict";
 import { createServer } from 'node:http';
 import { hostArguments } from './host_session.mjs';
-import { BLUE, CHECKED, FIELD, nap, panelWindow, until } from './panel_window.mjs';
+import { BLUE, UNSENT, FIELD, nap, panelWindow, until } from './panel_window.mjs';
 import { type } from './window_places.mjs';
 
 const args = hostArguments('window_sends_native.mjs', ['host'], ' [--picture <file.ppm>]');
@@ -53,7 +53,7 @@ click([890, 100]);
 click([950, 146]);
 put(...type('invite'));
 // One row is left once all letters are in, and nothing below it.
-const isOne = async () => await isLowerBare() && (await places(CHECKED, 20)).length === 1;
+const isOne = async () => await isLowerBare() && (await places(UNSENT, 20)).length === 1;
 const typed = performance.now(), isAlone = await until(isOne, 60000);
 holds(`the filter has all letters, ${Math.round(performance.now() - typed)} ms behind them`, isAlone);
 click([950, 231]);

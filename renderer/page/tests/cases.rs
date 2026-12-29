@@ -314,16 +314,19 @@ fn acts(markup: &str, window: Window) -> Vec<Vec<Changed<'_>>> {
                 return Changed::Composes(Composes::Writes(said));
             }
             "permit" => {
-                assert_eq!(words[1], "clipboard-read", "nothing else is asked for");
-                let clipboard_read = match words[2] {
+                let said = match words[2] {
                     "granted" => Permitted::Allowed,
                     "denied" => Permitted::Blocked,
                     _ => Permitted::Asks,
                 };
-                return Changed::Permits {
-                    window: 0,
-                    now: Permits { clipboard_read },
-                };
+                let mut now = Permits::default();
+                match words[1] {
+                    "clipboard-read" => now.clipboard_read = said,
+                    "local-network" => now.local_network = said,
+                    "loopback-network" => now.loopback_network = said,
+                    name => panic!("{name} is not asked for"),
+                }
+                return Changed::Permits { window: 0, now };
             }
             "down" | "up" => return key(words[1], words[0] == "down", &mut pointer.keys),
             name => panic!("nobody does {name}"),
@@ -1467,6 +1470,11 @@ fn shadow_trees_and_frames_animate_as_in_chrome() {
 }
 
 #[test]
+fn a_shadow_tree_asks_what_is_around_its_host_as_in_chrome() {
+    check("host-context");
+}
+
+#[test]
 fn a_wheel_scrolls_the_box_that_chrome_does() {
     check("wheels");
     check("wheels-body");
@@ -1860,6 +1868,11 @@ fn a_request_has_the_signal_that_chrome_gives_it() {
 #[test]
 fn what_a_page_fetches_is_what_chrome_gives_it() {
     check("fetch");
+}
+
+#[test]
+fn a_request_names_the_address_space_of_its_target_as_in_chrome() {
+    check("address-space");
 }
 
 #[test]

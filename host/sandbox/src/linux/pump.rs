@@ -530,6 +530,7 @@ impl Pump {
 mod tests {
     use super::*;
     use std::io::Write;
+    use std::net::Shutdown;
 
     #[test]
     fn what_a_peer_wrote_last_is_read_though_it_takes_no_more() {
@@ -555,7 +556,8 @@ mod tests {
         };
         pump.peers.insert(0, entry);
         theirs.write_all(b"why").expect("it is open");
-        drop(theirs);
+        // And not by dropping it: a program that another test begins has it too until its exec.
+        theirs.shutdown(Shutdown::Both).expect("it is open");
         pump.send(0, b"more".to_vec(), None);
         let inbox = &mut pump.entry(0).inbox;
         assert!(matches!(inbox.pop(), Some(PeerEvent::Bytes(of)) if of == b"why"));

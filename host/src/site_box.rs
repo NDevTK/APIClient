@@ -21,25 +21,33 @@ pub enum SiteRow {
     /// See `protected_sites`. One that is so is isolated too, and has no row for that.
     Protected,
     LocksNow,
+    /// See `solver_switch`.
+    Solved,
     /// See `marker`.
     Marker,
     /// What the site keeps in the profile, of whatever origin of it.
     Keeps,
 }
 
-/// From the top.
-pub fn rows(is_protected: bool) -> [SiteRow; 5] {
+/// From the top. `is_said`: whether the person said something of a permission. The network has a row only then, since a page that never asked
+/// for it is nothing to look at.
+pub fn rows(is_protected: bool, is_said: &dyn Fn(Permission) -> bool) -> Vec<SiteRow> {
     let (first, second) = match is_protected {
         true => (SiteRow::Protected, SiteRow::LocksNow),
         false => (SiteRow::Isolated, SiteRow::Protected),
     };
-    [
-        SiteRow::May(Permission::ClipboardRead),
+    let network = [Permission::LocalNetwork, Permission::LoopbackNetwork];
+    let network = network.into_iter().filter(|of| is_said(*of));
+    let mut all = vec![SiteRow::May(Permission::ClipboardRead)];
+    all.extend(network.map(SiteRow::May));
+    all.extend([
         first,
         second,
+        SiteRow::Solved,
         SiteRow::Marker,
         SiteRow::Keeps,
-    ]
+    ]);
+    all
 }
 
 /// What there is to say.
@@ -49,6 +57,9 @@ pub struct About<'a> {
     pub may: &'a dyn Fn(Permission) -> Permitted,
     pub is_isolated: bool,
     pub is_protected: bool,
+    pub is_solved: bool,
+    /// Whether the browser's switch is on.
+    pub is_solver_on: bool,
     pub marker: Option<&'a Marker>,
     /// The host of the site, and what it keeps in words, which are empty for nothing, or none while that is not known.
     pub keeps: (&'a str, Option<&'a str>),
@@ -79,13 +90,16 @@ impl About<'_> {
         };
         match row {
             SiteRow::May(what) => {
-                let (holds, act) = match (self.may)(what) {
-                    Permitted::Allowed => ("It may see", "Ask again"),
-                    Permitted::Blocked => ("It may not see", "Ask again"),
-                    Permitted::Asks => ("It has to ask before it sees", "Block"),
+                let may = (self.may)(what);
+                let (does, asks, what) = match what {
+                    Permission::ClipboardRead => ("see", "sees", "the text that you copied"),
+                    Permission::LocalNetwork => ("reach", "reaches", "devices on your network"),
+                    Permission::LoopbackNetwork => ("reach", "reaches", "apps on this computer"),
                 };
-                let what = match what {
-                    Permission::ClipboardRead => "the text that you copied",
+                let (holds, act) = match may {
+                    Permitted::Allowed => (format!("It may {does}"), "Ask again"),
+                    Permitted::Blocked => (format!("It may not {does}"), "Ask again"),
+                    Permitted::Asks => (format!("It has to ask before it {asks}"), "Block"),
                 };
                 of(format!("{holds} {what}"), act)
             }
@@ -104,6 +118,16 @@ impl About<'_> {
                 "It is open, and locks when its last tab closes".to_owned(),
                 "Lock now",
             ),
+            SiteRow::Solved => {
+                let name = match self.is_solver_on {
+                    true => "Solver on this site",
+                    false => "Solver on this site (it is off for the whole browser)",
+                };
+                Row {
+                    mark: Some(self.is_solved),
+                    ..of(name.to_owned(), "")
+                }
+            }
             SiteRow::Marker => match self.marker {
                 Some(marker) => Row {
                     writer: Writer::Person,
@@ -142,7 +166,11 @@ impl About<'_> {
             fields: Vec::new(),
             at: 0,
             rows: Some(Rows {
-                all: rows(self.is_protected).map(|row| self.row(row)).into(),
+                all: {
+                    let is_said = |what| (self.may)(what) != Permitted::Asks;
+                    let rows = rows(self.is_protected, &is_said).into_iter();
+                    rows.map(|row| self.row(row)).collect()
+                },
                 at,
                 first: 0,
                 other: None,
@@ -165,6 +193,8 @@ mod tests {
             may: &|_| may,
             is_isolated: false,
             is_protected: false,
+            is_solved: true,
+            is_solver_on: true,
             marker: None,
             keeps: ("a.test", keeps),
             asks: false,
@@ -191,8 +221,10 @@ mod tests {
             let rows = shown("https://a.test", may, keeps)
                 .rows
                 .expect("it has some");
-            assert_eq!((rows.at, rows.all.len()), (1, 5));
-            [0, 4].map(|at| match rows.all[at].end {
+            // The two of the network stand there once something is said of them.
+            let last = if may == Permitted::Asks { 5 } else { 7 };
+            assert_eq!((rows.at, rows.all.len()), (1, last + 1));
+            [0, last].map(|at| match rows.all[at].end {
                 End::Act(act) => act,
                 End::Note(_) => panic!("none of these"),
             })

@@ -176,7 +176,6 @@ impl GapList {
                 title: c.message.clone(),
                 lines,
                 gone: !self.constructs.contains_key(c),
-                grant: None,
                 copies: Vec::new(),
                 lists: Vec::new(),
                 send: None,
@@ -207,8 +206,7 @@ impl GapList {
             PanelIntent::Row(_) | PanelIntent::List => {
                 return Err("the panel showed the other view".to_owned());
             }
-            PanelIntent::Grant
-            | PanelIntent::Copy(_)
+            PanelIntent::Copy(_)
             | PanelIntent::Open
             | PanelIntent::Send
             | PanelIntent::Compose
@@ -219,7 +217,10 @@ impl GapList {
             PanelIntent::Sort | PanelIntent::Attacker => {
                 return Err("the Gaps list has one order".to_owned());
             }
-            PanelIntent::Tab(_) | PanelIntent::Filter | PanelIntent::FilterClear => {
+            PanelIntent::Tab(_)
+            | PanelIntent::Filter
+            | PanelIntent::FilterClear
+            | PanelIntent::Switch(_) => {
                 unreachable!(
                     "the panel's tabs and its filter are the session's PanelView's to answer"
                 )
@@ -308,7 +309,7 @@ mod tests {
             .collect();
         assert_eq!(origins, ["https://a.test", "https://b.test"]);
         let shown = l.view();
-        assert!(l.act(PanelIntent::Grant, &shown).is_err());
+        assert!(l.act(PanelIntent::Sort, &shown).is_err());
         l.act(PanelIntent::List, &shown).unwrap();
         assert_eq!(l.view().detail, None);
     }

@@ -106,10 +106,9 @@ The zone's state:
     the connection the zone handed). The network process never holds the cache, a credential or a handler: a
     Send carries the `Authorization` field the zone computed for that one request, and a Connect through an HTTP
     proxy carries the `Proxy-Authorization` field for that one CONNECT.
-  - Which sends carry one: the egress policy's credential-state signal decides it in the zone (SECURITY.md,
-    egress_policy.rs), for server and proxy credentials alike. The zone computes the field only for a send the
-    policy admits as credentialed: the page's own act on its unforced run, or a forced or tool-composed request
-    to an origin the person widened. Any other send carries none and meets its challenge without an answer.
+  - Which sends carry one: those whose request includes credentials, by Fetch, for server and proxy credentials alike. Any other send carries
+    none and meets its challenge without an answer. The person is asked for the visit alone: a challenge of the solver's request that no
+    known credentials answer is its reply.
   - The flow. A 401, or a CONNECT's 407 (HttpProxyClientSocket's ERR_PROXY_AUTH_REQUESTED, the response
     already through SanitizeProxyAuth), returns to the zone with the connection kept in the process. The zone's
     controller runs HandleAuthChallenge: an identity from the cache, from the URL, or from the person (the UI
@@ -124,8 +123,7 @@ The zone's state:
     "host state a flow reads is part of its recipe" rather than excepting it: no flow reads the cache, as no flow
     reads the TLS session cache (§4 step 7). A re-execution never re-sends; it answers each send from its
     recorded reply, the 401 or 407 rounds included, so a replay after the person changed their credentials
-    serves the recorded replies and neither prompts nor reads the cache. Only a send that goes live (a forked
-    flow's new send the egress policy admits) reads the cache as it is then, and prompts as any live send does.
+    serves the recorded replies and neither prompts nor reads the cache. Only a send that goes live reads the cache as it is then, and prompts as any live send does.
     The cache's persistence, with the password store, lands with the profile's stores.
 - **Alt-Svc, broken-alternative and HTTP/1.1-required state** (HttpServerProperties,
   http/http_server_properties.rs, with AlternativeService and BrokenAlternativeServices).

@@ -38,7 +38,7 @@ use url::Url;
 record! {
     /// What the windows of one origin in one agent may do with the clipboard.
     pub struct Leave = 169 {
-        /// What the person allows the site of the page: the number of a `Permitted`.
+        /// What the person allows the site of the page: a `Permits`, packed.
         permits: u16,
         /// How many reads were asked for, and the promises that wait for the last one, each with its realm.
         reads: u32,
@@ -66,9 +66,13 @@ pub fn leave(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Leave> {
     of
 }
 
-fn permitted(interpreter: &Interpreter<'_>, mem: &Mem) -> Permitted {
+fn permits_of(interpreter: &Interpreter<'_>, mem: &Mem) -> Permits {
     let of = mem.get(window::site(interpreter, mem)).leave.some();
-    of.map_or(Permitted::Asks, |of| Permitted::of(mem.get(of).permits))
+    of.map_or(Permits::default(), |of| Permits::of(mem.get(of).permits))
+}
+
+fn permitted(interpreter: &Interpreter<'_>, mem: &Mem) -> Permitted {
+    permits_of(interpreter, mem).clipboard_read
 }
 
 const UNFOCUSED: &str = "Document is not focused.";
@@ -599,21 +603,24 @@ pub fn settles(s: &mut Step<'_, '_>) -> Next {
     done
 }
 
-/// Permissions §6 "permission state" of `clipboard-read` for the document whose realm runs.
-pub fn state(interpreter: &Interpreter<'_>, mem: &Mem) -> &'static str {
-    let feature = Feature::named("clipboard-read").expect("Chrome has it");
+/// Permissions §6 "permission state" for the document whose realm runs of one that a site asks the person for, or none of another.
+pub fn state(interpreter: &Interpreter<'_>, mem: &Mem, name: &str) -> Option<&'static str> {
+    let permitted = permits_of(interpreter, mem).named(name)?;
+    let feature = Feature::named(name).expect("Chrome has it");
     let is_blocked = !permissions_policy::own(interpreter, mem).allows(feature, To::Own);
-    match permitted(interpreter, mem) {
-        _ if is_blocked => "denied",
+    // Local Network Access has none ask that came without encryption. Chrome 159 says so of these alone.
+    let is_open = name == "clipboard-read" || window::is_secure(interpreter, mem);
+    Some(match permitted {
+        _ if is_blocked || !is_open => "denied",
         Permitted::Asks => "prompt",
         Permitted::Allowed => "granted",
         Permitted::Blocked => "denied",
-    }
+    })
 }
 
 /// What the person allows the site of the page is this from now on, of which each PermissionStatus hears.
 pub fn permits(interpreter: &mut Interpreter<'_>, mem: &mut Mem, now: Permits) {
     let leave = leave(interpreter, mem);
-    mem.edit(leave).permits = now.clipboard_read as u16;
+    mem.edit(leave).permits = now.packed();
     browser::permission_changed(interpreter, mem);
 }
