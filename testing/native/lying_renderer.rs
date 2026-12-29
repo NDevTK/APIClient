@@ -10,11 +10,13 @@ mod hosts;
 
 use apiclient_messages::caches::{Does, Head, Kind, New, Of};
 use apiclient_messages::databases;
+use apiclient_messages::locks;
+use apiclient_messages::own::Own;
 use apiclient_messages::picture::{
     Area, Backdrop, Cut, Embed, Frame, Ground, Group, Layer, Number, Scroller, Step, Tile,
 };
 use apiclient_messages::ports::{Goes, Port};
-use apiclient_messages::records::Long;
+use apiclient_messages::records::{Long, Question, What};
 use apiclient_messages::service_workers;
 use apiclient_messages::sockets::Says;
 use apiclient_messages::standing::{self, Connects, Script, Stands};
@@ -92,19 +94,21 @@ fn with(mut message: ToHost, does: impl FnOnce(&mut ToHost)) -> ToHost {
     message
 }
 
-/// It asks for something of its caches in these words, and hears of it where `is_heard`.
-fn keeps(request: u32, words: &[u8], is_heard: bool) -> Vec<Act> {
-    stays(request, (Destination::Kept, words), is_heard)
+/// It asks this of the zone itself, one behind the other, and hears of each.
+fn asks_own(all: Vec<Own>) -> Vec<Act> {
+    let all = (1..).zip(all);
+    all.flat_map(|(at, own)| stays(at, &own.bytes(), true))
+        .collect()
 }
 
-/// The same of any request that never leaves the zone.
-fn stays(request: u32, (of, words): (Destination, &[u8]), is_heard: bool) -> Vec<Act> {
+/// It asks in these words, and hears of it where `is_heard`.
+fn stays(request: u32, words: &[u8], is_heard: bool) -> Vec<Act> {
     let ask = with(ask(request, "about:caches"), |message| {
         if let ToHost::Ask {
             destination, bytes, ..
         } = message
         {
-            *destination = of;
+            *destination = Destination::Own;
             *bytes = Some(words.len() as u32);
         }
     });
@@ -117,6 +121,7 @@ fn stays(request: u32, (of, words): (Destination, &[u8]), is_heard: bool) -> Vec
 
 /// What it has service workers do, of which it is none and has none, at this address.
 fn serves(script: &str, far: &str) -> Vec<Act> {
+    use apiclient_messages::routes::{Condition, Route, Source};
     use service_workers::{Does, Kind, ViaCache};
     let address = |of: &str| Str::new(of).expect("short");
     let registers = |script: &str, scope: &str| Does::Registers {
@@ -126,6 +131,10 @@ fn serves(script: &str, far: &str) -> Vec<Act> {
         via_cache: ViaCache::Imports,
     };
     let client = || Str::new("x").expect("short");
+    let route = Route {
+        condition: List::new(vec![Condition::Not, Condition::Or { count: 9 }]).expect("two"),
+        source: Source::Cache { name: Str::cut("") },
+    };
     let all = [
         Does::Finds,
         registers(far, script),
@@ -154,10 +163,11 @@ fn serves(script: &str, far: &str) -> Vec<Act> {
             client: client(),
             address: address(far),
         },
+        Does::Routes {
+            routes: List::new(vec![route]).expect("one"),
+        },
     ];
-    let all = (1..).zip(&all);
-    all.flat_map(|(at, does)| stays(at, (Destination::Serves, &does.bytes()), true))
-        .collect()
+    asks_own(all.map(|does| Own::Workers { does }).into())
 }
 
 /// What a page may not do to its databases: at a turn that is not its own, of a transaction that has no stores, and of stores that are not there.
@@ -196,7 +206,7 @@ fn does_to_databases() -> Vec<Act> {
         reads,
     };
     let (told, holds) = ([7, 1].map(|turn| (name(), turn)), true);
-    let [other, own] = told;
+    let [other, mine] = told;
     let tells = |(name, turn): (databases::Units, u32)| Does::Tells {
         name,
         turn,
@@ -211,7 +221,7 @@ fn does_to_databases() -> Vec<Act> {
             name: name(),
             turn: 7,
         },
-        tells(own.clone()),
+        tells(mine.clone()),
         commits(0, &[1, 1, 2]),
         commits(5, &[1]),
         Does::Locks {
@@ -237,16 +247,37 @@ fn does_to_databases() -> Vec<Act> {
             holds,
         },
         Does::Leaves {
-            name: own.0,
-            turn: own.1,
+            name: mine.0,
+            turn: mine.1,
             holds,
         },
         comes(false),
         comes_of_another(),
     ];
-    let all = (1..).zip(&all);
-    all.flat_map(|(at, does)| stays(at, (Destination::Databases, &does.bytes()), true))
-        .collect()
+    asks_own(all.map(|does| Own::Databases { does }).into())
+}
+
+/// Locks that it asks for twice, shares as it steals, or gives back though it has none.
+fn asks_for_locks() -> Vec<Act> {
+    use locks::{Does, How};
+    let asks = |number, is_exclusive, how| Does::Asks {
+        number,
+        name: Bytes::new(*b"abc").expect("short"),
+        is_exclusive,
+        how,
+    };
+    let all = [
+        Does::Ends { number: 1 },
+        asks(1, true, How::Waits),
+        asks(1, false, How::Steals),
+        asks(2, false, How::Steals),
+        asks(3, true, How::IfFree),
+        Does::Lists,
+        Does::Ends { number: 1 },
+        Does::Ends { number: 2 },
+        Does::Ends { number: 2 },
+    ];
+    asks_own(all.map(|does| Own::Locks { does }).into())
 }
 
 /// A second database, whose name is half a unit.
@@ -343,9 +374,7 @@ fn keeps_what_is_not_there() -> Vec<Act> {
         Does::TakesOut { cache: 1, entries },
         Does::Reads { entry: 9 },
     ];
-    let all = (1..).zip(&all);
-    all.flat_map(|(at, does)| keeps(at, &does.bytes(), true))
-        .collect()
+    asks_own(all.map(|does| Own::Caches { does }).into())
 }
 
 fn for_frame(message: ToHost) -> ToHost {
@@ -991,9 +1020,14 @@ fn lies(own: &str) -> Vec<Lie> {
             ],
         ),
         (
+            "asks the zone for what nobody knows",
+            false,
+            stays(1, &[99, 1], false),
+        ),
+        (
             "asks for its caches in words that nobody knows",
             false,
-            keeps(1, &[99, 1], false),
+            stays(1, &[1, 99, 1], false),
         ),
         (
             "has a cache keep what is not there",
@@ -1018,17 +1052,18 @@ fn lies(own: &str) -> Vec<Lie> {
         (
             "asks for its service workers in words that nobody knows",
             false,
-            stays(1, (Destination::Serves, &[99, 1]), false),
+            stays(1, &[2, 99, 1], false),
         ),
         (
             "does what it may not to databases",
             true,
             does_to_databases(),
         ),
+        ("asks for locks as it may not", true, asks_for_locks()),
         (
             "asks for its databases in words that nobody knows",
             false,
-            stays(1, (Destination::Databases, &[99, 1]), false),
+            stays(1, &[3, 99, 1], false),
         ),
         (
             "reports what is no report",
@@ -1039,6 +1074,20 @@ fn lies(own: &str) -> Vec<Lie> {
             }),
         ),
     ]);
+    let of_visits = of_visits.into_iter().chain([(
+        "rests for the memory of paths that a visit has none of",
+        false,
+        vec![asks(ToHost::Resting {
+            document: PAGE,
+            waits: Waits::Memory,
+            at: 0,
+            inputs: 0,
+            is_awaited: false,
+            memory: 0,
+            done: 0,
+            again: 0,
+        })],
+    )]);
     let of_solvers = [
         (
             "is gone while a request of it waits for the visit's",
@@ -1050,6 +1099,18 @@ fn lies(own: &str) -> Vec<Lie> {
         ),
         ("wakes a service worker", speaks_as_a_service()),
         ("does something to databases", does_to_databases()),
+        ("asks for locks", asks_for_locks()),
+        (
+            "loads a script by a POST",
+            crosses(&own(""), &json, |of| {
+                *of.destination = Destination::Script;
+                post(of);
+            }),
+        ),
+        (
+            "asks without a method, and goes on for longer than the zone reads at once",
+            asks_and_says(&own("behind")),
+        ),
     ];
     let of_visits = of_visits.into_iter().map(|(what, goes_on, acts)| Lie {
         what,
@@ -1064,6 +1125,33 @@ fn lies(own: &str) -> Vec<Lie> {
         acts,
     });
     of_visits.chain(of_solvers).collect()
+}
+
+/// A request that no page makes, and behind it many questions, each of which names the one before it.
+fn asks_and_says(address: &str) -> Vec<Act> {
+    let wrong = with(ask(1, address), |message| {
+        if let ToHost::Ask { method, .. } = message {
+            *method = Str::new("").expect("short");
+        }
+    });
+    let questions = (0..50_000).map(|number| {
+        let question = Question {
+            number,
+            before: number.checked_sub(1),
+            sources: none(),
+            of: none(),
+            what: What::Json,
+            yes: true,
+            given: false,
+        };
+        let bytes = Long::Question { question }.bytes().expect("it has room");
+        ToHost::Part {
+            document: PAGE,
+            bytes: Bytes::new(bytes).expect("short"),
+            last: true,
+        }
+    });
+    [wrong].into_iter().chain(questions).map(asks).collect()
 }
 
 /// The renderer's side.
@@ -1138,6 +1226,9 @@ fn renderer() -> ! {
     }
     if let Some(own) = address.strip_suffix("/fills") {
         fills_the_jar(&mut channel, reader, own);
+    }
+    if let Some(own) = address.strip_suffix("/scripts") {
+        loads_scripts(&mut channel, reader, own, is_visits);
     }
     if let Some(own) = address.strip_suffix("/spells") {
         spells_its_address(&mut channel, reader, own);
@@ -2053,6 +2144,7 @@ fn asks_by_itself(
                 is_awaited: false,
                 memory: 0,
                 done: 0,
+                again: 0,
             };
             channel.write_all(&frame(&rests)).expect("the zone hears");
         }
@@ -2643,6 +2735,7 @@ fn goes_round(
                 is_awaited: false,
                 memory: 0,
                 done: 0,
+                again: 0,
             };
             channel.write_all(&frame(&rests)).expect("the zone hears");
         }
@@ -2687,6 +2780,84 @@ fn has_few_renderers(programs: &Programs, path: &str, most: usize) -> Result<(),
     (loads > 20 && live <= most + 4)
         .then_some(())
         .ok_or(format!("{path}: {live} renderers behind {loads} loads"))
+}
+
+/// A solver's renderer that asks for a script and an image, both with cookies and both on a forced path, as the visit's does for an image of its own.
+fn loads_scripts(
+    channel: &mut Channel,
+    mut reader: Reader<ToRenderer>,
+    own: &str,
+    is_visits: bool,
+) -> ! {
+    let asks = |request, path: &str, of| {
+        with(ask(request, &format!("{own}/{path}")), |message| {
+            let ToHost::Ask {
+                way,
+                credentials,
+                destination,
+                ..
+            } = message
+            else {
+                unreachable!("it was just made");
+            };
+            way.forced = !is_visits;
+            *credentials = Credentials::Include;
+            *destination = of;
+        })
+    };
+    let all = match is_visits {
+        true => vec![asks(1, "of-visit", Destination::Image)],
+        false => vec![
+            asks(1, "behind", Destination::Image),
+            asks(2, "script?with=a-query", Destination::Script),
+        ],
+    };
+    let all: Vec<u8> = all.iter().flat_map(frame).collect();
+    channel.write_all(&all).expect("the zone hears");
+    loop {
+        next(channel, &mut reader, |_| false);
+    }
+}
+
+/// The script leaves, without the cookie that it was asked for with, and nothing else of a forced path does.
+fn a_solver_has_scripts_without_cookies(programs: &Programs) -> Result<(), String> {
+    let has = Has {
+        solver: true,
+        ..Has::default()
+    };
+    let cookies = Arc::new(Mutex::new(Vec::new()));
+    let seen = cookies.clone();
+    let server: Server = Arc::new(move |asked: &Asked| {
+        let mut headers = asked.headers.iter();
+        let has_one = headers.any(|(name, _)| name == "cookie");
+        seen.lock()
+            .expect("no thread ended")
+            .push((asked.path.clone(), has_one));
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nSet-Cookie: a=1\r\nContent-Length: 0\r\n\r\n";
+        Sends {
+            bytes: head.into(),
+            closes: false,
+        }
+    });
+    let mut host = Host::start(programs, "scripts", server, "/scripts", has);
+    let mut missing = vec!["/of-visit", "/script?with=a-query"];
+    while !missing.is_empty() {
+        match host.next(Duration::from_secs(60)) {
+            Some(Seen::Asked(path)) => missing.retain(|of| *of != path),
+            Some(Seen::Said(_)) => {}
+            seen => return Err(host.states(format!("{seen:?} before {missing:?}"))),
+        }
+    }
+    // It asked for the image first.
+    while host.next(Duration::from_millis(200)).is_some() {}
+    host.stop()?;
+    let cookies = cookies.lock().expect("no thread ended");
+    let has_one = |path: &str| cookies.iter().find(|of| of.0 == path).map(|of| of.1);
+    let all = ["/of-visit", "/script?with=a-query", "/behind"].map(has_one);
+    match all {
+        [Some(true), Some(false), None] => Ok(()),
+        all => Err(format!("which had a cookie: {all:?}")),
+    }
 }
 
 fn main() {
@@ -2762,6 +2933,11 @@ fn main() {
     }
     if let Err(why) = spells_as_the_zone(&programs) {
         failed.push(format!("a page that spells its address: {why}"));
+    }
+    if let Err(why) = a_solver_has_scripts_without_cookies(&programs) {
+        failed.push(format!(
+            "a solver that asks for a script with cookies: {why}"
+        ));
     }
     failed.iter().for_each(|why| println!("FAIL {why}"));
     println!(

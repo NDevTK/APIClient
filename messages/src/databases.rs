@@ -1,9 +1,9 @@
-//! Indexed Database API 3.0: what a page does to the databases of its storage key. That is a request (`Destination::Databases`) whose body is a `Does` and
+//! Indexed Database API 3.0: what a page does to the databases of its storage key. That is a request (`own::Own`) that has a `Does` and
 //! whose answer is a `Done`: it never leaves the zone, which has the databases and says who may do something to one. A page has the whole of one that it
 //! opened, and says what each transaction leaves changed. The words of a key and of a value are the renderers' own.
 
-use crate::field::{choice, record};
-use crate::{Bytes, Field, List, Piece, Request, Wrong};
+use crate::field::{choice, record, whole};
+use crate::{Bytes, Field, List, Request};
 
 /// The units of a text, two bytes each, the lower first.
 pub type Units = Bytes<{ 1 << 20 }>;
@@ -204,28 +204,6 @@ impl Does {
             does => does.clone(),
         }
     }
-
-    /// The bytes that the body of the request is.
-    pub fn bytes(&self) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        self.write(&mut bytes);
-        bytes
-    }
-
-    pub fn of(bytes: &[u8]) -> Result<Does, Wrong> {
-        Piece::whole(bytes)
-    }
 }
 
-impl Done {
-    /// The bytes that the body of the answer is.
-    pub fn bytes(&self) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        self.write(&mut bytes);
-        bytes
-    }
-
-    pub fn of(bytes: &[u8]) -> Result<Done, Wrong> {
-        Piece::whole(bytes)
-    }
-}
+whole!(Done);

@@ -1,5 +1,5 @@
 //! What sites keep in the profile, by the storage key of their documents: Storage Standard §4.5 "storage shelf", of which the caches of Service
-//! Workers §5.5 and the databases are there. A page asks for it by a request that never leaves (`Destination::Kept`), and `disk` has the files, on a thread of its own:
+//! Workers §5.5 and the databases are there. A page asks for it by a request that never leaves (`own::Own`), and `disk` has the files, on a thread of its own:
 //! no page waits for another's, and the session for none.
 
 mod databases;
@@ -11,8 +11,11 @@ use std::thread::JoinHandle;
 
 use apiclient_messages::caches::{Does, Done, Head};
 use apiclient_messages::databases::{Commit, Listed as InDatabases, Units};
+use apiclient_messages::own::Weighs;
+use apiclient_messages::service_workers::Asked;
 use apiclient_sandbox::os_crypt::StoreKey;
 use apiclient_sandbox::pump::Waker;
+use apiclient_seal::Lock;
 
 use crate::databases::Came;
 use disk::Disk;
@@ -38,7 +41,7 @@ pub enum Kept {
 pub enum Answer {
     /// To `asks`, of this number.
     Kept(u64, Kept),
-    /// To `asks_reply`: all of the reply that the entry has, for whom no page hears of it.
+    /// To `asks_reply` and `finds`: all of the reply that the entry has, for whom no page hears of it.
     Reply(u64, Option<(Head, Vec<u8>)>),
     /// To `lists_databases`.
     Databases(u64, Vec<InDatabases>),
@@ -46,6 +49,8 @@ pub enum Answer {
     Database(u64, Option<Commit>),
     /// To `keeps_database`.
     Committed(u64, Came),
+    /// To `weighs`.
+    Weighs(u64, Weighs),
     /// To `asks_workers` of this key: what `service_workers::kept` made of its registrations, or none where it has none.
     Workers(String, Option<Vec<u8>>),
 }
@@ -53,15 +58,19 @@ pub enum Answer {
 enum Ask {
     Does(u64, Asks),
     Reply(u64, String, u32),
+    Finds(u64, String, Option<String>, Box<Asked>),
     Workers(String),
     Databases(u64, String),
     Database(u64, String, Units),
     KeepsDatabase(u64, String, Units, Commit),
+    Weighs(u64, String),
     /// The registrations of the key are these from now on.
     KeepsWorkers(String, Option<Vec<u8>>),
     /// The person takes away all that the keys have of which this is true.
     Removes(Box<dyn Fn(&str) -> bool + Send>),
     Lists(Sender<Lists>),
+    /// See `Disk::locks`.
+    Locks(String, Lock),
     /// All goes, also what did not open, and what comes is by this key, or is not kept.
     Begins(Option<StoreKey>),
 }
@@ -99,6 +108,7 @@ impl SiteStore {
             while let Some(ask) = next(&asked, &mut disk) {
                 match ask {
                     Ask::Removes(is_its) => disk.removes(is_its),
+                    Ask::Locks(site, lock) => disk.locks(&site, lock),
                     Ask::Begins(key) => disk.begins_anew(key),
                     Ask::Lists(to) => {
                         // Nobody may look at it any more.
@@ -112,6 +122,14 @@ impl SiteStore {
                     Ask::Does(number, asks) => answers(Answer::Kept(number, disk.does(asks))),
                     Ask::Reply(number, key, entry) => {
                         answers(Answer::Reply(number, disk.reply(&key, entry)));
+                    }
+                    Ask::Finds(number, key, name, asked) => {
+                        let entry = disk.found(&key, name.as_deref(), &asked);
+                        let reply = entry.and_then(|entry| disk.reply(&key, entry));
+                        answers(Answer::Reply(number, reply));
+                    }
+                    Ask::Weighs(number, key) => {
+                        answers(Answer::Weighs(number, disk.weighs(&key)));
                     }
                     Ask::Databases(number, key) => {
                         answers(Answer::Databases(number, disk.lists_databases(&key)));
@@ -154,6 +172,20 @@ impl SiteStore {
         self.last
     }
 
+    /// The reply to this request that the cache of this name has, or the first of all that has one. The number that it has.
+    pub fn finds(&mut self, key: String, name: Option<String>, asked: Asked) -> u64 {
+        self.last += 1;
+        self.says(Ask::Finds(self.last, key, name, Box::new(asked)));
+        self.last
+    }
+
+    /// How much a key keeps. It has a number, as `asks` has.
+    pub fn weighs(&mut self, key: String) -> u64 {
+        self.last += 1;
+        self.says(Ask::Weighs(self.last, key));
+        self.last
+    }
+
     /// The names of the databases of a key. Each of these three has a number, as `asks` has.
     pub fn lists_databases(&mut self, key: String) -> u64 {
         self.last += 1;
@@ -184,6 +216,11 @@ impl SiteStore {
     /// All goes that the keys have of which this is true, once what was asked before is done.
     pub fn removes(&self, is_its: impl Fn(&str) -> bool + Send + 'static) {
         self.says(Ask::Removes(Box::new(is_its)));
+    }
+
+    /// The lock of a site stands so, once what was asked before is done.
+    pub fn locks(&self, site: &str, lock: Lock) {
+        self.says(Ask::Locks(site.to_owned(), lock));
     }
 
     /// All goes, also what did not open, once what was asked before is done.

@@ -165,7 +165,7 @@ impl<T: Field> Field for Box<T> {
 }
 
 /// A text of at most `N` bytes of UTF-8.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Str<const N: usize>(String);
 
 impl<const N: usize> Str<N> {
@@ -338,3 +338,21 @@ macro_rules! choice {
     };
 }
 pub(crate) use choice;
+
+/// Those that are the whole of a body, of a request (`own::Own`) or of an answer: the bytes of one, and what bytes say.
+macro_rules! whole {
+    ($($kind:ident)*) => {
+        $(impl $kind {
+            pub fn bytes(&self) -> Vec<u8> {
+                let mut bytes = Vec::new();
+                $crate::Field::write(self, &mut bytes);
+                bytes
+            }
+
+            pub fn of(bytes: &[u8]) -> Result<$kind, $crate::Wrong> {
+                $crate::Piece::whole(bytes)
+            }
+        })*
+    };
+}
+pub(crate) use whole;

@@ -5,6 +5,7 @@ use crate::emit::Emitter;
 use crate::error::SyntaxError;
 use crate::syntax::{Parser, Read};
 use renderer_base::{Text, Work};
+use std::task::Poll;
 
 /// What a step came to.
 #[derive(Debug, PartialEq, Eq)]
@@ -13,6 +14,25 @@ pub enum Step {
     More,
     Done(Program),
     Wrong(SyntaxError),
+}
+
+/// A pattern and its flags that are read for no more than whether they are a pattern: ECMAScript §13.2.7.1 Static Semantics: Early Errors.
+#[derive(Debug)]
+pub struct Checker(Parser);
+
+impl Checker {
+    pub fn new(pattern: Text, flags: Text) -> Checker {
+        Checker(Parser::new(pattern, flags))
+    }
+
+    /// Goes on until the work is used up or the answer stands.
+    pub fn step(&mut self, work: &mut Work) -> Poll<Result<(), SyntaxError>> {
+        match self.0.step(work) {
+            Read::More => Poll::Pending,
+            Read::Done(_) => Poll::Ready(Ok(())),
+            Read::Wrong(error) => Poll::Ready(Err(error)),
+        }
+    }
 }
 
 /// A pattern that is being compiled.

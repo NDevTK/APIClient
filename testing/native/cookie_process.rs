@@ -16,6 +16,7 @@ use apiclient_cookies::server::Server;
 use apiclient_cookies::{Carried, CookieStore, Kept};
 use apiclient_messages::cookies::{Partition, Place, Question, Sent, SiteName, Source};
 use apiclient_messages::{Str, frame};
+use apiclient_sandbox::secret::Secret;
 use apiclient_sandbox::{Role, lockdown, os_crypt};
 
 #[cfg(unix)]
@@ -28,8 +29,10 @@ const MODE: &str = "--stand-in";
 const BREAK: &[u8] = b"BREAK";
 /// The path of a request for which they are asked, over which one breaks.
 const BREAKS: &[u8] = b"/BREAK";
+/// The site that none of them closes.
+const BREAKING: &str = "break.test";
 
-/// The real process, but that it breaks as `mode` says over a cookie of that name and a request for that path.
+/// The real process, but that it breaks as `mode` says over a cookie of that name, a request for that path and the closing of that site.
 fn stand_in(mode: &str) -> ! {
     let mut locked = lockdown(Role::Cookies, &[]);
     let mut zone = Zone::new(locked.channel());
@@ -51,6 +54,7 @@ fn stand_in(mode: &str) -> ! {
         is_broken |= match &question {
             Question::Sets { cookie, .. } => cookie.starts_with(BREAK),
             Question::Carries { place, .. } => place.path.as_bytes() == BREAKS,
+            Question::Closes { site, .. } => &**site == BREAKING,
             _ => false,
         };
         if !is_broken {
@@ -249,6 +253,62 @@ fn the_file() {
     assert_eq!(header(&mut store, "shop.test"), "");
     assert!(store.troubles()[0].contains("(not opened 2)"));
     println!("ok    so is one that was changed: {}", store.troubles()[0]);
+}
+
+/// A site behind the person's password: only its key opens what the file has of it, and nobody else's cookies wait for that.
+fn the_password() {
+    let key = |of: u8| Secret::of(&mut [of; 32]);
+    let own = "login=kept-secret; cart=of-the-session";
+    for mode in [&[SWITCH][..], &[MODE, "ends"]] {
+        let profile = Profile::new("password");
+        let mut store = profile.store(mode, false);
+        sets(&mut store, "bank.test", b"login=kept-secret; Max-Age=9999");
+        sets(&mut store, "other.test", b"o=1; Max-Age=9999");
+        assert_eq!(store.opens("bank.test", key(1)), Ok(true));
+        sets(&mut store, "bank.test", b"cart=of-the-session");
+        if mode[0] == MODE {
+            // The process that goes on has the site open as well.
+            sets(&mut store, "evil.test", b"BREAK=1");
+        }
+        assert_eq!(header(&mut store, "bank.test"), own);
+        assert_eq!(store.closes("bank.test", false), Ok(()));
+        // What a late reply sets of a site that is locked is kept nowhere.
+        sets(&mut store, "bank.test", b"late=1; Max-Age=9999");
+        assert_eq!(header(&mut store, "bank.test"), "");
+        let sites = store.lists().expect("an answer");
+        let of = |site: &str| sites.iter().find(|of| &*of.site == site);
+        assert!(of("bank.test").expect("it has a block").is_locked);
+        assert_eq!(store.opens("bank.test", key(2)), Ok(false));
+        assert_eq!(store.opens("bank.test", key(1)), Ok(true));
+        assert_eq!(header(&mut store, "bank.test"), own);
+        // The browser ends while it is open.
+        store.ends();
+        drop(store);
+        let mut store = profile.store(&[SWITCH], false);
+        assert_eq!(header(&mut store, "bank.test"), "");
+        assert_eq!(header(&mut store, "other.test"), "o=1");
+        assert_eq!(store.opens("bank.test", key(1)), Ok(true));
+        assert_eq!(header(&mut store, "bank.test"), "login=kept-secret");
+        assert_eq!(store.closes("bank.test", true), Ok(()));
+        store.ends();
+        drop(store);
+        let mut store = profile.store(&[SWITCH], false);
+        assert_eq!(header(&mut store, "bank.test"), "login=kept-secret");
+    }
+    println!("ok    a password's site is open by its key alone, in the file too");
+    let profile = Profile::new("not-freed");
+    let mut store = profile.store(&[MODE, "ends"], false);
+    sets(&mut store, BREAKING, b"login=kept-secret; Max-Age=9999");
+    assert_eq!(store.opens(BREAKING, key(1)), Ok(true));
+    assert!(store.closes(BREAKING, true).is_err());
+    assert_eq!(header(&mut store, BREAKING), "login=kept-secret");
+    store.ends();
+    drop(store);
+    let mut store = profile.store(&[SWITCH], false);
+    assert_eq!(header(&mut store, BREAKING), "");
+    assert_eq!(store.opens(BREAKING, key(1)), Ok(true));
+    assert_eq!(header(&mut store, BREAKING), "login=kept-secret");
+    println!("ok    and stays behind it where the process ends as it is to be free");
 }
 
 fn the_zone() {
@@ -475,6 +535,7 @@ fn main() {
     }
     the_sandbox();
     the_file();
+    the_password();
     the_zone();
     the_hostile_site();
     the_hostile_page();

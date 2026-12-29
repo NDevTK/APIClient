@@ -5,7 +5,7 @@ use renderer_content::store::Name;
 use renderer_css::matching::{Elements, Matching};
 use renderer_css::pseudo::State;
 use renderer_css::selector::Selectors;
-use renderer_dom::{Attributes, Kind, Node, QName, Tree, flag, focus, node};
+use renderer_dom::{Attributes, Kind, Node, QName, Tree, flag, focus, node, pointed};
 use renderer_heap::{Heap, Mem, Ref, World};
 use renderer_html::{Html, Parser, Rest, Start};
 use renderer_js::store::Store;
@@ -168,6 +168,10 @@ impl Elements for Plain<'_> {
                 input && self.attribute(r, "checked").is_some()
             }
             State::Focus => focus::is(self.mem, r),
+            State::Hover => {
+                let over = pointed::over(self.mem, self.mem.get(r).owner());
+                pointed::is_around(self.store, self.mem, r, over)
+            }
             State::FocusWithin => focus::is_within(self.store, self.mem, r),
             _ => false,
         }

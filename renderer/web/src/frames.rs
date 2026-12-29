@@ -740,8 +740,8 @@ pub(crate) fn drop_requests(interpreter: &mut Interpreter<'_>, mem: &mut Mem, re
     let requests = *mem.get(window::site(interpreter, mem)).requests;
     for r in Vec::from_iter(requests.iter(mem)) {
         let r = request::request(r);
-        // What it did to its databases is for the other documents that have them too.
-        let is_shared = mem.get(r).purpose() == Use::Databases;
+        // What it did to its databases and locks is for the other documents that have them too.
+        let is_shared = [Use::Databases, Use::Locks].contains(&mem.get(r).purpose());
         if mem.get(r).realm == realm && !is_shared {
             request::orphans(interpreter, mem, r);
         }
@@ -1604,6 +1604,11 @@ pub fn retires(s: &mut Step<'_, '_>) -> Next {
 
 /// What the frame showed is gone, and its window is one that no script here sees into.
 fn goes_far(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
+    if mem.get(frame).element.is_none() {
+        // Its window had the name until now, and no container is here that has it.
+        let name = target_name(interpreter, mem, frame);
+        mem.edit(frame).name = Value::name(interpreter.store.name(&name).0);
+    }
     is_left(mem, frame);
     leaves_far(interpreter, mem, frame);
     let of = mem.edit(frame);

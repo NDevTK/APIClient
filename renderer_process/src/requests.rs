@@ -3,11 +3,14 @@
 use crate::caches;
 use crate::databases;
 use crate::images::Files;
+use crate::locks;
 use crate::service_workers;
 use crate::sockets::Socket;
-use crate::visit::timing;
+use crate::visit::{routed, timing};
 use apiclient_messages::caches::Done;
 use apiclient_messages::databases::Done as DatabaseDone;
+use apiclient_messages::locks::Done as LockDone;
+use apiclient_messages::own::{Own as ToZone, Weighs as Weighed};
 use apiclient_messages::service_workers::{Done as Serves, Registration};
 use apiclient_messages::streams::{Comes as Told, Ends as Ended, Wants as How};
 use apiclient_messages::visit::{Owner, Size, Zoom};
@@ -21,10 +24,20 @@ use renderer_solver::caches::Does;
 use renderer_solver::service_workers::Registration as Known;
 use renderer_solver::{
     Answer, Ask, Came, Client as From, Comes, Destination as For, Ends, Filter as Seen, Heard,
-    Load, Reply, Says, Sent, Sizes, Wants, fragment_of,
+    Load, Own, Reply, Says, Sent, Sizes, Wants, Weighs, fragment_of,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
+
+/// Of which module of `apiclient_messages` a `Done` is.
+#[derive(Clone, Copy)]
+enum Of {
+    Caches,
+    Workers,
+    Databases,
+    Locks,
+    Weighs,
+}
 
 /// A request that has no answer yet.
 struct Open {
@@ -38,10 +51,8 @@ struct Open {
     image: Option<String>,
     is_frames: bool,
     is_media: bool,
-    /// Whether its answer is a `caches::Done`, a `service_workers::Done` or a `databases::Done`.
-    is_kept: bool,
-    is_served: bool,
-    is_database: bool,
+    /// Which `Done` its answer is, if one.
+    done: Option<Of>,
     /// The answer as far as it came, and what `Violates` said of it.
     reply: Reply,
     violates: Vec<u32>,
@@ -133,18 +144,21 @@ impl Requests {
             by.expect("a sheet or a script was asked for ahead of what it names")
         });
         let document = self.document(page, ask.sent.document);
-        let kept = ask.sent.kept.as_ref();
-        let kept = kept.map(|kept| caches::does(kept, |of| self.number(page, of - 1)));
-        let serves = ask.sent.serves.as_ref().map(service_workers::does);
+        let own = ask.sent.own.as_ref().map(|own| match own {
+            Own::Caches(does) => {
+                let does = caches::does(does, |of| self.number(page, of - 1));
+                does.map(|does| ToZone::Caches { does })
+            }
+            Own::Workers(does) => service_workers::does(does).map(|does| ToZone::Workers { does }),
+            Own::Databases(does) => databases::does(does).map(|does| ToZone::Databases { does }),
+            Own::Locks(does) => locks::does(does).map(|does| ToZone::Locks { does }),
+            Own::Weighs => Some(ToZone::Weighs),
+        });
         let ahead = ask.sent.ahead_of.map(service_workers::goes_ahead);
-        let serves = serves.or(ahead.map(Some));
-        let database = ask.sent.databases.as_ref().map(databases::does);
-        let own = kept.map(|does| does.map(|does| does.bytes()));
-        let own = own.or(serves.map(|does| does.map(|does| does.bytes())));
-        let own = own.or(database.map(|does| does.map(|does| does.bytes())));
+        let own = own.or(ahead.map(|does| Some(ToZone::Workers { does })));
         let body = match own {
             Some(None) => return Asks::Unsaid,
-            Some(own) => own,
+            Some(Some(own)) => Some(own.bytes()),
             None => ask.sent.body.clone(),
         };
         let Some(messages) = asking(document, (request, by), ask, body.as_deref()) else {
@@ -160,9 +174,15 @@ impl Requests {
             image,
             is_frames: ask.sent.destination == For::Frame,
             is_media: matches!(ask.sent.destination, For::Audio | For::Video),
-            is_kept: matches!(&ask.sent.kept, Some(does) if !matches!(does, Does::Reads(_))),
-            is_served: ask.sent.serves.is_some(),
-            is_database: ask.sent.databases.is_some(),
+            done: match &ask.sent.own {
+                // The bytes of a body.
+                None | Some(Own::Caches(Does::Reads(_))) => None,
+                Some(Own::Caches(_)) => Some(Of::Caches),
+                Some(Own::Workers(_)) => Some(Of::Workers),
+                Some(Own::Databases(_)) => Some(Of::Databases),
+                Some(Own::Locks(_)) => Some(Of::Locks),
+                Some(Own::Weighs) => Some(Of::Weighs),
+            },
             served: Vec::new(),
             registration: None,
             reply: Reply::default(),
@@ -325,6 +345,7 @@ impl Requests {
             let load = Load {
                 timing: load.timing.as_ref().map(timing),
                 worker: f64::from(load.worker) / 10.0,
+                routed: routed(&load.routed),
                 kind: load.kind.to_string(),
                 status: load.status,
                 sizes: Sizes {
@@ -474,19 +495,33 @@ impl Requests {
                         })
                     }
                     End::Whole if open.is_media => played(&open.reply),
-                    End::Whole if open.is_kept => {
-                        let done = Done::of(&open.reply.body);
-                        Answer::Kept(caches::done(done.expect("the zone says what came of it")))
-                    }
-                    End::Whole if open.is_database => {
-                        let done = DatabaseDone::of(&open.reply.body);
-                        let done = done.expect("the zone says what came of it");
-                        Answer::Databases(databases::done(&done))
-                    }
-                    End::Whole if open.is_served => {
-                        let done = Serves::of(&open.reply.body);
-                        let done = done.expect("the zone says what came of it");
-                        Answer::Served(service_workers::done(&done))
+                    End::Whole if let Some(of) = open.done => {
+                        let (body, is_said) = (&open.reply.body, "the zone says what came of it");
+                        match of {
+                            Of::Caches => {
+                                Answer::Kept(caches::done(Done::of(body).expect(is_said)))
+                            }
+                            Of::Workers => {
+                                let done = Serves::of(body).expect(is_said);
+                                Answer::Served(service_workers::done(&done))
+                            }
+                            Of::Databases => {
+                                let done = DatabaseDone::of(body).expect(is_said);
+                                Answer::Databases(databases::done(&done))
+                            }
+                            Of::Weighs => {
+                                let of = Weighed::of(body).expect(is_said);
+                                Answer::Weighs(Weighs {
+                                    caches: of.caches,
+                                    databases: of.databases,
+                                    workers: of.workers,
+                                    room: of.room,
+                                })
+                            }
+                            Of::Locks => {
+                                Answer::Locks(locks::done(&LockDone::of(body).expect(is_said)))
+                            }
+                        }
                     }
                     End::Whole => Answer::Reply(Reply {
                         violates: open.violates,
@@ -569,9 +604,7 @@ fn asking(
         frame,
         loads: _,
         says: _,
-        kept: _,
-        serves: _,
-        databases: _,
+        own: _,
         ahead_of: _,
         referrer,
         wants,
@@ -659,10 +692,8 @@ fn asking(
             For::Worker => Destination::Worker,
             For::SharedWorker => Destination::SharedWorker,
             For::ServiceWorker => Destination::ServiceWorker,
-            For::Serves => Destination::Serves,
             For::Report => Destination::Report,
-            For::Kept => Destination::Kept,
-            For::Databases => Destination::Databases,
+            For::Own => Destination::Own,
             For::Document => unreachable!("a page leaves for a document"),
         },
         by,

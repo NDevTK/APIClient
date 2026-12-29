@@ -44,26 +44,30 @@ const server = createServer((req, res) => {
   });
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
-const { put, click, places, isBare, first, text, close } = panelWindow(args.host, `http://127.0.0.1:${server.address().port}/`);
+const { put, click, places, isBare, first, text, shows, close } = panelWindow(args.host, `http://127.0.0.1:${server.address().port}/`);
 const rows = [];
 const holds = (name, is, said = '') => { rows.push(!!is); console.log(`  ${is ? 'PASS' : 'FAIL'} ${name}${is ? '' : ` (${said || 'it does not'})`}`); };
 holds('the solver has the request that the page did not make', await until(() => /@RECORD [^\n]*\/api\/pay/.test(text()), 60000));
 // Nobody clicks on what is not there yet.
 await until(async () => !await isBare([780, TOP + 10, 1000, TOP + 32]));
 click([890, TOP + 20]);
-holds('the list has rows', await until(async () => !await isBare([780, TOP + 120, 1380, TOP + 340])));
+/* The page's own request stands first, by itself at times: the one that is meant is the second. */
+const SECOND = [780, TOP + 220, 1380, TOP + 520];
+holds('the list has both requests', await until(async () => !await isBare(SECOND)));
 click([950, TOP + 66]);
-put(...type('pay'));
-holds('the filter leaves the request alone', await until(async () => await isBare([780, TOP + 220, 1380, TOP + 520]) && !await isBare([780, TOP + 130, 1380, TOP + 170])));
+put(...type('/api/pay'));
+holds('the filter leaves the one with this address', await until(async () => await isBare(SECOND) && !await isBare([780, TOP + 130, 1380, TOP + 170])));
 click([950, TOP + 151]);
 const button = [762, TOP + 100, 1384, TOP + 145];
 const opens = await first(BLUE, 20, button);
 holds('its detail can be sent', opens);
 if (opens) click(opens);
+else console.log(await shows());
 // The headers, and then the body: its amount is the first of that.
 let seen = [];
 const fields = await until(async () => { seen = await places(FIELD, 8); return seen.length >= 6 && seen; });
 holds('the form has a field for each value', fields, `${JSON.stringify(seen)}, and the button that is meant first is at ${JSON.stringify(await first(BLUE, 20, button))}, pressed at ${JSON.stringify(opens)}`);
+if (opens && !fields) console.log(await shows());
 if (fields) {
   click(fields[3]);
   put('key End End 35', ...Array(8).fill('key Backspace Backspace 8'), ...type('25'), 'key Enter Enter 13');

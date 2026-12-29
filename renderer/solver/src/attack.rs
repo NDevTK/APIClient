@@ -41,10 +41,25 @@ pub(crate) struct Attack {
     turn: usize,
     /// Whether one of them before was given up without a proof that no text brings it there.
     is_open: bool,
+    /// It fired already with so many steps, and is to with fewer: see `shorter`.
+    pub shorter: Option<usize>,
     pub rank: Rank,
 }
 
 impl Attack {
+    /// The same program at the same place, on a path that has fewer steps.
+    pub(crate) fn again(&self, shorter: usize) -> Attack {
+        Attack {
+            number: self.number,
+            payload: self.payload.clone(),
+            of: self.of.clone(),
+            turn: self.turn,
+            is_open: self.is_open,
+            shorter: Some(shorter),
+            rank: self.rank.clone(),
+        }
+    }
+
     pub fn count_acts(&self) -> usize {
         self.of.way.count_acts()
     }
@@ -213,7 +228,8 @@ struct SentFrom {
 #[derive(Default)]
 pub(crate) struct Sites {
     /// What this loses: of two cuts of one source at one call with the same callers, the first that fires is stated alone.
-    fired: HashSet<Rc<Site>>,
+    /// With how many steps each fired at the least.
+    fired: HashMap<Rc<Site>, usize>,
     /// The requests to the attacker's server that were stated.
     sent: HashSet<SentFrom>,
     /// Those that bring nothing: the method, the source that the address is read from, and where in that it begins.
@@ -431,7 +447,7 @@ impl Explorer<'_> {
             given: here.way.given() > 0,
         };
         let asked = set.iter().map(|of| of.facts.clone()).collect();
-        if self.sites.fired.contains(&site) || !self.sites.is_new(tried, asked) {
+        if self.sites.fired.contains_key(&site) || !self.sites.is_new(tried, asked) {
             return;
         }
         let way = Rc::new(way);
@@ -459,6 +475,7 @@ impl Explorer<'_> {
             }),
             turn: 0,
             is_open: false,
+            shorter: None,
             rank,
         });
     }
@@ -493,13 +510,16 @@ impl Explorer<'_> {
     /// The sinks that a text of an attacker's reaches and where no program was found, though nothing proves that there is none.
     pub(crate) fn open_sinks(&self) -> impl Iterator<Item = &'static str> {
         let open = self.sites.open.iter();
-        let open = open.filter(|(site, _)| !self.sites.fired.contains(*site));
+        let open = open.filter(|(site, _)| !self.sites.fired.contains_key(*site));
         open.map(|(_, sink)| sink.name())
     }
 
     /// Whether another attack on the same use ran its program by now.
     pub(crate) fn is_moot(&self, attack: &Attack) -> bool {
-        self.sites.fired.contains(&attack.of.site)
+        match &attack.shorter {
+            None => self.sites.fired.contains_key(&attack.of.site),
+            Some(than) => self.sites.fired.get(&attack.of.site) != Some(than),
+        }
     }
 
     /// Seeks a text of the source that brings the attack's to its place.
@@ -633,8 +653,18 @@ impl Explorer<'_> {
             return true;
         }
         if let Some(finding) = finding {
-            self.sites.fired.insert(attack.of.site.clone());
+            let count = finding.steps.len();
+            if attack.shorter.is_some_and(|than| count >= than) {
+                return true;
+            }
+            self.sites.fired.insert(attack.of.site.clone(), count);
             self.findings.push(finding);
+            self.tries_shorter(here, |rank| {
+                Aim::attack(Attack {
+                    rank,
+                    ..attack.again(count)
+                })
+            });
             return true;
         }
         false

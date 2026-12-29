@@ -5,27 +5,25 @@
 //! children against those that it had when its style was made. An element that left the tree is forgotten with all that was in it.
 
 use crate::containers;
-use crate::invalidation::{Above, Asks, Counted, Reach, Subjects, Ways};
+use crate::invalidation::{Above, Asks, Counted, Invalidation, Reach, Subjects, Ways};
 use crate::matching::Matching;
 use crate::memo::Own;
 use crate::motion;
 use crate::pseudo::State;
 use crate::resolver::{Entry, Made, Maker, Resolver, Subject, may_ask, split};
-use crate::rule_set::Context;
 use crate::rules::{Around, Difference, Filter, Found, Key, Rules};
 use crate::scopes::{self, Scopes, Sets};
 use crate::selector::Simple;
 use crate::selector_parser::lowered;
 use crate::style::Style;
+use crate::variables::Variables;
 use renderer_base::Work;
 use renderer_base::hash::Seeded;
 use renderer_content::store::{Name, Store};
 use renderer_dom::{Attributes, Kind, Node, QName, Tree, node, shadow};
 use renderer_heap::{Derived, Heap, Mem, Ref};
-use renderer_js::object::Class;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::hash::BuildHasher;
 use std::sync::Arc;
 use std::task::Poll;
 
@@ -82,8 +80,9 @@ const TOLD: usize = 1 << 14;
 /// What of the changes was not followed up yet.
 #[derive(Clone, Default)]
 pub(crate) struct Round {
-    /// Those that a change was of.
+    /// Those that a change was of, and those of which nothing but whether the pointer is there is another.
     nodes: Vec<Ref<Node>>,
+    pointed: Vec<Ref<Node>>,
     /// Those that left their place, each with what was in it.
     gone: Vec<Ref<Node>>,
     walks: Vec<Walk>,
@@ -105,11 +104,8 @@ pub(crate) struct Round {
     come: HashSet<Ref<Node>, Seeded>,
     /// Those whose children were all asked what they are by a change beside them.
     beside: HashSet<Ref<Node>, Seeded>,
-    /// Found as the first change is looked at, and which of its trees will be walked.
-    hosts: Option<Arc<Hosts>>,
-    hosted: HashSet<Ref<Node>, Seeded>,
-    /// Elements whose boxes may be others, or none where all may be.
-    told: Vec<Ref<Node>>,
+    /// See `Resolver::take_told`: none where the boxes of all may be others.
+    told: Told,
     is_all_told: bool,
     /// Elements that may begin to move, each with the style that it had at the last style change event, if it had one.
     pub moved: HashMap<Ref<Node>, Option<Arc<Style>>, Seeded>,
@@ -120,48 +116,18 @@ pub(crate) struct Round {
     pub counts: [u32; 2],
 }
 
-/// The shadow trees whose rules ask of what is around their hosts.
-struct Hosts {
-    /// Each with the number of its rules.
-    trees: Vec<(Ref<Node>, u16)>,
-    /// Of each host and each that is around one, the places of the trees among these.
-    around: HashMap<Ref<Node>, Vec<u32>, Seeded>,
-    asks: Context,
+/// Elements whose boxes may be others.
+#[derive(Clone, Default, Debug)]
+pub struct Told {
+    pub changed: Vec<Ref<Node>>,
+    /// Those of which nothing is another but their own style, the custom properties aside: they have boxes for the same pseudo-elements.
+    pub restyled: Vec<Ref<Node>>,
 }
 
-impl Hosts {
-    fn of(rules: &Scopes, mem: &Mem) -> Hosts {
-        let is_shadow = |(root, _): &(Ref<Node>, u16)| mem.get(*root).is_a(Kind::Fragment);
-        let trees: Vec<_> = rules.contexts().filter(is_shadow).collect();
-        let mut around: HashMap<Ref<Node>, Vec<u32>, Seeded> = HashMap::default();
-        let mut asks = Context::default();
-        for (at, (root, set)) in trees.iter().enumerate() {
-            let above = |r: &Ref<Node>| match mem.get(*r).parent().some() {
-                None if mem.get(*r).is(Class::ShadowRoot) => Some(mem.get(*r).host()),
-                parent => parent,
-            };
-            for r in std::iter::successors(Some(mem.get(*root).host()), above) {
-                around.entry(r).or_default().push(at as u32);
-            }
-            asks.add(&rules.get(*set).context);
-        }
-        Hosts {
-            trees,
-            around,
-            asks,
-        }
-    }
-
-    /// A number for what is asked of the element.
-    fn facts(&self, of: Matching<'_>, r: Ref<Node>) -> u64 {
-        let all = Attributes::all(of.mem, node::attributes(of.mem, r));
-        let all = all.map(|(name, value)| (lowered(of.store, name.local_name(of.store)), value));
-        let all = all.filter(|(name, _)| self.asks.names.contains(name));
-        let one = |(name, value)| {
-            let text = renderer_js::text::whole(of.store, of.mem, value).to_string();
-            Seeded::default().hash_one((name, text))
-        };
-        all.map(one).fold(0, u64::wrapping_add)
+impl Told {
+    pub fn all(mut self) -> Vec<Ref<Node>> {
+        self.changed.append(&mut self.restyled);
+        self.changed
     }
 }
 
@@ -285,12 +251,16 @@ impl Round {
     }
 
     pub(crate) fn tell(&mut self, r: Ref<Node>) {
-        if self.told.len() >= TOLD {
+        self.tell_as(r, |told| &mut told.changed);
+    }
+
+    fn tell_as(&mut self, r: Ref<Node>, to: fn(&mut Told) -> &mut Vec<Ref<Node>>) {
+        if self.told.changed.len() + self.told.restyled.len() >= TOLD {
             self.is_all_told = true;
-            self.told.clear();
+            self.told = Told::default();
         }
         if !self.is_all_told {
-            self.told.push(r);
+            to(&mut self.told).push(r);
         }
     }
 
@@ -314,6 +284,7 @@ impl Round {
 
     fn is_done(&self) -> bool {
         self.nodes.is_empty()
+            && self.pointed.is_empty()
             && self.asked.is_empty()
             && self.gone.is_empty()
             && self.walks.is_empty()
@@ -341,8 +312,6 @@ impl Resolver {
         round.walks.iter_mut().for_each(|walk| walk.at = None);
         round.climbed.clear();
         round.beside.clear();
-        round.hosts = None;
-        round.hosted.clear();
         let mut seen: HashSet<Ref<Node>, Seeded> = round.nodes.iter().copied().collect();
         let new = nodes.into_iter().filter(|r| seen.insert(*r));
         round.nodes.extend(new);
@@ -350,10 +319,34 @@ impl Resolver {
 
     /// Of these nothing changed but their `style` attribute, which no rule asks, or what animations make of them: they keep their rules.
     pub fn restyled(&mut self, nodes: impl IntoIterator<Item = Ref<Node>>) {
-        for r in nodes {
-            self.round.tell(r);
-            self.mark(r, false);
+        nodes.into_iter().for_each(|r| self.mark(r, false));
+    }
+
+    /// Of these nothing changed but whether the pointer is over them or presses them. Where no rule goes up from what it is in, only those are
+    /// matched again whose rules ask for that, and whom it reaches by it.
+    pub fn pointed(
+        &mut self,
+        (store, mem): (&Store, &Mem),
+        rules: &Scopes,
+        document: Ref<Node>,
+        nodes: impl IntoIterator<Item = Ref<Node>>,
+    ) {
+        let goes_up = |of: &Invalidation| {
+            !(of.above.is_empty() && of.before.is_empty() && of.anywhere.is_empty())
+        };
+        let is_mere = !node::has_shadows(mem, document) && !rules.document().ways().any(goes_up);
+        let is_one = |r: &Ref<Node>| {
+            is_mere
+                && mem.stands(*r)
+                && self.entries.get(*r).is_some()
+                && !is_of_control(store, mem, *r)
+        };
+        let (own, others): (Vec<_>, Vec<_>) = nodes.into_iter().partition(is_one);
+        if !others.is_empty() {
+            self.changed(others);
         }
+        self.now = None;
+        self.round.pointed.extend(own);
     }
 
     /// The document goes by these rules from now on, which differ by that from those before.
@@ -429,7 +422,7 @@ impl Resolver {
 
     /// The elements whose styles, children or attributes are others since this was asked last, or none where all may be. Those that
     /// left the tree are among them. It is asked once `follow` is ready.
-    pub fn take_told(&mut self) -> Option<Vec<Ref<Node>>> {
+    pub fn take_told(&mut self) -> Option<Told> {
         debug_assert!(self.round.is_done(), "the changes are followed up first");
         let told = std::mem::take(&mut self.round.told);
         let is_all = std::mem::take(&mut self.round.is_all_told);
@@ -536,6 +529,11 @@ impl Resolver {
                     self.look(rules, of, r);
                 }
                 work.charge(8);
+            } else if let Some(r) = self.round.pointed.pop() {
+                if of.mem.stands(r) && self.entries.get(r).is_some() {
+                    self.look_by_states(rules, of, r);
+                }
+                work.charge(8);
             } else if let Some(r) = self.round.asked.pop() {
                 if of.mem.stands(r) {
                     self.asks(rules, of, r);
@@ -573,8 +571,6 @@ impl Resolver {
         self.round.anew = false;
         self.round.climbed.clear();
         self.round.beside.clear();
-        self.round.hosts = None;
-        self.round.hosted.clear();
         self.round.changed = Asks::default();
         self.round.come.clear();
         Poll::Ready(())
@@ -603,7 +599,6 @@ impl Resolver {
                 .extend(within.iter().flat_map(|all| all.iter()));
             self.entries.remove(r);
             self.sizes.remove(r);
-            self.facts.remove(r);
         }
     }
 
@@ -934,26 +929,9 @@ impl Resolver {
         let own = node::shadow(of.mem, r).some();
         let own = own.and_then(|root| Some((root, rules.of_tree(root)?)));
         let own = own.filter(|(_, set)| rules.get(*set).asks_host);
-        let hosts = self.round.hosts.clone();
-        let hosts = hosts.unwrap_or_else(|| Arc::new(Hosts::of(rules, of.mem)));
-        self.round.hosts = Some(hosts.clone());
-        let below = hosts.around.get(&r);
-        let (was, now) = (
-            self.facts.get(r).copied(),
-            below.map(|_| hosts.facts(of, r)),
-        );
-        match now {
-            Some(now) if was != Some(now) => *self.facts.entry(r, || now) = now,
-            None if was.is_some() => self.facts.remove(r),
-            _ => {}
-        }
-        let below = below.filter(|_| hosts.asks.is_open || was != now);
-        let below = below.into_iter().flatten();
-        let below = below.map(|at| hosts.trees[*at as usize]);
-        for (root, set) in own.into_iter().chain(below) {
-            if !self.round.hosted.insert(root) {
-                continue;
-            }
+        let contexts = rules.contexts();
+        let contexts = contexts.filter(|(root, _)| of.mem.get(*root).is_a(Kind::Fragment));
+        for (root, set) in own.into_iter().chain(contexts) {
             let sets = children(of.mem, root);
             let Some(first) = sets.first() else {
                 continue;
@@ -1316,7 +1294,7 @@ impl Resolver {
         let parent = shadow::around(of.store, of.mem, r).and_then(|r| self.entries.get(r));
         let around = parent.map(|entry| entry.passed.clone());
         let parent = parent.map(|entry| entry.style.clone());
-        let root = self.root_style(of.mem, r);
+        let root = self.root_of(of.mem, r);
         let (own, pseudo) = if matches {
             if self.now != Some(r) {
                 self.gather.begin(rules, of, &self.entries, r);
@@ -1383,7 +1361,13 @@ impl Resolver {
                 }
             }
         }
-        if !is_same || pseudo != old.pseudo {
+        // A pseudo-element may have no box by what a custom property says, and have one by another value.
+        let is_merely_styled = pseudo == old.pseudo
+            && Variables::are_same(&style.variables, &old.style.variables)
+            && Variables::are_same(&style.alone, &old.style.alone);
+        if is_merely_styled && !is_same {
+            self.round.tell_as(r, |told| &mut told.restyled);
+        } else if !is_same || pseudo != old.pseudo {
             self.round.tell(r);
         }
         if !is_same && !containers::is_alike(&style, &old.style) {

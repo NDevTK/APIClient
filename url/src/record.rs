@@ -43,6 +43,14 @@ impl Record {
         matches!(self.path, Path::Opaque(_))
     }
 
+    /// §4.5 "URL path serializing".
+    pub fn path_text(&self) -> String {
+        match &self.path {
+            Path::Opaque(path) => path.clone(),
+            Path::List(list) => list.iter().flat_map(|segment| ["/", segment]).collect(),
+        }
+    }
+
     /// Shorten a url's path.
     pub fn shorten(&mut self) {
         let is_file = self.scheme == "file";

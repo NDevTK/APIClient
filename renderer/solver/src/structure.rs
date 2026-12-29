@@ -7,7 +7,7 @@ use crate::protobuf;
 use crate::record::{Body, Entry, Kind, Node, Run, Runs, Value};
 use crate::way::Way;
 use renderer_js::spot::Sort;
-use renderer_js::store::Name;
+use renderer_js::store::{Name, Store};
 use std::cmp::Reverse;
 
 /// A unit of the text, or a part without any, and the number of its run.
@@ -98,12 +98,13 @@ pub(crate) fn read(kind: String, mut runs: Runs, bytes: Option<&[Option<String>]
         if let Some(entries) = entries {
             return Body::Form { kind, entries };
         }
+    } else if let Some(nodes) = json(&bits, &Made(&runs), is_json) {
+        // A script that names no type, or that of a form, may send it all the same.
+        let nodes = without_unnamed(nodes);
+        return Body::Json { kind, nodes };
     } else if essence == "application/x-www-form-urlencoded" {
         let entries = fields(&bits, &Made(&runs));
         return Body::Form { kind, entries };
-    } else if let Some(nodes) = json(&bits, &Made(&runs), is_json) {
-        let nodes = without_unnamed(nodes);
-        return Body::Json { kind, nodes };
     }
     Body::Text { kind, runs }
 }
@@ -325,7 +326,7 @@ fn without_unnamed(nodes: Vec<Node>) -> Vec<Node> {
 /// Residual: which object the copy is, is not known. The next diff that keeps where an object's members were copied from says it of that one.
 /// Absence shows as: an empty object that the page's code made is called open beside an argument whose members went elsewhere, and what a page
 /// takes out of an argument and puts beside a copy of all others, as in `{id, ...others}`, is missing in the body.
-pub(crate) fn with_open(body: Body, names: &[Name], way: &Way) -> Body {
+pub(crate) fn with_open(store: &Store, body: Body, names: &[Name], way: &Way) -> Body {
     let Body::Json { kind, mut nodes } = body else {
         return body;
     };
@@ -333,20 +334,25 @@ pub(crate) fn with_open(body: Body, names: &[Name], way: &Way) -> Body {
         let is_none =
             wanted.held.is_further && wanted.yes && wanted.what == Asks::Is(Sort::Nothing);
         let source = wanted.held.sources().next().filter(|_| is_none)?;
-        way.source(source).filter(|of| of.is_made)?;
+        let is_made = way.source(source)?.is_made;
         let (above, _) = wanted.held.pointer.rsplit_once('/')?;
-        Some((above, source))
+        Some((above, source, is_made))
     });
     let mut gone_through: Vec<_> = gone_through.collect();
-    gone_through.sort_unstable_by_key(|(above, source)| (Reverse(above.len()), *above, source.0));
+    gone_through
+        .sort_unstable_by_key(|(above, source, _)| (Reverse(above.len()), *above, source.0));
     gone_through.dedup();
+    // One that the solver sent has a text of its own.
+    let is_sent = |source| way.has_acts() && store.text(source).to_string().starts_with("message ");
     // Those that stand in others come first, so that an object is empty by its turn that has no field.
-    for (above, source) in gone_through {
+    for (above, source, is_made) in gone_through {
         let of = Caller {
             way,
             names,
             source,
             above,
+            is_made,
+            is_sent: is_sent(source),
         };
         let mut holders: Vec<usize> = Vec::new();
         let mut found = None;
@@ -359,24 +365,30 @@ pub(crate) fn with_open(body: Body, names: &[Name], way: &Way) -> Body {
             holders.push(i);
         }
         let is_empty = |node: &Node| matches!(node.value, Value::Object { count: 0, .. });
-        let at = found
-            .or_else(|| nodes.iter().position(is_empty))
-            .unwrap_or(0);
-        if let Value::Object { is_open, .. } = &mut nodes[at].value {
-            *is_open = true;
-            leave_out(&mut nodes, at, |node| of.is_only_asked(node));
+        // What was given has the members that it has, unless the path took it for one with more.
+        let any = || nodes.iter().position(is_empty).unwrap_or(0);
+        let Some(at) = found.or_else(|| is_made.then(any)) else {
+            continue;
+        };
+        if matches!(nodes[at].value, Value::Object { .. }) {
+            let is_less = leave_out(&mut nodes, at, |node| of.is_only_asked(node));
+            if let Value::Object { is_open, .. } = &mut nodes[at].value {
+                *is_open |= is_made || is_less;
+            }
         }
     }
     Body::Json { kind, nodes }
 }
 
-/// An object that nobody has, and whose members the page went through: a caller's, or one in a reply that was made up.
+/// An object whose members the page went through. `is_made`: nobody has it, as a caller's, or one in a reply that was made up.
 struct Caller<'w> {
     way: &'w Way,
     names: &'w [Name],
     source: Name,
     /// Where it stands in the source, as a JSON Pointer.
     above: &'w str,
+    is_made: bool,
+    is_sent: bool,
 }
 
 impl Caller<'_> {
@@ -398,12 +410,13 @@ impl Caller<'_> {
         held.pointer == place && held.sources().next() == Some(self.source)
     }
 
-    /// Whether the page asked for a member of this name.
+    /// Whether the page asked for a member of this name, which one that was given has whatever was asked: then as a further one.
     fn is_asked(&self, name: Option<&Runs>) -> bool {
         let name = name.into_iter().flatten().map(|run| run.text.as_deref());
         let name: Option<String> = name.collect();
         self.way.values.iter().any(|wanted| {
-            let is_its = wanted.held.sources().next() == Some(self.source);
+            let is_its = wanted.held.sources().next() == Some(self.source)
+                && (self.is_made || wanted.held.is_further);
             is_its && self.member(&wanted.held.pointer) == name
         })
     }
@@ -417,7 +430,7 @@ impl Caller<'_> {
     }
 
     /// Whether the member says no more than that something asked for it. One that the page asked for by no name, but as a further one, says so
-    /// whatever its name was led to.
+    /// whatever its name was led to, and so does one that the solver's own text has and nothing asked for.
     fn is_only_asked(&self, node: &Node) -> bool {
         let runs = match &node.value {
             Value::Leaf { runs, .. } => runs,
@@ -432,19 +445,28 @@ impl Caller<'_> {
                 let all = self.way.values.iter();
                 all.filter(|wanted| self.is_at(&wanted.held, place))
             };
-            let texts = self.way.sources.iter();
-            let mut texts = texts
-                .filter(|of| (of.within.as_deref()).is_some_and(|held| self.is_at(held, place)));
-            let is_further = asked().any(|wanted| wanted.held.is_further);
+            let texts = || {
+                let all = self.way.sources.iter();
+                let within = all.filter_map(|of| Some((of, of.within.as_deref()?)));
+                within.filter(|(_, held)| self.is_at(held, place))
+            };
+            let is_further = asked().any(|wanted| wanted.held.is_further)
+                || texts().any(|(_, held)| held.is_further);
             let is_compared = asked().any(|wanted| wanted.is_literal())
-                || texts.any(|of| of.facts.iter().any(|fact| fact.is_literal()));
-            is_further || self.member(place) == name && !is_compared
+                || texts().any(|(of, _)| of.facts.iter().any(|fact| fact.is_literal()));
+            // Each value that the body has is a source by now, whether it was asked for or not.
+            let is_unnamed = asked().next().is_none() && texts().all(|(of, _)| of.facts.len() == 0);
+            let of = self.way.source(self.source);
+            let is_solvers = self.is_sent || of.is_some_and(|of| of.is_made || of.held != of.visit);
+            is_further
+                || is_unnamed && is_solvers
+                || self.is_made && self.member(place) == name && !is_compared
         })
     }
 }
 
-/// Leaves the members of the object at this place out of which that is so, with all that stands in them.
-fn leave_out(nodes: &mut Vec<Node>, at: usize, is_out: impl Fn(&Node) -> bool) {
+/// Leaves the members of the object at this place out of which that is so, with all that stands in them. Whether there was one.
+fn leave_out(nodes: &mut Vec<Node>, at: usize, is_out: impl Fn(&Node) -> bool) -> bool {
     let depth = nodes[at].depth;
     let end = nodes[at + 1..].iter().position(|node| node.depth <= depth);
     let end = end.map_or(nodes.len(), |end| at + 1 + end);
@@ -463,6 +485,7 @@ fn leave_out(nodes: &mut Vec<Node>, at: usize, is_out: impl Fn(&Node) -> bool) {
     if let Value::Object { count, .. } = &mut nodes[at].value {
         *count -= left_out;
     }
+    left_out > 0
 }
 
 /// Percent-decodes a text, where a `+` is a space if so. The bytes of what is no UTF-8 are what stands for one that is none.

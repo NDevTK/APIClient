@@ -9,7 +9,7 @@ use super::keyframes::{Point, points};
 use super::timing::Phase;
 use super::{PLAYS, State, at, cell, effect, keyframes, of, rate, state, target, timing};
 use crate::boxes::{self, Rect, View};
-use crate::intersection::{self, Sides};
+use crate::intersection::{self, Clips, Sides};
 use crate::select::Answers;
 use crate::sheets::Styled;
 use crate::view::rects_of;
@@ -113,10 +113,12 @@ pub fn next(
     }
     boxes::view(interpreter, mem, styled, |view| {
         let view = view?;
+        let mut clips = Clips::default();
         all.retain(|(_, target, animation)| {
-            is_seen(store, mem, (&view, styled), (*target, *animation), faces)
+            let by = (faces as &mut dyn Faces, &mut clips);
+            is_seen(store, mem, (&view, styled), (*target, *animation), by)
         });
-        drawings.retain(|(_, own)| is_drawing_seen(mem, &view, *own, faces));
+        drawings.retain(|(_, own)| is_drawing_seen(mem, &view, *own, (faces, &mut clips)));
         let all = all.into_iter();
         let all = all.map(|(next, _, of)| (next, Moves::Animation(of)));
         let drawings = drawings.into_iter();
@@ -198,11 +200,16 @@ fn stands(store: &Store, mem: &Mem, points: &[Point], progress: f64, is_forwards
 }
 
 /// Whether the window shows something of the drawing that the element of a row animates: a gradient or a clip in it has no box.
-fn is_drawing_seen(mem: &Mem, view: &View<'_>, own: Value, faces: &mut dyn Faces) -> bool {
+fn is_drawing_seen(
+    mem: &Mem,
+    view: &View<'_>,
+    own: Value,
+    (faces, clips): (&mut dyn Faces, &mut Clips),
+) -> bool {
     let Some([_, svg]) = smil::animated(mem, own) else {
         return false;
     };
-    let left = intersection::left_around(view, svg);
+    let left = clips.left_around(view, svg);
     let rects = rects_of(view, svg, faces).filter(|rects| !rects.is_empty());
     let (Some(left), Some(rects)) = (left, rects) else {
         return false;
@@ -216,7 +223,7 @@ fn is_seen(
     mem: &Mem,
     (view, styled): (&View<'_>, &Styled),
     (r, animation): (Ref<Node>, Value),
-    faces: &mut dyn Faces,
+    (faces, clips): (&mut dyn Faces, &mut Clips),
 ) -> bool {
     let own = cell(mem, animation, of::EFFECT);
     let names = keyframes::names(store, mem, own);
@@ -228,7 +235,7 @@ fn is_seen(
         return false;
     };
     // What the boxes around it leave of it, and the window.
-    let left = intersection::left_around(view, r);
+    let left = clips.left_around(view, r);
     let Some(left) = left.filter(|left| is_any(*left)) else {
         return false;
     };

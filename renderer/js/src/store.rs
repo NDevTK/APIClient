@@ -66,16 +66,16 @@ impl Default for Store {
     }
 }
 
-/// Keys up to which a chain is walked to its beginning.
-const WALK: u32 = 8;
-/// Keys past which only each shape of so many more has an index, and the others walk to it: an object that is given thousands of names one
-/// by one would otherwise leave behind an index for each, as long as it was then.
-const SPARSE: u32 = 128;
-const APART: u32 = 32;
+/// Each shape of so many more keys has an index, and the others walk to it: an object that is given its names one by one would otherwise leave
+/// behind an index for each, as long as it was then. Of the long ones there are fewer.
+const APART: u32 = 8;
+const LONG: u32 = 128;
+const LONG_APART: u32 = 32;
 
 impl Shape {
     fn has_index(&self) -> bool {
-        self.keys > WALK && (self.keys <= SPARSE || self.keys.is_multiple_of(APART))
+        let apart = if self.keys > LONG { LONG_APART } else { APART };
+        self.keys >= APART && self.keys.is_multiple_of(apart)
     }
 }
 

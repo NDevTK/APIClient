@@ -31,8 +31,8 @@
  * seeds each of two programs needs for a gain of 5 % to be seen comes of that: 2 (1.96 s / d)^2, of the deviation s and the difference d.
  * With several apps their sums are said too, seed by seed: one app says little by itself. Each run names its program by the
  * beginning of the SHA-256 of the file: two of one name are one program, whatever their commits say.
- * --defaults gives the app's files to the visit alone, as the product does where nobody allowed more: a request of a forced path, for a further
- * file of the app too, is recorded and not sent. --read reads what the last run said without a new one. --list names each endpoint that is
+ * --defaults gives a forced path no file of the app but its scripts, as the product does where nobody allowed more: any other request of such a
+ * path is recorded and not sent. --read reads what the last run said without a new one. --list names each endpoint that is
  * counted, and the wrong requests. Where one in scripts that no request went to is spelled:
  *   called       some path called the function, and did not come to the request
  *   not called   the file came, and no path called the function
@@ -444,7 +444,7 @@ for (const name of names) {
     const why = lines.map((line) => /^it ended as (.+)$/.exec(line)?.[1]).find((of) => of);
     const took = lines.map((line) => /^(\d+ MB) of memory at most$/.exec(line)?.[1]).find((of) => of);
     const end = work ? `${Math.floor(work / 1e6)}M units${took ? `, ${took} at most` : ''}${why ? `, where ${why}` : ''}` : `ended early: ${run.signal ?? `exit ${run.status}`}`;
-    console.log(`${name}: ${endpoints.length} endpoints stated, ${spelled.size} in scripts, ${end}${isDefault ? ', its files for the visit alone' : ''}, in ${said}, by ${program}`);
+    console.log(`${name}: ${endpoints.length} endpoints stated, ${spelled.size} in scripts, ${end}${isDefault ? ', its files but the scripts for the visit alone' : ''}, in ${said}, by ${program}`);
     if (!work && !isRead) process.exitCode = 1;
     const panics = lines.findIndex((line) => line.includes(' panicked at '));
     if (panics !== -1) console.log(lines.slice(panics, panics + 3).map((line) => `  ${line}`).join('\n'));

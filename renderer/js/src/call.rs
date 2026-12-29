@@ -177,7 +177,22 @@ impl<'s> Interpreter<'s> {
         fits
     }
 
+    /// Whether it is `v.toString()` of an object that nobody gave: that has a text of its own wherever it is made one, and `[object Object]` is none that a
+    /// page wants. What `Object.prototype.toString.call(v)` says is what `v` is, and is no such call.
+    fn is_text_of_given(&self, mem: &Mem, call: &Invoke) -> bool {
+        let method = || Value::object(self.intrinsic(mem, Intrinsic::ObjectToText));
+        let is_by_page = !self.by_machines && !call.constructs();
+        is_by_page && self.is_given(mem, call.this) && call.callee == method()
+    }
+
+    /// Whether the value is an object that nobody gave: see [`spot::is_given_object`].
+    pub(crate) fn is_given(&self, mem: &Mem, v: Value) -> bool {
+        let known = unknown::known(mem, v);
+        known.is_some_and(|v| spot::is_given_object(self.store, mem, v))
+    }
+
     fn begin_call(&mut self, mem: &mut Mem, stack: &mut Stack, mut call: Invoke) -> Leave {
+        let mut is_passed = false;
         loop {
             let Some(r) = call.callee.as_object() else {
                 if as_unknown(call.callee).is_some() {
@@ -188,9 +203,15 @@ impl<'s> Interpreter<'s> {
                         call.callee = known;
                         continue;
                     }
+                    if !call.constructs() && spot::is_given_fetch(self.store, mem, call.callee) {
+                        Assumed::Given.mark(mem, self.path);
+                        call.callee = self.global(mem, self.path, self.store.name("fetch"));
+                        call.this = Value::UNDEFINED;
+                        continue;
+                    }
                     if call.constructs()
                         || self.is_of_page(mem, call.callee)
-                        || spot::is_of_scope(self.store, mem, call.callee)
+                        || spot::may_be_function(self.store, mem, call.callee)
                     {
                         let row = call.arguments.row(mem);
                         let given = [call.callee, call.this, call.new_target, row];
@@ -221,7 +242,12 @@ impl<'s> Interpreter<'s> {
                         && let Some(passed) = passes(self, mem, &call)
                     {
                         call = passed;
+                        is_passed = true;
                         continue;
+                    }
+                    if !is_passed && self.is_text_of_given(mem, &call) {
+                        let hint = Value::int(convert::Hint::Text as i32);
+                        return Leave::Call(Machine::ToPrimitive, operands([call.this, hint]));
                     }
                     return self.invoke_native(mem, stack, r, &call);
                 }
@@ -251,7 +277,7 @@ impl<'s> Interpreter<'s> {
                     let given = [call.callee, call.this, call.new_target, row];
                     return Leave::Call(Machine::ProxyCall, operands(given));
                 }
-                Class::Json if spot::is_of_scope(self.store, mem, call.callee) => {
+                Class::Json if spot::may_be_function(self.store, mem, call.callee) => {
                     let row = call.arguments.row(mem);
                     let given = [call.callee, call.this, call.new_target, row];
                     return Leave::Call(Machine::CallUnknown, operands(given));
@@ -1054,11 +1080,11 @@ pub const WHOSE: &str = "whose";
 /// Calls an unknown whose example is a function of the page, or makes an object by one: the path is asked whether it is that function. The
 /// function, `this`, new.target and a `Row` of the arguments.
 ///
-/// One that stands in the scopes around a function that nobody made is the page's own that has its name, where the host says one, and else gives
-/// a member `()` of it, which is sought as all else there is. It is taken to do nothing then, and to give the same at each call.
+/// One that [`spot::may_be_function`] is the page's own that has its name, where the host says one, and else gives a member `()` of it, which is
+/// sought as all else there is. It is taken to do nothing then, and to give the same at each call with the same first word.
 pub fn call_of_page(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
-        0 if spot::is_of_scope(s.interpreter.store, s.mem, s.at(A)) => {
+        0 if spot::may_be_function(s.interpreter.store, s.mem, s.at(A)) => {
             let whose = Value::name(s.interpreter.store.name(WHOSE).0);
             return s.run(Machine::Host, [whose, s.at(A)], OWN, 1);
         }
@@ -1074,7 +1100,21 @@ pub fn call_of_page(s: &mut Step<'_, '_>) -> Next {
                     arguments: Args::of_row(s.mem, s.at(D)),
                 });
             }
-            let gives = s.interpreter.store.name("()");
+            // `get('page')` gives another value than `get('sort')`.
+            let first = s.mem.get(Row::at(s.at(D))).cells.get(s.mem, 0);
+            let first = first
+                .and_then(|v| v.as_name())
+                .map(|name| s.interpreter.store.text(Name(name)).to_string());
+            let is_word = |text: &String| {
+                !text.is_empty()
+                    && text
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || "-_.".contains(c))
+            };
+            let gives = s
+                .interpreter
+                .store
+                .name(&format!("({})", first.filter(is_word).unwrap_or_default()));
             return s.get_name(s.at(A), gives, OWN, 2);
         }
         2 => return Next::Return(s.at(OWN)),

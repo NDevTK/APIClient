@@ -57,10 +57,17 @@ pub fn not_asked(differ: &[RequestPart]) -> Option<String> {
 /// Why the egress decision sent no request that `signal` read `value` (zone/src/egress_policy.rs's registry).
 pub fn refusal(signal: &str, value: &str) -> String {
     match (signal, value) {
+        ("method", "OPTIONS") => "it has to be asked for first, with an OPTIONS request".to_owned(),
         ("method", m) => format!("a {m} may change something there"),
         ("provenance" | "doc-reach", "forced") => {
             "this visit's own page would not send it".to_owned()
         }
+        ("provenance" | "doc-reach", "derived") => {
+            "what the solver learned from a reply leads to it".to_owned()
+        }
+        ("destination", "program") => "it asks for code to run".to_owned(),
+        ("destination", "subresource") => "it asks for a part of a page".to_owned(),
+        ("destination", _) => "it asks for data".to_owned(),
         ("actor", "drive") => "the solver ran the code that sends it, not the page".to_owned(),
         ("actor", _) => "the solver composed it, not the page".to_owned(),
         ("cookies", "yes") => "it would spend your session".to_owned(),
@@ -72,7 +79,7 @@ pub fn refusal(signal: &str, value: &str) -> String {
         ("bytes", "unknown") => "a part of it has no known value".to_owned(),
         ("bytes", _) => "it holds an example value".to_owned(),
         ("reaches", _) => "it goes to someone else's server".to_owned(),
-        _ => format!("{signal} is {value}"),
+        _ => format!("no permission names {signal} {value}"),
     }
 }
 
@@ -91,6 +98,12 @@ fn called(function: &str) -> &str {
 fn replied(name: &str) -> Option<(&str, &str)> {
     let (_, request) = name.strip_prefix("reply ")?.split_once(" to ")?;
     request.split_once(' ')
+}
+
+/// Which part of a notification that its service worker hears of this is.
+fn shown(name: &str) -> Option<&str> {
+    let (_, part) = name.strip_prefix("shown ")?.split_once(' ')?;
+    Some(part)
 }
 
 /// What the renderer's name of a source is, a reply's address shown without `origin` where it is the record's own.
@@ -112,6 +125,28 @@ pub fn source(name: &str, origin: &str) -> String {
             false => "a message another site posts",
         }
         .to_owned();
+    }
+    if let Some(asked) = name.strip_prefix("request ") {
+        return match asked.ends_with(" query") {
+            true => "the query of a request that the site's service worker hears",
+            false => "the path of a request that the site's service worker hears",
+        }
+        .to_owned();
+    }
+    if name.starts_with("posted ") {
+        return "a message that the site posts to its service worker".to_owned();
+    }
+    if name.starts_with("pushed ") {
+        return "what the site's server pushes to its service worker".to_owned();
+    }
+    if let Some(part) = shown(name) {
+        return match part {
+            "action" => "which button of a notification a person clicks".to_owned(),
+            part => format!("the {part} of a notification of the site"),
+        };
+    }
+    if name.ends_with(" of the push subscription") {
+        return format!("the {name}");
     }
     if let Some(function) = name.strip_prefix(ARGUMENTS) {
         return format!("what `{}` is called with", called(function));
@@ -143,6 +178,10 @@ pub fn source(name: &str, origin: &str) -> String {
         "document.referrer" => "the address of the page that linked here",
         "document.cookie" => "the page's cookies",
         "window.name" => "the window's name",
+        "permission to show notifications" | "answer to the question for notifications" => {
+            "whether the person allows notifications"
+        }
+        "whether there is a push subscription" => "whether the site has a push subscription",
         _ => return format!("`{name}`"),
     }
     .to_owned()
@@ -166,6 +205,24 @@ pub fn short_source(name: &str, origin: &str) -> String {
             "message"
         }
         .to_owned();
+    }
+    if let Some(asked) = name.strip_prefix("request ") {
+        let is_query = asked.ends_with(" query");
+        return if is_query {
+            "request query"
+        } else {
+            "request path"
+        }
+        .to_owned();
+    }
+    if name.starts_with("posted ") {
+        return "message of the site".to_owned();
+    }
+    if name.starts_with("pushed ") {
+        return "push of the site".to_owned();
+    }
+    if let Some(part) = shown(name) {
+        return format!("notification's {part}");
     }
     if let Some(function) = name.strip_prefix(ARGUMENTS) {
         return format!("argument of `{}`", called(function));
@@ -336,6 +393,27 @@ mod tests {
             ),
             ("message 1", "a message another site posts"),
             ("message 1 origin", "the site that posts a message"),
+            (
+                "posted 1",
+                "a message that the site posts to its service worker",
+            ),
+            (
+                "request 1 query",
+                "the query of a request that the site's service worker hears",
+            ),
+            (
+                "pushed 1",
+                "what the site's server pushes to its service worker",
+            ),
+            (
+                "shown 1 action",
+                "which button of a notification a person clicks",
+            ),
+            ("shown 1 data", "the data of a notification of the site"),
+            (
+                "address of the push subscription",
+                "the address of the push subscription",
+            ),
             (
                 "localStorage.token",
                 "what the page saved in the browser as `token`",

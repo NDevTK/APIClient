@@ -16,7 +16,7 @@ use crate::glyphs::{self, Glyphs};
 use crate::image;
 use crate::marks;
 use crate::outline::Tracing;
-use crate::parts::{self, Key, Parts, Recording};
+use crate::parts::{self, Closes, Key, Parts, Recording};
 use crate::reach::Reach;
 use crate::scrolls::{self, Area, Scrolls};
 use crate::selected::{Chosen, Compared, InLines, Marks, Place, Selected};
@@ -832,17 +832,24 @@ impl Painter {
 
     fn go_on(&mut self, page: Page<'_>, faces: &mut FaceTable, work: &mut Work) -> Poll<Painted> {
         let Painter { order, drawing } = self;
+        let hand = &mut Hand {
+            page,
+            drawing,
+            faces,
+        };
         loop {
             if work.is_done() {
                 return Poll::Pending;
             }
-            if let Some(outline) = drawing.outline.take() {
+            let drawing = &mut *hand.drawing;
+            // Both are large, and there is seldom one.
+            if let Some(outline) = drawing.outline.take_if(|_| true) {
                 drawing.trace(page, outline, work);
                 continue;
             }
-            if let Some(mut walk) = drawing.walk.take() {
+            if let Some(mut walk) = drawing.walk.take_if(|_| true) {
                 work.charge(1);
-                let letters = (&mut *faces, page.pictures);
+                let letters = (&mut *hand.faces, page.pictures);
                 let mut uses = Uses::default();
                 let has_more = uses.of(page.laid, |laid| {
                     walk.step(&Tree { laid }, drawing, letters)
@@ -861,16 +868,12 @@ impl Painter {
                 }
                 continue;
             }
-            let hand = &mut Hand {
-                page,
-                drawing: &mut *drawing,
-                faces: &mut *faces,
-            };
             let has_more = order.step(page.laid, hand, work);
-            if !has_more && drawing.walk.is_none() && drawing.outline.is_none() {
+            if !has_more && hand.drawing.walk.is_none() && hand.drawing.outline.is_none() {
                 break;
             }
         }
+        let drawing = &mut *hand.drawing;
         drawing.end_reaches(page);
         drawing.painted.scrolls.ends(page.laid, &mut order.found);
         drawing.fold();
@@ -1206,12 +1209,10 @@ impl Drawing {
         // compositing-1 §3.4.3 `mix-blend-mode`.
         let mode = Mode::named(word(style, "mix-blend-mode")).unwrap_or(Mode::SrcOver);
         if mode != Mode::SrcOver {
-            self.isolate(space.group);
-            self.part_is_not_kept();
+            self.closes(space.group, Closes::Own);
         }
         let has_backdrop = self.canvas.is_some() && !is(style.named("backdrop-filter"), "none");
         if has_backdrop {
-            self.part_is_not_kept();
             self.backdrop(page, unit, style, opacity);
         }
         space = self.faded(space, clip, opacity);
@@ -1306,18 +1307,7 @@ impl Drawing {
             }
         }
         // The nearest group around it that is a root is drawn as one, and it is of that.
-        let mut around = unit.space.group;
-        while let Some(at) = around {
-            let held = &mut self.held[at as usize];
-            if held.is_open && held.is_root {
-                self.isolate(around);
-                self.held[at as usize].has = Has::More;
-            }
-            if !self.held[at as usize].is_open {
-                break;
-            }
-            around = self.painted.list.groups[at as usize].parent;
-        }
+        self.closes(unit.space.group, Closes::Roots);
         let space = self.grouped(unit.space, Mode::SrcOver, false);
         let Some(cut) = self.cut(page.laid, unit, style, (space, unit.clip)) else {
             return;
@@ -1431,7 +1421,7 @@ impl Drawing {
 
     /// The group that a stacking context has is drawn as one picture: compositing-1 §2.1 Isolated Groups, of which nobody sees anything
     /// where nothing in it is blended with what is below.
-    fn isolate(&mut self, group: list::Node) {
+    pub(crate) fn isolate(&mut self, group: list::Node) {
         let Some(group) = group else {
             return;
         };

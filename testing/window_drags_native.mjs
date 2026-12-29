@@ -80,6 +80,8 @@ const ALONE = {
 };
 const names = Object.keys(CASES).filter((name) => !args.only || args.only.split(',').includes(name));
 
+/* The most that a step waits for a word of the page: of some there is none, and a machine with much to do has it come late. */
+const LATE = 2000;
 /** What the documents of a browser said by each step of each case. `does(step)` does one of the person's and `opens(address)` shows the page. */
 async function drives({ opens, does, names }) {
   /* Each line with the time that the page has of it, and the step in which it came. */
@@ -107,13 +109,15 @@ async function drives({ opens, does, names }) {
       at = began.push([step, Date.now()]) - 1;
       await does(step);
       await nap(250);
+      for (const end = Date.now() + LATE; said.length === count && Date.now() < end;) await nap(50);
       // What comes of files is said late where the machine has much to do.
       for (const end = Date.now() + 5000; step === 'FALLS' && Date.now() < end && !said.slice(count).some(([, line]) => / (drop|dragleave) /.test(line));) await nap(100);
     }
-    // On Windows Chrome is in the system's loop for a drag, and hands on what the page said of its beginning with the next way of the pointer: what was said long
-    // before the step in which it came is of the one before that.
+    // On Windows Chrome is in the system's loop for a drag, and hands on what the page said of its beginning with a later way of the pointer: a line is of the
+    // step in which the page said it, whenever it came.
+    const stepOf = (time, came) => { while (came && time < began[came][1] - 100) came -= 1; return came; };
     for (const [i, [step]] of began.entries()) {
-      const its = said.filter(([time, , came]) => i === (came && time < began[came][1] - 100 ? came - 1 : came));
+      const its = said.filter(([time, , came]) => i === stepOf(time, came));
       // Each document in the order of its own: two of them say things in one part of a millisecond.
       const own = (line) => (line.startsWith('page') ? 0 : 1);
       const lines = its.toSorted((a, b) => own(a[1]) - own(b[1]) || a[0] - b[0]).map(([, line]) => line.replace(/a\.test:\d+/, 'a.test'));

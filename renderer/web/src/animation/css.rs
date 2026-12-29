@@ -108,6 +108,10 @@ pub fn settled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> 
             // What was made is not what the path may answer, and is made again once it is asked.
             styled.boxes.take_examples();
         }
+        let styled = match styled.has_moved() {
+            true => sheets::alone(interpreter, mem, styled),
+            false => styled,
+        };
         let moved = styled.take_moved(mem);
         settle(interpreter, mem, &styled, moved);
         mem.edit(frames).settled = count;
@@ -125,13 +129,21 @@ pub fn settled_for(
 ) -> Arc<Styled> {
     loop {
         super::tick(interpreter, mem);
-        let styled = sheets::styled(interpreter, mem);
+        let mut styled = sheets::styled(interpreter, mem);
+        if !styled.has_style(element) {
+            styled = sheets::alone(interpreter, mem, styled);
+        }
         let answers = Answers::new(interpreter.store, mem);
         let is_known = styled.boxes.is_done() || !styled.goes_by_size(&answers, element);
+        if !is_known {
+            styled = boxes::of_path(interpreter, mem, styled);
+        }
         // It is one style change event, so nothing begins by the styles of before.
         let is_whole = is_known || boxes::whole(interpreter, mem, &styled);
+        let was = Arc::downgrade(&styled);
+        drop(styled);
         let now = settled(interpreter, mem);
-        if is_known && Arc::ptr_eq(&styled, &now) || !is_whole {
+        if is_known && was.ptr_eq(&Arc::downgrade(&now)) || !is_whole {
             return now;
         }
     }
@@ -321,10 +333,9 @@ fn animations(
     let named = motion::animations(store, &moved.after);
     let mut matched = vec![None; named.len()];
     for (at, named) in named.iter().enumerate().rev() {
-        let name = String::from_utf16_lossy(&named.name);
         let is_it = |row: &Value| {
             let animation = item(mem, *row, began::ANIMATION);
-            word(store, mem, cell(mem, animation, of::NAME)) == name
+            text::units(store, mem, cell(mem, animation, of::NAME)) == named.name
         };
         matched[at] = old.iter().rposition(is_it).map(|at| old.remove(at));
     }
@@ -369,7 +380,8 @@ fn animations(
             changed = true;
         }
         let effect = cell(mem, animation, of::EFFECT);
-        if word(store, mem, item(mem, row, began::SAYS)) != says && effect != Value::NULL {
+        if !text::whole(store, mem, item(mem, row, began::SAYS)).is(&says) && effect != Value::NULL
+        {
             for (at, v) in effect_cells(store, mem, named, &frames) {
                 if effects::follows(mem, effect, at) {
                     set(mem, effect, at, v);
@@ -534,6 +546,7 @@ fn transitions(
     customs.sort_by_key(|name| store.text(*name).to_string());
     customs.dedup();
     let longhands = motion::in_order().iter().copied();
+    let longhands = longhands.filter(|at| !old.is_empty() || after.has_other(before, *at));
     let longhands = longhands.filter(|at| motion::may_change(*at));
     let all = longhands.map(|at| Of::Property(Property(at)));
     let all = all.chain(customs.into_iter().map(Of::Custom));

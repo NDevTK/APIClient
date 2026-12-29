@@ -3,11 +3,11 @@
 //! paint chunks: a picture goes from the root to what changed. `Key` and `Beside` say what makes a part stale, and nothing else does.
 //! A build with asserts paints each part anew all the same and compares the two, so a cause that is forgotten there ends a test.
 //!
-//! Residual. Not covered: a context with something in it that scrolls or sticks, is moved by an animation, shows another document, has the caret
-//! or a backdrop, or is out of the flow and held by a box further out; a drawing with a pattern or with a `foreignObject`, a box with a scroll bar or with a background that is fixed, and
-//! a part that is as before in another place of the page, each of which is painted anew; and a span with something in it that floats, is
-//! positioned, is cut or stands in a line, whose boxes are gone over one by one. The next diff builds: spans with groups of their own.
-//! Absence shows as: a page of very many such boxes whose frames cost more the more it has, though little of it changes.
+//! Residual. Not covered: a context with something in it that scrolls or sticks, is moved by an animation, shows another document, has the caret,
+//! or is out of the flow and held by a box further out; a drawing with a pattern or with a `foreignObject`, a box with a scroll bar or with a
+//! background that is fixed, and a part that is as before in another place of the page, each of which is painted anew; and a span with something
+//! in it that floats, is positioned, is cut or stands in a line, whose boxes are gone over one by one. The next diff builds: spans with groups
+//! of their own. Absence shows as: a page of very many such boxes whose frames cost more the more it has, though little of it changes.
 
 use crate::paint::{Drawing, Has, Held, In, OWN, Page, clip_of, transform_of};
 use crate::selected::{Compared, InLines, Marks, Selected};
@@ -319,6 +319,17 @@ struct Made {
     has: Has,
     has_text: bool,
     gaps: Vec<&'static str>,
+    /// What it has of the groups around it drawn as one picture, each once, in the order in which it was first so.
+    closes: Vec<Closes>,
+}
+
+/// Which groups around a part are drawn as one picture for something in it: see `Held::is_open`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Closes {
+    /// That of its place, with which it is blended.
+    Own,
+    /// From that of its place on outwards the open ones that are backdrop roots, up to one that is drawn so already.
+    Roots,
 }
 
 impl Made {
@@ -430,8 +441,9 @@ pub(crate) struct Recording {
     beside: Beside,
     /// None of what was read is unknown to `Key` and `Beside`.
     is_whole: bool,
-    /// What of the picture so far was put aside.
-    has: Option<Has>,
+    /// The group around it that was drawn as one picture as it began, and what that had so far, which was put aside.
+    around: Option<(u32, Has)>,
+    closes: Vec<Closes>,
     has_text: bool,
     gaps: std::collections::BTreeSet<&'static str>,
 }
@@ -589,8 +601,10 @@ impl Drawing {
             None => within,
         };
         self.seal();
-        let group = self.drawn(place.0.group);
-        let has = group.map(|at| std::mem::replace(&mut self.held[at as usize].has, Has::Nothing));
+        let around = self.drawn(place.0.group).map(|at| {
+            let has = &mut self.held[at as usize].has;
+            (at, std::mem::replace(has, Has::Nothing))
+        });
         self.recordings.push(Some(Recording {
             key,
             began,
@@ -603,7 +617,8 @@ impl Drawing {
                 ..Beside::default()
             },
             is_whole: true,
-            has,
+            around,
+            closes: Vec::new(),
             has_text: std::mem::take(&mut self.has_text),
             gaps: std::mem::take(&mut self.painted.gaps),
         }));
@@ -614,6 +629,33 @@ impl Drawing {
     pub(crate) fn part_goes_by(&mut self, more: impl FnOnce(&mut Beside)) {
         if let Some(own) = self.recordings.iter_mut().rev().flatten().next() {
             more(&mut own.beside);
+        }
+    }
+
+    /// Has one of the groups around a place be drawn as one picture. Each part whose own place this comes to has it so again where it is kept.
+    pub(crate) fn closes(&mut self, group: At, what: Closes) {
+        let mut at = group;
+        loop {
+            for own in self.recordings.iter_mut().flatten() {
+                if own.place.0.group == at && !own.closes.contains(&what) {
+                    own.closes.push(what);
+                }
+            }
+            let Some(number) = at.map(|at| at as usize) else {
+                break;
+            };
+            let Held {
+                is_open, is_root, ..
+            } = self.held[number];
+            if is_open && (is_root || what == Closes::Own) {
+                self.isolate(at);
+                self.held[number].has = Has::More;
+                break;
+            }
+            if !is_open {
+                break;
+            }
+            at = self.painted.list.groups[number].parent;
         }
     }
 
@@ -660,12 +702,14 @@ impl Drawing {
             starts,
             beside,
             mut is_whole,
-            has,
+            around: outer,
+            closes,
             has_text,
             gaps,
         } = own;
         self.seal();
         let [transforms, clips, groups, runs] = starts;
+        let is_closing = !closes.is_empty();
         // What the walk found in a context stands before what no box has.
         let (mut inner, mut cuts) = (Vec::new(), Vec::new());
         let mut first = [u32::MAX; 2];
@@ -684,7 +728,7 @@ impl Drawing {
             }
         }
         let is_lost = Cell::new(false);
-        let around = self.drawn(place.0.group).map(|at| at as usize);
+        let around = outer.map(|(at, _)| at as usize);
         let made = is_whole.then(|| {
             let base = nodes(place);
             let counts = [inner.len() as u32, cuts.len() as u32];
@@ -721,13 +765,15 @@ impl Drawing {
                 has: has.moved(|run| run - runs),
                 has_text: self.has_text,
                 gaps: self.painted.gaps.iter().copied().collect(),
+                closes,
             }
             .with(&to)
         });
         let made = made.filter(|_| !is_lost.get());
         let own = around.map(|at| self.held[at].has);
-        if let Some((at, has)) = around.zip(has) {
-            self.held[at].has = has;
+        if let Some(((at, has), own)) = outer.zip(own) {
+            // One further in that it had drawn as one picture is in this one from then on, and is not put there again.
+            self.held[at as usize].has = if is_closing { has.and(own) } else { has };
         }
         let has_own_text = std::mem::replace(&mut self.has_text, has_text);
         let own_gaps = std::mem::replace(&mut self.painted.gaps, gaps);
@@ -798,7 +844,11 @@ impl Drawing {
             has,
             has_text,
             gaps,
+            closes,
         } = made.clone().with(&to);
+        for what in closes {
+            self.closes(place.0.group, what);
+        }
         self.transforms.extend(transforms);
         self.clips.extend(clips);
         let more = |run: usize| run + starts[3];

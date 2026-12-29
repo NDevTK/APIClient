@@ -13,11 +13,12 @@ use std::fs::File;
 use std::io::{Error, ErrorKind, Read as _};
 use std::path::Path;
 
-use apiclient_messages::sealed::{Entry, OPEN};
+use apiclient_messages::sealed::{Entry, OPEN, PASSWORD};
 use apiclient_messages::{Bytes, Field, Piece, Str};
 use apiclient_sandbox::os_crypt::{Key, StoreKey};
 use apiclient_sandbox::platform::fill_random;
 use apiclient_sandbox::secret::Secret;
+use crypto::aes::key_wrap;
 use crypto::cipher::{EvpAead, EvpAeadCtx};
 use crypto::digest::EvpMd;
 use crypto::hkdf::hkdf_expand;
@@ -165,19 +166,79 @@ impl SiteKey {
         SiteKey(Secret::of(&mut key))
     }
 
-    /// The entry of what this storage key has.
-    pub fn entry(&self, storage_key: &str) -> Entry {
+    /// The entry of what this storage key has. `by`: the key of the person's password, where the site is behind that.
+    pub fn entry(&self, storage_key: &str, by: Option<&Key>) -> Entry {
+        let (lock, key) = match by {
+            Some(by) => (PASSWORD, key_wrap::wrapped(by, &self.0).to_vec()),
+            None => (OPEN, self.0.to_vec()),
+        };
         Entry {
             site: Str::new(storage_key),
-            lock: OPEN,
-            key: Bytes::new(&self.0[..]).expect("a key is short"),
+            lock,
+            key: Bytes::new(key).expect("a key is short"),
         }
     }
 
-    /// The key in an entry, or none where it is behind something that this version has not.
-    pub fn of(entry: &Entry) -> Option<SiteKey> {
-        let mut key = Key::try_from(&entry.key[..]).ok()?;
-        (entry.lock == OPEN).then(|| SiteKey(Secret::of(&mut key)))
+    /// The key in an entry, or none where it is behind a password of which `by` is not the key, or in a way that this version has not.
+    pub fn of(entry: &Entry, by: Option<&Key>) -> Option<SiteKey> {
+        let mut key = match entry.lock {
+            OPEN => Key::try_from(&entry.key[..]).ok()?,
+            PASSWORD => key_wrap::unwrapped(by?, &entry.key)?,
+            _ => return None,
+        };
+        Some(SiteKey(Secret::of(&mut key)))
+    }
+}
+
+/// What becomes of the lock of a site: the keys of it are those of one store.
+pub enum Lock {
+    /// The site is behind the person's password from now on, or was, and is open by this key of it.
+    Opens(Secret),
+    /// It is open no more.
+    Closes,
+    /// It is behind no password any more. It has to be open.
+    Goes,
+}
+
+/// The sites that are behind the password and open now, each with the key of that. `is_of`: whether a storage key is one of this site.
+pub struct Locks {
+    open: Vec<(String, Secret)>,
+    is_of: fn(&str, &str) -> bool,
+}
+
+impl Locks {
+    pub fn new(is_of: fn(&str, &str) -> bool) -> Locks {
+        Locks {
+            open: Vec::new(),
+            is_of,
+        }
+    }
+
+    pub fn is_of(&self, storage_key: &str, site: &str) -> bool {
+        (self.is_of)(storage_key, site)
+    }
+
+    /// The site stands as this says from now on.
+    pub fn stands(&mut self, site: &str, lock: Lock) {
+        self.open.retain(|of| of.0 != site);
+        if let Lock::Opens(key) = lock {
+            self.open.push((site.to_owned(), key));
+        }
+    }
+
+    /// By which what is kept for the storage key is sealed. Of one that two such sites have a part in it is the one that was opened first.
+    pub fn by(&self, storage_key: &str) -> Option<&Key> {
+        let of = self.open.iter().find(|of| self.is_of(storage_key, &of.0));
+        of.map(|of| &*of.1)
+    }
+
+    /// The key of an entry by whichever of these opens it.
+    pub fn opens(&self, entry: &Entry) -> Option<SiteKey> {
+        let own = SiteKey::of(entry, None);
+        own.or_else(|| {
+            let mut all = self.open.iter();
+            all.find_map(|of| SiteKey::of(entry, Some(&of.1)))
+        })
     }
 }
 
@@ -276,10 +337,10 @@ mod tests {
     #[test]
     fn a_key_with_another_lock_is_none() {
         let key = SiteKey::drawn();
-        let mut entry = key.entry("https://a.test");
-        let same = SiteKey::of(&value_of(&text_of(&entry)).expect("an entry"));
+        let mut entry = key.entry("https://a.test", None);
+        let same = SiteKey::of(&value_of(&text_of(&entry)).expect("an entry"), None);
         assert_eq!(*same.expect("it is open"), *key);
         entry.lock = 1;
-        assert!(SiteKey::of(&entry).is_none());
+        assert!(SiteKey::of(&entry, None).is_none());
     }
 }

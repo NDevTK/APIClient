@@ -46,6 +46,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use apiclient_messages::caches::{self, Does, Of};
 use apiclient_messages::databases;
+use apiclient_messages::locks;
+use apiclient_messages::own::{Own, Weighs};
 use apiclient_messages::picture::{Frame, Wanted};
 use apiclient_messages::ports::Does as PortDoes;
 use apiclient_messages::records::Long;
@@ -132,7 +134,13 @@ const SLICE: u32 = 4_000_000;
 /// The solvers have together one part in so many of the machine's memory at the most.
 ///
 /// A placeholder: docs/scheduler-policy.md.
-const PART: u64 = 2;
+const PART: u64 = 4;
+
+/// Behind so much work it is asked how much of that went into making paths again. Where it is half or more, a solver whose page nobody sees does not go on
+/// with that memory.
+///
+/// A placeholder: a few slices, so that one long way back does not say it.
+const LOOKED: u64 = 4 * SLICE as u64;
 
 /// The least memory that a solver is begun and kept with. A heap stands in 21 MB, all of which it keeps for its last steps
 /// (renderer/heap/src/arena.rs).
@@ -143,6 +151,20 @@ const LEAST: u64 = 64 << 20;
 /// How many bytes all solvers may have of a machine with so much memory, where it has `free` for them.
 fn share(machine: u64, free: u64) -> u64 {
     (machine / PART).min(free)
+}
+
+/// How many of the bytes that all of so many solvers have are one's: half for that of the page that the person sees, and as much for each of the others.
+/// `seen`: whether it is that one, or `None` where that page has none.
+///
+/// A placeholder: docs/scheduler-policy.md.
+fn part(all: u64, live: usize, seen: Option<bool>) -> u64 {
+    let others = live as u64 - u64::from(seen.is_some());
+    match seen {
+        None => all / others,
+        Some(true) if others == 0 => all,
+        Some(true) => all / 2,
+        Some(false) => all / 2 / others,
+    }
 }
 
 /// How much of the messages that a visit hears its solver keeps for its paths, by `Post::weight`: a page may post for as long as it is there.
@@ -158,9 +180,10 @@ pub fn is_a_scripts(head: &caches::Head) -> bool {
 /// How many replies of a page the zone says something of where a script has a cache keep them.
 const HEADS: usize = 4096;
 
-/// How many solvers go on within so many bytes.
+/// How many solvers go on within so many bytes, each with the least at least: one, and as many more as the half has beside that one.
 fn most(all: u64) -> usize {
-    usize::try_from(all / LEAST).unwrap_or(usize::MAX)
+    let others = all / 2 / LEAST;
+    usize::try_from(others + u64::from(all >= LEAST)).unwrap_or(usize::MAX)
 }
 
 /// How much work the solver of a page that its own script left goes on for without anything new: it is worth less than the page that the
@@ -218,6 +241,8 @@ pub struct Page {
     pub is_anew: bool,
     /// See `fetch::Response::is_for_own_site`.
     pub is_for_own_site: bool,
+    /// See `visit::Document::is_unstored`.
+    pub is_unstored: bool,
     pub reached: Reached,
 }
 
@@ -250,8 +275,10 @@ pub enum Standing {
     Gone,
     /// It was ended for the room it held.
     Paused,
-    /// It ended with more paths left than there is memory for.
-    Full,
+    /// It has too few bytes to go on with, and its page is one that nobody sees.
+    Stands,
+    /// It ended with more paths left than there is memory for, as it had so many bytes.
+    Full(u64),
     /// It has nothing left that leads anywhere.
     Done,
 }
@@ -378,6 +405,7 @@ struct Worker {
     taken: u32,
     /// The same that it is through with.
     settled: Settled,
+    room: Room,
     /// How many bytes of memory it had as it rested last, and how far the visit was in it, by the page's clock.
     holds: u64,
     at: u32,
@@ -398,6 +426,40 @@ struct Worker {
     composes: BTreeSet<u32>,
 }
 
+/// Whether a solver has the memory that it needs.
+#[derive(Default)]
+struct Room {
+    /// How much work it did, and how much of that went into making paths again, as this was looked at last.
+    looked: (u64, u64),
+    /// How many bytes it may take, and how many were too few to go on with.
+    may: u64,
+    too_few: Option<u64>,
+}
+
+impl Room {
+    fn is_enough(&self, memory: u64) -> bool {
+        self.too_few.is_none_or(|had| memory > had)
+    }
+
+    /// Whether one that rests with so many bytes is to give some back, where its part is so many now. An eighth is a placeholder: what is free
+    /// changes with each program of the machine, and to give back is work.
+    fn is_too_much(&self, holds: u64, part: u64) -> bool {
+        part < self.may && holds > part + part / 8
+    }
+
+    /// It did so much, of which so much went into making paths again. `is_full`: its paths took all.
+    fn did(&mut self, is_full: bool, done: u64, again: u64) {
+        let work = done.saturating_sub(self.looked.0);
+        let ways = again.saturating_sub(self.looked.1);
+        if is_full || work >= LOOKED && ways >= work / 2 {
+            self.too_few = Some(self.may);
+        }
+        if work >= LOOKED {
+            self.looked = (done, again);
+        }
+    }
+}
+
 /// A document that a tab shows, or whose container is in another renderer, by its page and its number there.
 pub type Root = (PageId, Document);
 
@@ -405,6 +467,9 @@ pub type Root = (PageId, Document);
 struct Shown {
     /// None of one that a tab shows.
     around: Option<Around>,
+    /// See `Page::is_unstored`, and whether a script of the page had such an answer: `Solving::is_let_go`.
+    is_unstored: bool,
+    had_unstored: bool,
     /// The site of the outermost document of its tab.
     site: Site,
     /// The number of its window in its own renderer, and how large it was told that this is.
@@ -521,8 +586,8 @@ struct Visited {
     told: u64,
     /// How many cookies it set, by its visit's word, whose moment has come.
     written: u32,
-    /// Whether the solver ended for want of memory.
-    is_full: bool,
+    /// How many bytes the solver had as it ended for want of more.
+    full: Option<u64>,
     /// Whether the visit has no work for now, whatever is due in it: see `standing`.
     is_frozen: bool,
     /// What the SharedWorkers ask that its solver has beside it.
@@ -587,6 +652,11 @@ impl Owed {
         self.asked.frame.is_some()
     }
 
+    /// Whether it asks for what a navigation brings, by which it follows no redirect.
+    pub fn is_navigation(&self) -> bool {
+        self.asked.mode == Mode::Navigate
+    }
+
     /// Whether what it asks for has an origin that is no one else's, by its container's word or since the one that asks has.
     pub fn is_apart(&self) -> bool {
         let frame = self.asked.frame.as_ref();
@@ -620,11 +690,6 @@ impl Owed {
     }
 }
 
-/// Whether what a request asks for is the session's, and no server hears of it.
-fn is_own(asked: &Asked) -> bool {
-    asked.kept.is_some() || asked.serves.is_some() || asked.databases.is_some()
-}
-
 /// What a document asks that no server is asked for.
 pub struct Keeps {
     pub owed: Owed,
@@ -641,6 +706,10 @@ pub enum Asks {
     Workers(service_workers::Does),
     /// The same of its databases: `Solving::databases_did`.
     Databases(databases::Does),
+    /// The same of its locks: `Solving::locks_did`.
+    Locks(locks::Does),
+    /// How much its storage key keeps: `Solving::weighed`.
+    Weighs,
     /// A service worker asks for a script of its own at this address: `Solving::answered`, or `imports` first.
     Script(String),
 }
@@ -919,6 +988,7 @@ impl Worker {
             frames: BTreeMap::new(),
             beside: HashMap::new(),
             done: 0,
+            room: Room::default(),
             holds: 0,
             at: 0,
             inputs: 0,
@@ -960,11 +1030,17 @@ impl Worker {
 
     /// Gives it the next slice of work, so many milliseconds after its page began, and so many bytes of memory.
     fn runs(&mut self, at: u32, memory: u64) {
+        self.room.too_few = None;
+        self.gives(SLICE, at, memory);
+    }
+
+    fn gives(&mut self, work: u32, at: u32, memory: u64) {
         self.state = State::Runs;
+        self.room.may = memory;
         (self.is_told, self.is_read, self.moves) = (false, false, None);
         self.renderer.say(&ToRenderer::Solve {
             document: DOCUMENT,
-            work: SLICE,
+            work,
             memory,
             at,
         });
@@ -1156,7 +1232,16 @@ impl Worker {
 
     /// It rests, and neither more work nor an answer that is owed would have it go on.
     fn is_done(&self) -> bool {
-        matches!(self.state, State::Rests(_)) && !self.has_more() && self.open == 0
+        let is_full = self.state == State::Rests(Waits::Memory);
+        matches!(self.state, State::Rests(_)) && !is_full && !self.has_more() && self.open == 0
+    }
+
+    /// Whether it goes on with so many bytes: where the last were too few, with more of them, or, unless it ended there, as the person sees its
+    /// page.
+    fn goes_on_with(&self, memory: u64, is_shown: bool) -> bool {
+        let is_full = self.state == State::Rests(Waits::Memory);
+        let is_more = self.room.is_enough(memory);
+        is_more && is_full || self.has_more() && (is_more || is_shown)
     }
 
     /// Whether nothing comes of it any more.
@@ -1340,6 +1425,8 @@ impl Solving {
         if let Some(id) = self.cluster(tab, page.document.origin()) {
             let shown = Shown {
                 around: None,
+                is_unstored: page.is_unstored,
+                had_unstored: false,
                 site: page.top_level_site,
                 window: Navigable::OWN,
                 sizes: page.opens.window.clone(),
@@ -1438,6 +1525,8 @@ impl Solving {
         };
         let shown = Shown {
             around: None,
+            is_unstored: false,
+            had_unstored: false,
             site: Site::of_origin(document.origin()),
             window,
             sizes: sizes.clone(),
@@ -1647,6 +1736,8 @@ impl Solving {
         let is_of_frame = around.is_some();
         let shown = Shown {
             around,
+            is_unstored: page.is_unstored,
+            had_unstored: false,
             site: page.top_level_site.clone(),
             window: Navigable::OWN,
             sizes: page.opens.window.clone(),
@@ -1698,7 +1789,7 @@ impl Solving {
             reached: page.reached,
             told: 0,
             written: 0,
-            is_full: false,
+            full: None,
             is_frozen: false,
             workers: worker_replay::Asks::default(),
             is_own: false,
@@ -2466,8 +2557,8 @@ impl Solving {
         let page = self.pages.get_mut(&who.page).expect("a page that is open");
         let worker = page.worker(who.is_visits);
         let worker = worker.as_mut().expect("a renderer that did not end");
-        // What a visit says that the person has left did not come to be.
-        let is_left = who.is_visits && worker.state == State::Ends;
+        // What a visit says that the person has left did not come to be, nor does what a renderer says behind that for which it is ended.
+        let is_left = worker.state == State::Ends;
         let is_hidden = who.is_visits && page.hides.is_some();
         let mut events = events.into_iter();
         while let Some(mut event) = events.next() {
@@ -2537,7 +2628,8 @@ impl Solving {
         let is_done = solver.is_some_and(Worker::is_done);
         let done = solver.map(|solver| solver.done);
         heard.done = done.filter(|_| is_done && !page.is_told);
-        page.is_told = is_done;
+        let is_ended = solver.is_none_or(|solver| solver.state == State::Ends);
+        page.is_told = is_done || is_ended && page.is_told;
         page.lets_go(zone);
         let is_over = page.visit.as_ref().is_none_or(|of| of.state == State::Ends);
         let is_gone = page.visit.is_none() && page.solver.is_none();
@@ -2757,6 +2849,8 @@ impl Solving {
         if let Some(page) = self.cluster(place, document.record.origin()) {
             let shown = Shown {
                 around: Some(around),
+                is_unstored: document.is_unstored,
+                had_unstored: false,
                 site: framed.top_level_site,
                 window: Navigable::OWN,
                 sizes,
@@ -2795,6 +2889,7 @@ impl Solving {
             length: document.length,
             is_anew: self.pages.get(&around.page).is_some_and(|of| of.is_anew),
             is_for_own_site: document.is_for_own_site,
+            is_unstored: document.is_unstored,
             reached: document.reached,
         };
         let nothing = page_view::first([0; 2]);
@@ -3352,18 +3447,23 @@ impl Solving {
         let mut all = Vec::new();
         for page in self.pages.values_mut() {
             while let Some(owed) = page.keeps.pop_front() {
-                let does = owed.asked.kept.as_ref();
+                let does = match &owed.asked.own {
+                    Some(Own::Caches { does }) => Some(does),
+                    _ => None,
+                };
                 if does.is_some_and(|does| page.waits_for_body(does)) {
                     // Those behind it come behind it.
                     page.keeps.push_front(owed);
                     break;
                 }
                 let asked = &owed.asked;
-                let what = match (does, &asked.serves, &asked.databases) {
-                    (Some(does), _, _) => Asks::Caches(page.with_heads(does)),
-                    (None, Some(does), _) => Asks::Workers(does.clone()),
-                    (None, None, Some(does)) => Asks::Databases(does.clone()),
-                    (None, None, None) => Asks::Script(asked.address.clone()),
+                let what = match &asked.own {
+                    Some(Own::Caches { does }) => Asks::Caches(page.with_heads(does)),
+                    Some(Own::Workers { does }) => Asks::Workers(does.clone()),
+                    Some(Own::Databases { does }) => Asks::Databases(does.clone()),
+                    Some(Own::Locks { does }) => Asks::Locks(does.clone()),
+                    Some(Own::Weighs) => Asks::Weighs,
+                    None => Asks::Script(asked.address.clone()),
                 };
                 let worker = match owed.who.is_visits {
                     true => page.visit.as_ref(),
@@ -3391,6 +3491,17 @@ impl Solving {
         self.keeps_did(owed, answer);
     }
 
+    /// So much the storage key of the document keeps that asked.
+    pub fn weighed(&mut self, owed: Owed, of: &Weighs) {
+        self.keeps_did(owed, Answer::of_kept(of.bytes()));
+    }
+
+    /// This came of what a document asked of its locks.
+    pub fn locks_did(&mut self, owed: Owed, done: &locks::Done) {
+        let answer = Answer::of_kept(done.bytes());
+        self.keeps_did(owed, answer);
+    }
+
     fn keeps_did(&mut self, owed: Owed, answer: Answer) {
         let Some(page) = self.pages.get_mut(&owed.who.page) else {
             return;
@@ -3400,11 +3511,6 @@ impl Solving {
             page.replay.answered(place, answer.clone(), took, None);
         }
         page.answers(owed.who.is_visits, &owed.asked, answer, took);
-    }
-
-    /// Whether the person is still on the page, and its renderer goes on.
-    pub fn is_visited(&self, page: PageId) -> bool {
-        self.pages.get(&page).is_some_and(|of| of.visit.is_some())
     }
 
     /// This came of what a document did to its caches.
@@ -3420,7 +3526,7 @@ impl Solving {
     /// The fetch for a request ended.
     /// The document that it brings the visit's renderer, where it is one.
     pub fn answered(&mut self, owed: Owed, outcome: Outcome, zone: &mut Zone<'_>) -> Option<Root> {
-        let Some(page) = self.pages.get_mut(&owed.who.page) else {
+        if !self.pages.contains_key(&owed.who.page) {
             if let Outcome::Response(Response {
                 stream: Some(stream),
                 ..
@@ -3429,7 +3535,22 @@ impl Solving {
                 zone.fetch.drop_stream(zone.net, stream);
             }
             return None;
+        }
+        let of = &owed.asked;
+        // Of `fetch()` and XMLHttpRequest.
+        let is_scripts = of.destination == Destination::None && !of.keepalive && !of.is_prefetch;
+        let is_unstored = owed.who.is_visits
+            && is_scripts
+            && matches!(&outcome, Outcome::Response(of) if crate::visit::is_unstored(&of.headers));
+        let document = (owed.who.page, of.document);
+        let top = match is_unstored {
+            true => self.top_of(document),
+            false => None,
         };
+        if let Some(top) = top {
+            self.had_unstored(top);
+        }
+        let page = self.pages.get_mut(&owed.who.page).expect("just seen");
         if owed.asked.wants != Wants::Whole {
             page.begins(owed, outcome, zone);
             return None;
@@ -3628,21 +3749,75 @@ impl Solving {
         all.flatten().chain(hides).min()
     }
 
-    /// The pages whose solvers would go on with more work now, each with the work that it did.
-    pub fn ready(&self, now: Instant) -> impl Iterator<Item = (PageId, u64)> {
-        let is_due = move |page: &Visited, solver: &Worker| {
-            solver.has_more() && solver.moment().is_none_or(|at| at <= page.at(now))
+    /// The pages whose solvers would go on with more work now, each with the work that it did. `shown`: the page that the person sees, `room`: what the
+    /// machine has left for the solvers.
+    pub fn ready(
+        &self,
+        now: Instant,
+        shown: Option<PageId>,
+        room: u64,
+    ) -> impl Iterator<Item = (PageId, u64)> {
+        let is_due = move |id: PageId, page: &Visited, solver: &Worker| {
+            solver.goes_on_with(self.part_of(id, shown, room), Some(id) == shown)
+                && solver.moment().is_none_or(|at| at <= page.at(now))
         };
         self.pages.iter().filter_map(move |(id, page)| {
             let solver = page.solver.as_ref()?;
-            is_due(page, solver).then_some((*id, solver.done))
+            let is_there = matches!(solver.state, State::Rests(_));
+            (is_there && is_due(*id, page, solver)).then_some((*id, solver.done))
         })
     }
 
-    /// Gives a page that is ready its next slice, where the machine has `room` left for the solvers.
-    pub fn solve(&mut self, page: PageId, room: u64) {
+    /// How many bytes the solver of the page may take, which did not end.
+    fn part_of(&self, page: PageId, shown: Option<PageId>, room: u64) -> u64 {
+        let own = self.pages[&page].solver.as_ref();
+        debug_assert!(
+            own.is_some_and(|of| of.state != State::Ends),
+            "it is one of those that share"
+        );
         let (live, all) = self.all(room);
-        let memory = all / live as u64;
+        let has_shown = shown.and_then(|page| self.pages.get(&page)?.solver.as_ref());
+        let has_shown = has_shown.is_some_and(|of| of.state != State::Ends);
+        part(all, live, has_shown.then_some(Some(page) == shown))
+    }
+
+    /// Ends the solver of the page that the person sees where its paths take all the memory that there is for it.
+    pub fn end_full(&mut self, shown: Option<PageId>, room: u64) {
+        let is_full = |of: &Worker| of.state == State::Rests(Waits::Memory);
+        let solver = shown.and_then(|id| self.pages.get(&id)?.solver.as_ref());
+        let Some((id, solver)) = shown.zip(solver.filter(|of| is_full(of))) else {
+            return;
+        };
+        if !solver.goes_on_with(self.part_of(id, shown, room), true) {
+            let page = self.pages.get_mut(&id).expect("just seen");
+            let solver = page.solver.as_mut().expect("just seen");
+            page.full = Some(solver.holds);
+            solver.end();
+        }
+    }
+
+    /// Has the solvers that rest and nobody sees give back what they have beyond their part, which one has that stands still, or waits for a moment
+    /// or an answer: the one in view would make its paths again beside them. It is no slice of work, and needs no processor for long.
+    pub fn give_back(&mut self, shown: Option<PageId>, room: u64) {
+        let has_too_much = |(id, page): (&PageId, &Visited)| {
+            let rests = |of: &&Worker| matches!(of.state, State::Rests(_));
+            let solver = page.solver.as_ref().filter(rests)?;
+            let part = (Some(*id) != shown).then(|| self.part_of(*id, shown, room))?;
+            let is_too_much = solver.room.is_too_much(solver.holds, part);
+            is_too_much.then_some((*id, part))
+        };
+        let all: Vec<_> = self.pages.iter().filter_map(has_too_much).collect();
+        for (id, part) in all {
+            let page = self.pages.get_mut(&id).expect("just seen");
+            let at = page.at(Instant::now());
+            let solver = page.solver.as_mut().expect("just seen");
+            solver.gives(0, at, part);
+        }
+    }
+
+    /// Gives a page that is ready its next slice, where the machine has `room` left for the solvers.
+    pub fn solve(&mut self, page: PageId, shown: Option<PageId>, room: u64) {
+        let memory = self.part_of(page, shown, room);
         let page = self.pages.get_mut(&page).expect("a page that is ready");
         let at = page.at(Instant::now());
         let solver = page.solver.as_mut();
@@ -3661,10 +3836,17 @@ impl Solving {
             _ if self.paused == Some(id) => Standing::Paused,
             Some(solver) if solver.state != State::Ends => match solver.is_done() {
                 true => Standing::Done,
+                false if solver.state != State::Runs && solver.room.too_few.is_some() => {
+                    Standing::Stands
+                }
                 false => Standing::Works,
             },
-            _ if page.is_some_and(|page| page.is_full) => Standing::Full,
-            _ => Standing::Gone,
+            _ => match page.and_then(|page| page.full) {
+                Some(memory) => Standing::Full(memory),
+                // It was ended once it had nothing left.
+                None if page.is_some_and(|page| page.is_told) => Standing::Done,
+                None => Standing::Gone,
+            },
         }
     }
 
@@ -3673,6 +3855,21 @@ impl Solving {
         let page = self.pages.get(&id);
         let visit = page.and_then(|page| page.visit.as_ref());
         visit.is_some_and(|visit| visit.state != State::Ends)
+    }
+
+    /// Whether a visit goes on that is a page of the site of this host, or is in one. A shared worker or a service worker is no page: the person sees
+    /// none of it, and it may go on for long.
+    pub fn visits_site(&self, host: &str) -> bool {
+        let mut pages = self.pages.iter();
+        pages.any(|(id, page)| page.is_heard() && page.is_at(host) && !self.is_workers(*id))
+    }
+
+    /// Ends each renderer of those pages. What the zone has of a page goes with the last of them.
+    pub fn ends_site(&mut self, host: &str) {
+        for page in self.pages.values_mut().filter(|page| page.is_at(host)) {
+            page.visit.iter_mut().for_each(Worker::end);
+            page.solver.iter_mut().for_each(Worker::stop);
+        }
     }
 
     /// Ends the solvers that have nothing left, but for that of the page that is shown, which the person may yet ask for more. Of the pages that
@@ -3785,6 +3982,14 @@ fn is_heard_of_hidden(event: &Event) -> bool {
 }
 
 impl Visited {
+    /// Whether it is of the site of this host, or in a page of that.
+    fn is_at(&self, host: &str) -> bool {
+        let own = Site::of_origin(self.document.origin());
+        let shown = self.roots.values().map(|of| &of.site);
+        let mut all = shown.chain([&own, &self.top_level_site]);
+        all.any(|site| site.host() == Some(host))
+    }
+
     /// Whether its visit goes on.
     fn is_heard(&self) -> bool {
         let visit = self.visit.as_ref();
@@ -4186,20 +4391,22 @@ impl Visited {
                 is_awaited,
                 memory,
                 done,
+                again,
                 ..
             }) => {
-                if waits == Waits::Memory {
-                    self.is_full |= !is_visits;
-                    let worker = self.worker(is_visits).as_mut().expect("just seen");
-                    worker.end();
-                    return Some("its paths take all the memory that there is for them".into());
-                }
                 let worker = self.worker(is_visits).as_mut().expect("just seen");
+                worker.room.did(waits == Waits::Memory, done, again);
+                worker.done = done;
                 worker.taken = inputs;
                 worker.settled.rests(&waits, (inputs, is_awaited), at);
                 let has_all = inputs == worker.inputs;
-                (worker.holds, worker.at, worker.done) = (memory, at, done);
-                worker.rests(if has_all { waits } else { Waits::Paths });
+                (worker.holds, worker.at) = (memory, at);
+                let is_full = waits == Waits::Memory;
+                worker.rests(if has_all || is_full {
+                    waits
+                } else {
+                    Waits::Paths
+                });
                 if is_visits {
                     self.replay.passes(at);
                 }
@@ -4559,7 +4766,7 @@ impl Visited {
             self.workers.waits.push(replay::summed(&asked));
             return Ok(None);
         }
-        if is_own(&asked) {
+        if asked.own.is_some() {
             // Of what it would put there no more is needed than what tells it from another: a solver keeps nothing.
             self.replay.asks(Box::new(replay::summed(&asked)));
             return Ok(None);
@@ -4607,7 +4814,7 @@ impl Visited {
             Destination::Script => asked.mode == Mode::NoCors,
             _ => false,
         };
-        if is_own(&asked) || self.is_service && is_script {
+        if asked.own.is_some() || self.is_service && is_script {
             self.keeps.push_back(Owed {
                 who,
                 asked,
@@ -4738,7 +4945,7 @@ impl Visited {
 
 #[cfg(test)]
 mod tests {
-    use super::{Settled, Waits, most, share};
+    use super::{LEAST, LOOKED, Room, Settled, Waits, most, part, share};
 
     #[test]
     fn a_page_with_a_frame_due_without_end_is_through_with_a_press_too() {
@@ -4762,9 +4969,42 @@ mod tests {
     #[test]
     fn the_solvers_share_a_part_of_the_machine_and_no_more_than_it_has_left() {
         const GIB: u64 = 1 << 30;
-        assert_eq!(share(32 * GIB, 30 * GIB), 16 * GIB);
+        assert_eq!(share(32 * GIB, 30 * GIB), 8 * GIB);
         assert_eq!(share(32 * GIB, 2 * GIB), 2 * GIB);
-        assert_eq!(most(2 * GIB), 32);
-        assert_eq!(most(GIB / 32), 0);
+        assert_eq!(most(2 * GIB), 17);
+        assert_eq!([GIB / 16, GIB / 32].map(most), [1, 0]);
+    }
+
+    #[test]
+    fn memory_is_too_little_where_half_of_the_work_makes_paths_again() {
+        let mut room = Room {
+            may: 100,
+            ..Room::default()
+        };
+        room.did(false, LOOKED - 1, LOOKED - 1);
+        assert!(room.is_enough(1), "it was not looked at yet");
+        room.did(false, 2 * LOOKED, LOOKED / 2);
+        assert!(room.is_enough(1), "a quarter went there");
+        room.did(false, 3 * LOOKED, LOOKED);
+        assert!(!room.is_enough(100) && room.is_enough(101));
+        room.too_few = None;
+        room.did(true, 3 * LOOKED, LOOKED);
+        assert!(!room.is_enough(100), "its paths take all");
+        let gives = [(100, 100), (90, 80), (91, 80), (20, 80)];
+        let gives = gives.map(|(holds, part)| room.is_too_much(holds, part));
+        assert_eq!(gives, [false, false, true, false]);
+    }
+
+    #[test]
+    fn the_solver_of_the_page_in_view_has_half() {
+        const GIB: u64 = 1 << 30;
+        assert_eq!(part(4 * GIB, 1, Some(true)), 4 * GIB);
+        assert_eq!(part(4 * GIB, 5, Some(true)), 2 * GIB);
+        assert_eq!(part(4 * GIB, 5, Some(false)), GIB / 2);
+        assert_eq!(part(4 * GIB, 4, None), GIB);
+        for all in [LEAST, 3 * LEAST, 5 * GIB / 3] {
+            let live = most(all);
+            assert!(live == 1 || part(all, live, Some(false)) >= LEAST);
+        }
     }
 }

@@ -9,6 +9,7 @@ mod hands;
 mod heard;
 mod images;
 mod layers;
+mod locks;
 mod raster;
 mod records;
 mod requests;
@@ -214,8 +215,12 @@ fn solves(
     let mut requests = Requests::new(files.clone());
     loop {
         let is_painted = documents.values().any(Document::is_painted);
-        let done = documents.values().map(|of| of.done).sum();
-        let next = ears.next(running.is_empty() && !is_painted, done);
+        let done = documents.values().map(|of| of.of_paths).sum();
+        let waits = running.is_empty() && !is_painted;
+        if waits {
+            renderer_solver::rests();
+        }
+        let next = ears.next(waits, done);
         let next = match next {
             Some(Hears::Zone(message)) => Some(message),
             Some(Hears::Looks(document, is_on)) => {
@@ -499,15 +504,13 @@ fn solves(
                         Asks::Came(came) => of.came(ask.number, came),
                         Asks::Unsaid => {
                             say(&gap("a request that no message holds").of(document));
-                            // What a path does to its caches, workers or databases is then in its own world alone.
-                            let sent = &ask.sent;
-                            let is_kept = sent.kept.is_some() || sent.serves.is_some();
-                            let is_kept = is_kept || sent.databases.is_some();
+                            // What a path asks of the zone itself is then in its own world alone.
+                            let is_own = ask.sent.own.is_some();
                             let failed = Came::Answer {
                                 answer: Answer::Failed,
                                 took: 0.0,
                             };
-                            of.came(ask.number, if is_kept { failed } else { Came::Unsent });
+                            of.came(ask.number, if is_own { failed } else { Came::Unsent });
                         }
                     }
                 }
@@ -554,6 +557,7 @@ fn solves(
                         is_awaited: of.is_awaited(),
                         memory: renderer_solver::taken() as u64,
                         done: of.done,
+                        again: of.again(),
                     });
                     say_moves(document, of);
                 }

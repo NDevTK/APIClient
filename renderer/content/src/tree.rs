@@ -4,7 +4,6 @@
 use crate::code::Form;
 use crate::code::{Compare, Math};
 use crate::store::Name;
-use renderer_regexp::Program;
 
 /// The number of a node. Node 0 is `Node::Nothing`.
 pub type At = u32;
@@ -525,7 +524,6 @@ pub struct Class {
 pub struct Regexp {
     pub pattern: Name,
     pub flags: Name,
-    pub program: Program,
 }
 
 /// ECMAScript §13.3.6.1 Runtime Semantics: Evaluation of a call whose callee is the name `eval`.
@@ -614,6 +612,8 @@ pub struct Tree {
     pub hoists: Vec<Hoist>,
     pub globals: Vec<Global>,
     pub module: Module,
+    /// What the text says that it is called.
+    pub said: Option<Name>,
 }
 
 impl Tree {
@@ -630,6 +630,18 @@ impl Tree {
         self.nodes.push(node);
         self.places.push(place);
         at
+    }
+
+    /// Gives back the room that was made for more, once the text is read: the tree stays as long as the page does.
+    pub fn close(&mut self) {
+        self.nodes.shrink_to_fit();
+        self.places.shrink_to_fit();
+        self.lists.shrink_to_fit();
+        self.scopes.shrink_to_fit();
+        self.bindings.shrink_to_fit();
+        self.functions.shrink_to_fit();
+        self.classes.shrink_to_fit();
+        self.regexps.shrink_to_fit();
     }
 
     /// The binding that a declaration's name is.

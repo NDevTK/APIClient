@@ -6,8 +6,9 @@ use crate::base64;
 use crate::blob;
 use crate::body;
 use crate::caches;
-use crate::caches::does::{Does, Done};
+use crate::caches::does::Done;
 use crate::coming::{self, Coming};
+use crate::estimate::{self, Weighs};
 use crate::event_source;
 use crate::exchange;
 use crate::fonts;
@@ -18,6 +19,7 @@ use crate::imports;
 use crate::indexed_db::{self, keeping};
 use crate::links;
 use crate::load_timing;
+use crate::locks;
 use crate::member::{Played, Thread, web};
 use crate::module;
 use crate::picture_document;
@@ -163,6 +165,8 @@ pub enum Use {
     StyleModule,
     /// HTML §7.4.2 Navigating: another document for the page's place. Nothing of this one hears of the answer.
     Navigation,
+    /// The same of a window that a service worker opens, of which nothing comes back.
+    Window,
     /// The same for the place of a document in a frame, which is the request's element.
     Frame,
     /// No request: a document that another renderer shows in a frame, of which who runs the page says when it is loaded.
@@ -207,6 +211,10 @@ pub enum Use {
     Serves,
     /// The same of its databases: see `indexed_db`.
     Databases,
+    /// The same of its locks: see `locks`.
+    Locks,
+    /// What its storage key keeps: see `estimate`.
+    Weighs,
 }
 
 /// What a page does with a socket that is open, or with any request ([`Says::Drops`]).
@@ -253,7 +261,7 @@ impl Use {
     }
 }
 
-const USES: [Use; 37] = [
+const USES: [Use; 40] = [
     Use::Blocks,
     Use::Deferred,
     Use::Async,
@@ -268,6 +276,7 @@ const USES: [Use; 37] = [
     Use::TextModule,
     Use::StyleModule,
     Use::Navigation,
+    Use::Window,
     Use::Frame,
     Use::FrameLoads,
     Use::Fetch,
@@ -291,6 +300,8 @@ const USES: [Use; 37] = [
     Use::Kept,
     Use::Serves,
     Use::Databases,
+    Use::Locks,
+    Use::Weighs,
 ];
 
 /// What record answers a request.
@@ -358,6 +369,8 @@ impl How {
     pub const NAVIGATE: u8 = 0;
     pub const NO_CORS: u8 = 2;
     pub const CORS: u8 = 3;
+    /// A credentials mode.
+    pub const INCLUDE: u8 = 2;
     /// Redirect modes.
     pub const FOLLOW: u8 = 0;
     pub const MANUAL: u8 = 2;
@@ -996,7 +1009,7 @@ pub fn is_of_owner(mem: &mut Mem, r: Ref<Request>, document: u32) {
 fn is_heard(mem: &Mem, r: Ref<Request>) -> bool {
     !matches!(
         mem.get(r).purpose(),
-        Use::Navigation | Use::Beacon | Use::Report | Use::Says
+        Use::Navigation | Use::Window | Use::Beacon | Use::Report | Use::Says
     )
 }
 
@@ -1026,8 +1039,8 @@ fn here(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Option
     let (is_blob, is_data) = (address.starts_with("blob:"), address.starts_with("data:"));
     // The document of a `data:` address has an origin of its own, and so is none for a frame here. Nor is one that goes with its bytes.
     let is_far = is_data || has_body && is_get;
-    let is_away =
-        matches!(purpose, Use::Navigation | Use::FrameLoads) || purpose == Use::Frame && is_far;
+    let is_away = matches!(purpose, Use::Navigation | Use::Window | Use::FrameLoads)
+        || purpose == Use::Frame && is_far;
     let is_image = matches!(purpose, Use::Image | Use::LazyImage);
     let own = is_image.then(|| picture_document::reply(interpreter, mem, r));
     let own = own.flatten();
@@ -1297,6 +1310,59 @@ pub fn database_did(
     });
 }
 
+/// This came of what the page does to its locks by the request of this number.
+pub fn lock_did(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    id: u32,
+    done: &locks::does::Done,
+) {
+    let r = by_number(interpreter, mem, id);
+    if mem.get(r).answer != Value::HOLE {
+        return;
+    }
+    answer(interpreter, mem, id, Value::TRUE);
+    let realm = mem.get(r).realm;
+    frames::within(interpreter, mem, realm, |interpreter, mem| {
+        locks::did(interpreter, mem, r, done);
+    });
+}
+
+/// Asks who runs the page for something of a storage key: `Own`. `what`: the cells of the `Row` that it has for its `module`.
+pub fn asks_own(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    purpose: Use,
+    address: &str,
+    what: impl IntoIterator<Item = Value>,
+) {
+    let cells = List::default().extend(mem, what);
+    let cells = Row::value(Row::of(mem, cells));
+    let address = Value::name(interpreter.store.name(address).0);
+    let how = How {
+        mode: How::SAME_ORIGIN,
+        ..How::FETCH
+    };
+    let r = Request::new(interpreter, mem, address, how);
+    let new = mem.edit(r);
+    new.set_purpose(purpose);
+    new.module = cells;
+    send(interpreter, mem, r, false);
+}
+
+/// So much its storage key keeps, which the page asked for by the request of this number.
+pub fn weighed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, of: Weighs) {
+    let r = by_number(interpreter, mem, id);
+    if mem.get(r).answer != Value::HOLE {
+        return;
+    }
+    answer(interpreter, mem, id, Value::TRUE);
+    let realm = mem.get(r).realm;
+    frames::within(interpreter, mem, realm, |interpreter, mem| {
+        estimate::did(interpreter, mem, r, of);
+    });
+}
+
 /// This came of what the page does to its service workers by the request of this number.
 pub fn served(
     interpreter: &mut Interpreter<'_>,
@@ -1459,7 +1525,13 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
             let fetched = web(interpreter.store).fetched;
             tasks::queue(interpreter, mem, fetched, [me, answer]);
         }
-        Use::Navigation | Use::Beacon | Use::Report | Use::Shown | Use::Says | Use::Socket => {
+        Use::Navigation
+        | Use::Window
+        | Use::Beacon
+        | Use::Report
+        | Use::Shown
+        | Use::Says
+        | Use::Socket => {
             unreachable!("nothing waits for its answer")
         }
         Use::Events => {
@@ -1485,6 +1557,18 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
             // `database_did` has what came of it. Else who runs the page keeps no databases.
             if answer != Value::TRUE {
                 keeping::did(interpreter, mem, r, &indexed_db::does::Done::Apart);
+            }
+        }
+        Use::Locks => {
+            mem.edit(r).answer = answer;
+            if answer != Value::TRUE {
+                locks::did(interpreter, mem, r, &locks::does::Done::Apart);
+            }
+        }
+        Use::Weighs => {
+            mem.edit(r).answer = answer;
+            if answer != Value::TRUE {
+                estimate::did(interpreter, mem, r, Weighs::NOTHING);
             }
         }
         Use::Serves => {
@@ -1631,10 +1715,8 @@ pub enum Destination {
     SharedWorker,
     Report,
     ServiceWorker,
-    /// None: what they have is in `Sent::kept`, `Sent::serves` and `Sent::databases`.
-    Kept,
-    Serves,
-    Databases,
+    /// None: what it asks is in `Sent::own`, or `Sent::ahead_of`.
+    Own,
 }
 
 impl Destination {
@@ -1642,6 +1724,19 @@ impl Destination {
     pub fn is_image(self) -> bool {
         matches!(self, Destination::Image | Destination::ImageSet)
     }
+}
+
+/// What the page asks of who runs it and of no server.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Own {
+    /// What it does to its caches.
+    Caches(caches::does::Does),
+    /// The same of its service workers.
+    Workers(service_workers::Does),
+    Databases(indexed_db::does::Does),
+    Locks(locks::does::Does),
+    /// How much its storage key keeps.
+    Weighs,
 }
 
 /// Who asks, of those that are one document to who sends it: HTML §10.2.4 Processing model, steps "set up a worker environment settings
@@ -1699,11 +1794,7 @@ pub struct Sent {
     pub loads: u32,
     /// Of what the page does with a socket or another request, the number of that by the page's own count, and what it is.
     pub says: Option<(u32, Says)>,
-    /// What the page does to its caches, or to its service workers: no server is asked.
-    pub kept: Option<Does>,
-    pub serves: Option<service_workers::Does>,
-    /// What it asks of the databases of its storage key.
-    pub databases: Option<indexed_db::does::Does>,
+    pub own: Option<Own>,
     /// Of a service worker: the number of the event whose own request this is, sent beside it: Service Workers §3.6.
     pub ahead_of: Option<u32>,
     /// §2.2.5 "referrer", where a script named another than its document.
@@ -1779,9 +1870,7 @@ impl Sent {
             guards: Vec::new(),
             loads: 0,
             says: None,
-            kept: None,
-            serves: None,
-            databases: None,
+            own: None,
             ahead_of: None,
             referrer: None,
             wants: Wants::Pieces,
@@ -1848,9 +1937,12 @@ impl Sent {
             },
             says: Says::of(of.says).map(|says| (mem.get(of.by).id, says)),
             is_prefetch: of.purpose() == Use::Prefetch,
-            kept: caches::of_request(store, mem, r),
-            serves: service_workers::acts::of_request(store, mem, r),
-            databases: keeping::of_request(interpreter, mem, r),
+            own: caches::of_request(store, mem, r)
+                .map(Own::Caches)
+                .or_else(|| service_workers::acts::of_request(store, mem, r).map(Own::Workers))
+                .or_else(|| keeping::of_request(interpreter, mem, r).map(Own::Databases))
+                .or_else(|| locks::of_request(interpreter, mem, r).map(Own::Locks))
+                .or_else(|| (of.purpose() == Use::Weighs).then_some(Own::Weighs)),
             ahead_of: of.ahead_of(),
             referrer: (of.purpose() == Use::Fetch)
                 .then_some(of.referrer)
@@ -1866,14 +1958,14 @@ impl Sent {
                 _ => Wants::Whole,
             },
             destination: match of.purpose() {
-                Use::Fetch if of.ahead_of().is_some() => Destination::Serves,
+                Use::Fetch if of.ahead_of().is_some() => Destination::Own,
                 Use::Fetch | Use::Exchange | Use::Pauses | Use::Beacon | Use::Prefetch => {
                     Destination::None
                 }
                 Use::Report => Destination::Report,
-                Use::Kept => Destination::Kept,
-                Use::Serves => Destination::Serves,
-                Use::Databases => Destination::Databases,
+                Use::Kept | Use::Serves | Use::Databases | Use::Locks | Use::Weighs => {
+                    Destination::Own
+                }
                 Use::Socket | Use::Says => Destination::Socket,
                 Use::Events => Destination::Events,
                 Use::Worker => worker::destination(mem, worker::for_whom(mem, r)),
@@ -1891,7 +1983,7 @@ impl Sent {
                 | Use::StyleModule => Destination::Style,
                 Use::JsonModule => Destination::Json,
                 Use::TextModule => Destination::Text,
-                Use::Navigation => Destination::Document,
+                Use::Navigation | Use::Window => Destination::Document,
                 Use::Frame | Use::FrameLoads => Destination::Frame,
                 Use::Media if player::is_video(mem, of.element) => Destination::Video,
                 Use::Media => Destination::Audio,
@@ -1922,7 +2014,10 @@ pub struct Parts {
 impl Parts {
     pub fn of(mem: &Mem, r: Ref<Request>) -> Parts {
         let of = mem.get(r);
-        let is_page = of.purpose() == Use::Navigation && !Aim::is_of_form(mem, r);
+        let is_page = match of.purpose() {
+            Use::Navigation => !Aim::is_of_form(mem, r),
+            purpose => purpose == Use::Window,
+        };
         Parts {
             method: of.method,
             address: of.address,

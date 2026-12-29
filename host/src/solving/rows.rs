@@ -17,7 +17,7 @@ use apiclient_view::surface::{
     FindingRow, Header, InputClass, LeftRequest, Location, Param, Provenance, Reached, RecordClass,
     RequestOf, RequestPart, SentHere, SourceInput, UrlAuthority,
 };
-use apiclient_view::unknown::{How, Read, Span, Stands, Unknown, Why, spelled};
+use apiclient_view::unknown::{How, Read, Span, Stands, Unknown, Why};
 use apiclient_zone::egress_policy::method_is_safe;
 use apiclient_zone::{groups, json_fields, operation, sent_body};
 use crypto::digest::EvpMd;
@@ -334,18 +334,6 @@ fn is_whole(source: &SourceOf, (from, to): (u32, u32)) -> bool {
     }
 }
 
-/// The shape of a text without the numbers of the messages that its unknowns are read from.
-fn of_any_message(shape: &str) -> String {
-    const BEGINS: &str = "{message ";
-    let mut parts = shape.split(BEGINS);
-    let mut out = parts.next().unwrap_or_default().to_owned();
-    for part in parts {
-        out.push_str(BEGINS);
-        out.push_str(part.trim_start_matches(|c: char| c.is_ascii_digit()));
-    }
-    out
-}
-
 /// What the parameter of the page's query is called that the place is in, where the source is the query: `a` and `b` in `?a=1&b=2`.
 fn parameter_at(source: &SourceOf, place: &Place) -> Option<String> {
     let held = source
@@ -490,13 +478,16 @@ fn address(all: &[Span], provenance: Provenance) -> Address {
     let mut spans = Vec::new();
     // The query cut into its fields.
     let mut query: Option<Vec<Vec<Span>>> = None;
-    // An unknown that holds the `?` says no more of what is behind it: all of the address stands as it is.
-    let mut is_whole = false;
+    // An unknown before it may be an address with a query, which one of the page's own `&` goes on with. Where it is seen to hold the `?`, a
+    // later one is a part of a value.
+    let (mut is_given, mut is_begun) = (false, false);
     for of in all.iter().cloned() {
         if query.is_none() {
-            let cut = of.text.as_deref().and_then(|text| text.split_once('?'));
-            let Some((path, behind)) = cut.filter(|_| of.unknown.is_none() && !is_whole) else {
-                is_whole |= cut.is_some();
+            let begins = |unit: char| unit == '?' && !is_begun || unit == '&' && is_given;
+            let text = of.text.as_deref().filter(|_| of.unknown.is_none());
+            let Some((path, behind)) = text.and_then(|text| text.split_once(begins)) else {
+                is_given |= of.unknown.is_some();
+                is_begun |= of.text.as_deref().is_some_and(|text| text.contains('?'));
                 spans.push(of);
                 continue;
             };
@@ -718,18 +709,8 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>, told
     let is_same = resolved
         .as_ref()
         .map(|url| url.origin().to_string() == page.partition);
-    let shape = spelled(&whole_address);
-    let (spelled_method, body_shape) = (method.spelled(), spelled(&body_spans));
-    // Which message of its path a part came by is no part of what the request is.
-    let [address_shape, body_shape] = [&shape, &body_shape].map(|of| of_any_message(of));
-    let mut names: Vec<&[u8]> = record.headers.iter().map(|of| of.name.as_bytes()).collect();
-    names.sort_unstable();
-    let mut fields: Vec<&[u8]> = vec![
-        spelled_method.as_bytes(),
-        address_shape.as_bytes(),
-        body_shape.as_bytes(),
-    ];
-    fields.extend(names);
+    let alike = record.alike.to_be_bytes();
+    let mut fields: Vec<&[u8]> = vec![&alike];
     // Another example of a record is known by its texts too.
     let texts: Vec<&[u8]> = runs
         .iter()
@@ -747,7 +728,6 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>, told
         _ if record.is_page => RequestKind::Page,
         _ => RequestKind::Call,
     };
-    fields.extend(record.is_page.then_some(&b"page"[..]));
     let mut row = ApiRow {
         partition: page.partition.to_owned(),
         identity: identity(Kind::Endpoint, &fields),
@@ -1149,6 +1129,29 @@ mod tests {
         assert_eq!(of(held), None);
     }
 
+    #[test]
+    fn a_query_goes_on_behind_an_address_that_was_given() {
+        let given = |text: Option<&str>| Span {
+            text: text.map(str::to_owned),
+            unknown: Some(Unknown::default()),
+            ..Span::default()
+        };
+        let of = |all: &[Span]| {
+            let of = address(all, Provenance::Forced);
+            let names = of.params.iter().map(|param| param.name.clone());
+            (of.spans.len(), names.collect::<Vec<_>>())
+        };
+        let behind = Span::own("&callback=a&t=1");
+        let of_both = vec!["callback".to_owned(), "t".to_owned()];
+        assert_eq!(
+            of(&[Span::own("/show"), given(None), behind.clone()]),
+            (2, of_both.clone())
+        );
+        let own = [given(Some("/show?id=3")), Span::own("?/"), behind.clone()];
+        assert_eq!(of(&own), (2, of_both));
+        assert_eq!(of(&[Span::own("/a&b/c"), given(None)]), (2, vec![]));
+    }
+
     /// docs/spec/tool-output.md: what only a forced path sends is no security fact, as what stands behind an item that was made up.
     #[test]
     fn nobody_shapes_what_a_forced_path_sends() {
@@ -1166,6 +1169,7 @@ mod tests {
         let one = |run: Run| List::new(vec![run]).unwrap();
         let record_of = |given: u32| Record {
             number: 0,
+            alike: 0,
             example_of: None,
             asked: None,
             sources: List::new(vec![SourceOf {
@@ -1243,14 +1247,6 @@ mod tests {
         assert!(!is_theirs(&[(0, 2), (3, 4)]));
         assert!(is_theirs(&[(1, 2), (3, 4)]));
         assert!(is_theirs(&[(0, 2)]));
-    }
-
-    #[test]
-    fn a_request_is_one_whichever_message_it_is_for() {
-        let of = |shape: &str| of_any_message(shape);
-        assert_eq!(of("/users/{message 12.id}"), of("/users/{message 1.id}"));
-        assert_ne!(of("/users/{message 1.id}"), of("/users/{message 1.name}"));
-        assert_eq!(of("/12{reply 1 to GET /a}"), "/12{reply 1 to GET /a}");
     }
 
     fn finding_at(page: &str, address: &str, is_for_own_site: bool) -> Option<FindingRow> {

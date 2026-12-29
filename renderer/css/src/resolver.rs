@@ -116,7 +116,7 @@ pub(crate) struct Entry {
     pub is_host: bool,
     /// How many elements are around it.
     pub depth: u32,
-    /// Each state of it that a rule asks for others than itself, and whether it was in that when its last change was followed up.
+    /// Each state of it that a rule asks, and whether it was in that when its last change was followed up.
     pub states: Arc<[(Simple, bool)]>,
     /// Its style asked for its place among its siblings.
     pub placed: bool,
@@ -158,8 +158,6 @@ pub struct Resolver {
     pub(crate) entries: Derived<Node, Entry>,
     /// The sizes of the containers, as layout found them last.
     pub(crate) sizes: Derived<Node, Size>,
-    /// What the attributes that `:host-context()` asks were of what is around such hosts, as far as that was looked at.
-    pub(crate) facts: Derived<Node, u64>,
     /// The element whose rules are being looked for.
     pub(crate) now: Option<Ref<Node>>,
     /// The last one with a style that has no element around.
@@ -175,7 +173,6 @@ impl Clone for Resolver {
             gather: Gather::default(),
             entries: self.entries.clone(),
             sizes: self.sizes.clone(),
-            facts: self.facts.clone(),
             now: None,
             root: self.root,
             round: self.round.clone(),
@@ -193,7 +190,6 @@ impl Resolver {
             gather: Gather::default(),
             entries: Derived::new(heap),
             sizes: Derived::new(heap),
-            facts: Derived::new(heap),
             now: None,
             root: None,
             round: Round::default(),
@@ -239,7 +235,7 @@ impl Resolver {
             if parent.is_none() {
                 self.root = Some(next);
             }
-            let root = self.root_style(of.mem, next);
+            let root = self.root_of(of.mem, next);
             if self.now != Some(next) {
                 self.gather.begin(rules, of, &self.entries, next);
                 self.now = Some(next);
@@ -433,6 +429,7 @@ impl Resolver {
             },
             kind,
             is_past: false,
+            is_styled: None,
         };
         let style = Arc::new(maker.styles.make(of.store, &on, &declared));
         if !asked.get() {
@@ -454,7 +451,7 @@ impl Resolver {
         let entry = self.entries.get(element)?;
         let around = shadow::around(of.store, of.mem, element);
         let around = around.and_then(|r| self.entries.get(r));
-        let root = self.root_style(of.mem, element);
+        let root = self.root_of(of.mem, element);
         let subject = Subject {
             rules,
             of,
@@ -486,7 +483,7 @@ impl Resolver {
         let entry = self.entries.get(element)?;
         let around = shadow::around(of.store, of.mem, element);
         let around = around.and_then(|r| self.entries.get(r));
-        let root = self.root_style(of.mem, element);
+        let root = self.root_of(of.mem, element);
         let subject = Subject {
             rules,
             of,
@@ -596,6 +593,12 @@ impl Resolver {
         let root = self.entries.get(scopes::root_of(mem, element));
         root.map(|entry| entry.style.clone())
     }
+
+    /// What a style of the element itself has for the root's. None for the root, whose `rem` is of the font that it gets.
+    pub(crate) fn root_of(&self, mem: &Mem, element: Ref<Node>) -> Option<Arc<Style>> {
+        let is_root = scopes::root_of(mem, element) == element;
+        self.root_style(mem, element).filter(|_| !is_root)
+    }
 }
 
 /// What the declarations over all others are to the style that is made with them.
@@ -604,6 +607,10 @@ pub(crate) enum How {
     /// They come again, so the style is kept.
     Kept,
     Once,
+    /// They are what moves now, of an element whose rules say so much of its look: see `On::is_styled`.
+    Moved {
+        is_styled: bool,
+    },
     /// They are what the element had, and nothing that is around it now changes them.
     Past,
 }
@@ -718,6 +725,7 @@ impl Maker {
             containers: &|| [None; 2],
             kind: ElementKind::Plain,
             is_past: false,
+            is_styled: None,
         };
         Arc::new(self.styles.make(store, &on, &declared))
     }
@@ -763,6 +771,14 @@ impl Maker {
         }
     }
 
+    /// The declarations of the element's attribute `style`.
+    pub(crate) fn own_block(&mut self, subject: &Subject<'_>) -> Option<Arc<Block>> {
+        let Subject { of, element, .. } = *subject;
+        let own = style_of(of.store, of.mem, element)?;
+        let own = of.elements.exact_style(element).unwrap_or(own);
+        Some(self.block(of.store, own, of.quirks))
+    }
+
     /// The same with some declarations over all others.
     pub(crate) fn made_over(
         &mut self,
@@ -783,9 +799,7 @@ impl Maker {
         let hints = hints(store, mem, element);
         let hints =
             (!hints.is_empty()).then(|| self.block(store, Text::from(hints.as_str()), false));
-        let own = style_of(store, mem, element)
-            .map(|text| of.elements.exact_style(element).unwrap_or(text));
-        let own = own.map(|text| self.block(store, text, of.quirks));
+        let own = self.own_block(subject);
         let is_svg = |r: Ref<Node>| mem.get(r).name().space() == Space::Svg;
         let parent = mem.get(element).parent().some();
         let parent = parent.filter(|r| mem.get(*r).is_a(Kind::Element));
@@ -873,6 +887,10 @@ impl Maker {
             },
             kind,
             is_past: how == How::Past,
+            is_styled: match how {
+                How::Moved { is_styled } => Some(is_styled),
+                _ => None,
+            },
         };
         let style = Arc::new(self.styles.make(store, &on, &declared));
         if let Some((kept, _)) = kept {
@@ -923,7 +941,7 @@ fn held(rules: &Scopes, found: &[Found]) -> Vec<Arc<RuleSet>> {
     all
 }
 
-fn declared<'a>(rules: &'a Scopes, found: &[Found]) -> Vec<Declared<'a>> {
+pub(crate) fn declared<'a>(rules: &'a Scopes, found: &[Found]) -> Vec<Declared<'a>> {
     let one = |found: &Found| {
         let rules = rules.get(found.set);
         let at = rules.get(found.rule).expect("it was found");
@@ -957,13 +975,13 @@ pub fn above_zero(value: &str) -> Option<u32> {
     count.filter(|count| *count > 0)
 }
 
-fn attribute(store: &Store, mem: &Mem, element: Ref<Node>, name: QName) -> Option<Text> {
+pub(crate) fn attribute(store: &Store, mem: &Mem, element: Ref<Node>, name: QName) -> Option<Text> {
     let value = Attributes::find(mem, node::attributes(mem, element), name);
     value.map(|value| text::whole(store, mem, value))
 }
 
 /// css-values-5 §10 Tree Counting Functions: the element's place among its siblings from 1, and how many they are.
-fn place_of(mem: &Mem, element: Ref<Node>) -> (u32, u32) {
+pub(crate) fn place_of(mem: &Mem, element: Ref<Node>) -> (u32, u32) {
     let Some(parent) = mem.get(element).parent().some() else {
         return (1, 1);
     };

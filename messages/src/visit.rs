@@ -5,6 +5,7 @@ use crate::caches;
 use crate::custom_data::CUSTOM;
 use crate::databases;
 use crate::field::{choice, record};
+use crate::locks;
 use crate::ports::{self, Port};
 use crate::service_workers::{self, Registration, Runs};
 use crate::standing::{self, Connects, Stands, Thrown};
@@ -901,6 +902,8 @@ choice! {
         Event { event: service_workers::Event, } = 6,
         /// What another renderer's document, or the person, did to its databases.
         Databases { change: databases::Change, } = 7,
+        /// What another renderer's document did to its locks.
+        Locks { change: locks::Broken, } = 8,
     }
 }
 

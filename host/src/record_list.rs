@@ -15,7 +15,8 @@ use apiclient_window::clipboard::{self, Contents, Selection};
 use url::Url;
 
 use crate::fetch::ZoneFetch;
-use crate::field_values::{self, FieldValues, Leaf, Leaves, Request, Way};
+use crate::field_values::apart::{Holds, Level, Part as Apart};
+use crate::field_values::{self, FieldValues, Known, Leaf, Leaves, Request, Way};
 use crate::panel_state::{
     self, Detail, Heading, PanelIntent, PanelState, RowRef, RowTone, RowView, Section, Site, Sort,
     Tab,
@@ -171,7 +172,34 @@ fn heading(h: &Heading, n: usize, common: &[&str], folded: bool) -> RowView {
     }
 }
 
+/// A field by which the forms of an endpoint are told apart, with what each has there, which leads to the first of those.
+fn parted(l: &mut Lines, of: &Level) {
+    let said = |part: &Apart| match &part.holds {
+        Holds::Constant(text) if text.is_empty() => "(empty)".to_owned(),
+        Holds::Constant(text) => text.clone(),
+        Holds::Other => "anything else".to_owned(),
+        Holds::Nothing => "without it".to_owned(),
+    };
+    let choice = |(at, part): (usize, &Apart)| Choice {
+        text: match part.forms.len() {
+            1 => said(part),
+            forms => format!("{} \u{D7} {forms}", said(part)),
+        },
+        known: Known::Example,
+        is_shown: at == of.shown,
+        act: Some(Act::Member(part.forms[0])),
+    };
+    l.field(&of.name, &said(&of.parts[of.shown]));
+    let all = of.parts.iter().enumerate().map(choice).collect();
+    l.offers(Choices::of(all, "told apart by", Vec::new()));
+}
+
 impl RecordList {
+    /// What the list says of an endpoint, whether or not the filter passes it.
+    pub fn endpoint(&self, key: &GroupKey) -> Option<&Record> {
+        self.records.get(&RowKey::Group(key.clone()))
+    }
+
     pub fn new(tab: Tab) -> RecordList {
         debug_assert!(
             matches!(tab, Tab::Findings | Tab::Api),
@@ -549,7 +577,18 @@ impl RecordList {
         if let Some(at) = members.iter().position(|m| m == shown)
             && members.len() > 1
         {
-            l.heading(&format!("Request {} of {} here", at + 1, members.len()));
+            l.heading(&format!("Form {} of {}", at + 1, members.len()));
+            let forms = members.iter().enumerate();
+            let forms = forms.filter_map(|(at, key)| Some((at, self.leaves[key].first()?)));
+            let forms: Vec<Request<'_>> = forms.collect();
+            let (levels, alike) = field_values::apart::levels(&forms, at);
+            for level in &levels {
+                parted(&mut l, level);
+            }
+            if !levels.is_empty() && alike.len() > 1 {
+                let others = record_row::counted(alike.len() as u64 - 1, "other form");
+                l.heading(&format!("{others} with the same words of the page's code"));
+            }
             // Those of the same fields are one, which leads to the first of them: each field has the values of them all beside its own.
             let fields = |key: &RowKey| {
                 let all = self.leaves[key].iter().flat_map(|of| &of.all);
@@ -557,7 +596,8 @@ impl RecordList {
             };
             let shown = fields(&members[at]);
             let mut all: Vec<(&str, String, BTreeSet<&Way>, usize, u64)> = Vec::new();
-            for (k, m) in members.iter().enumerate().filter(|(k, _)| *k != at) {
+            let others = members.iter().enumerate();
+            for (k, m) in others.filter(|(k, _)| *k != at && alike.contains(k)) {
                 let (by, row) = match feed.get(m) {
                     Some(Row::Api(a)) => ("the solver's", record_row::api(a)),
                     Some(Row::Observed(o)) => ("the page's", record_row::observed(o)),
@@ -1103,7 +1143,7 @@ impl RecordList {
                         }
                     }
                     RowRef::Row(key) => self.select(key)?,
-                    RowRef::Refusal { .. } | RowRef::Gap(_) => {
+                    RowRef::Refused(_) | RowRef::Gap(_) => {
                         return Err(format!("slot {k} showed another list's row"));
                     }
                 }
@@ -1327,8 +1367,9 @@ mod tests {
         let role = |l: &RecordList| {
             let shown = view(l, store.feed());
             let lines = &shown.detail.as_ref().expect("a detail").lines;
+            // Behind the line that tells the forms apart by it.
             let is_it = |of: &DetailLine| of.label == "role";
-            let at = lines.iter().position(is_it).expect("it is there");
+            let at = lines.iter().rposition(is_it).expect("it is there");
             (at, lines[at].clone(), shown)
         };
         let press = |l: &mut RecordList, text: &str| {
@@ -1413,7 +1454,9 @@ mod tests {
     fn parts(row: &RowView) -> Vec<String> {
         let said = |field: &Field| {
             let value = field.example.as_deref().unwrap_or("?");
-            format!("{} {} = {value}", field.part, field.name)
+            let among = field.among.map(|(has, of)| format!(" in {has} of {of}"));
+            let among = among.unwrap_or_default();
+            format!("{} {} = {value}{among}", field.part, field.name)
         };
         row.fields.iter().map(said).collect()
     }
@@ -1795,17 +1838,17 @@ mod tests {
         l.fold(&feed);
         let shown = view(&l, &feed);
         assert_eq!(mains(&shown)[1..], ["/orders"], "a row over them all");
-        assert_eq!(parts(&shown.rows[1]), ["query q = b c"]);
+        assert_eq!(parts(&shown.rows[1]), ["query q = b c in 1 of 3"]);
         assert_eq!(l.count(Section::Requests), (1, 1));
         assert_eq!(
-            shown.rows[1].sub, "3 times \u{B7} with cookies \u{B7} 3 requests",
+            shown.rows[1].sub, "3 times \u{B7} with cookies \u{B7} 3 forms",
             "the two records that read the same are one of its requests"
         );
         l.act(PanelIntent::Row(1), &shown).unwrap();
         let shown = view(&l, &feed);
         let d = shown.detail.clone().expect("the detail is shown");
         assert_eq!(d.title, "GET /orders?q=b%20c");
-        assert_eq!(d.lines[0].label, "Request 1 of 3 here");
+        assert_eq!(d.lines[0].label, "Form 1 of 3");
         l.act(PanelIntent::Line(2), &shown).unwrap();
         let d = view(&l, &feed).detail.expect("the detail is shown");
         assert_eq!(
@@ -1838,9 +1881,9 @@ mod tests {
         assert_eq!(l.count(Section::Requests), (3, 3));
     }
 
-    /// A row has the fields of the best of its requests, and says how many others have more; what the zone held back was not sent.
+    /// A row has the fields of all forms of its request, each once, and says of how many forms one is; what the zone held back was not sent.
     #[test]
-    fn an_endpoint_has_the_fields_of_one_request() {
+    fn an_endpoint_has_the_fields_of_all_forms() {
         let (mut feed, mut l) = (Feed::default(), api_list());
         let named = |number: u128, names: &[&str]| {
             let Row::Api(mut a) = api(number, "/login") else {
@@ -1893,13 +1936,14 @@ mod tests {
         let shown = view(&l, &feed);
         assert_eq!(
             parts(&shown.rows[2]),
-            ["query filter[email] = 1", "query mode = 1"]
+            [
+                "query mode = 1 in 2 of 3",
+                "query filter[email] = 1 in 1 of 3",
+                "query a = 3 in 1 of 3",
+                "query b = 3 in 1 of 3"
+            ]
         );
-        assert!(
-            shown.rows[2].sub.ends_with("other fields in 1 more"),
-            "{}",
-            shown.rows[2].sub
-        );
+        assert!(shown.rows[2].sub.ends_with("3 forms"));
         assert!(shown.rows[1].mark == Some(Mark::Held) && shown.rows[2].mark != Some(Mark::Held));
     }
 

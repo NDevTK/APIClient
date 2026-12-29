@@ -5,9 +5,11 @@ use apiclient_messages::cookies::{
 };
 use apiclient_messages::sealed::{self, Cookies, Saved};
 use apiclient_messages::{Bytes, List, Str};
+use std::collections::BTreeMap;
+
 use cookie_jar::{Cookie, Host, Jar, Priority, Retrieval, SameSite, Source, Uri};
 
-use crate::sealed::{Key, Locked, read, write};
+use crate::sealed::{Drawn, Key, Locked, read, write};
 
 /// The browser's cookies, for one session.
 #[derive(Default)]
@@ -16,7 +18,11 @@ pub struct Server {
     /// The first seals.
     keys: [Key; 2],
     session: u64,
+    /// Whether the person has the last session again.
+    restores: bool,
     locked: Vec<Locked>,
+    /// The sites that are behind the person's password and open, each with the key of that and the one of its block.
+    open: BTreeMap<SiteName, (Key, Key)>,
     /// `Jar::revision` as the last file has it.
     written: Option<u64>,
 }
@@ -123,6 +129,10 @@ impl Server {
                 let jar = &mut self.jar;
                 // One that §5.6 or §5.7 ignores is the standard's own answer, not a failure.
                 let _ignored = at(&place, |of| jar.receive(of, &cookie, source, seconds(now)));
+                // It would stand in the open: nobody has the key of a site that the person locked.
+                for site in self.locked.iter().filter_map(Locked::site) {
+                    self.jar.takes(site);
+                }
                 None
             }
             Question::Lists { now } => Some(self.lists(seconds(now))),
@@ -149,24 +159,88 @@ impl Server {
                     false => self.seals(key(&drawn), seconds(now)),
                 })
             }
+            Question::Opens {
+                site,
+                by,
+                drawn,
+                now,
+            } => Some(Answer::Opened {
+                is_open: self.opens(site, key(&by), key(&drawn), seconds(now)),
+            }),
+            Question::Closes {
+                site,
+                is_free,
+                drawn,
+                now,
+            } => {
+                let mut drawn = Drawn::of(key(&drawn));
+                if let Some(keys) = self.open.remove(&site).filter(|_| !is_free) {
+                    let its = self.jar.takes(&site);
+                    let its = its.iter().collect();
+                    self.locked.push(self.locks(site, &keys, &mut drawn, its));
+                }
+                Some(self.seals_by(drawn, seconds(now)))
+            }
+        }
+    }
+
+    /// Whether the site is open by this key now.
+    fn opens(&mut self, site: SiteName, by: Key, drawn: Key, now: i64) -> bool {
+        let is_its = |of: &Locked| of.site() == Some(&site);
+        let own = match self.locked.iter().position(is_its) {
+            Some(at) => {
+                let Some((own, all)) = self.locked[at].opens(&by) else {
+                    return false;
+                };
+                self.locked.remove(at);
+                self.jar.gives(self.are_there(&all), now);
+                own
+            }
+            None => Drawn::of(drawn).bytes(),
+        };
+        self.open.insert(site, (by, own));
+        true
+    }
+
+    /// The most of these that a block has, those that were used last.
+    fn locks(
+        &self,
+        site: SiteName,
+        (by, own): &(Key, Key),
+        drawn: &mut Drawn,
+        mut all: Vec<&Cookie>,
+    ) -> Locked {
+        all.sort_by_key(|of| std::cmp::Reverse(of.used));
+        all.truncate(sealed::COOKIES);
+        Locked::of(site, (by, own), drawn, &self.saves(&all))
+    }
+
+    fn saves(&self, all: &[&Cookie]) -> Cookies {
+        let all = all.iter().filter_map(|of| saved(of)).collect();
+        Cookies {
+            session: self.session,
+            all: List::new(all).expect("a jar has no more"),
         }
     }
 
     fn begins(&mut self, bytes: &[u8], restores: bool, now: u64) -> Result<(), Refused> {
         let (open, locked) = read(bytes, &self.keys)?;
         self.locked = locked;
-        let all = open.into_iter().flat_map(|of| {
-            let is_same = of.session == self.session;
-            let is_there = move |of: &Cookie| {
-                let page = of.partition.as_ref();
-                let is_of_alone = page.is_some_and(|page| page.site.starts_with(ALONE));
-                is_same || (restores || of.expiry.is_some()) && !is_of_alone
-            };
-            let own: Vec<Cookie> = of.all.iter().map(cookie).filter(is_there).collect();
-            own
-        });
+        self.restores = restores;
+        let all = open.iter().flat_map(|of| self.are_there(of));
         self.jar = Jar::of(all.collect(), seconds(now));
         Ok(())
+    }
+
+    /// Those of a block that this session has.
+    fn are_there(&self, of: &Cookies) -> Vec<Cookie> {
+        let is_same = of.session == self.session;
+        let is_there = |of: &Cookie| {
+            let page = of.partition.as_ref();
+            let is_of_alone = page.is_some_and(|page| page.site.starts_with(ALONE));
+            is_same || (self.restores || of.expiry.is_some()) && !is_of_alone
+        };
+        of.all.iter().map(cookie).filter(is_there).collect()
     }
 
     /// RFC 6265bis-22 §5.8.1 The Cookie Header Field.
@@ -227,20 +301,27 @@ impl Server {
         }
     }
 
-    /// Where all do not fit into a file, those are left out that were used longest ago.
     fn seals(&mut self, drawn: Key, now: i64) -> Answer {
+        self.seals_by(Drawn::of(drawn), now)
+    }
+
+    /// Where all do not fit into a file, those are left out that were used longest ago.
+    fn seals_by(&mut self, mut drawn: Drawn, now: i64) -> Answer {
         self.written = Some(self.jar.revision());
         let mut all: Vec<&Cookie> = self.jar.cookies().iter().collect();
         all.retain(|of| of.expiry.is_none_or(|expiry| expiry >= now));
+        let mut own = Vec::new();
+        for (site, keys) in &self.open {
+            let (its, others) = all.into_iter().partition(|of| of.is_of(site));
+            all = others;
+            own.push(self.locks(site.clone(), keys, &mut drawn, its));
+        }
         all.sort_by_key(|of| std::cmp::Reverse(of.used));
         all.truncate(sealed::COOKIES);
         loop {
-            let cookies = Cookies {
-                session: self.session,
-                all: List::new(all.iter().filter_map(|of| saved(of)).collect())
-                    .expect("a jar has no more"),
-            };
-            match write(&self.keys[0], drawn, &cookies, &self.locked) {
+            let locked = self.locked.iter().chain(&own);
+            let drawn = Drawn::of(drawn.bytes());
+            match write(&self.keys[0], drawn, &self.saves(&all), locked) {
                 Some(bytes) => {
                     let bytes = Bytes::new(bytes);
                     return Answer::Sealed { bytes };

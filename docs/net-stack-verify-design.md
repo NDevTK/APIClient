@@ -171,7 +171,7 @@ shows come from the best path that failed.
 - It hands the zone a request: http, at most 5 per certificate, a 64 KiB reply cap.
 - An AIA fetch is the browser's own act on behalf of the request whose handshake needed it. It inherits that request's egress discriminator and gets no arm of its own in the policy:
   - the unforced run's request is sent;
-  - a forced request is recorded and not sent.
+  - a forced request is recorded and not sent, but for a script, which goes without cookies.
   The zone site that builds it states this.
 - The reply comes back as a recorded reply by request identity. Verification resumes from it.
 - The process opens no socket for AIA.

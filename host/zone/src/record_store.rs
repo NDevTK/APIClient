@@ -13,10 +13,13 @@ use apiclient_view::surface::{
     RowKey, SentHere,
 };
 
+use crate::egress_url::origin_serialization;
 use crate::groups::{self, Groups, Moved};
 use crate::json_fields::{self, Way};
 use crate::observed::{self, Endpoint, Exchange, Kept};
 use crate::splits::{self, Splits};
+use crate::template;
+use url::Url;
 
 #[derive(Debug)]
 pub struct RecordStore {
@@ -64,12 +67,13 @@ impl RecordStore {
     }
 
     /// What was found on a page that is solved. A finding is told once: by what it is, and not by the text that proved it. One in the
-    /// site's own origin takes the place of one in a sandbox without it.
+    /// site's own origin takes the place of one in a sandbox without it, and one with fewer steps that of a longer one.
     pub fn found(&mut self, row: FindingRow) {
         let key = RowKey::Record(row.partition.clone(), row.identity);
         let is_worse = |known: &Row| match known {
             Row::Finding(known) => {
-                (known.is_apart, known.is_silent) > (row.is_apart, row.is_silent)
+                let rank = |of: &FindingRow| (of.is_apart, of.is_silent, of.attack.len());
+                rank(known) > rank(&row)
             }
             _ => unreachable!("the identity of a finding is that of no other row"),
         };
@@ -247,6 +251,23 @@ impl RecordStore {
         here
     }
 
+    /// The endpoints that take requests to this address: see `Groups::at`.
+    pub fn endpoints_at(&self, method: &str, address: &str) -> Vec<GroupKey> {
+        let Some(url) = Url::parse(address, None) else {
+            return Vec::new();
+        };
+        let path = url.path();
+        let (template, mut values) = template::of(path.strip_prefix('/').unwrap_or(path), false);
+        let mut key = GroupKey {
+            origin: origin_serialization(&url),
+            method: method.to_owned(),
+            template,
+            operation: None,
+        };
+        self.splits.apply(&mut key, &mut values);
+        self.groups.at(&key)
+    }
+
     /// See `Groups::list_of`.
     pub fn list_of(&self, key: &GroupKey, at: usize) -> Option<&GroupKey> {
         self.groups.list_of(key, at)
@@ -303,12 +324,13 @@ impl RecordStore {
         });
     }
 
-    /// An attacker had the page ask for that of this record. Of two runs one that the person does nothing for says more.
+    /// An attacker had the page ask for that of this record. Of two runs one that the person does nothing for says more, and then the one with fewer steps.
     pub fn attacked(&mut self, partition: &str, record: Identity, run: Attacked) {
         self.tells(partition, record, |row| {
-            let was = row.attacked.take();
-            row.attacked = Some(run);
-            if was.is_some() && row.needs_person() {
+            let steps = |row: &ApiRow| row.attacked.as_ref().map(|of| of.steps.len());
+            let known = (row.needs_person(), steps(row));
+            let was = row.attacked.replace(run);
+            if was.is_some() && (row.needs_person(), steps(row)) > known {
                 row.attacked = was;
             }
         });
@@ -373,6 +395,38 @@ impl RecordStore {
     pub fn forgets_splits(&mut self, origin: Option<&str>) {
         for (key, segment) in self.splits.of_origin(origin) {
             self.split(&key, segment, false);
+        }
+    }
+
+    /// Nothing stays of the pages of these origins, nor of what a server there was sent. `is_document`: whether the document of this number of the
+    /// session is one of them. What the reader split there stays split, as a setting does.
+    pub fn forgets(&mut self, is_its: impl Fn(&str) -> bool, is_document: impl Fn(usize) -> bool) {
+        let is_of = |key: &&RowKey| match key {
+            RowKey::Gap(partition, _) | RowKey::Record(partition, _) => is_its(partition),
+            RowKey::Group(_) | RowKey::Observed(_) | RowKey::Refused(_) => false,
+        };
+        let gone: Vec<RowKey> = self.feed.keys().filter(is_of).cloned().collect();
+        for key in gone {
+            self.feed.remove(&key);
+            self.seen_in.remove(&key);
+            if let RowKey::Record(partition, identity) = key {
+                let moved = self.groups.remove(&(partition, identity), &self.splits);
+                self.regroup(moved);
+            }
+        }
+        self.gap_totals
+            .retain(|(partition, _), _| !is_its(partition));
+        let is_sent = |(key, of): &(&GroupKey, &Endpoint)| {
+            is_its(&key.origin) || of.all_documents().any(&is_document)
+        };
+        let sent = self.observed.iter().filter(is_sent);
+        let sent: Vec<GroupKey> = sent.map(|(key, _)| key.clone()).collect();
+        for key in sent {
+            self.observed.remove(&key);
+            self.laid.remove(&key);
+            self.feed.remove(&RowKey::Observed(key.clone()));
+            let moved = self.groups.forget(&key, &self.splits);
+            self.regroup(moved);
         }
     }
 
@@ -656,6 +710,10 @@ mod tests {
         const LOADS: Asks = (&[("action", '=', "load"), ("id", '~', "7")], OWN);
         const DELETES: Asks = (&[("action", '=', "delete"), ("id", '~', "8")], THEIRS);
         assert_eq!(reachable(&[LOADS, DELETES]), [false, true]);
+        // A boolean is a constant of the code too.
+        const TRIES: Asks = (&[("dryRun", '~', "true")], OWN);
+        const DOES: Asks = (&[("dryRun", '~', "false")], THEIRS);
+        assert_eq!(reachable(&[TRIES, DOES]), [false, true]);
         // What they write themselves is theirs as well, where the page by itself has a word of its own.
         const ANY: Asks = (&[("action", '<', "a"), ("id", '~', "8")], THEIRS);
         assert_eq!(reachable(&[LOADS, ANY]), [false, true]);
@@ -995,6 +1053,23 @@ mod tests {
 
     /// A file's identifier before its extension: its param holds the identifier alone, and a split of it states the file's
     /// own address.
+    #[test]
+    fn what_a_locked_site_had_is_forgotten() {
+        let mut s = store();
+        let (mine, other) = (record(1, &["https://a.test/log"]), {
+            let mut row = record(2, &["https://a.test/log"]);
+            row.partition = "https://b.test".to_owned();
+            row
+        });
+        let keys = [&mine, &other].map(|row| RowKey::Record(row.partition.clone(), row.identity));
+        s.solved(mine, 0);
+        s.solved(other, 1);
+        s.forgets(|of| of == PAGE, |_| false);
+        assert!(s.feed().get(&keys[0]).is_none() && s.feed().get(&keys[1]).is_some());
+        s.forgets(|of| of == "https://b.test", |_| false);
+        assert_eq!(s.feed().keys().count(), 0);
+    }
+
     #[test]
     fn a_split_keeps_what_stands_around_the_identifier() {
         let mut s = store();

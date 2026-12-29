@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use apiclient_messages::caches::{self, Head, Kind};
 use apiclient_messages::service_workers::{
-    AHEAD, Change, Does, Done, Event, Of, Registration, Says,
+    AHEAD, Beside, Change, Does, Done, Event, Of, Registration, Says,
 };
 use apiclient_messages::timing::Delivery;
 use apiclient_messages::visit::{NavigationType, Opens, PIECE, Stores, Window};
@@ -57,6 +57,35 @@ pub struct Serving {
     pub(super) goes: Vec<clients::Goes>,
     /// The requests that were sent beside the events of these numbers, until those are over.
     ahead: BTreeMap<(At, u32), Ahead>,
+    /// Those whose worker and server are asked beside each other: §4.5 "race-network-and-fetch-handler".
+    races: BTreeMap<FetchId, Race>,
+    /// Those that a cache is looked in for, by the numbers of that: since when, and of which storage key.
+    looks: BTreeMap<u64, (FetchId, Instant, String)>,
+}
+
+/// A request that a worker and its server are asked for: whoever has a good answer first answers it.
+struct Race {
+    /// The event of the worker, and the request that was sent beside it.
+    event: (At, u32),
+    sent: FetchId,
+    /// The worker's own request for the same, which waits for what the server says, and that.
+    asks: Option<Owed>,
+    said: Option<Box<Outcome>>,
+    /// The worker leaves it to the server, whatever that says.
+    is_passed: bool,
+    /// Whether the event is over.
+    is_over: bool,
+}
+
+/// The same for somebody else.
+fn again(of: &Outcome) -> Outcome {
+    match of {
+        Outcome::Response(response) => Outcome::Response(response.clone()),
+        Outcome::Redirect(paused) => Outcome::Redirect(paused.clone()),
+        _ => Outcome::NetworkError {
+            why: "the server has no answer".to_owned(),
+        },
+    }
 }
 
 /// What became of one.
@@ -133,6 +162,14 @@ impl Serving {
         self.all.clears_keys(is_its);
     }
 
+    /// The site of these storage keys locks, or was just opened: what is known of their workers is what the profile says when it is asked next. What
+    /// it was asked before comes to nothing.
+    pub fn forgets(&mut self, is_its: impl Fn(&str) -> bool) {
+        let unread = self.unread.keys().filter(|key| is_its(key));
+        self.gone.extend(unread.cloned());
+        self.all.forgets_keys(is_its);
+    }
+
     pub(super) fn id_of(&mut self, client: Client) -> String {
         let id = self.ids.entry(client).or_insert_with(|| {
             let [a, b] = [solving::random(), solving::random()];
@@ -181,6 +218,23 @@ pub(super) fn record_of(key: &str, address: &str) -> Option<(DocumentRecord, Sit
         permissions: Arc::default(),
     };
     Some((record, site))
+}
+
+/// What an entry of a cache of this storage key has, as an answer.
+fn of_entry(key: &str, (head, body): (Head, Vec<u8>)) -> WorkerReply {
+    let origin = key.split('^').next().expect("a first part");
+    let is_far = matches!(head.kind, Kind::Cors | Kind::Opaque)
+        && !fetch_timing::is_allowed(origin, &headers_of(&head));
+    WorkerReply {
+        head,
+        body,
+        stream: None,
+        brought: Brought {
+            is_credentialed: true,
+            is_far,
+            delivery: Delivery::CacheStorage,
+        },
+    }
 }
 
 /// The request for a script that a job wants: as Chrome 159 sends it, of which that of a module has no cookies.
@@ -353,11 +407,12 @@ impl Session {
             }
         };
         self.serving.all.retains(is_there);
-        let is_asking = |root: Root| {
-            let mut all = waiting.values();
-            all.any(|of| matches!(of, Then::Solving(owed) if owed.visits() == Some(root)))
+        let asks = |root: Root| {
+            let is_its =
+                |of: &&Then| matches!(of, Then::Solving(owed) if owed.visits() == Some(root));
+            waiting.values().filter(is_its).count()
         };
-        self.serving.all.are_quiet(Instant::now(), is_asking);
+        self.serving.all.are_quiet(Instant::now(), asks);
         self.serving.ids.retain(|client, _| is_there(*client));
         self.serving
             .coming
@@ -474,6 +529,7 @@ impl Session {
             asked,
             client: own.unwrap_or_default(),
             resulting: resulting.unwrap_or_default(),
+            is_raced: false,
         };
         self.serving.all.fetches(client, asked);
     }
@@ -541,13 +597,130 @@ impl Session {
     /// §3.6 NavigationPreloadManager: the request that the worker is to answer with this event is sent beside it.
     fn goes_ahead(&mut self, at: &At, number: u32) {
         let ahead = self.serving.all.is_ahead(at, number);
-        let sent = ahead.and_then(|(of, value)| self.zone.sends_ahead(&mut self.net, of, value));
+        let sent =
+            ahead.and_then(|(of, value)| self.zone.sends_ahead(&mut self.net, of, Some(value)));
         if let Some(fetch) = sent {
             let at = (at.clone(), number);
             self.waiting
                 .insert(fetch, Then::Ahead(at.0.clone(), number));
             self.serving.ahead.insert(at, Ahead::Sent(fetch));
         }
+    }
+
+    /// §4.5 "race-network-and-fetch-handler": the server is asked beside the worker.
+    fn races(&mut self, at: &At, number: u32) {
+        let Some(of) = self.serving.all.fetch_of(at, number) else {
+            return;
+        };
+        let sent = self.zone.sends_ahead(&mut self.net, of, None);
+        if let Some(sent) = sent {
+            self.waiting.insert(sent, Then::Race(of));
+            let race = Race {
+                event: (at.clone(), number),
+                sent,
+                asks: None,
+                said: None,
+                is_passed: false,
+                is_over: false,
+            };
+            self.serving.races.insert(of, race);
+        }
+    }
+
+    /// The server's answer is there. It is that of the request where it is a good one, or where the worker has none.
+    pub(super) fn has_race(&mut self, of: FetchId, outcome: Outcome) {
+        let Some(race) = self.serving.races.get_mut(&of) else {
+            return;
+        };
+        race.said = Some(Box::new(again(&outcome)));
+        let (owed, is_passed) = (race.asks.take(), race.is_passed);
+        if race.is_over {
+            self.serving.races.remove(&of);
+        }
+        let is_good = matches!(&outcome, Outcome::Response(of) if (200..300).contains(&of.status));
+        if let Some(owed) = owed {
+            self.answers_asker(owed, again(&outcome));
+        }
+        if is_good || is_passed {
+            self.server_answers(of, outcome);
+        }
+    }
+
+    /// Where the server has no response the request is sent as any other, by which who made it hears why.
+    fn server_answers(&mut self, of: FetchId, outcome: Outcome) {
+        match outcome {
+            Outcome::Response(response) => self.zone.is_raced(&mut self.net, of, response),
+            Outcome::Redirect(paused) => self.zone.is_led_on(&mut self.net, of, *paused),
+            _ => self.zone.goes_past_worker(&mut self.net, of),
+        }
+    }
+
+    /// The worker has this for what it asked for as the request of its event.
+    fn answers_asker(&mut self, owed: Owed, outcome: Outcome) {
+        let outcome = match outcome {
+            Outcome::Redirect(paused) if !owed.is_navigation() => {
+                match self.zone.follows(&mut self.net, *paused) {
+                    Some(fetch) => {
+                        self.waiting.insert(fetch, Then::Solving(owed));
+                        return;
+                    }
+                    None => Outcome::NetworkError {
+                        why: "nobody follows that redirect".to_owned(),
+                    },
+                }
+            }
+            outcome => outcome,
+        };
+        let mut zone = solving::Zone {
+            net: &mut self.net,
+            fetch: &mut self.zone,
+        };
+        self.solving.answered(owed, outcome, &mut zone);
+    }
+
+    /// No worker answers this fetch.
+    fn goes_on(&mut self, fetch: FetchId) {
+        let said = match self.serving.races.get_mut(&fetch) {
+            None => return self.zone.goes_past_worker(&mut self.net, fetch),
+            Some(race) => {
+                race.is_passed = true;
+                race.said.as_ref().map(|said| again(said))
+            }
+        };
+        if let Some(said) = said {
+            self.server_answers(fetch, said);
+        }
+    }
+
+    /// The event is over, or its worker. What somebody waits for has its answer yet.
+    fn ends_races(&mut self, is_its: impl Fn(&At, u32) -> bool) {
+        let zone = &self.zone;
+        let is_over = |of: &FetchId, race: &mut Race| {
+            let is_its = is_its(&race.event.0, race.event.1);
+            let is_wanted = race.asks.is_some() || race.is_passed && zone.at_worker(*of).is_some();
+            race.is_over |= is_its;
+            is_its && !(race.said.is_none() && is_wanted)
+        };
+        let gone = self.serving.races.extract_if(.., is_over);
+        for (_, race) in gone.collect::<Vec<_>>() {
+            if self.waiting.remove(&race.sent).is_some() {
+                self.zone.cancel(&mut self.net, race.sent);
+            }
+            if let Some(owed) = race.asks {
+                let why = "the event that it is for is over".to_owned();
+                self.answers_asker(owed, Outcome::NetworkError { why });
+            }
+        }
+    }
+
+    /// A cache of the key is to have it: §4.5 "cache".
+    fn looks(&mut self, fetch: FetchId, key: String, name: Option<String>) {
+        let Some(asked) = self.zone.for_worker(fetch) else {
+            return self.zone.goes_past_worker(&mut self.net, fetch);
+        };
+        let number = self.sites.finds(key.clone(), name, asked);
+        let looks = (fetch, Instant::now(), key);
+        self.serving.looks.insert(number, looks);
     }
 
     /// What came of it is there, and the worker did not ask for it yet.
@@ -560,7 +733,19 @@ impl Session {
     /// The worker asks for the reply.
     fn takes_ahead(&mut self, owed: Owed, number: u32) {
         let at = self.solving.service_at(owed.page()).cloned();
-        let of = at.and_then(|at| self.serving.ahead.get_mut(&(at, number)));
+        let event = at.map(|at| (at, number));
+        let mut races = self.serving.races.values_mut();
+        if let Some(race) = races.find(|race| Some(&race.event) == event.as_ref()) {
+            match &race.said {
+                Some(said) => {
+                    let said = again(said);
+                    self.answers_asker(owed, said);
+                }
+                None => race.asks = Some(owed),
+            }
+            return;
+        }
+        let of = event.and_then(|event| self.serving.ahead.get_mut(&event));
         let outcome = match of {
             Some(Ahead::Sent(fetch)) if self.waiting.contains_key(fetch) => {
                 self.waiting.insert(*fetch, Then::Solving(owed));
@@ -574,15 +759,12 @@ impl Session {
         };
         let why = "no event waits for it".to_owned();
         let outcome = outcome.unwrap_or(Outcome::NetworkError { why });
-        let mut zone = solving::Zone {
-            net: &mut self.net,
-            fetch: &mut self.zone,
-        };
-        self.solving.answered(owed, outcome, &mut zone);
+        self.answers_asker(owed, outcome);
     }
 
     /// The event is over, or its worker: nobody has a use for what did not come by now.
     fn drops_ahead(&mut self, is_its: impl Fn(&At, u32) -> bool) {
+        self.ends_races(&is_its);
         let ahead = &mut self.serving.ahead;
         let gone = ahead.extract_if(.., |(at, number), _| is_its(at, *number));
         let gone: Vec<Ahead> = gone.map(|(_, of)| of).collect();
@@ -596,12 +778,7 @@ impl Session {
             self.zone.cancel(&mut self.net, fetch);
             if let Then::Solving(owed) = then {
                 let why = "the event that it is for is over".to_owned();
-                let none = Outcome::NetworkError { why };
-                let mut zone = solving::Zone {
-                    net: &mut self.net,
-                    fetch: &mut self.zone,
-                };
-                self.solving.answered(owed, none, &mut zone);
+                self.answers_asker(owed, Outcome::NetworkError { why });
             }
         }
     }
@@ -617,12 +794,11 @@ impl Session {
                 }
                 Act::Sends(at, event) => {
                     let mut navigation = None;
-                    if let Event::Fetches {
-                        number, is_ahead, ..
-                    } = &event
-                    {
-                        if *is_ahead {
-                            self.goes_ahead(&at, *number);
+                    if let Event::Fetches { number, beside, .. } = &event {
+                        match beside {
+                            Some(Beside::Preload) => self.goes_ahead(&at, *number),
+                            Some(Beside::Race) => self.races(&at, *number),
+                            None => {}
                         }
                         let fetch = self.serving.all.fetch_of(&at, *number);
                         if let Some(fetch) = fetch {
@@ -643,7 +819,9 @@ impl Session {
                 }
                 Act::Tells(key, change) => self.tells_change(&key, change),
                 Act::Claims(key, registration) => self.claims(&key, registration),
-                Act::GoesOn(fetch) => self.zone.goes_past_worker(&mut self.net, fetch),
+                Act::Routes(fetch, source) => self.zone.is_routed(fetch, source),
+                Act::Looks(fetch, key, name) => self.looks(fetch, key, name),
+                Act::GoesOn(fetch) => self.goes_on(fetch),
                 Act::Again(fetch) => self.offers(fetch),
                 Act::Fails(fetch) => self.zone.worker_answers(&mut self.net, fetch, None),
                 Act::Keeps(key) => {
@@ -782,9 +960,13 @@ impl Session {
                 ..Opens::at(document.url())?
             })
         };
-        let opens = opens().filter(|_| platform::commit_room() > RESERVE);
+        let room = platform::commit_room();
+        let opens = opens().filter(|_| room > RESERVE);
         let of = (document, site);
-        self.solving.begins_service(&self.pump, at, of, opens)
+        let script = self.serving.all.digest(at);
+        let room = room.saturating_sub(RESERVE);
+        self.solving
+            .begins_service(&self.pump, (at, script), of, opens, room)
     }
 
     pub(super) fn loses(&mut self, at: &At) {
@@ -982,27 +1164,21 @@ impl Session {
         self.solving.tells_service(&at, event, None);
     }
 
-    /// The body of an entry that a worker answers with is there.
+    /// The body of an entry is there that a worker answers with, or whether a cache has one that a route asks for.
     pub(super) fn has_entry(&mut self, number: u64, reply: Option<(Head, Vec<u8>)>) {
+        if let Some((fetch, since, key)) = self.serving.looks.remove(&number) {
+            let Some(reply) = reply else {
+                return self.zone.goes_past_worker(&mut self.net, fetch);
+            };
+            self.zone.is_of_cache(fetch, since);
+            let reply = of_entry(&key, reply);
+            return self.zone.worker_answers(&mut self.net, fetch, Some(reply));
+        }
         let mut all = self.serving.answering.iter();
         let place = all.position(|of| of.body == From::Profile(number));
         if let Some(place) = place {
             let of = self.serving.answering.remove(place);
-            let reply = reply.map(|(head, body)| {
-                let origin = of.at.key.split('^').next().expect("a first part");
-                let is_far = matches!(head.kind, Kind::Cors | Kind::Opaque)
-                    && !fetch_timing::is_allowed(origin, &headers_of(&head));
-                WorkerReply {
-                    head,
-                    body,
-                    stream: None,
-                    brought: Brought {
-                        is_credentialed: true,
-                        is_far,
-                        delivery: Delivery::CacheStorage,
-                    },
-                }
-            });
+            let reply = reply.map(|reply| of_entry(&of.at.key, reply));
             self.zone.worker_answers(&mut self.net, of.fetch, reply);
         }
     }

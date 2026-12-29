@@ -6,7 +6,7 @@ use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret;
 use renderer_page::caches::{Cache, Change, Does, Done, Entry, Of};
-use renderer_page::{Answer, Changed, Filter, Pages, Reply, Rest, Visit};
+use renderer_page::{Answer, Changed, Filter, Own, Pages, Reply, Rest, Visit};
 
 fn reply(url: &str, kind: Filter, body: &str) -> Reply {
     Reply {
@@ -60,12 +60,12 @@ fn run(
         match pages.run(&mut world, &mut Work::new(1 << 20)) {
             Rest::Ask(asked) => {
                 let sent = pages.sent(&world, asked);
-                match sent.kept {
-                    Some(kept) => {
+                match sent.own {
+                    Some(Own::Caches(kept)) => {
                         does.push(kept.clone());
                         open.push((asked.id, Some(kept)));
                     }
-                    None => open.push((asked.id, None)),
+                    _ => open.push((asked.id, None)),
                 }
             }
             Rest::Waits { .. } if !open.is_empty() => {

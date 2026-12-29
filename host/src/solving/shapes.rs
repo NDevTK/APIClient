@@ -47,9 +47,7 @@ pub fn lie(asked: &Asked, sandbox: Flags) -> Option<&'static str> {
         | Destination::Video
         | Destination::Socket
         | Destination::Events
-        | Destination::Kept
-        | Destination::Serves
-        | Destination::Databases
+        | Destination::Own
         | Destination::Report => false,
     };
     if asked.by.is_some() && !is_named {
@@ -60,9 +58,7 @@ pub fn lie(asked: &Asked, sandbox: Flags) -> Option<&'static str> {
         Destination::None => asked.mode != Mode::NoCors || is_simple(method, &asked.headers),
         Destination::Frame => is_form(method, &asked.headers, asked.body.is_some()),
         // It never leaves.
-        Destination::Kept => asked.kept.is_some(),
-        Destination::Serves => asked.serves.is_some(),
-        Destination::Databases => asked.databases.is_some(),
+        Destination::Own => asked.own.is_some(),
         Destination::Report => {
             let is_its = |(name, value): &(String, Vec<u8>)| {
                 let kind = match asked.mode {

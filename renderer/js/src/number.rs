@@ -146,8 +146,9 @@ pub fn text(v: f64) -> String {
     if v.is_infinite() {
         return if v > 0.0 { "Infinity" } else { "-Infinity" }.to_owned();
     }
-    if v == 0.0 {
-        return "0".to_owned();
+    // Each integer below is a number of its own, whose digits are the shortest.
+    if v.fract() == 0.0 && v.abs() < 9007199254740992.0 {
+        return (v as i64).to_string();
     }
     let text = shortest(v.abs());
     let (digits, exponent) = text.split_once('e').expect("Rust writes an exponent");

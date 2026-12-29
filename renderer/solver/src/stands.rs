@@ -2,15 +2,17 @@
 //! is taken, in the order of `Why`: what the same key had in another request or a reply, what the page compares the value with, and else a filler
 //! that says so. A value that comes later than the record is told behind it.
 
-use crate::fact::{Asks, Fact, Step};
+use crate::callers::Callers;
+use crate::fact::{Asks, Fact, Step, Wanted};
+use crate::graphql;
 use crate::record::{
     self, Better, Body, Entry, Hole, Kind, Node, Record, Run, Runs, Stands, Value, Why, Wired,
 };
 use crate::structure;
 use crate::way::Way;
 use renderer_content::code::Compare;
-use renderer_content::tree::{List, Node as Syntax, Tree};
-use renderer_js::spot::Sort;
+use renderer_content::tree::{self, List, Node as Syntax, Tree};
+use renderer_js::spot::{self, Sort};
 use renderer_js::store::{Name, Store};
 use renderer_page::source::Class;
 use renderer_string_domain::Test;
@@ -48,10 +50,23 @@ struct Open {
     is_text: bool,
 }
 
+/// What a server is sent under a name, by any request.
+enum Sent {
+    /// This, by one to this path, and whether one to another had it too.
+    One {
+        path: String,
+        value: (Kind, String),
+        is_told: bool,
+    },
+    Several,
+}
+
 #[derive(Default)]
 pub(crate) struct Examples {
     /// The first of each key: see [`keys`].
     known: HashMap<String, Known>,
+    /// By the server and the name: see [`Examples::is_sent`].
+    sent: HashMap<String, Sent>,
     open: HashMap<String, Vec<Open>>,
     /// The request that lists the identifiers behind an address, or those of a thing by its name, and the holes for such that wait for one.
     lists: HashMap<String, String>,
@@ -95,23 +110,34 @@ fn json(nodes: &[Node], at: usize) -> Option<(Kind, String)> {
 }
 
 /// What the page's code says of what stands at a place of a function's arguments, of which there are `argument 1` and so on: the name that it has
-/// for that, where it was not shortened, and what it takes by default.
+/// for that, where it was not shortened, what it takes by default, and what the most calls of the function have there.
 pub(crate) struct Parameter {
     pub called: Option<String>,
     pub default: Option<(Kind, String)>,
+    pub given: Option<(Kind, String)>,
 }
 
-pub(crate) fn parameter(store: &Store, tree: &Tree, function: u32, pointer: &str) -> Parameter {
+/// `code`: that of the function.
+pub(crate) fn parameter(store: &Store, callers: &Callers, code: u32, pointer: &str) -> Parameter {
+    let (script, function) = store.source_of(code);
+    let tree = &script.tree;
     let parts = pointer.split('/').skip(1);
     let parts: Vec<String> = parts
         .map(|part| part.replace("~1", "/").replace("~0", "~"))
         .collect();
-    let mut called = parts
+    // What a function gives is called as what it was asked for, and else as the function is.
+    let called = parts
         .iter()
         .rev()
-        .skip_while(|part| part.parse::<u32>().is_ok());
-    let called = called.next().filter(|name| !name.starts_with(ARGUMENT));
-    let mut called = called.cloned();
+        .find(|part| part.parse::<u32>().is_err() && *part != "()" && *part != spot::TEXT);
+    let called = called.map(|part| {
+        part.strip_prefix('(')
+            .and_then(|part| part.strip_suffix(')'))
+            .unwrap_or(part)
+    });
+    let mut called = called
+        .filter(|name| !name.starts_with(ARGUMENT))
+        .map(str::to_owned);
     let place = parts
         .first()
         .and_then(|of| of.strip_prefix(ARGUMENT)?.parse::<usize>().ok());
@@ -128,18 +154,7 @@ pub(crate) fn parameter(store: &Store, tree: &Tree, function: u32, pointer: &str
         }
         match (tree.node(of), next) {
             (Syntax::ObjectPattern(all), Some(name)) => {
-                at = tree
-                    .items(all)
-                    .iter()
-                    .find_map(|item| match tree.node(*item) {
-                        Syntax::Property { key, value, .. } => match tree.node(key) {
-                            Syntax::Text(key) if store.text(key).to_string() == *name => {
-                                Some(value)
-                            }
-                            _ => None,
-                        },
-                        _ => None,
-                    });
+                at = named(store, tree, all, name);
             }
             (Syntax::Identifier { name, .. }, None) => {
                 let name = store.text(name).to_string();
@@ -151,18 +166,43 @@ pub(crate) fn parameter(store: &Store, tree: &Tree, function: u32, pointer: &str
             default = None;
         }
     }
-    let default = default.and_then(|at| {
-        Some(match tree.node(at) {
-            Syntax::Text(name) => (Kind::Text, store.text(name).to_string()),
-            Syntax::Number(of) => (Kind::Number, renderer_js::number::text(of)),
-            Syntax::Boolean(of) => (Kind::Truth, of.to_string()),
-            Syntax::Array(List { count: 0, .. }) => (Kind::Json, "[]".to_owned()),
-            Syntax::Object(List { count: 0, .. }) => (Kind::Json, "{}".to_owned()),
-            _ => return None,
-        })
-    });
-    let default = default.filter(|(_, text)| !text.is_empty());
-    Parameter { called, default }
+    let default = default.and_then(|at| literal(store, tree, at));
+    let place = place.and_then(|place| place.checked_sub(1));
+    // What a function gives is in no call of another.
+    let is_member = parts.iter().all(|part| !part.starts_with('('));
+    let place = place.filter(|_| is_member);
+    let given =
+        place.and_then(|place| callers.give(store, (code - function, code), place, &parts[1..]));
+    Parameter {
+        called,
+        default,
+        given,
+    }
+}
+
+/// A value that the text of the page has at a place, but for an empty text.
+pub(crate) fn literal(store: &Store, tree: &Tree, at: tree::At) -> Option<(Kind, String)> {
+    let value = match tree.node(tree.bare(at)) {
+        Syntax::Text(name) => (Kind::Text, store.text(name).to_string()),
+        Syntax::Number(of) => (Kind::Number, renderer_js::number::text(of)),
+        Syntax::Boolean(of) => (Kind::Truth, of.to_string()),
+        Syntax::Array(List { count: 0, .. }) => (Kind::Json, "[]".to_owned()),
+        Syntax::Object(List { count: 0, .. }) => (Kind::Json, "{}".to_owned()),
+        _ => return None,
+    };
+    Some(value).filter(|(_, text)| !text.is_empty())
+}
+
+/// The value of the member of this name of an object, or of a pattern for one.
+pub(crate) fn named(store: &Store, tree: &Tree, all: List, name: &str) -> Option<tree::At> {
+    let value = |item: &tree::At| match tree.node(*item) {
+        Syntax::Property { key, value, .. } => match tree.node(key) {
+            Syntax::Text(key) if store.text(key).to_string() == *name => Some(value),
+            _ => None,
+        },
+        _ => None,
+    };
+    tree.items(all).iter().find_map(value)
 }
 
 const ARGUMENT: &str = "argument ";
@@ -192,12 +232,23 @@ fn scalar(json: &str) -> Option<(Kind, String)> {
     Some((kind, json.to_owned()))
 }
 
-/// What the path was asked of the value of this name.
-pub(crate) fn knows(way: &Way, name: Name) -> Knows {
+/// What a path was asked of values in JSON, by their names, the last first.
+pub(crate) type Values<'a> = HashMap<Name, Vec<&'a Wanted>>;
+
+pub(crate) fn values_of(way: &Way) -> Values<'_> {
+    let mut all = Values::new();
+    for wanted in way.values.iter() {
+        all.entry(wanted.held.name).or_default().push(&**wanted);
+    }
+    all
+}
+
+/// What the path was asked of the value of this name. `values`: [`values_of`] it.
+pub(crate) fn knows(way: &Way, values: &Values<'_>, name: Name) -> Knows {
     let mut of = Knows::default();
     let is_wide = |sort| matches!(sort, None | Some(Sort::Object));
     let asked = |found: Option<(Kind, String)>| found.map(|(kind, text)| (kind, text, Why::Asked));
-    for wanted in way.values.iter().filter(|wanted| wanted.held.name == name) {
+    for wanted in values.get(&name).into_iter().flatten() {
         of.is_asked_for |= match &wanted.what {
             Asks::Nullish | Asks::Is(Sort::Nothing) => !wanted.yes,
             Asks::Compare(compare, with)
@@ -224,7 +275,7 @@ pub(crate) fn knows(way: &Way, name: Name) -> Knows {
                 let text = match is_equal {
                     true => Some(with.clone()),
                     // A number on that side of it.
-                    false => wanted.literal().flatten(),
+                    false => wanted.literal(false).flatten(),
                 };
                 let found = text.and_then(|text| scalar(&text.to_string()));
                 of.asked = asked(found).or(of.asked);
@@ -426,6 +477,57 @@ fn places(record: &Record) -> Vec<At> {
     all
 }
 
+/// What the document of a GraphQL request says of the variables beside it: of which sort each is, and whether it may be left out, by the run that stands
+/// for it. GraphQL over HTTP §4.1 GraphQL-over-HTTP Request.
+fn declared(record: &Record) -> HashMap<u32, (Option<Sort>, bool)> {
+    let mut found = HashMap::new();
+    let Some(Body::Json { nodes, .. }) = &record.body else {
+        return found;
+    };
+    let before = record.method.len() + record.address.len();
+    let of_headers = record.headers.iter().map(|(_, runs)| runs.len());
+    let mut at = before + of_headers.sum::<usize>();
+    // Of each request that a list of several has: its document, and its variables by their names.
+    let mut document: Option<String> = None;
+    let mut given: Vec<(String, u32)> = Vec::new();
+    let mut variables_at = None;
+    let mut ends = |document: &mut Option<String>, given: &mut Vec<(String, u32)>| {
+        let given = std::mem::take(given);
+        let Some(document) = document.take() else {
+            return;
+        };
+        for of in graphql::variables(&document) {
+            let run = given.iter().find(|(name, _)| name == of.name);
+            found.extend(run.map(|(_, run)| (*run, (of.sort, of.is_optional))));
+        }
+    };
+    for node in nodes {
+        let name = node.name.as_ref().and_then(whole);
+        at += node.name.as_ref().map_or(0, Vec::len);
+        if variables_at.is_some_and(|depth| node.depth <= depth) {
+            variables_at = None;
+        }
+        match (&node.value, name) {
+            (Value::Object { .. }, Some(name)) if name == "variables" => {
+                variables_at = Some(node.depth);
+            }
+            (Value::Object { .. }, None) => ends(&mut document, &mut given),
+            (Value::Leaf { runs, .. }, Some(name)) if name == "query" => document = whole(runs),
+            (Value::Leaf { runs, .. }, Some(name)) => {
+                if let ([_], true) = (&runs[..], variables_at == Some(node.depth - 1)) {
+                    given.push((name, at as u32));
+                }
+            }
+            _ => {}
+        }
+        if let Value::Leaf { runs, .. } = &node.value {
+            at += runs.len();
+        }
+    }
+    ends(&mut document, &mut given);
+    found
+}
+
 /// The path of an address, its unknown parts as `{}`, and the query behind it.
 fn path_of(address: &Runs) -> Option<(String, Runs)> {
     let mut path = String::new();
@@ -572,7 +674,64 @@ fn keys(at: &At, called: Option<&str>, path: &str) -> Vec<String> {
     }
 }
 
+/// Where a value is looked for that is the same wherever this server is sent one of the name.
+fn key_of_server(server: &str, at: &At) -> Option<String> {
+    match at {
+        At::Member(name) if !server.is_empty() => Some(format!("{server} {}", key(name))),
+        _ => None,
+    }
+}
+
+/// The origin that an address begins with, or nothing where a part of it is not known.
+fn server_of(address: &Runs) -> String {
+    let first = address.first().filter(|run| run.from.is_empty());
+    let text = first
+        .and_then(|run| run.text.as_deref())
+        .unwrap_or_default();
+    let host = text.split_once("://").map(|(scheme, rest)| {
+        let end = rest.find('/')?;
+        Some(&text[..scheme.len() + 3 + end])
+    });
+    host.flatten().unwrap_or_default().to_owned()
+}
+
 impl Examples {
+    /// A request to this server has the value there. One that requests to two paths of it have, and none another of, is what the app sends it: the number
+    /// of its account, its key, a language. It stands for what any other request has under the name.
+    ///
+    /// Residual. Not covered: a name that a third request has another value of, once the value was said for a hole. The next diff builds: a `Better`
+    /// that takes it back. Absence shows as: a value said to be as in one request where the app sends several.
+    fn is_sent(&mut self, server: &str, path: &str, at: &At, of: &Known, better: &mut Vec<Better>) {
+        let Some(key) = key_of_server(server, at) else {
+            return;
+        };
+        let value = json(&of.of, of.at).filter(is_value);
+        let Some(value) = value.filter(|(kind, _)| *kind != Kind::Json) else {
+            return;
+        };
+        let one = Sent::One {
+            path: path.to_owned(),
+            value: value.clone(),
+            is_told: false,
+        };
+        match self.sent.entry(key.clone()).or_insert(one) {
+            Sent::One {
+                path: first,
+                value: was,
+                is_told,
+            } if was.1 == value.1 => {
+                if first != path && !std::mem::replace(is_told, true) {
+                    self.learns(vec![key], of, better);
+                }
+            }
+            sent @ Sent::One { .. } => {
+                *sent = Sent::Several;
+                self.known.remove(&key);
+            }
+            Sent::Several => {}
+        }
+    }
+
     /// Puts a value to its keys, and gives those that waited for one.
     fn learns(&mut self, all: Vec<String>, of: &Known, better: &mut Vec<Better>) {
         let Some(value) = json(&of.of, of.at).filter(is_value) else {
@@ -657,28 +816,35 @@ impl Examples {
             "each part has a place in the request"
         );
         let (path, query) = path_of(&record.address).unwrap_or_default();
+        let server = server_of(&record.address);
         let is_bare = record.are_bare();
+        let declared = declared(record);
         let mut holes = Vec::new();
         let in_address = record.method.len() + record.address.len();
         for (i, (run, at)) in runs.iter().zip(&places).enumerate() {
             if run.text.is_some() {
                 continue;
             }
-            let of = knows(run);
+            let mut of = knows(run);
             let is_text = !is_bare[i];
+            let declared = declared.get(&(i as u32));
+            if let Some((Some(sort), _)) = declared {
+                of.sort = Some(*sort);
+            }
             let is_query =
                 matches!(at, At::Member(_)) && (record.method.len()..in_address).contains(&i);
             let mut hole = Hole {
                 run: i as u32,
                 kind: Kind::Text,
                 called: of.called.clone(),
-                is_optional: is_query && of.is_asked_for,
+                is_optional: is_query && of.is_asked_for || declared.is_some_and(|of| of.1),
                 stands: Stands {
                     text: String::new(),
                     why: Why::Made,
                 },
             };
-            let keys = keys(at, of.called.as_deref(), &path);
+            let mut keys = keys(at, of.called.as_deref(), &path);
+            keys.extend(key_of_server(&server, at));
             let known = keys.iter().filter_map(|key| self.known.get(key));
             let known = known.filter_map(|of| Some((json(&of.of, of.at)?, of.said.clone())));
             let known = { known }.find(|(value, _)| fits(value, of.sort, is_text));
@@ -746,7 +912,14 @@ impl Examples {
         if !learns {
             return better;
         }
-        self.learns_of(record, &path, &query, &places, &said, &mut better);
+        self.learns_of(
+            record,
+            (&server, &path),
+            &query,
+            &places,
+            &said,
+            &mut better,
+        );
         self.has_things(&path, &mut better);
         if method == "GET" {
             self.lists(&path, &said, &mut better);
@@ -825,7 +998,7 @@ impl Examples {
     fn learns_of(
         &mut self,
         record: &Record,
-        path: &str,
+        (server, path): (&str, &str),
         query: &Runs,
         places: &[At],
         said: &Rc<str>,
@@ -853,30 +1026,35 @@ impl Examples {
             from.any(|of| record.sources[of.source as usize].class == Class::Person)
         };
         let behind = record.method.len();
-        for (run, at) in record.address.iter().zip(&places[behind..]) {
-            if let At::Segment(_) = at
-                && !run.from.is_empty()
-                && !is_entered(run)
-                && run.text.as_ref().is_some_and(|text| !text.contains('/'))
-            {
-                self.learns(keys(at, None, path), &one(&vec![run.clone()]), better);
+        // What a source has in a segment may be several runs, one for each unit that is spelled another way there.
+        let runs: Vec<_> = record.address.iter().zip(&places[behind..]).collect();
+        let is_one = |(a, at): &(&Run, &At), (b, next): &(&Run, &At)| {
+            at == next && a.from.is_empty() == b.from.is_empty()
+        };
+        for of in runs.chunk_by(is_one) {
+            let at = of[0].1;
+            let is_value = |(run, _): &(&Run, &At)| {
+                let is_part = run.text.as_ref().is_some_and(|text| !text.contains('/'));
+                !run.from.is_empty() && !is_entered(run) && is_part
+            };
+            if matches!(at, At::Segment(_)) && of.iter().all(is_value) {
+                let runs: Runs = of.iter().map(|(run, _)| (*run).clone()).collect();
+                self.learns(keys(at, None, path), &one(&runs), better);
             }
         }
         let mut entries = structure::fields_of(query);
         if let Some(Body::Form { entries: all, .. }) = &record.body {
             entries.extend(all.iter().filter(|of| of.file.is_none()).cloned());
         }
-        for entry in entries {
-            if entry.value.iter().any(is_entered) {
+        let entries = entries.into_iter();
+        let entries = entries.filter_map(|of| Some((whole(&of.name)?, of.value)));
+        for (name, value) in entries.chain(record.headers.iter().cloned()) {
+            if value.iter().any(is_entered) {
                 continue;
             }
-            if let Some(name) = whole(&entry.name) {
-                self.learns(
-                    keys(&At::Member(name), None, path),
-                    &one(&entry.value),
-                    better,
-                );
-            }
+            let (at, value) = (At::Member(name), one(&value));
+            self.is_sent(server, path, &at, &value, better);
+            self.learns(keys(&at, None, path), &value, better);
         }
         if let Some(Body::Json { nodes, .. }) = &record.body {
             let nodes = Rc::new(nodes.clone());
@@ -896,7 +1074,9 @@ impl Examples {
                         at,
                         said: said.clone(),
                     };
-                    self.learns(keys(&At::Member(name), None, path), &of, better);
+                    let name = At::Member(name);
+                    self.is_sent(server, path, &name, &of, better);
+                    self.learns(keys(&name, None, path), &of, better);
                 }
             }
         }

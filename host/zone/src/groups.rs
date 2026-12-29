@@ -218,14 +218,9 @@ impl Groups {
         let was = self.of.insert(member.clone(), keys.clone());
         let mut touched = BTreeSet::new();
         let mut observed = Vec::new();
-        for was in was.into_iter().flatten().filter(|w| !keys.contains(w)) {
-            let g = self.groups.get_mut(&was);
-            let g = g.expect("a record's group holds it");
-            g.records.remove(&member);
-            if g.records.is_empty() {
-                self.gone(&was, &mut touched, &mut observed);
-            }
-            touched.insert(was);
+        let was = was.into_iter().flatten();
+        for was in was.filter(|was| !keys.contains(was)) {
+            self.leaves(&member, was, &mut touched, &mut observed);
         }
         for key in keys {
             if !self.groups.contains_key(&key) {
@@ -244,6 +239,31 @@ impl Groups {
             touched.insert(key);
         }
         self.moved(touched, observed, splits)
+    }
+
+    /// The record is there no more.
+    pub fn remove(&mut self, member: &Member, splits: &Splits) -> Moved {
+        let (mut touched, mut observed) = (BTreeSet::new(), Vec::new());
+        for was in self.of.remove(member).into_iter().flatten() {
+            self.leaves(member, was, &mut touched, &mut observed);
+        }
+        self.moved(touched, observed, splits)
+    }
+
+    fn leaves(
+        &mut self,
+        member: &Member,
+        was: GroupKey,
+        touched: &mut BTreeSet<GroupKey>,
+        observed: &mut Vec<(GroupKey, Option<GroupKey>)>,
+    ) {
+        let g = self.groups.get_mut(&was);
+        let g = g.expect("a record's group holds it");
+        g.records.remove(member);
+        if g.records.is_empty() {
+            self.gone(&was, touched, observed);
+        }
+        touched.insert(was);
     }
 
     /// The records of every endpoint of `key`'s template, whatever its method, operation and splits.
@@ -366,6 +386,24 @@ impl Groups {
             .filter(|k| takes(k, address))
             .max_by(order)
             .cloned()
+    }
+
+    /// Those that take requests to the address: one, or one for each operation there that a record states. Where none does it is one of which the
+    /// solver knows no text for an unknown.
+    pub fn at(&self, address: &GroupKey) -> Vec<GroupKey> {
+        if let Some(of) = self.closest(address) {
+            return vec![of];
+        }
+        let there = || self.groups.keys().filter(|of| shape(of) == shape(address));
+        let is_at = |of: &&GroupKey| {
+            of.template == address.template || template::takes(&of.template, &address.template)
+        };
+        let all: Vec<GroupKey> = there().filter(is_at).cloned().collect();
+        if !all.is_empty() {
+            return all;
+        }
+        let is_empty = |of: &&GroupKey| template::takes_empty(&of.template, &address.template);
+        there().filter(is_empty).cloned().collect()
     }
 
     /// `address` taken by `group` from now on.
