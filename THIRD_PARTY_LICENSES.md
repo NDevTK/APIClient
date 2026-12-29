@@ -52,6 +52,7 @@ behaves as Chrome 159.0.8154.112 does. The test data those projects publish is c
 | zlib, as Chromium carries it (with its contrib/optimizations and contrib/tests/infcover.cc) | 1.4 (99623ef7097352da7993ba614161fd6a311e046e), at Chromium 159.0.8154.112 | `host/compression/src/zlib` | Zlib; Chromium's own additions BSD-3-Clause |
 | libjpeg-turbo (the Independent JPEG Group's library), as Chromium carries it | 3.1.0 (640f254ad0fa03f6b1f29f89b7dd9366f2f6e533), at Chromium 159.0.8154.112 | `host/images/src/jpeg`, whose reading of whole, cut and damaged files follows `src/{jdapimin,jdapistd,jdcoefct,jdcolor,jddiffct,jdhuff,jdinput,jdlhuff,jdlossls,jdmainct,jdmarker,jdmaster,jdphuff,jdsample,jstdhuff}.c` and `simd/x86_64/jidctint-avx2.asm` | IJG |
 | AV1 Bitstream & Decoding Process Specification (Alliance for Open Media) | version 1.0.0 with errata 1, fetched 2026-12-27 | `host/images/src/av1`, written from it: the numbers of `defaults.rs`, `quantizers.rs`, `quantizer_matrices.bin`, `gaussian.rs` and of the tables in `intra.rs`, `transform.rs`, `superres.rs` and `restoration.rs` are its | BSD-2-Clause, as the same tables of libaom are, with the Alliance for Open Media Patent License 1.0 |
+| OpenH264, as Chromium's port of it to Rust carries it | openh264rs 2449f95940a399df7dc6369b71341b7588dfda8c, at Chromium 159.0.8154.112 | `video/src/h264/tables.rs`, the numbers of the standard's tables, from `encoder/vlc_encoder.rs`, `decoder/{dec_golomb,parse_mb_syn_cabac,decode_slice,nalu}.rs` and `common/{cabac_tables,common_tables,deblocking_common}.rs` | BSD-2-Clause; what the port adds BSD-3-Clause, as Chromium's text below |
 | libyuv | 1e2e3a35993609da1d89ac170b907719d555f4b3, at Chromium 159.0.8154.112 | `host/images/src/avif/rgb.rs`'s constants and arithmetic of whole numbers, from `source/{row_common,scale_common}.cc` | BSD-3-Clause |
 | libavif | as CrabbyAvif c6cd4481e0da25645fdaa5cfa8c76ebfbd7c3b66 at Chromium 159.0.8154.112 follows it | `host/images/src/avif/rgb.rs`'s arithmetic of floats and its choice between the two, after `src/{reformat,reformat_libyuv}.c` | BSD-2-Clause |
 | image (image-rs) | 0.25.10, as Chromium 159.0.8154.112 carries it | `host/images/src/bmp.rs` and `bmp/field.rs`, whose reading of headers, masks, runs and damaged files follows `src/codecs/bmp/decoder.rs` | MIT OR Apache-2.0; used under MIT |
@@ -1588,6 +1589,34 @@ Alliance for Open Media Patent License 1.0
 2.12. Specification. "Specification" means the specification designated by
       the Alliance for Open Media as a Final Deliverable for which this
       License was issued.
+```
+
+### OpenH264
+
+```text
+Copyright (c) 2013, Cisco Systems
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice, this
+  list of conditions and the following disclaimer in the documentation and/or
+  other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
 ### libyuv
