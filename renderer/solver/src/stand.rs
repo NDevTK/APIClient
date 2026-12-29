@@ -1,63 +1,116 @@
 //! Where a path stands: its world, or what makes the world again. A path is what its sources held and what it answered, so a
 //! world that waits is kept only for the work it saves, and goes where memory is short.
 
-use crate::explorer::{Explorer, Item};
+use crate::explorer::Explorer;
 use crate::network::Given;
-use crate::way::{Later, Way};
+use crate::queue::Rank;
+use crate::station::Station;
+use crate::trail::Trail;
+use crate::way::{Answered, Later, Start, Way};
 use renderer_base::Text;
 use renderer_heap::Root;
 use renderer_js::store::Name;
 use std::rc::Rc;
 
 /// Where a path stood whose world went.
+#[derive(Clone)]
 pub(crate) struct Replay {
-    answers: Vec<bool>,
-    /// How many of them its texts do not give, which the page has to say again.
-    given: u32,
-    /// The answers to its requests that it had, the first first.
-    came: Vec<Given>,
+    answers: Trail<Answered>,
+    /// Those of them that its texts do not give, which the page has to say again.
+    told: Trail<u32>,
+    /// The answers to its requests that it had.
+    came: Trail<Given>,
     /// How many acts were done to it.
     acts: usize,
+    /// The last station on its way.
+    pub station: Option<Rc<Station>>,
     /// What the page did until there.
     work: u64,
+    /// It is there for the other side of its next question.
+    pub parts: Option<Box<Parts>>,
+}
+
+/// What of a side is there before the path has come to its question.
+#[derive(Clone)]
+pub(crate) struct Parts {
+    pub question: u32,
+    pub answer: bool,
+    /// Its place in the order.
+    pub rank: Rank,
 }
 
 impl Replay {
-    fn of(way: &Way) -> Rc<Replay> {
-        let mut answers: Vec<bool> = way.answers().iter().copied().collect();
-        answers.reverse();
-        let mut came: Vec<Given> = way.requests.given.iter().copied().collect();
-        came.reverse();
-        Rc::new(Replay {
-            answers,
-            given: way.given_answers(),
-            came,
+    pub fn of(way: &Way) -> Replay {
+        Replay {
+            answers: way.answers().clone(),
+            told: way.told().clone(),
+            came: way.requests.given.clone(),
             acts: way.acts.len(),
+            station: way.station.clone(),
             work: way.work,
-        })
+            parts: None,
+        }
+    }
+
+    pub fn parts(self, parts: Parts) -> Replay {
+        Replay {
+            parts: Some(parts.into()),
+            ..self
+        }
     }
 
     /// Whether the page has come to where the path stood.
     pub fn is_there(&self, way: &Way) -> bool {
-        way.questions() as usize >= self.answers.len()
+        self.parts.is_none()
+            && way.questions() >= self.answers.len()
             && way.work >= self.work
-            && way.requests.count as usize >= self.came.len()
+            && way.requests.count >= self.came.len()
             && way.acts.len() >= self.acts
     }
 
     /// The next answer to a request, if the path had one more.
     pub fn given(&self, way: &Way) -> Option<Given> {
-        self.came.get(way.requests.count as usize).copied()
+        self.came.get(way.requests.count).copied()
     }
 
-    /// The answer to the next question, or `None` where the path had not come to it.
-    pub fn next(&self, way: &Way) -> Option<bool> {
-        self.answers.get(way.questions() as usize).copied()
+    /// The next question and its answer, or `None` where the path had not come to it.
+    pub fn next(&self, way: &Way) -> Option<Answered> {
+        self.answers.get(way.questions()).copied()
+    }
+
+    /// The number of the next question, where the path had come to it.
+    pub fn question(&self, way: &Way) -> Option<u32> {
+        let next = self.next(way).map(|asked| asked.question);
+        next.or_else(|| self.parts.as_ref().map(|of| of.question))
+    }
+
+    /// The page is where the path stood: it has what that had, and not once more.
+    pub fn is_over(&self, way: &mut Way) {
+        way.joins(&self.answers, &self.told, &self.came);
+        way.station.clone_from(&self.station);
     }
 
     /// Whether the page answered the questions of the path by itself where it did, once it was asked them all.
     pub fn has_answered(&self, way: &Way) -> bool {
-        (way.questions() as usize) < self.answers.len() || way.given_answers() == self.given
+        way.questions() < self.answers.len() || way.told().len() == self.told.len()
+    }
+
+    /// The path is asked its next question at this place. In a build with asserts, whether that is where the path of before was asked it.
+    ///
+    /// Residual. Not covered: whether the page did as much until there. The next diff compares the units too, once no charge goes by what the thread
+    /// remembers. Absence shows as: a path that is made again and rests a few units from where it rested.
+    #[cfg(not(debug_assertions))]
+    pub fn meets(&self, _: &Way, _: (u32, u32)) {}
+
+    #[cfg(debug_assertions)]
+    pub fn meets(&self, way: &Way, place: (u32, u32)) {
+        let was = self.answers.get(way.questions());
+        if was.is_some_and(|was| was.place != place) {
+            drifts(&format!(
+                "it is asked at {place:?} what was {was:?}: {}",
+                self.says(way)
+            ));
+        }
     }
 
     /// How far the path is on its way there.
@@ -66,8 +119,8 @@ impl Replay {
             "{} of {} questions, {} of {} of which were told, {} of {} answers to requests, {} of {} acts, {} of {} units of work",
             way.questions(),
             self.answers.len(),
-            way.given_answers(),
-            self.given,
+            way.told().len(),
+            self.told.len(),
             way.requests.count,
             self.came.len(),
             way.acts.len(),
@@ -93,8 +146,12 @@ pub(crate) fn drifts(words: &str) {
 }
 
 pub(crate) struct Stand {
-    /// `None` where a page has to run again with the path's texts from the start, and is told its answers.
+    /// `None` where a page has to run again with the path's texts, from the last station on its way that stands or from the start, and is told its
+    /// answers.
     pub root: Option<Root>,
+    /// The answer of the path's last question, where its world was not told it yet: writing it takes more than all else that a side which waits for
+    /// its first turn has for itself.
+    pub tells: Option<bool>,
     pub way: Way,
     /// The answers, as long as the page is on its way there.
     pub replay: Option<Rc<Replay>>,
@@ -107,20 +164,37 @@ impl Stand {
     pub fn at(root: Root, way: Way) -> Stand {
         Stand {
             root: Some(root),
+            tells: None,
             way,
             replay: None,
             owed: 0,
         }
     }
 
-    /// A path that has yet to begin.
-    pub fn new(way: Way) -> Stand {
+    /// The side of a question that a path which goes on did not take: `root` is where it was asked.
+    pub fn beside(root: Root, way: Way, answer: bool) -> Stand {
+        Stand {
+            tells: Some(answer),
+            ..Stand::at(root, way)
+        }
+    }
+
+    /// A path before its first step.
+    pub fn start(way: Way) -> Stand {
         Stand {
             root: None,
+            tells: None,
             way,
             replay: None,
             owed: 0,
         }
+    }
+
+    /// What makes it again.
+    pub fn traced(self) -> (Start, Replay) {
+        let replay = self.replay.map(|of| Replay::clone(&of));
+        let replay = replay.unwrap_or_else(|| Replay::of(&self.way));
+        (Start::of(&self.way, self.way.all_texts()), replay)
     }
 
     /// The path `of` as it was when it read the source first, `way`, where it finds this text, and in others what it held.
@@ -129,60 +203,33 @@ impl Stand {
         start.due = of.all_acts(0);
         Stand {
             root: None,
+            tells: None,
             way: start,
-            replay: Some(Replay::of(way)),
-            owed: 0,
-        }
-    }
-
-    /// The same of a path whose world went.
-    pub fn gone(way: Way) -> Stand {
-        Stand {
-            root: None,
-            replay: Some(Replay::of(&way)),
-            way: way.start(way.all_texts()),
+            replay: Some(Replay::of(way).into()),
             owed: 0,
         }
     }
 
     /// Lets the world go.
-    ///
-    /// Residual: it is made again from the page's start and not from the nearest world that still stands on its way there. The diff that
-    /// keeps some of those for the paths that parted behind them shortens the way back; it shows as turns in which nothing new is asked.
     pub fn let_go(&mut self) {
         self.way.let_go();
         if self.root.take().is_none() {
             return;
         }
+        self.tells = None;
         let replay = self.replay.take();
         self.owed = 0;
-        self.replay = Some(replay.unwrap_or_else(|| Replay::of(&self.way)));
+        self.replay = Some(replay.unwrap_or_else(|| Replay::of(&self.way).into()));
         self.way = self.way.start(self.way.all_texts());
     }
 }
 
-impl Item {
-    pub(crate) fn let_go(&mut self) {
-        match self {
-            Item::World(waiting) => {
-                waiting.stand.let_go();
-                if let Some(aim) = &mut waiting.aim {
-                    aim.let_go();
-                }
-            }
-            Item::Side(side) => side.let_go(),
-            Item::Seek(seek) => seek.let_go(),
-            Item::Attack(attack) => attack.let_go(),
-        }
-    }
-}
-
 impl Explorer<'_> {
-    /// Lets worlds go until there is memory for the next step of the path that runs. Those go first that would wait longest,
-    /// twice as many each time, since only a look at the whole heap says what that gave back. Whether there is any: without
-    /// it nothing that waits has a world left.
+    /// Lets what waits go until there is memory for the next step of the path that runs, and for a part of all beside that, so that it is not looked at
+    /// again with the next. Those go first that would wait longest, twice as many each time, since only a look at the whole heap says what that
+    /// gave back. Whether there is any: without it nothing that waits has a world left.
     pub(crate) fn make_room(&mut self) -> bool {
-        let heap = self.heap.clone();
+        let (heap, most) = (self.heap.clone(), self.most);
         let (mut gone, mut look) = (0, 1);
         let mut has_room = || {
             gone += 1;
@@ -191,8 +238,16 @@ impl Explorer<'_> {
             }
             look *= 2;
             heap.trim();
+            let beside = renderer_heap::taken().saturating_sub(heap.taken());
+            heap.limit((most - most / SPARE).saturating_sub(beside));
             heap.has_room()
         };
+        self.lets_go(&mut has_room);
+        // What there is may do, though less went than was to.
+        self.has_memory()
+    }
+
+    fn lets_go(&mut self, mut has_room: &mut dyn FnMut() -> bool) -> bool {
         for seek in self.again.iter_mut().rev() {
             seek.let_go();
             if has_room() {
@@ -209,11 +264,18 @@ impl Explorer<'_> {
                 return true;
             }
         }
+        if self.stations.let_go(&mut has_room) {
+            return true;
+        }
         if let Some(pictures) = &mut self.pictures {
             pictures.let_go();
             if has_room() {
                 return true;
             }
+        }
+        // One that comes back goes on before all others until it has done more than that took.
+        if self.queue.lets_owed_go(&mut has_room) {
+            return true;
         }
         if self.person.is_some() {
             // What the person did to it would not be done to it again.
@@ -229,6 +291,11 @@ impl Explorer<'_> {
             }
         }
         self.heap.trim();
-        self.heap.has_room()
+        false
     }
 }
+
+/// One part in so many of all memory is won back at once.
+///
+/// A placeholder: a part of what waits goes earlier than it had to, and is made again for that if its turn comes meanwhile.
+const SPARE: usize = 16;

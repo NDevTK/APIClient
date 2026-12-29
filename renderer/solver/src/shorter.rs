@@ -55,9 +55,9 @@ impl Explorer<'_> {
             let way = here.way.without(at, here.way.texts_but(&own));
             let rank = Rank::of(Rc::default(), &here.way);
             self.queue.put(Item::World(Box::new(Waiting {
-                stand: Stand::new(way),
+                stand: Stand::start(way),
                 from: u32::MAX,
-                others: here.way.places().clone(),
+                others: here.way.asked(),
                 aim: Some(aim(rank.clone())),
                 rank,
             })));

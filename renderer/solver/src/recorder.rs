@@ -218,6 +218,19 @@ struct Told<'w> {
 }
 
 impl<'w> Told<'w> {
+    /// Whether a service worker of this scope asks for the address of a request that a path had it hear, which says nothing of the site.
+    fn passes_on(&self, scope: &str) -> bool {
+        let Some((front, rest)) = self.address.split_first() else {
+            return false;
+        };
+        let sources = self.named.sources();
+        let is_its = |place: &Place| {
+            place.kept == Kept::Same && sources[place.source as usize].name.starts_with("request ")
+        };
+        let is_heard = |run: &Run| !run.from.is_empty() && run.from.iter().all(is_its);
+        front.from.is_empty() && front.text.as_deref() == Some(scope) && rest.iter().all(is_heard)
+    }
+
     /// Where the request goes, without its parameters, and the names of these, of its headers and of the members of its body: what it says of
     /// the API beside its values.
     fn names(&self) -> (String, Vec<String>) {
@@ -773,6 +786,9 @@ impl Explorer<'_> {
         let (way, parts, made) = self.reads_request(here, asked);
         let way = &way;
         let told = self.told(way, parts, &made);
+        if (self.scope.as_ref()).is_some_and(|scope| told.passes_on(scope)) {
+            return false;
+        }
         let found = told.found();
         let told = told.structured(way);
         let alike = told.alike();
