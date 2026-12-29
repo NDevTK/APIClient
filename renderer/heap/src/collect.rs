@@ -6,9 +6,9 @@
 //! No handle moves and nothing is charged: a path cannot tell that a trace ran. What is dead stays as a head of kind 0,
 //! and a block with nothing alive leaves the table.
 
-use crate::arena::{Arena, CONTENT, RECORDS, VALUES, WORDS, WRITTEN, ZERO};
-use crate::block;
+use crate::arena::{Arena, CONTENT, RECORDS, VALUES, WHOLE, WORDS, WRITTEN, ZERO};
 use crate::mem::{Mem, PLACES, RUN_PLAIN, RUN_VALUES, run_blocks};
+use crate::packed;
 use crate::record::{Head, Kind, Record, Ref, words_as};
 use crate::stack::Stack;
 use crate::table::{BITS, ENTRIES, Entry, Table, below, set_entry};
@@ -101,8 +101,6 @@ impl Marks {
         };
         let page = match self.near.get(at as usize) {
             Some(page) => *page,
-            // Most blocks behind the last one that is marked.
-            None if at < ROW as u64 => 0,
             None => self.far.get(&at).copied().unwrap_or(0),
         };
         match page.checked_sub(1) {
@@ -161,12 +159,12 @@ impl Tracer<'_> {
         let unit = self.table.find(self.arena, place / PLACES);
         let offset = (place % PLACES) as usize;
         if self.arena.state(unit) & CONTENT == RECORDS {
-            let whole = block::copy(self.arena, unit);
-            return block::heads(&whole).any(|(at, kind, _)| at == offset && kind != 0);
+            let whole = packed::unpack(self.arena, unit);
+            return packed::heads(&whole).any(|(at, kind, _)| at == offset && kind != 0);
         }
-        let head = block::word(self.arena, unit, offset);
+        let head = packed::word(self.arena, unit, offset);
         // A sweep goes by the first word of the block.
-        let first = block::word(self.arena, unit, 0);
+        let first = packed::word(self.arena, unit, 0);
         let of = |head: u64| (head as u8, run_blocks(head));
         head as u8 >= RUN_PLAIN && of(first) == of(head)
     }
@@ -185,8 +183,8 @@ impl Tracer<'_> {
         while let Some(place) = self.left.pop() {
             let block = place / PLACES;
             let offset = (place % PLACES) as usize;
-            let words = &self.arena.words(self.unit(block))[offset..];
-            let head = words[0].load(Relaxed);
+            let words = packed::at(self.arena, self.unit(block), offset);
+            let head = words.first().map_or(0, |word| word.load(Relaxed));
             match head as u8 {
                 RUN_VALUES => {
                     self.by = "a list";
@@ -218,7 +216,7 @@ impl Tracer<'_> {
     /// The first `count` values of `unit`.
     fn cells(&mut self, unit: u32, count: u64) {
         for offset in 0..count as usize {
-            if let Some(place) = Value::of(block::word(self.arena, unit, offset)).place() {
+            if let Some(place) = Value::of(packed::word(self.arena, unit, offset)).place() {
                 self.reach(place);
             }
         }
@@ -230,9 +228,9 @@ impl Tracer<'_> {
         if content == VALUES {
             self.cells(unit, PLACES);
         } else if content == RECORDS {
-            let whole = block::copy(self.arena, unit);
+            let whole = packed::unpack(self.arena, unit);
             let words = whole.map(AtomicU64::new);
-            for (offset, kind, places) in block::heads(&whole) {
+            for (offset, kind, places) in packed::heads(&whole) {
                 if kind != 0 && block * PLACES + (offset as u64) < self.from {
                     let head = Head {
                         kind,
@@ -316,14 +314,15 @@ impl Sweep<'_> {
         left == 0
     }
 
-    /// Sweeps `unit`, the block `block`. Returns the unit, or none where nothing is left in it.
+    /// Sweeps `unit`, the block `block`. Returns the unit that holds what is left, a new one where a packed block lost
+    /// records, or none.
     fn block(&mut self, unit: u32, block: u64) -> u32 {
         let arena = &self.mem.heap.arena;
         let live = self.marks.of(block);
         if arena.state(unit) & CONTENT != RECORDS {
             if block >= self.run.0 {
                 // The first block of a run begins with its head.
-                let head = block::word(arena, unit, 0);
+                let head = packed::word(arena, unit, 0);
                 self.run = (block + run_blocks(head), live != 0);
             }
             self.kept += u32::from(self.run.1);
@@ -334,9 +333,9 @@ impl Sweep<'_> {
             return ZERO;
         }
         self.kept += 1;
-        let mut whole = block::copy(arena, unit);
+        let mut whole = packed::unpack(arena, unit);
         let (mut at, mut has_dead) = (0, false);
-        while let Some((_, kind, places)) = block::head(&whole, at) {
+        while let Some((_, kind, places)) = packed::head(&whole, at) {
             if at >= start && kind != 0 && live >> at & 1 == 0 {
                 whole[at..at + places].fill(0);
                 whole[at] = Head::dead(places).word();
@@ -347,8 +346,15 @@ impl Sweep<'_> {
         if !has_dead {
             return unit;
         }
+        if arena.class(unit) != WHOLE {
+            let packed = packed::pack(arena, &mut self.mem.units, &whole, arena.state(unit));
+            return packed.expect("a packed block with less in it fits a class it fitted before");
+        }
         for (into, word) in arena.words(unit).iter().zip(whole) {
             into.store(word, Relaxed);
+        }
+        if block < self.mem.unpacked {
+            self.mem.loose.push(block);
         }
         unit
     }
@@ -406,8 +412,8 @@ pub(crate) fn each<T: Record + ?Sized>(
         if live == 0 || arena.state(unit) & CONTENT != RECORDS {
             continue;
         }
-        let whole = block::copy(arena, unit);
-        let heads = block::heads(&whole);
+        let whole = packed::unpack(arena, unit);
+        let heads = packed::heads(&whole);
         let found = heads.filter(|(at, kind, _)| *kind == T::KIND && live >> at & 1 != 0);
         let found: Vec<_> = found.collect();
         if found.is_empty() {

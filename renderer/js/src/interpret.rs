@@ -23,7 +23,7 @@ use crate::spot;
 use crate::store::{ACCESSOR, CONFIGURABLE, DICTIONARY, HIDDEN, Name, ShapeId, Store, WRITABLE};
 use crate::text;
 use crate::unknown::{self, Path, Question, as_unknown};
-use crate::ways::{Named, Ways};
+use crate::ways::Ways;
 use renderer_base::{Text, Work};
 use renderer_content::code::{Code, Compare, Math, Op, Reg, SPREADS, cell};
 use renderer_content::source::Entry;
@@ -148,7 +148,6 @@ pub struct Interpreter<'s> {
     pub store: &'s Store,
     seen: Vec<Seen>,
     pub ways: Ways,
-    pub(crate) named: Named,
     /// The shapes that new objects begin with: an object without keys, a function that constructs, an array, the
     /// `prototype` of a function, a method, a class, the result of an iterator, and a built-in.
     pub roots: [ShapeId; 8],
@@ -260,7 +259,6 @@ impl<'s> Interpreter<'s> {
             room: 0,
             by_machines: false,
             ways: Ways::new(),
-            named: Named::new(),
         }
     }
 
@@ -673,7 +671,7 @@ impl<'s> Interpreter<'s> {
             return Key::Name(self.store.name(&crate::number::text(v)));
         }
         if text::is_text(v) {
-            return Key::of(self.store, self.named.of(self.store, mem, v));
+            return Key::of(self.store, text::name(self.store, mem, v));
         }
         Key::Name(match operate::kind(v) {
             Kind::Undefined => Name::UNDEFINED,
@@ -1047,8 +1045,6 @@ impl<'s> Interpreter<'s> {
         let mut begun = work.left();
         let mut left = begun;
         let mut code: &Code = store.code(running(mem, stack.frame()));
-        // Its instructions beside it, so that the next one is no load away.
-        let mut ops: &[Op] = &code.ops;
         let mut frame: &mut [Value; FRAME] = stack.frame();
         let mut pc = resting(frame);
 
@@ -1074,7 +1070,6 @@ impl<'s> Interpreter<'s> {
                 (realm, begun) = (self.realm, work.left());
                 (left, frame) = (begun, stack.frame());
                 code = store.code(running(mem, frame));
-                ops = &code.ops;
                 pc = resting(frame);
                 continue;
             }};
@@ -1210,7 +1205,7 @@ impl<'s> Interpreter<'s> {
                 rest!(Rest::Quantum);
             }
             left -= 1;
-            let op = ops[pc];
+            let op = code.ops[pc];
             pc += 1;
             match op {
                 Op::Move { to, from } => at!(to) = at!(from),
@@ -2073,7 +2068,6 @@ impl<'s> Interpreter<'s> {
                             invoke!(from, count, at!(from + 1), Value::UNDEFINED);
                         }
                         code = called;
-                        ops = &code.ops;
                         pc = 0;
                         let given = 2 + count.min(code.parameters) as usize;
                         let function = cell::FUNCTION as usize;
@@ -2172,7 +2166,6 @@ impl<'s> Interpreter<'s> {
                     let outer = mem.get(r).own_cell(function::ENVIRONMENT);
                     at!(cell::PC) = Value::int(pc as i32);
                     code = called;
-                    ops = &code.ops;
                     pc = 0;
                     let given = 2 + count.min(code.parameters) as usize;
                     let function = cell::FUNCTION as usize;
@@ -2226,10 +2219,9 @@ impl<'s> Interpreter<'s> {
                         return Leave::Frames;
                     }
                     code = store.code(running(mem, frame));
-                    ops = &code.ops;
                     pc = resting(frame);
                     // The caller's instruction before the one it goes on at is the call, which says where the result goes.
-                    match ops[pc - 1] {
+                    match code.ops[pc - 1] {
                         Op::Call { to, .. } => at!(to) = value,
                         // §10.2.2, step 10: only an object takes the place of the new one.
                         Op::New { to, .. } => {

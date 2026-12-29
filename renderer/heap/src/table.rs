@@ -3,6 +3,7 @@
 //! below since they parted. A node or a block may be written when it and every node above it has one holder.
 
 use crate::arena::{Arena, GRAIN, RECORDS, Units, WHOLE, WRITTEN, ZERO};
+use crate::packed;
 use std::sync::atomic::Ordering::Relaxed;
 
 pub const BITS: u32 = 4;
@@ -66,11 +67,17 @@ fn part_node(arena: &Arena, units: &mut Units, unit: u32, level: u32) -> u32 {
     own
 }
 
-/// A copy of the block `unit`, which another world also holds, for the caller alone.
+/// The block `unit` as a whole one of the caller's alone, in place of the shared or packed one.
 #[cold]
 fn part_block(arena: &Arena, units: &mut Units, unit: u32) -> u32 {
     let own = units.take(arena, WHOLE, arena.state(unit) & !WRITTEN);
-    arena.copy(unit, own);
+    if arena.class(unit) == WHOLE {
+        arena.copy(unit, own);
+    } else {
+        for (into, word) in arena.words(own).iter().zip(packed::unpack(arena, unit)) {
+            into.store(word, Relaxed);
+        }
+    }
     release(arena, units, unit, None);
     own
 }
@@ -165,38 +172,81 @@ impl Table {
         at
     }
 
-    /// The unit of `block` as one of the caller's alone. An absent block stays absent.
-    pub fn own(&mut self, arena: &Arena, units: &mut Units, block: u64) -> u32 {
+    /// The unit of `block` as a whole one of the caller's alone, and whether it was made so now. An absent block stays
+    /// absent.
+    pub fn own(&mut self, arena: &Arena, units: &mut Units, block: u64) -> (u32, bool) {
         let at = self.entry(arena, units, block);
         let unit = entry(arena, at.node, at.index);
-        if unit == ZERO || arena.alone(unit) {
-            return unit;
+        if unit == ZERO || arena.alone(unit) && arena.class(unit) == WHOLE {
+            return (unit, false);
         }
         let own = part_block(arena, units, unit);
         set_entry(arena, at, own);
-        own
+        (own, true)
     }
 
-    /// Shows the blocks that are there from this number on, each with its unit, until it is told to stop. A run names far more blocks than it
-    /// has.
-    pub fn each_from(&self, arena: &Arena, from: u64, show: &mut dyn FnMut(u64, u32) -> bool) {
+    /// Packs `block` if this world alone holds it, and it is whole and smaller packed.
+    pub fn pack(&mut self, arena: &Arena, units: &mut Units, block: u64) {
+        let Some(at) = self.mine(arena, block) else {
+            return;
+        };
+        let unit = entry(arena, at.node, at.index);
+        if unit == ZERO || !arena.alone(unit) || arena.class(unit) != WHOLE {
+            return;
+        }
+        let packed = packed::pack(
+            arena,
+            units,
+            &packed::unpack(arena, unit),
+            arena.state(unit),
+        );
+        if let Some(packed) = packed {
+            set_entry(arena, at, packed);
+            release(arena, units, unit, None);
+        }
+    }
+
+    /// The blocks from one number to another, without it, that are there below nodes of this world's alone. A run names far more blocks
+    /// than it has.
+    pub fn those_there(&self, arena: &Arena, from: u64, to: u64) -> Vec<u64> {
+        let mut found = Vec::new();
         let mut left = Vec::new();
         if self.height > 0 && self.top != ZERO {
             left.push((self.top, self.height - 1, 0));
         }
         while let Some((node, level, first)) = left.pop() {
+            if !arena.alone(node) {
+                continue;
+            }
             for (index, unit) in below(arena, node) {
                 let block = first + ((index as u64) << (BITS * level));
-                if block + (1 << (BITS * level)) <= from {
+                if block >= to || block + (1 << (BITS * level)) <= from {
                     continue;
                 }
                 match level {
-                    0 if show(block, unit) => {}
-                    0 => return,
+                    0 => found.push(block),
                     _ => left.push((unit, level - 1, block)),
                 }
             }
         }
+        found
+    }
+
+    /// The entry of `block`, if there are nodes down to it and all are this world's alone. It makes and parts none: an
+    /// empty node that a fork shares would be one the next trace can neither take out nor leave.
+    fn mine(&self, arena: &Arena, block: u64) -> Option<Entry> {
+        let mut node = self.covers(block).then_some(self.top)?;
+        for level in (0..self.height).rev() {
+            if node == ZERO || !arena.alone(node) {
+                return None;
+            }
+            let index = index(block, level);
+            if level == 0 {
+                return Some(Entry { node, index });
+            }
+            node = entry(arena, node, index);
+        }
+        None
     }
 
     /// Another holder of the same table.

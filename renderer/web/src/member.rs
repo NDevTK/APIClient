@@ -496,7 +496,6 @@ pub struct Thread {
     pub listens: Vec<Name>,
     /// The curves of easing functions by their texts.
     pub curves: HashMap<Text, Curve, Seeded>,
-    pub addresses: crate::address::Addresses,
     pub html: Html,
     /// What the sounds of a page are made with.
     pub audio: crate::audio::Made,
@@ -1818,7 +1817,6 @@ pub fn tables(is_asked: bool) -> Tables {
             missed: Vec::new(),
             listens: Vec::new(),
             curves: HashMap::default(),
-            addresses: HashMap::default(),
             notes: false,
             has_person: false,
             has_frame: false,

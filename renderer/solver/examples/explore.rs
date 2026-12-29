@@ -241,14 +241,6 @@ fn served(directory: &Path, origin: &str, address: &str) -> Option<PathBuf> {
 #[global_allocator]
 static MEMORY: renderer_heap::Counting = renderer_heap::Counting;
 
-/// How many megabytes the process had at most, where the system says it in the way of Linux.
-fn most_memory() -> Option<u64> {
-    let status = std::fs::read_to_string("/proc/self/status").ok()?;
-    let line = status.lines().find_map(|line| line.strip_prefix("VmHWM:"))?;
-    let kilobytes: u64 = line.trim().strip_suffix(" kB")?.parse().ok()?;
-    Some(kilobytes / 1024)
-}
-
 fn main() {
     let mut given = std::env::args().skip(1);
     let file = given.next().expect("a file");
@@ -422,9 +414,6 @@ fn main() {
             let member = member.map_or("null".to_owned(), |of| quoted(&of));
             println!("{{\"callers\":{callers},\"of\":{record},\"member\":{member}}}");
         }
-    }
-    if let Some(most) = most_memory() {
-        println!("{most} MB of memory at most");
     }
     println!("it ended as {end}");
     println!("{count} records, {done} work");

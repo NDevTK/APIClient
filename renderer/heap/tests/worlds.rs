@@ -25,7 +25,7 @@ record! {
 const NODE: u64 = 1;
 const WIDE: u64 = 2;
 const LISTS: u64 = 3;
-/// So many that their record fills its block.
+/// So many that their record fills its block, which is then shared whole and not packed.
 const GLOBALS: usize = 30;
 
 /// Miri runs few steps, over smaller chunks and caches (`cfg!(miri)` in the crate): it asks whether each is sound.
@@ -744,7 +744,7 @@ fn a_fork_shares_no_empty_node() {
     assert!(world.mem.stands(r));
 }
 
-/// Two threads write records in blocks their worlds share, one that fills its block and one that does not, and read
+/// Two threads write records in blocks their worlds share, one that fills its block and one in a packed block, and read
 /// them back: whoever wrote in place would be seen by the other, and by Miri.
 #[test]
 fn two_threads_write_the_blocks_they_share() {

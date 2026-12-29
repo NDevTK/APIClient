@@ -6,7 +6,7 @@
 //! what those numbers mean beside it, which comes when every field that names a content has a type of its own.
 
 use crate::arena::{Arena, CONTENT, RECORDS, Units, WHOLE, WORDS, ZERO};
-use crate::block;
+use crate::packed;
 use crate::table::{BITS, ENTRIES, Table, entry, release, set_entry};
 use crate::world::APART;
 use std::sync::atomic::Ordering::Relaxed;
@@ -95,8 +95,8 @@ pub(crate) fn write(arena: &Arena, base: &Table, own: &Table, out: &mut Vec<u8>)
             continue;
         }
         let state = arena.state(unit) & CONTENT;
-        let whole = block::copy(arena, unit);
-        let map = block::map_of(&whole, state);
+        let whole = packed::unpack(arena, unit);
+        let map = packed::map_of(&whole, state);
         // A block with nothing in it is said to be there: its map has no bit, and what it holds stands above it.
         put(out, u64::from(map) | u64::from(state) << 32 | 1 << 63);
         for offset in (0..WORDS).filter(|offset| map >> offset & 1 != 0) {
@@ -122,12 +122,14 @@ pub(crate) fn read(
             ZERO
         } else {
             let (map, state) = (said as u32, (said >> 32) as u32 & CONTENT);
-            let whole = block::spread(map, state == RECORDS, || from.next());
-            let unit = units.take(arena, WHOLE, state);
-            for (into, word) in arena.words(unit).iter().zip(whole) {
-                into.store(word, Relaxed);
-            }
-            unit
+            let whole = packed::spread(map, state == RECORDS, || from.next());
+            packed::pack(arena, units, &whole, state).unwrap_or_else(|| {
+                let unit = units.take(arena, WHOLE, state);
+                for (into, word) in arena.words(unit).iter().zip(whole) {
+                    into.store(word, Relaxed);
+                }
+                unit
+            })
         };
         let at = table.entry(arena, units, block);
         let old = entry(arena, at.node, at.index);

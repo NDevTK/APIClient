@@ -3,12 +3,8 @@
 
 use crate::object::{Class, Object};
 use crate::property::{Got, Place, Property, got};
-use crate::store::{ACCESSOR, DICTIONARY, Name, ShapeId, Store};
-use crate::text;
-use renderer_base::hash::NumberHasher;
-use renderer_heap::{Era, Mem, Ref, Value};
-use std::cell::Cell;
-use std::hash::{BuildHasher, BuildHasherDefault};
+use crate::store::{ACCESSOR, DICTIONARY, Name, ShapeId};
+use renderer_heap::{Mem, Ref, Value};
 
 const COUNT: usize = 1024;
 
@@ -42,34 +38,6 @@ pub struct Ways(Box<[Option<Way>]>, Box<[Option<Write>]>);
 fn place(name: Name, shape: ShapeId) -> usize {
     let mixed = (name.0 ^ shape.0.rotate_left(16)).wrapping_mul(0x9E37_79B9);
     (mixed >> 22) as usize & (COUNT - 1)
-}
-
-/// The names of texts that were made at run time and served as keys, each where its handle has it.
-pub struct Named(
-    Box<[Cell<(Value, Era, Name)>]>,
-    BuildHasherDefault<NumberHasher>,
-);
-
-impl Named {
-    pub fn new() -> Named {
-        let none = (Value::HOLE, Era::default(), Name::EMPTY);
-        Named(vec![Cell::new(none); COUNT].into(), Default::default())
-    }
-
-    /// The name of a text, whose units no one ever changes.
-    pub fn of(&self, store: &Store, mem: &Mem, v: Value) -> Name {
-        if let Some(name) = v.as_name() {
-            return Name(name);
-        }
-        let at = &self.0[self.1.hash_one(v) as usize % COUNT];
-        let (of, era, name) = at.get();
-        if of == v && era == mem.era() {
-            return name;
-        }
-        let name = text::name(store, mem, v);
-        at.set((v, mem.era(), name));
-        name
-    }
 }
 
 impl Ways {

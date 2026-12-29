@@ -8,10 +8,6 @@
 //! the older header `Report-To`, which are of an origin and outlive its documents. The next diff builds: a request of `Use::Report` that hears its
 //! answer, and the zone's record of the groups by origin. Absence shows as: a report that an endpoint which was down for a moment never has, and
 //! none for a page that states its endpoints by `Report-To` alone.
-//!
-//! Residual. Not covered: a `deprecation` or an `intervention` report, of which Chrome 159 makes one for each feature of its lists that a page uses.
-//! The next diff builds: a `DeprecationReportBody` made where the first of those features that we have is called. Absence shows as: an observer
-//! that hears nothing of `webkitRequestAnimationFrame()`, for which the pages of WPT /reporting/ wait.
 
 use crate::body::{self, Response};
 use crate::given::Given;

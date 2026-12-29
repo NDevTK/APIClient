@@ -60,11 +60,14 @@ jobs:
             node testing/apps.mjs --explore target/corpus/examples/explore --dir "$RUNNER_TEMP/apps" --memory 10000 "$@" "$APP" 2>&1 | sed "s,$RUNNER_TEMP/,,g"
             return "${PIPESTATUS[0]}"
           }
+          said="$RUNNER_TEMP/apps/$APP/said.txt"
           { echo "# $APP at $(git rev-parse HEAD)"; echo; echo '```'; } > "$RUNNER_TEMP/table"
           run --seed 0,1 --at "40,100,250,$MILLIONS" >> "$RUNNER_TEMP/table" || rc=$?
-          (cd "$RUNNER_TEMP/apps/$APP" && tar -czf "$RUNNER_TEMP/said.tar.gz" said*.txt) || true
+          grep -a -m1 -A2 panicked "$said" >> "$RUNNER_TEMP/table" || true
+          gzip -c "$said" > "$RUNNER_TEMP/said.txt.gz"
           echo "With its worlds made again:" >> "$RUNNER_TEMP/table"
           run --at 100 --gone 27 >> "$RUNNER_TEMP/table" || rc=$?
+          grep -a -m1 -A2 panicked "$said" >> "$RUNNER_TEMP/table" || true
           echo '```' >> "$RUNNER_TEMP/table"
           mv "$RUNNER_TEMP/table" "$RUNNER_TEMP/result/apps-$APP.md"
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/result/apps-$APP.md"
@@ -80,5 +83,5 @@ jobs:
         if: always()
         with:
           name: apps-said
-          path: ${{ runner.temp }}/said.tar.gz
+          path: ${{ runner.temp }}/said.txt.gz
           retention-days: 7

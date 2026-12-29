@@ -1,7 +1,7 @@
 //! What the units of a heap are spent on, counted over worlds that share them: a measurement, not a part of the engine.
 
 use crate::arena::{CONTENT, RECORDS, ZERO, cost};
-use crate::block;
+use crate::packed;
 use crate::record::{PLACE, Record, words_as};
 use crate::table::{Table, below};
 use crate::world::{Heap, Root, World};
@@ -57,13 +57,13 @@ impl Census {
                 continue;
             }
             self.blocks += cost(heap.arena.class(unit));
-            let whole = block::copy(&heap.arena, unit);
+            let whole = packed::unpack(&heap.arena, unit);
             if heap.arena.state(unit) & CONTENT != RECORDS {
                 self.runs += whole.iter().filter(|word| **word != 0).count() * PLACE;
                 continue;
             }
             let words = whole.map(AtomicU64::new);
-            for (offset, kind, places) in block::heads(&whole).filter(|head| head.1 != 0) {
+            for (offset, kind, places) in packed::heads(&whole).filter(|head| head.1 != 0) {
                 let live = kind != T::KIND || lives(words_as::<T>(&words[offset..offset + places]));
                 *(if live { &mut self.live } else { &mut self.dead }) += places * PLACE;
             }

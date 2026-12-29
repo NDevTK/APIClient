@@ -188,7 +188,7 @@ impl Explorer<'_> {
     fn stands_in(&mut self, base: &mut Base, of: &Closure) -> bool {
         base.stand.root.take().is_some_and(|root| {
             self.enter(root);
-            let is_in = self.walks.find(&self.world, of).is_some();
+            let is_in = of.found_in(&self.world).is_some();
             base.stand.root = Some(self.leave());
             is_in
         })
@@ -218,7 +218,7 @@ impl Explorer<'_> {
     }
 
     /// The function of the page that this is: one that had led to a request when the path began, whose object has it under this name.
-    fn whose(&mut self, here: &Here, value: Value) -> Option<Closure> {
+    fn whose(&self, here: &Here, value: Value) -> Option<Closure> {
         let mem = &self.world.mem;
         let spot = mem.get(spot::of(mem, value)?);
         let name = |key: Value| match Key::from_kept(key) {
@@ -235,7 +235,6 @@ impl Explorer<'_> {
         let callers = &self.uncalled.inside.callers;
         let mut all = asked.get(&member.name)?.iter();
         let (_, own) = all.find(|(own, _)| callers.is(member, *own))?;
-        let own = own.clone();
-        self.walks.find(&self.world, &own)
+        own.found_in(&self.world)
     }
 }

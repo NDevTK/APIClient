@@ -71,7 +71,7 @@ journal entry, a recipe and a finding name things as `docs/spec/time-travel-resu
 - The only way to a record is through the world: `world.get(r)` reads and `world.edit(r)` writes. Writing without capture,
   forgetting to trace a field, or keeping a pointer into a world past its next write are compile errors.
 - `unsafe` is allowed in the heap crate and nowhere else in `renderer/`. There it stands in two places: the arena, which takes and
-  gives back memory, and `mem.rs`, where bytes become records. Everything else, the table, the trace and the stack, reads and
+  gives back memory, and `mem.rs`, where bytes become records. Everything else, the table, packing, the trace and the stack, reads and
   writes rows of atomic words, which no mistake turns into undefined behaviour. Any bytes are a record once their kind and size were
   seen to fit their block. No change of the crate goes in without Miri, over many orders of threads (`.github/workflows/heap.yml`).
   Of the crates beside `renderer/` that it takes, `crypto/` alone has some, in its module `asm`: the CPU's instructions for hashes and
@@ -141,8 +141,9 @@ traces what it alone holds and takes what it shares as alive.
 
 - New records lie in young blocks of their own, which are swept before a fork freezes them: in recordings of helix, linear and
   react.dev most records that die do so before the next fork, and most of those within a few KiB of making.
-- No handle comes back, so blocks thin out. They stay whole all the same: to store one that is not full as a bitmap and its live records
-  saves a twentieth of the memory of a solver's run, and costs a tenth of its work, since most blocks that a path reads or writes are such.
+- No handle comes back, so blocks thin out. One that is not full is stored packed, a bitmap of its live places and those
+  records in a row, which moves no handle. A world packs what it wrote when it forks, or before it stands aside for long. A packed
+  block is read where it is, one read much gets a whole copy that lasts until the next switch, and a write makes it whole again.
 - Freed memory stays with the process for what it makes next. After many worlds went at once, by a park or an end, the scheduler
   asks for a trim, which gives back every piece of 512 KiB that holds nothing. Units do not move, so a piece with one unit in use stays.
 - Blocks are small, 256 bytes: most worlds write few records, and what a world copies grows with the block.

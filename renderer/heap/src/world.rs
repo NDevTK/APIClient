@@ -1,19 +1,17 @@
 //! Worlds. A `Root` is a world nobody runs: a value that can be forked, dropped and handed to another thread. A `World` is
 //! where a thread runs one, a root at a time.
 
-use crate::arena::{Arena, CONTENT, RECORDS};
-use crate::block;
+use crate::arena::Arena;
 use crate::collect::{collect, each};
 use crate::list::{Plain, Row};
-use crate::mem::{Era, Mem, PLACES, RUN_PLAIN, Shared, YOUNG};
+use crate::mem::{Mem, PLACES, RUN_PLAIN, Seen, Shared, YOUNG};
 use crate::park;
-use crate::record::{Kind, Record, Ref, words_as};
+use crate::record::{Kind, Record, Ref};
 use crate::stack::{Stack, Stood};
 use crate::table::Table;
 use crate::value::Value;
 use std::mem::ManuallyDrop;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
 
 /// The store of an instance's worlds, and the record types they are made of.
 pub struct Heap {
@@ -133,9 +131,11 @@ impl Drop for Parted {
 struct Turn {
     young: u64,
     fresh: usize,
+    unpacked: u64,
     /// The depth of the stack below which nothing was written since the last trace.
     traced: u64,
     written: Vec<u64>,
+    loose: Vec<u64>,
     /// `Stack::aside`.
     aside: Vec<(u64, u64)>,
 }
@@ -143,7 +143,7 @@ struct Turn {
 /// The same of one that ran, with what is remembered of its blocks.
 struct Ran {
     turn: Turn,
-    seen: Era,
+    seen: Seen,
 }
 
 impl Turn {
@@ -151,6 +151,7 @@ impl Turn {
     fn none(next: u64, stood: Stood) -> Turn {
         Turn {
             young: next,
+            unpacked: next / PLACES,
             traced: stood.base,
             ..Turn::default()
         }
@@ -350,30 +351,6 @@ impl World {
         each(&self.mem, &self.stack, &self.roots(Vec::new()), from, show)
     }
 
-    /// Whether such a record of the type `T` was made since then, alive or not: what is cheap to ask before `each_since`.
-    pub fn may_have_since<T: Record + ?Sized>(
-        &self,
-        from: u64,
-        is_it: &dyn Fn(&T) -> bool,
-    ) -> bool {
-        let arena = &self.mem.heap.arena;
-        let mut found = false;
-        self.mem
-            .table
-            .each_from(arena, from / PLACES, &mut |block, unit| {
-                if arena.state(unit) & CONTENT == RECORDS {
-                    let whole = block::copy(arena, unit);
-                    let words = whole.map(AtomicU64::new);
-                    found = block::heads(&whole).any(|(at, kind, places)| {
-                        let is_its = kind == T::KIND && block * PLACES + at as u64 >= from;
-                        is_its && is_it(words_as(&words[at..at + places]))
-                    });
-                }
-                !found
-            });
-        found
-    }
-
     /// Records are made in an order: what is behind all that were made so far.
     pub fn now(&self) -> u64 {
         self.mem.next
@@ -400,8 +377,29 @@ impl World {
         self.part()
     }
 
-    fn part(&mut self) -> Root {
+    /// Reclaims and packs what the world made and wrote since the last fork, before it stands aside for long. A switch
+    /// alone does not, since a world that soon runs again would unpack what it writes.
+    pub fn slim(&mut self) {
+        self.slim_holding(&|_| Vec::new());
+    }
+
+    /// `slim` for a replay: see `collect_holding`.
+    #[doc(hidden)]
+    pub fn slim_holding(&mut self, held: &dyn Fn(bool) -> Vec<Value>) {
+        self.collect_holding(held);
+        self.pack();
+    }
+
+    /// Writes the stack to its table and packs everything.
+    fn pack(&mut self) -> Stood {
         let stood = self.stack.settle(&mut self.mem);
+        self.stack.pack(&mut self.mem);
+        self.mem.pack();
+        stood
+    }
+
+    fn part(&mut self) -> Root {
+        let stood = self.pack();
         self.mem.forget();
         let parted = Arc::new(Parted {
             at: self.mem.next,
@@ -455,8 +453,10 @@ impl World {
         let turn = Turn {
             young: self.mem.young,
             fresh: self.mem.fresh,
+            unpacked: self.mem.unpacked,
             traced: self.stack.traced.min(stood.base),
             written: std::mem::take(&mut self.mem.written),
+            loose: std::mem::take(&mut self.mem.loose),
             aside: std::mem::take(&mut self.stack.aside),
         };
         let (records, seen) = self.mem.hand_over();
@@ -479,7 +479,7 @@ impl World {
         self.stack.table = std::mem::take(&mut root.stack);
         self.mem.derived = root.derived.take();
         let rest = std::mem::take(&mut root.rest);
-        let none = || (Turn::none(rest.next, rest.stood), Era::default());
+        let none = || (Turn::none(rest.next, rest.stood), Seen::default());
         let ran = rest.turn.map(|ran| (ran.turn, ran.seen));
         let (turn, seen) = ran.unwrap_or_else(none);
         self.mem.take_over(std::mem::take(&mut root.records), seen);
@@ -487,7 +487,9 @@ impl World {
         self.mem.young = turn.young;
         self.mem.fresh = turn.fresh;
         self.mem.room = YOUNG;
+        self.mem.unpacked = turn.unpacked;
         self.mem.written = turn.written;
+        self.mem.loose = turn.loose;
         self.stack.aside = turn.aside;
         self.anchor = rest.anchor;
         self.parted = rest.parted;
