@@ -445,7 +445,7 @@ fn a_picture_is_that_of_the_nearest_larger_size() {
 #[test]
 fn a_damaged_picture_harms_nobody() {
     let read = |bytes: &[u8]| {
-        let Some(face) = Face::read(bytes.into(), 0) else {
+        let Some(face) = Face::read(bytes.to_vec().into(), 0) else {
             return;
         };
         for glyph in 0..5 {
