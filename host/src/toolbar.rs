@@ -97,6 +97,25 @@ pub fn tab_at(width: u32, scale: f64, x: f64, count: usize) -> usize {
     (at.max(0.0) as usize).min(count.saturating_sub(1))
 }
 
+/// Where on the strip something is let go: on the tab at that place, or before it, which behind the last one is another place. The way of
+/// tab_strip.cc's `GetDropBounds`: near its sides a tab is not meant itself.
+pub fn drop_at(width: u32, scale: f64, x: f64, count: usize) -> (usize, bool) {
+    const SIDE: f32 = 10.0;
+    let width = (f64::from(width) / scale) as f32;
+    let x = (x / scale) as f32;
+    for at in 0..count {
+        let [left, right] = tab(width, (at, count));
+        let side = SIDE.min((right - left) / 4.0);
+        if x < left + side {
+            return (at, false);
+        }
+        if x < right - side {
+            return (at, true);
+        }
+    }
+    (count, false)
+}
+
 /// How much of a window so wide has the buttons of its frame, in window pixels.
 pub fn buttons(frame: Frame, scale: f64) -> u32 {
     match frame {

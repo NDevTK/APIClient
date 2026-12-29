@@ -4,23 +4,9 @@
 use wayland_client::Connection;
 use wayland_client::backend::Backend;
 use winit::event_loop::OwnedDisplayHandle;
-use winit::raw_window_handle::{
-    HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle,
-};
-use winit::window::Window;
+use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 
-use crate::files_over::Said;
-
-/// Tells the loop of the windows what is dragged over them.
-pub type Tells = Box<dyn Fn(Said) + Send + Sync>;
-
-/// The surface of a window by its address, as `Said` has it.
-pub fn surface(window: &Window) -> Option<usize> {
-    match window.window_handle().ok()?.as_raw() {
-        RawWindowHandle::Wayland(of) => Some(of.surface.as_ptr() as usize),
-        _ => None,
-    }
-}
+use crate::drag_over::Tells;
 
 /// Listens on the connection of this display, if a Wayland compositor has it. No window is there yet.
 pub fn follow(display: OwnedDisplayHandle, tells: Tells) {
