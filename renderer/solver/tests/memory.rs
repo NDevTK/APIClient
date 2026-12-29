@@ -2,7 +2,7 @@
 
 use renderer_heap::{Counting, taken};
 use renderer_page::Visit;
-use renderer_solver::{Came, Explorer, Waits};
+use renderer_solver::{Answer, Came, Explorer, Reply, Waits};
 
 #[global_allocator]
 static MEMORY: Counting = Counting;
@@ -188,6 +188,62 @@ fn what_went_comes_to_the_same() {
     assert_eq!((free.len(), again), (1 << 6, 0));
     let (short, again) = run(Some(1 << 30));
     println!("{again} units again");
+    assert!(again > 0);
+    assert_eq!(short, free);
+}
+
+/// A reply that comes while a worker computes has its moment behind what the worker did by then, and has it again where the page is made again: a build
+/// with asserts compares how much was done at each question.
+#[test]
+fn a_reply_that_came_while_a_worker_computed_comes_so_again() {
+    let store = renderer_page::asked_store();
+    let worker = "onmessage = () => { let n; for (n = 0; n < 800000; n++); postMessage(n); };";
+    let markup = format!(
+        "<script>var count = 0, worker = new Worker('data:text/javascript,' + encodeURIComponent(`{worker}`)); worker.onmessage = () => count++;
+            worker.postMessage(1);
+            fetch('/late').then(() => {{ if (unknown('h', '') === 'a') print('a', count); else print('b', count); }});</script>"
+    );
+    let run = |is_short: bool| {
+        let mut explorer = Explorer::new(
+            &store,
+            &markup,
+            &Visit::of(&[("location.href", "https://a.test/")]),
+        );
+        let (mut late, mut turns) = (None, 0);
+        loop {
+            turns += 1;
+            let waits = explorer.turn(1000);
+            late = late.or(explorer
+                .asks()
+                .into_iter()
+                .find(|ask| ask.sent.address.ends_with("/late")));
+            if turns == 440 {
+                let ask = late.take().expect("the page asks for it");
+                let answer = Answer::Reply(Reply {
+                    status: 200,
+                    body: b"late".to_vec(),
+                    ..Reply::default()
+                });
+                explorer.came(ask.number, Came::Answer { answer, took: 1.0 });
+            }
+            if is_short && turns > 440 && turns % 2 == 0 {
+                explorer.limit(1);
+                explorer.limit(1 << 33);
+            }
+            if turns > 440 && matches!(waits, Waits::Nothing | Waits::Again(4..)) {
+                break;
+            }
+            assert!(turns < 20_000, "it ends");
+        }
+        let ends = explorer.ended.iter().map(|end| end.printed.join(" "));
+        let mut ends: Vec<_> = ends.collect();
+        ends.sort();
+        ends.dedup();
+        (ends, explorer.counts.again)
+    };
+    let (free, _) = run(false);
+    let (short, again) = run(true);
+    println!("{free:?}, {again} units again");
     assert!(again > 0);
     assert_eq!(short, free);
 }

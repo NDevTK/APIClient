@@ -318,7 +318,7 @@ fn a_body_of_json_is_there() {
 /// What is said of a request does not go through the whole path that makes it, which a build with checks counts.
 #[test]
 fn a_path_of_many_requests_is_not_walked_at_each() {
-    let script = "const each = all => all.map(id => fetch('each/' + id));";
+    let script = "const each = all => all.map((id, i) => fetch('each/' + i + '/' + id));";
     let store = renderer_page::store();
     let markup = format!("<!doctype html><script>{script}</script>");
     let mut explorer = Explorer::new(&store, &markup, &Visit::of(&[("location.href", ADDRESS)]));
@@ -509,6 +509,42 @@ fn no_member_is_a_function() {
         window.send = data => { if (is(data.pipe) || !is(data.append) && 'symbol' == typeof data) fetch('stream'); else fetch('send'); };";
     let all = all_parts(script).into_iter().map(|[_, to, _]| to);
     assert_eq!(all.collect::<Vec<_>>(), [format!("{ADDRESS}send")]);
+}
+
+/// What a function that nothing in the page called is given has functions as well as values. The one that it has as `fetch` is the browser's, as
+/// SvelteKit gives it to each `load` of a route, and any other gives what nobody knows, the same for the same.
+#[test]
+fn an_argument_has_functions() {
+    let script = "window.load = async ({ fetch: send, url, params, parent }) => {
+        const { user } = await parent(), sort = url.searchParams.get('sort') ?? 'alpha', query = ['sort=' + encodeURIComponent(sort), 'by=' + url.searchParams.get('by')];
+        await send('user/' + user.id);
+        await send(new Request('/things/' + params.id + '?' + query.join('&'), { method: 'PUT' })); };";
+    let mut all = records(script);
+    all.retain(|of| !of.contains("alpha"));
+    let expected = [
+        "a function: GET user/{}",
+        "a function: PUT https://a.test/things/{}?sort={}&by={}",
+    ];
+    assert_eq!(all, expected);
+}
+
+/// How many a list has that the page joins is no fact of the API: a request that has them is said for one, for two and for no more.
+#[test]
+fn a_list_of_any_length_is_one_request() {
+    let script = "window.show = ids => { const all = []; for (const id of ids) all.push(encodeURIComponent(id.name)); fetch('things/' + all.join(',')); };";
+    let expected = ["things/", "things/{}", "things/{},{}"];
+    let expected = expected.map(|of| format!("a function: GET {of}"));
+    assert_eq!(records(script), expected);
+}
+
+/// What a text begins with decides for each of the unknown what is behind it: whether it is one, and what its first unit is.
+#[test]
+fn the_page_s_own_units_say_what_a_text_begins_with() {
+    let script =
+        "window.show = page => { let query = 'page=' + encodeURIComponent(page) + '&all=1';
+        if (query.startsWith('?')) query = query.substring(1);
+        fetch(query ? 'things?' + query : 'things'); };";
+    assert_eq!(records(script), ["a function: GET things?page={}&all=1"]);
 }
 
 fn all_parts(script: &str) -> Vec<[String; 3]> {

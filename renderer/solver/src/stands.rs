@@ -2,7 +2,7 @@
 //! is taken, in the order of `Why`: what the same key had in another request or a reply, what the page compares the value with, and else a filler
 //! that says so. A value that comes later than the record is told behind it.
 
-use crate::fact::{Asks, Fact, Step};
+use crate::fact::{Asks, Fact, Step, Wanted};
 use crate::record::{
     self, Better, Body, Entry, Hole, Kind, Node, Record, Run, Runs, Stands, Value, Why, Wired,
 };
@@ -10,7 +10,7 @@ use crate::structure;
 use crate::way::Way;
 use renderer_content::code::Compare;
 use renderer_content::tree::{List, Node as Syntax, Tree};
-use renderer_js::spot::Sort;
+use renderer_js::spot::{self, Sort};
 use renderer_js::store::{Name, Store};
 use renderer_page::source::Class;
 use renderer_string_domain::Test;
@@ -106,12 +106,19 @@ pub(crate) fn parameter(store: &Store, tree: &Tree, function: u32, pointer: &str
     let parts: Vec<String> = parts
         .map(|part| part.replace("~1", "/").replace("~0", "~"))
         .collect();
-    let mut called = parts
+    // What a function gives is called as what it was asked for, and else as the function is.
+    let called = parts
         .iter()
         .rev()
-        .skip_while(|part| part.parse::<u32>().is_ok());
-    let called = called.next().filter(|name| !name.starts_with(ARGUMENT));
-    let mut called = called.cloned();
+        .find(|part| part.parse::<u32>().is_err() && *part != "()" && *part != spot::TEXT);
+    let called = called.map(|part| {
+        part.strip_prefix('(')
+            .and_then(|part| part.strip_suffix(')'))
+            .unwrap_or(part)
+    });
+    let mut called = called
+        .filter(|name| !name.starts_with(ARGUMENT))
+        .map(str::to_owned);
     let place = parts
         .first()
         .and_then(|of| of.strip_prefix(ARGUMENT)?.parse::<usize>().ok());
@@ -192,12 +199,23 @@ fn scalar(json: &str) -> Option<(Kind, String)> {
     Some((kind, json.to_owned()))
 }
 
-/// What the path was asked of the value of this name.
-pub(crate) fn knows(way: &Way, name: Name) -> Knows {
+/// What a path was asked of values in JSON, by their names, the last first.
+pub(crate) type Values<'a> = HashMap<Name, Vec<&'a Wanted>>;
+
+pub(crate) fn values_of(way: &Way) -> Values<'_> {
+    let mut all = Values::new();
+    for wanted in way.values.iter() {
+        all.entry(wanted.held.name).or_default().push(&**wanted);
+    }
+    all
+}
+
+/// What the path was asked of the value of this name. `values`: [`values_of`] it.
+pub(crate) fn knows(way: &Way, values: &Values<'_>, name: Name) -> Knows {
     let mut of = Knows::default();
     let is_wide = |sort| matches!(sort, None | Some(Sort::Object));
     let asked = |found: Option<(Kind, String)>| found.map(|(kind, text)| (kind, text, Why::Asked));
-    for wanted in way.values.iter().filter(|wanted| wanted.held.name == name) {
+    for wanted in values.get(&name).into_iter().flatten() {
         of.is_asked_for |= match &wanted.what {
             Asks::Nullish | Asks::Is(Sort::Nothing) => !wanted.yes,
             Asks::Compare(compare, with)

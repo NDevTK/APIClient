@@ -70,6 +70,9 @@ pub(crate) struct Answered {
     pub question: u32,
     /// Where in the page's code it was asked.
     pub place: (u32, u32),
+    /// How much the page had done by then, for the check that a path which is made again goes the same way.
+    #[cfg(debug_assertions)]
+    pub work: u64,
     pub answer: bool,
 }
 
@@ -278,6 +281,8 @@ impl Way {
         way.answers = self.answers.with(Answered {
             question,
             place,
+            #[cfg(debug_assertions)]
+            work: self.work,
             answer: yes,
         });
         if given {
@@ -538,6 +543,8 @@ impl Way {
                 self.answers.with(Answered {
                     question,
                     place,
+                    #[cfg(debug_assertions)]
+                    work: self.work,
                     answer: false,
                 })
             },
@@ -546,9 +553,8 @@ impl Way {
 
     /// Whether the path has these answers and no more.
     pub fn answered(&self, others: &Trail<Answered>) -> bool {
-        let answers =
-            |of: &Trail<Answered>| of.iter().map(|asked| asked.answer).collect::<Vec<_>>();
-        self.answers.len() == others.len() && answers(&self.answers) == answers(others)
+        let answers = self.answers.iter().map(|asked| asked.answer);
+        answers.eq(others.iter().map(|asked| asked.answer))
     }
 
     pub fn answers(&self) -> &Trail<Answered> {

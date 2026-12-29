@@ -133,11 +133,7 @@ impl Arena {
         };
         let mut first = Vec::new();
         arena.take(WHOLE, &mut first);
-        assert_eq!(
-            first.pop(),
-            Some(ZERO),
-            "the first unit of an arena is the zero unit"
-        );
+        first.retain(|unit| *unit != ZERO);
         arena.count(ZERO).store(1, Relaxed);
         arena.pool().free[WHOLE].append(&mut first);
         arena
@@ -284,33 +280,38 @@ impl Arena {
         let mut short = false;
         if pool.free[class].is_empty() {
             let layout = Chunk::layout(class);
+            // As many as a thread takes at once, so that it asks no more often than it had to of large ones.
+            let count = BATCH.div_ceil(units(class));
             // What is free of other sizes is none that a step makes: it is less than what those that went had.
-            let taken = pool.taken() - pool.spare() + layout.size() + self.beside.load(Relaxed);
+            let used = pool.taken() - pool.spare() + self.beside.load(Relaxed);
+            let taken = used + count * layout.size();
             assert!(
                 taken <= pool.ceiling,
                 "a step made more than the {} bytes left to it: it has to rest sooner",
                 pool.reserve()
             );
             short = taken + pool.reserve() > pool.ceiling;
-            // SAFETY: the layout is not empty, and zeros are a chunk of class 0, which is written before others see it.
-            let chunk = unsafe {
-                let chunk = alloc_zeroed(layout).cast::<Chunk>();
-                if chunk.is_null() {
-                    handle_alloc_error(layout);
+            for _ in 0..count {
+                // SAFETY: the layout is not empty, and zeros are a chunk of class 0, which is written before others see it.
+                let chunk = unsafe {
+                    let chunk = alloc_zeroed(layout).cast::<Chunk>();
+                    if chunk.is_null() {
+                        handle_alloc_error(layout);
+                    }
+                    (*chunk).class = class;
+                    chunk
+                };
+                let at = pool.vacant.pop().unwrap_or(pool.next);
+                pool.next = pool.next.max(at + 1);
+                assert!(at < CHUNKS, "the arena's 64 GiB of units are used up");
+                if at == self.chunks().len() {
+                    self.widens(&mut pool);
                 }
-                (*chunk).class = class;
-                chunk
-            };
-            let at = pool.vacant.pop().unwrap_or(pool.next);
-            pool.next = pool.next.max(at + 1);
-            assert!(at < CHUNKS, "the arena's 64 GiB of units are used up");
-            if at == self.chunks().len() {
-                self.widens(&mut pool);
+                self.chunks()[at].store(chunk, Release);
+                let first = (at << PLACE_BITS) as u32;
+                pool.free[class].extend((first..first + units(class) as u32).rev());
             }
-            self.chunks()[at].store(chunk, Release);
-            pool.chunks[class] += 1;
-            let first = (at << PLACE_BITS) as u32;
-            pool.free[class].extend((first..first + units(class) as u32).rev());
+            pool.chunks[class] += count;
         }
         let from = pool.free[class].len().saturating_sub(BATCH);
         into.extend(pool.free[class].drain(from..));
@@ -466,11 +467,15 @@ mod tests {
     fn a_chunk_goes_back_to_the_system_once_none_of_its_units_is_held() {
         let arena = Arena::new(1 << 30);
         let mut hands = Units::default();
-        let (one, two) = (arena.taken(), Chunk::layout(2).size());
-        let many: Vec<u32> = (0..3 * units(2))
+        let size = |class| Chunk::layout(class).size();
+        let at_once = |class| BATCH.div_ceil(units(class)) * size(class);
+        let first = arena.taken();
+        assert_eq!(first, at_once(WHOLE));
+        let of_two = BATCH.div_ceil(units(2)) * units(2);
+        let many: Vec<u32> = (0..of_two + 1)
             .map(|_| hands.take(&arena, 2, RECORDS))
             .collect();
-        assert_eq!(arena.taken(), one + 3 * two);
+        assert_eq!(arena.taken(), first + 2 * at_once(2));
         for unit in &many[1..] {
             assert!(arena.release(*unit));
             hands.give(&arena, *unit);
@@ -480,17 +485,13 @@ mod tests {
         arena.trim();
         assert_eq!(
             arena.taken(),
-            one + two,
-            "the chunk of the first unit stays"
+            size(WHOLE) + size(2),
+            "the chunk of the first unit stays, and that of the zero unit"
         );
         assert_ne!(hands.take(&arena, 2, RECORDS), many[0]);
         hands.take(&arena, 5, RECORDS);
-        let five = Chunk::layout(5).size();
-        assert_eq!(
-            arena.taken(),
-            one + two + five,
-            "a number given back is used again"
-        );
+        assert_eq!(arena.taken(), size(WHOLE) + size(2) + at_once(5));
+        assert!(arena.pool().next <= 3 * BATCH, "a number is used again");
         assert_eq!(arena.words(many[0])[0].load(Relaxed), 7);
     }
 
