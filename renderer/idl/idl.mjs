@@ -81,6 +81,7 @@ const INTERFACES = `
   CountQueuingStrategy
   Crypto
   CryptoKey
+  CSPViolationReportBody
   CSSAnimation
   CSSConditionRule
   CSSContainerRule
@@ -266,6 +267,9 @@ const INTERFACES = `
   ReadableStreamBYOBRequest
   ReadableStreamDefaultController
   ReadableStreamDefaultReader
+  Report
+  ReportBody
+  ReportingObserver
   Request
   ResizeObserver
   ResizeObserverEntry
@@ -450,7 +454,11 @@ const all = [];
 for (const [file, idl] of Object.entries(await listAll()).sort(([a], [b]) => (a < b ? -1 : 1))) {
   for (const node of await idl.parse()) all.push({ ...pick(node), file, node });
 }
-for (const node of parse(readFileSync(here("chrome.idl"), "utf8"))) all.push({ ...pick(node), file: "chrome", node });
+for (const node of parse(readFileSync(here("chrome.idl"), "utf8"))) {
+  // What a file has as a dictionary and Chrome as an interface is that alone.
+  if (node.type === "interface") all.splice(0, all.length, ...all.filter(of => of.type !== "dictionary" || of.name !== node.name));
+  all.push({ ...pick(node), file: "chrome", node });
+}
 function pick(node) {
   return { type: node.type, name: node.name, partial: node.partial };
 }

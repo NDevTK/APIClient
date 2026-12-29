@@ -34,6 +34,10 @@ fn main() {
             std::fs::read(file).expect("a file that was kept"),
             says_none,
         ),
-        _ => run(says, Some(keeps)),
+        _ => {
+            // This program itself never reads them.
+            std::hint::black_box((&HEARD, &LENGTH));
+            run(says, Some(keeps))
+        }
     }
 }
