@@ -213,6 +213,7 @@ impl Container<'_> {
         let response = match outcome {
             Outcome::Response(response) => response,
             Outcome::Declined(_) => return Came::Near(outcome),
+            Outcome::Mixed => return Came::Stays,
             _ => return Came::Nothing,
         };
         let frame = asked.frame.as_ref().expect("it is for a frame");
@@ -429,6 +430,7 @@ impl Container<'_> {
                 sandbox,
                 embedder,
                 is_secure,
+                prohibits_mixed: self.record.prohibits_mixed || address.scheme() == "https",
                 permissions: Arc::new(permits),
             },
             computed_type: response.computed_type,

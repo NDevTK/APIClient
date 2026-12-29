@@ -2449,7 +2449,10 @@ impl Solving {
                 && is_hidden
             {
                 // Chromium's ImageLoader, whose requests outlive a document that asks for them as it goes: what pages count their visits by.
-                asked.keepalive |= asked.destination == Destination::Image;
+                asked.keepalive |= matches!(
+                    asked.destination,
+                    Destination::Image | Destination::ImageSet
+                );
             }
             // Behind what broke it, nothing that it says is done.
             let is_heard = !is_left && heard.gone.is_none();
@@ -4587,6 +4590,7 @@ impl Visited {
         let among = self.among.get(&asked.request);
         let by = among.map(|among| DocumentRecord {
             is_cross_site: worker.record(among.root, &self.document).is_cross_site,
+            prohibits_mixed: worker.record(among.root, &self.document).prohibits_mixed,
             ..by.as_ref().unwrap_or(record).clone()
         });
         let from = (by.as_ref().unwrap_or(record), self.namer_of(who, &asked)?);

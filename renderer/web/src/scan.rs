@@ -18,6 +18,7 @@ use crate::sheets;
 use crate::source_set;
 use crate::tasks;
 use crate::window;
+use csp::mixed_content::Mixed;
 use encoding::Encoding;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{QName, Tree, attributes};
@@ -89,6 +90,10 @@ pub fn found(interpreter: &mut Interpreter<'_>, mem: &mut Mem, made: Vec<Ref<Nod
         };
         let encoding = node::encoding(mem, window::document(interpreter, mem));
         if let Resolved::Is(to) = address::resolve_with(interpreter, mem, (given, encoding), src) {
+            let is_image = purpose == Use::Image && !source_set::is_used(interpreter, mem, r);
+            if security_policy::becomes(interpreter, mem, to, is_image) == Mixed::Blocked {
+                continue;
+            }
             let integrity = QName::plain(interpreter.store.name("integrity"));
             let integrity = attributes::get(mem, r, integrity).filter(|_| purpose != Use::Image);
             let integrity = integrity.unwrap_or(Value::name(Name::EMPTY.0));
