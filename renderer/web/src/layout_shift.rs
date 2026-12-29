@@ -262,6 +262,17 @@ fn is_decorated(style: &Style) -> bool {
         || outlined(style) > 0.0
 }
 
+/// Whether nobody who asks where a box and its texts are seen can tell the one style from the other, by which it is laid out the same.
+fn is_seen_as(one: &Style, other: &Style) -> bool {
+    let facts = |of: &Style| {
+        let is_visible = word(of, "visibility") == "visible";
+        (is_visible, is_clear(of), is_decorated(of), outlined(of))
+    };
+    // What maps a box elsewhere is in no layout.
+    let maps = ["transform", "translate", "rotate", "scale"];
+    facts(one) == facts(other) && maps.iter().all(|name| one.named(name) == other.named(name))
+}
+
 /// How far its outline goes around it.
 fn outlined(style: &Style) -> f64 {
     let [wide, off] = ["outline-width", "outline-offset"].map(|name| {
@@ -355,7 +366,7 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
             let name = s.mem.get(r).names[1];
             let mut before = thread(s.interpreter).looks.take(name);
             let found = need!(view::asked(s, document, |view| {
-                before.fresh(view.laid(), Sees::Places)
+                before.fresh(view.laid(), Sees::Places(is_seen_as))
             }));
             let looks = &mut thread(s.interpreter).looks;
             let (found, carriers) = found.unwrap_or_default();

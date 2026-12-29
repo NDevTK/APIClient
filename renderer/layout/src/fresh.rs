@@ -71,10 +71,10 @@ struct Known {
 }
 
 /// What is looked for.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub enum Sees {
-    /// Boxes that stand elsewhere, as if nothing was scrolled, stuck or turned.
-    Places,
+    /// Boxes that stand elsewhere, as if nothing was scrolled, stuck or turned. By this two styles that are laid out the same are one to who looks.
+    Places(fn(&Style, &Style) -> bool),
     /// As well those of which something else can be painted, since a box around was moved or cuts them off elsewhere.
     Painted,
     /// The same with those that are painted fully transparent.
@@ -108,13 +108,13 @@ struct Open {
 impl Known {
     /// Whether the box stands where it did with all that has its place in it, whatever is in the boxes in it, which are of other elements each:
     /// nothing reaches out of it, and there are no lines, which have a text or an inline box of its own.
-    fn stands_as(&self, was: &Known) -> bool {
+    fn stands_as(&self, was: &Known, alike: fn(&Style, &Style) -> bool) -> bool {
         let is_closed = |fragment: &Fragment| {
             let own = Extent::of(fragment.size);
             let has_blocks = matches!(fragment.parts, Parts::Blocks(_) | Parts::Some(_));
             has_blocks && own.with(Point::default(), Some(fragment.whole())) == own
         };
-        self.made.is(&was.made)
+        self.made.is(&was.made, alike)
             && (self.at, self.by) == (was.at, was.by)
             && self.fragment.size == was.fragment.size
             && [self, was].iter().all(|of| is_closed(&of.fragment))
@@ -134,7 +134,11 @@ impl Before {
     /// Those that are another than at the last look, which was for the same, each behind the one around it, and those of them and around them that
     /// carry. That a box was scrolled is not found where nothing else of it is another.
     pub fn fresh(&mut self, laid: Laid<'_>, sees: Sees) -> (Vec<Fresh>, Vec<Carrier>) {
-        let is_seen = sees != Sees::Places;
+        let alike = match sees {
+            Sees::Places(alike) => Some(alike),
+            Sees::Painted | Sees::All => None,
+        };
+        let is_seen = alike.is_none();
         if self.all.len() > 2 * self.whole + 64 {
             // Much of it is of boxes that are gone.
             *self = Before::default();
@@ -150,7 +154,7 @@ impl Before {
                 let opacity = style.named("opacity").number();
                 opacity.is_some_and(|of| of.0 == 0.0)
             };
-            if sees != Sees::All && shown.style.as_ref().is_some_and(is_clear) {
+            if !matches!(sees, Sees::All) && shown.style.as_ref().is_some_and(is_clear) {
                 continue;
             }
             let fragment = laid.layouter.get(next.fragment);
@@ -174,14 +178,15 @@ impl Before {
             let style = &laid.contents.get(next.of).style;
             let cuts = style.overflow != [Overflow::Visible; 2];
             let is_plain = !cuts && style.position == Position::Static;
-            let is_alike = !is_seen
-                && is_plain
+            let is_alike = is_plain
                 && next.column == 0
                 && shown
                     .kids
                     .iter()
                     .all(|kid| kid.is_some_and(|kid| kid.of != shown.of))
-                && was.is_some_and(|was| known.stands_as(was))
+                && was
+                    .zip(alike)
+                    .is_some_and(|(was, alike)| known.stands_as(was, alike))
                 && laid.turned(shown.of, style, fragment).is_none();
             self.all.insert(key, known);
             let is_stuck = style.position == Position::Sticky;

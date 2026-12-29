@@ -376,7 +376,7 @@ fn a_container_reaches_who_asks_for_it() {
     resolver.resize(elements[4], Some([Some(100.0), None]));
     let row = (&mut maker, &mut resolver);
     let new = styles(&page, &rules, row, &elements, u32::MAX);
-    let told = resolver.take_told().expect("few");
+    let told = resolver.take_told().expect("few").all();
     let is_told: Vec<bool> = elements.iter().map(|r| told.contains(r)).collect();
     let is_one = |at: usize| (5..9).contains(&at);
     assert_eq!(is_told, (0..elements.len()).map(is_one).collect::<Vec<_>>());
@@ -425,7 +425,7 @@ fn a_change_costs_what_it_reaches() {
         let mut work = Work::new(u32::MAX);
         let done = resolver.follow(&mut maker, &rules, of, &mut work);
         assert!(done.is_ready());
-        let mut told = resolver.take_told().expect("few");
+        let mut told = resolver.take_told().expect("few").all();
         let mut seen = std::collections::HashSet::new();
         told.retain(|r| seen.insert(*r));
         assert_eq!(told, others);
@@ -574,7 +574,7 @@ fn a_sheet_costs_whom_it_reaches() {
         let done = resolver.follow(&mut maker, &rules, of, &mut Work::new(u32::MAX));
         assert!(done.is_ready());
         assert_eq!(resolver.take_counts()[0], 1);
-        let told = resolver.take_told().expect("few");
+        let told = resolver.take_told().expect("few").all();
         assert_eq!(told, [page.elements()[3]]);
     }
 }

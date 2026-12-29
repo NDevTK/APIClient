@@ -16,6 +16,7 @@ use crate::scopes::{self, Scopes, Sets};
 use crate::selector::Simple;
 use crate::selector_parser::lowered;
 use crate::style::Style;
+use crate::variables::Variables;
 use renderer_base::Work;
 use renderer_base::hash::Seeded;
 use renderer_content::store::{Name, Store};
@@ -103,8 +104,8 @@ pub(crate) struct Round {
     come: HashSet<Ref<Node>, Seeded>,
     /// Those whose children were all asked what they are by a change beside them.
     beside: HashSet<Ref<Node>, Seeded>,
-    /// Elements whose boxes may be others, or none where all may be.
-    told: Vec<Ref<Node>>,
+    /// See `Resolver::take_told`: none where the boxes of all may be others.
+    told: Told,
     is_all_told: bool,
     /// Elements that may begin to move, each with the style that it had at the last style change event, if it had one.
     pub moved: HashMap<Ref<Node>, Option<Arc<Style>>, Seeded>,
@@ -113,6 +114,21 @@ pub(crate) struct Round {
     pub keeps_all: bool,
     /// For measurements: the elements whose rules were found again, and the nodes that were walked by.
     pub counts: [u32; 2],
+}
+
+/// Elements whose boxes may be others.
+#[derive(Clone, Default, Debug)]
+pub struct Told {
+    pub changed: Vec<Ref<Node>>,
+    /// Those of which nothing is another but their own style, the custom properties aside: they have boxes for the same pseudo-elements.
+    pub restyled: Vec<Ref<Node>>,
+}
+
+impl Told {
+    pub fn all(mut self) -> Vec<Ref<Node>> {
+        self.changed.append(&mut self.restyled);
+        self.changed
+    }
 }
 
 /// A look through the elements that a change may reach.
@@ -235,12 +251,16 @@ impl Round {
     }
 
     pub(crate) fn tell(&mut self, r: Ref<Node>) {
-        if self.told.len() >= TOLD {
+        self.tell_as(r, |told| &mut told.changed);
+    }
+
+    fn tell_as(&mut self, r: Ref<Node>, to: fn(&mut Told) -> &mut Vec<Ref<Node>>) {
+        if self.told.changed.len() + self.told.restyled.len() >= TOLD {
             self.is_all_told = true;
-            self.told.clear();
+            self.told = Told::default();
         }
         if !self.is_all_told {
-            self.told.push(r);
+            to(&mut self.told).push(r);
         }
     }
 
@@ -299,10 +319,7 @@ impl Resolver {
 
     /// Of these nothing changed but their `style` attribute, which no rule asks, or what animations make of them: they keep their rules.
     pub fn restyled(&mut self, nodes: impl IntoIterator<Item = Ref<Node>>) {
-        for r in nodes {
-            self.round.tell(r);
-            self.mark(r, false);
-        }
+        nodes.into_iter().for_each(|r| self.mark(r, false));
     }
 
     /// Of these nothing changed but whether the pointer is over them or presses them. Where no rule goes up from what it is in, only those are
@@ -405,7 +422,7 @@ impl Resolver {
 
     /// The elements whose styles, children or attributes are others since this was asked last, or none where all may be. Those that
     /// left the tree are among them. It is asked once `follow` is ready.
-    pub fn take_told(&mut self) -> Option<Vec<Ref<Node>>> {
+    pub fn take_told(&mut self) -> Option<Told> {
         debug_assert!(self.round.is_done(), "the changes are followed up first");
         let told = std::mem::take(&mut self.round.told);
         let is_all = std::mem::take(&mut self.round.is_all_told);
@@ -1344,7 +1361,13 @@ impl Resolver {
                 }
             }
         }
-        if !is_same || pseudo != old.pseudo {
+        // A pseudo-element may have no box by what a custom property says, and have one by another value.
+        let is_merely_styled = pseudo == old.pseudo
+            && Variables::are_same(&style.variables, &old.style.variables)
+            && Variables::are_same(&style.alone, &old.style.alone);
+        if is_merely_styled && !is_same {
+            self.round.tell_as(r, |told| &mut told.restyled);
+        } else if !is_same || pseudo != old.pseudo {
             self.round.tell(r);
         }
         if !is_same && !containers::is_alike(&style, &old.style) {
