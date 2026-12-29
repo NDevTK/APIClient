@@ -132,6 +132,14 @@ pub fn holds(title: &str, waker: &Waker, heard: &mut Heard) {
         |of| of.is_large() && of.stands()[1] == of.screen()[1],
     );
     assert_eq!(own.hits([300, 2]), HTCAPTION, "no edge to size it by");
+    waker.fills_screen(true);
+    own.comes("all of the screen of an enlarged one", |of| {
+        of.stands() == [of.screen()[0]; 2]
+    });
+    waker.fills_screen(false);
+    own.comes("which is enlarged again", |of| {
+        of.is_large() && of.stands()[1] == of.screen()[1]
+    });
     own.says(WM_NCLBUTTONDBLCLK, own.hits(FREE), FREE);
     own.comes("two presses have it as it was", |of| of.stands() == first);
     own.drags([LESS, LESS]);

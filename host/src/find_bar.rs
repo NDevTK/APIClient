@@ -265,7 +265,7 @@ impl Layout {
             };
             EditLine::draw(Field::Find, (&mut sheet, texts), (own, by), field, edit)
         });
-        if shown.has_keys {
+        if shown.has_keys && !texts.is_behind {
             let below = Rect {
                 left: field.left,
                 top: frame.bottom - 10.0 * by,

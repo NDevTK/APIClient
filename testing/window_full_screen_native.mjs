@@ -31,12 +31,12 @@ const { step, seen, ends } = await scripted(args.host, (pathname, res) => {
   return res.writeHead(page ? 200 : 204, { 'content-type': 'text/html' }).end(page);
 }, ['--host-resolver-rules', 'MAP * 127.0.0.1']);
 
-const page = click(700, TOP + 50), ESCAPE = ['key Escape Escape 27'], OFF = 'page change none 1400x820 false', ON = 'page change a 1400x900 true';
+const page = click(700, TOP + 50), ESCAPE = ['key Escape Escape 27'], OFF = `page change none 1400x${900 - TOP} false`, ON = 'page change a 1400x900 true';
 await step('nobody has it without an act', [], ['page refused Permissions check failed']);
 await step('an element has all of the window', page, [ON]);
 await seen('and the browser says so above it', [], [[700, 5], [700, 50], [700, 600], [5, 895]], '1400x900 00aa00 202124 00aa00 00aa00');
 await step('until Escape', ESCAPE, [OFF]);
-await seen('by which all is as before', [], [[700, 5], [700, TOP + 50], [1390, TOP + 600]], '1400x900 dde3ec 00aa00 0000ff');
+await seen('by which all is as before', [], [[700, 5], [700, TOP + 50], [1390, TOP + 600]], '1400x900 d3e3fd 00aa00 0000ff');
 await step('the document in a frame may where its container says so', click(150, TOP + 350), ['page change f 1400x900 true', 'frame change p 1400x900 true']);
 await seen('and is all that is seen', [], [[5, 5], [1390, 895]], '1400x900 aaaa00 aaaa00');
 await step('and gives it back itself', click(700, 600), ['frame change none 300x200 false', OFF]);
@@ -46,5 +46,5 @@ await step('F11 is for both', [...page, 'wait 700', 'key F11 F11 122'], [ON, OFF
 await step('another tab takes it', [...page, 'wait 700', ...command('key t KeyT 84'), 'wait 700', ...command('key w KeyW 87')], [ON, OFF]);
 await step('so does a question of the page', [...page, 'wait 2500', 'key Enter Enter 13'], [ON, 'answered ', OFF]);
 await step('a page that has it stands above no other', [...page, 'wait 300', ...ESCAPE], [ON, OFF]);
-await step('and the next one has its own size', page, [ON, 'next none 1400x820 false']);
+await step('and the next one has its own size', page, [ON, `next none 1400x${900 - TOP} false`]);
 await ends();

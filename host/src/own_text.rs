@@ -214,6 +214,8 @@ pub struct OwnTexts {
     lines: Vec<(Field, TextEdit, Shape)>,
     /// The end of what the person wrote last that a renderer drew.
     wrote: String,
+    /// The person writes in another window, and no line of this one shows a caret, what is selected or a ring.
+    pub is_behind: bool,
 }
 
 #[derive(Default)]
