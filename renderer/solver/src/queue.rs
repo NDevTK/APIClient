@@ -104,8 +104,7 @@ pub(crate) struct Rank {
     pub turns: u32,
     /// When it was put here first.
     came: Option<u64>,
-    /// It is in what the page does at an act of others, or in the making of what is derived from its world: when that began, and how many
-    /// turns it had.
+    /// It is in what the page does at an act of others: when that began, and how many turns it had.
     pub goes_on: bool,
     began: Option<u64>,
     acted: u32,

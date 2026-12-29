@@ -393,6 +393,12 @@ impl<'s> Pages<'s> {
         thread(&mut self.interpreter).images = Some(reads);
     }
 
+    /// `member::lets_go` in this world.
+    #[cfg(debug_assertions)]
+    pub fn lets_go(&mut self, world: &mut World) {
+        renderer_web::member::lets_go(&mut self.interpreter, &mut world.mem);
+    }
+
     pub fn measures_with(&mut self, faces: Box<dyn Faces + Send>) {
         thread(&mut self.interpreter).faces = Some(faces);
     }
