@@ -3,9 +3,8 @@
 //
 //   node testing/ci/results_site.mjs <ci-results checkout with its history> <out dir>
 //
-// It reads the result files the workflows publish, ci/<revision>/test262*.md (.github/workflows/test262.yml),
-// ci/<revision>/wpt*.md (.github/workflows/wpt.yml) and ci/<revision>/<os>-latest.md (testing/ci/report.sh), and from GitHub's own record
-// the runs of .github/workflows/tests.yml, which write no file. It states nothing they do not hold: a revision with none is absent.
+// It reads the result files the workflows publish, ci/<revision>/test262*.md (.github/workflows/test262.yml) and
+// ci/<revision>/wpt*.md (.github/workflows/wpt.yml), and from GitHub's own record the runs of .github/workflows/tests.yml, which write no file. It states nothing they do not hold: a revision with none is absent.
 // Every string from a result is escaped.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -42,14 +41,6 @@ function webTests(sha) {
   });
 }
 
-function platform(sha, os) {
-  const path = `ci/${sha}/${os}-latest.md`;
-  if (!existsSync(join(results, path))) return null;
-  const text = readFileSync(join(results, path), 'utf8');
-  const steps = [...text.matchAll(/^## (.+)\ncommand: .*\n(?:.*\n)*?exit: (\d+)$/gm)].map(([, name, rc]) => ({ name, rc: +rc }));
-  return { at: when(path), run: field(text, 'run').split(' ')[0], steps, closed: /^red steps: /m.test(text) };
-}
-
 /* The revisions main holds: a lane's run (tools/ghtest.mjs) is of unfinished work. */
 const onMain = (sha) => { try { git('.', ['merge-base', '--is-ancestor', sha, 'HEAD']); return true; } catch { return false; } };
 const shas = readdirSync(join(results, 'ci')).filter((d) => /^[0-9a-f]{40}$/.test(d) && onMain(d));
@@ -64,10 +55,6 @@ const areas = [...named, ['everything else', null]].map(([name, paths]) => {
   const table = tables.find((t) => t.rows.some(inside)), rows = table ? table.rows.filter(inside) : [];
   return { name, table, rows, sum: ['pages', 'have', 'want'].map((key) => rows.reduce((n, row) => n + row[key], 0)) };
 });
-const OSES = ['ubuntu', 'windows', 'macos'];
-const matrix = shas.map((sha) => ({ sha, os: OSES.map((o) => platform(sha, o)) })).filter((m) => m.os.some(Boolean))
-  .map((m) => ({ ...m, at: m.os.filter(Boolean).map((p) => p.at).sort().pop() })).sort((a, b) => b.at.localeCompare(a.at));
-
 /* The newest whole runs of every test, of revisions on main: how each system's job ended, and the steps that were red. */
 const repo = (path) => JSON.parse(execFileSync('gh', ['api', `repos/${process.env.GITHUB_REPOSITORY || 'NDevTK/APIClient'}/${path}`], { encoding: 'utf8', maxBuffer: 1 << 26 }));
 const github = (path) => repo(`actions/${path}`);
@@ -77,9 +64,9 @@ const ended = github('workflows/tests.yml/runs?per_page=100&status=completed').w
   .map((run) => ({ id: run.id, at: run.run_started_at, sha: run.display_title.split(' ')[1] })).filter((run) => /^[0-9a-f]{40}$/.test(run.sha) && onMain(run.sha));
 const tests = ended.filter((run, i) => ended.findIndex((other) => other.sha === run.sha) === i).slice(0, 15).map((run) => {
   const { jobs } = github(`runs/${run.id}/jobs`);
-  return { ...run, os: ['check (ubuntu', 'check (windows', 'window (ubuntu', 'window (windows'].map((name) => {
+  return { ...run, os: ['check (ubuntu', 'check (windows'].map((name) => {
     const job = jobs.find((j) => j.name.startsWith(name));
-    return job && { said: name.startsWith('window') ? counted(job) : undefined, run: job.html_url, closed: job.conclusion === 'success' || job.conclusion === 'failure',
+    return job && { said: counted(job), run: job.html_url, closed: job.conclusion === 'success' || job.conclusion === 'failure',
       steps: job.steps.filter((step) => step.conclusion === 'success' || step.conclusion === 'failure').map((step) => ({ name: step.name, rc: Number(step.conclusion === 'failure') })) };
   }) };
 });
@@ -107,10 +94,10 @@ const wptSection = areas.map(({ name, table, rows, sum }) => table
 const cell = (p) => {
   if (!p) return '<td class="none">not run</td>';
   const red = p.steps.filter((s) => s.rc !== 0);
-  if (p.said) return `<td><i class="v-${red.length ? 'FAIL' : 'PASS'}"></i><a href="${esc(p.run)}">${esc(p.said)}</a></td>`;
   if (!p.closed) return `<td><i class="v-OTHER"></i><a href="${esc(p.run)}">ended early</a></td>`;
-  return red.length ? `<td><i class="v-FAIL"></i><a href="${esc(p.run)}">fails: ${esc(red.map((s) => s.name).join(', '))}</a></td>`
-                    : `<td><i class="v-PASS"></i><a href="${esc(p.run)}">all pass</a></td>`;
+  const window = p.said ? `<br><span class="soft">The window: ${esc(p.said)}</span>` : '';
+  return red.length ? `<td><i class="v-FAIL"></i><a href="${esc(p.run)}">fails: ${esc(red.map((s) => s.name).join(', '))}</a>${window}</td>`
+                    : `<td><i class="v-PASS"></i><a href="${esc(p.run)}">all pass</a>${window}</td>`;
 };
 
 const systems = (names, rows) => `<div class="scroll"><table><thead><tr><th>Revision</th>${names.map((name) => `<th>${name}</th>`).join('')}</tr></thead><tbody>
@@ -152,10 +139,9 @@ ${downloads}
 <h2>Web platform tests, in the browser</h2><p class="soft">Of the subtests that Chrome passes by wpt.fyi, how many we pass. All are run each night after a change. A page that is compared with another as pictures counts as one.</p>
 <div class="scroll"><div class="wpt"><table><thead><tr><th>Area</th><th>Share</th><th>We pass</th><th>Chrome passes</th><th>Pages</th></tr></thead></table>
 ${wptSection}</div></div>
-<h2>Every test, for what landed</h2><p class="soft">Format, lints and the workspace's tests, and what a person does in the window: a test of that which cannot run on a system says so and is counted apart.</p>${systems(['Linux', 'Windows', 'The window on Linux', 'The window on Windows'], tests)}
-<h2>Sandbox on three systems</h2><p class="soft">Started by hand: the workspace's tests, the sandbox probe and the wire comparison with Chrome.</p>${systems(['Linux', 'Windows', 'macOS'], matrix.slice(0, 5))}
+<h2>Every test, for what landed</h2><p class="soft">Format, lints, the workspace's tests, what the sandbox refuses, and what a person does in the window: a test of that which cannot run on a system says so and is counted apart.</p>${systems(['Linux', 'Windows'], tests)}
 </body></html>
 `;
 mkdirSync(out, { recursive: true });
 writeFileSync(join(out, 'index.html'), html);
-console.log(`${t262.flat().length} test262 run(s), ${areas.filter((a) => a.table).length} of ${areas.length} areas of WPT, ${tests.length} run(s) of every test, ${matrix.length} revision(s) on three systems, ${html.length} bytes`);
+console.log(`${t262.flat().length} test262 run(s), ${areas.filter((a) => a.table).length} of ${areas.length} areas of WPT, ${tests.length} run(s) of every test, ${html.length} bytes`);

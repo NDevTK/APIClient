@@ -17,10 +17,10 @@ names=(
   wire_frame_goes
   wire_frames
   wire_h1
-  wire_mixed
   wire_partitioned
   wire_pieces
   wire_ports
+  wire_reports
   wire_scripts
   wire_shared_workers
   wire_timing

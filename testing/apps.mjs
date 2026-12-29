@@ -1,7 +1,7 @@
 /* How much of an app's API the solver learns logged out, against what the app's own archive says of it: published apps whose front end is
  * built and whose server states its endpoints, each explored as from a server that gives its files, and what it says before anybody signs in,
  * to anyone and refuses the rest with 401.
- *   node testing/apps.mjs --explore <program> --dir <directory> [--at 20,60,200] [--memory <MB>] [--gone <M>] [--seed <n>] [--defaults] [--read] [--list] [<app>...]
+ *   node testing/apps.mjs --explore <program> --dir <directory> [--at 20,60,200] [--memory <MB>] [--gone <M>] [--seed <n>,<n>] [--defaults] [--read] [--list] [<app>...]
  * <program> is the solver's example `explore`; <directory> keeps the archives, each fetched once, and what each run said. A run is as long as
  * the last of --at, in millions of units of work, and is read at each. Of the endpoints that the server states:
  *   in scripts   those whose path and method the front end's files spell, the most that a run can come to
@@ -25,7 +25,9 @@
 
 /* --gone lets the worlds of all paths go each time so many millions of units were done, as where memory is short: each is made again, and a run
  * where one went another way than before ends early. The program exits with 1 where a run ended early.
- * A reply comes behind some work, as in a browser, and not in the order of the requests: --seed draws another one.
+ * A reply comes behind some work, as in a browser, and not in the order of the requests: --seed draws another one, and has
+ * the paths take turns at other places. With several of them each has
+ * a run, and it is said how far these lie apart: a change of the solver that moves a number by no more than that shows nothing.
  * --defaults gives the app's files to the visit alone, as the product does where nobody allowed more: a request of a forced path, for a further
  * file of the app too, is recorded and not sent. --read reads what the last run said without a new one. --list names each endpoint that is
  * counted, and the wrong requests. Where one in scripts that no request went to is spelled:
@@ -378,7 +380,7 @@ const dir = resolve(option('--dir') ?? die('--dir <directory> is needed'));
 const marks = option('--at', '20,60,200').split(',').map(Number);
 const memory = option('--memory', '4000');
 const gone = option('--gone', null);
-const seed = option('--seed', '0');
+const seeds = option('--seed', '0').split(',');
 const names = given.length ? given : Object.keys(APPS);
 if (!marks.every((of) => of > 0)) die('--at wants numbers of millions of units');
 mkdirSync(dir, { recursive: true });
@@ -393,7 +395,6 @@ for (const name of names) {
   const scripts = files.map((of) => ({ file: `${ORIGIN}/${relative(site, of)}`, text: readFileSync(of, 'utf8') }));
   const all = endpoints.map((of) => [`${of[0]} ${of[1]}`, spelledAt(of, scripts, app.spells)]);
   const spelled = new Map(all.filter(([, places]) => places.length));
-  const said = join(own, 'said.txt');
   const page = app.page ?? '/';
   const sources = { href: ORIGIN + page, protocol: 'https:', host: 'app.test', hostname: 'app.test', origin: ORIGIN, pathname: page, search: '', hash: '' };
   const given = Object.entries(sources).map(([of, text]) => `location.${of}=${text}`);
@@ -404,73 +405,84 @@ for (const name of names) {
     return `${ORIGIN}${path}\t${file}\n`;
   });
   writeFileSync(list, open.join(''));
-  const run = isRead ? { status: 'unknown' } : spawnSync('/bin/sh', ['-c', 'exec "$@" > "$0" 2>&1', said, explore, join(site, page, 'index.html'), ...given,
-    'document.referrer=', 'window.name=', `@${list}`, `^${site}`, `+${memory}`, `~${seed}`, ...(gone ? [`!${gone}`] : []), ...(isDefault ? ['visit'] : []), 'json', String(Math.max(...marks))]);
-  const lines = readFileSync(said, 'utf8').split('\n');
-  const records = lines.filter((line) => line.startsWith('{"at":')).map((line) => JSON.parse(line));
-  const numbered = new Map(records.map((of) => [of.number, of]));
-  for (const { better, at, hole } of lines.filter((line) => line.startsWith('{"better":')).map((line) => JSON.parse(line))) {
-    if (at > Math.max(...marks) * 1e6) continue;
-    const { holes } = numbered.get(better);
-    holes[holes.findIndex((of) => of.run === hole.run)] = hole;
+  const counts = new Map(marks.map((most) => [most, []]));
+  for (const seed of seeds) {
+    const said = join(own, seed === seeds[0] ? 'said.txt' : `said-${seed}.txt`);
+    const run = isRead ? { status: 'unknown' } : spawnSync('/bin/sh', ['-c', 'exec "$@" > "$0" 2>&1', said, explore, join(site, page, 'index.html'), ...given,
+      'document.referrer=', 'window.name=', `@${list}`, `^${site}`, `+${memory}`, `~${seed}`, ...(gone ? [`!${gone}`] : []), ...(isDefault ? ['visit'] : []), 'json', String(Math.max(...marks))]);
+    const lines = readFileSync(said, 'utf8').split('\n');
+    const records = lines.filter((line) => line.startsWith('{"at":')).map((line) => JSON.parse(line));
+    const numbered = new Map(records.map((of) => [of.number, of]));
+    for (const { better, at, hole } of lines.filter((line) => line.startsWith('{"better":')).map((line) => JSON.parse(line))) {
+      if (at > Math.max(...marks) * 1e6) continue;
+      const { holes } = numbered.get(better);
+      holes[holes.findIndex((of) => of.run === hole.run)] = hole;
+    }
+    const work = lines.map((line) => /^\d+ records, (\d+) work$/.exec(line)).find((of) => of)?.[1];
+    const why = lines.map((line) => /^it ended as (.+)$/.exec(line)?.[1]).find((of) => of);
+    const end = work ? `${Math.floor(work / 1e6)}M units${why ? `, where ${why}` : ''}` : `ended early: ${run.signal ?? `exit ${run.status}`}`;
+    console.log(`${name}: ${endpoints.length} endpoints stated, ${spelled.size} in scripts, ${end}${isDefault ? ', its files for the visit alone' : ''}, in ${said}`);
+    if (!work && !isRead) process.exitCode = 1;
+    const functions = lines.filter((line) => line.startsWith('{"came":')).map((line) => JSON.parse(line));
+    const came = new Map(functions.map((of) => [of.came, of.functions]));
+    const fetched = scripts.filter(({ file }) => came.has(file)).map(({ text }) => text);
+    /* The records whose function some fetched script calls: one that ran, or one whose text has the call. */
+    const spelledIn = new Map();
+    const isCalled = ({ callers, member }) => {
+      if (callers || !member?.includes('.')) return callers > 0;
+      const call = member.replace(/\$/g, '\\$&').replace('.', '(\\?\\.|\\.)');
+      const pattern = new RegExp(`\\b${call}(\\?\\.)?\\(`);
+      const name = `.${member.split('.')[1]}`;
+      if (!spelledIn.has(member)) spelledIn.set(member, fetched.some((text) => text.includes(name) && pattern.test(text)));
+      return spelledIn.get(member);
+    };
+    const calls = new Set(lines.filter((line) => line.startsWith('{"callers":')).map((line) => JSON.parse(line)).filter(isCalled).map((of) => of.of));
+    let last;
+    for (const most of marks) {
+      last = read(records, endpoints, app, scripts, most * 1e6, calls);
+      const known = [...last.named.keys()].filter((of) => spelled.has(of)).length;
+      const share = Math.round((known / spelled.size) * 1000) / 10;
+      const valued = [...last.values.values()].filter(Boolean).length;
+      console.log(`  ${most}M: ${last.named.size} named, ${known} of those in scripts (${share}%), ${last.usable.size} usable, ${last.withId.size} with an id from a list, ${last.bodiless} without the body that they take, ${last.wrong.size} wrong, ${last.unstated.size} that only the scripts state, ${valued} of ${last.values.size} fields with a value that the page names`);
+      counts.get(most).push([last.named.size, last.usable.size, valued]);
+    }
+    const { holds } = last;
+    console.log(`  bodies: ${holds.json} of JSON, ${holds.isJson} valid, ${holds.open} with members that only the caller knows, ${holds.empty} that the page makes empty; ${holds.forms} forms`);
+    console.log(`  fields of bodies: ${holds.fields} of ${holds.called} name one that the page or some fetched script sends, ${holds.names} in all; ${holds.bodied} bodies`);
+    const by = (how) => [...last.values].filter(([, of]) => of === how);
+    console.log(`  fields of queries and bodies: ${last.values.size}, of them ${['sent', 'compared', 'offered'].map((how) => `${by(how).length} ${how}`).join(', ')}, ${by(null).length} without a value that the page names`);
+    if (isListed) for (const [of, how] of [...last.values].sort()) console.log(`  field: ${of}: ${how ?? 'none'}`);
+    const { size } = last.named;
+    const share = (of) => `${of} of ${size} named (${Math.round((of / size) * 1000) / 10}%)`;
+    console.log(`  whole but for what a person types: ${last.typed.length}`);
+    if (isListed) for (const of of last.typed.sort()) console.log(`    ${of}`);
+    console.log(`  whole but for identifiers of the server: ${share(holds.whole)}; without those too: ${share(holds.sure)}`);
+    console.log(`  values of bodies: ${listed(holds.values)}; parts of addresses: ${listed(holds.address)}`);
+    const missed = [...spelled].filter(([of]) => !last.named.has(of)).map(([of, places]) => [reached(places, came), of]);
+    const count = (how) => missed.filter(([of]) => of === how).length;
+    const ran = [...came.values()].filter((of) => of.length);
+    const within = ran.flat();
+    console.log(`  ran: ${ran.length} of ${came.size} scripts that came; ${within.filter((of) => of[2]).length} of their ${within.length} functions`);
+    console.log(`  not reached: ${['called', 'not called', 'not come'].map((how) => `${count(how)} ${how}`).join(', ')}`);
+    const groups = new Map();
+    for (const [of, lacked] of last.lacks) {
+      if (last.usable.has(of) || !lacked.length) continue;
+      const group = [...new Set(lacked)].sort().join(' and ');
+      groups.set(group, [...groups.get(group) ?? [], of]);
+    }
+    for (const [group, all] of [...groups].sort((a, b) => b[1].length - a[1].length)) {
+      console.log(`  not usable, lacks ${group}: ${all.length}`);
+      if (isListed) for (const of of all.sort()) console.log(`    ${of}`);
+    }
+    if (isListed) {
+      for (const [how, of] of missed.sort()) console.log(`  ${how}: ${of}`);
+      for (const of of [...last.wrong].sort()) console.log(`  wrong: ${of}`);
+      for (const of of [...last.unstated].sort()) console.log(`  only in the scripts: ${of}`);
+    }
   }
-  const work = lines.map((line) => /^\d+ records, (\d+) work$/.exec(line)).find((of) => of)?.[1];
-  const why = lines.map((line) => /^it ended as (.+)$/.exec(line)?.[1]).find((of) => of);
-  const end = work ? `${Math.floor(work / 1e6)}M units${why ? `, where ${why}` : ''}` : `ended early: ${run.signal ?? `exit ${run.status}`}`;
-  console.log(`${name}: ${endpoints.length} endpoints stated, ${spelled.size} in scripts, ${end}${isDefault ? ', its files for the visit alone' : ''}, in ${said}`);
-  if (!work && !isRead) process.exitCode = 1;
-  const functions = lines.filter((line) => line.startsWith('{"came":')).map((line) => JSON.parse(line));
-  const came = new Map(functions.map((of) => [of.came, of.functions]));
-  const fetched = scripts.filter(({ file }) => came.has(file)).map(({ text }) => text);
-  /* The records whose function some fetched script calls: one that ran, or one whose text has the call. */
-  const spelledIn = new Map();
-  const isCalled = ({ callers, member }) => {
-    if (callers || !member?.includes('.')) return callers > 0;
-    const call = member.replace(/\$/g, '\\$&').replace('.', '(\\?\\.|\\.)');
-    const pattern = new RegExp(`\\b${call}(\\?\\.)?\\(`);
-    const name = `.${member.split('.')[1]}`;
-    if (!spelledIn.has(member)) spelledIn.set(member, fetched.some((text) => text.includes(name) && pattern.test(text)));
-    return spelledIn.get(member);
-  };
-  const calls = new Set(lines.filter((line) => line.startsWith('{"callers":')).map((line) => JSON.parse(line)).filter(isCalled).map((of) => of.of));
-  let last;
-  for (const most of marks) {
-    last = read(records, endpoints, app, scripts, most * 1e6, calls);
-    const known = [...last.named.keys()].filter((of) => spelled.has(of)).length;
-    const share = Math.round((known / spelled.size) * 1000) / 10;
-    console.log(`  ${most}M: ${last.named.size} named, ${known} of those in scripts (${share}%), ${last.usable.size} usable, ${last.withId.size} with an id from a list, ${last.bodiless} without the body that they take, ${last.wrong.size} wrong, ${last.unstated.size} that only the scripts state, ${[...last.values.values()].filter(Boolean).length} of ${last.values.size} fields with a value that the page names`);
-  }
-  const { holds } = last;
-  console.log(`  bodies: ${holds.json} of JSON, ${holds.isJson} valid, ${holds.open} with members that only the caller knows, ${holds.empty} that the page makes empty; ${holds.forms} forms`);
-  console.log(`  fields of bodies: ${holds.fields} of ${holds.called} name one that the page or some fetched script sends, ${holds.names} in all; ${holds.bodied} bodies`);
-  const by = (how) => [...last.values].filter(([, of]) => of === how);
-  console.log(`  fields of queries and bodies: ${last.values.size}, of them ${['sent', 'compared', 'offered'].map((how) => `${by(how).length} ${how}`).join(', ')}, ${by(null).length} without a value that the page names`);
-  if (isListed) for (const [of, how] of [...last.values].sort()) console.log(`  field: ${of}: ${how ?? 'none'}`);
-  const { size } = last.named;
-  const share = (of) => `${of} of ${size} named (${Math.round((of / size) * 1000) / 10}%)`;
-  console.log(`  whole but for what a person types: ${last.typed.length}`);
-  if (isListed) for (const of of last.typed.sort()) console.log(`    ${of}`);
-  console.log(`  whole but for identifiers of the server: ${share(holds.whole)}; without those too: ${share(holds.sure)}`);
-  console.log(`  values of bodies: ${listed(holds.values)}; parts of addresses: ${listed(holds.address)}`);
-  const missed = [...spelled].filter(([of]) => !last.named.has(of)).map(([of, places]) => [reached(places, came), of]);
-  const count = (how) => missed.filter(([of]) => of === how).length;
-  const ran = [...came.values()].filter((of) => of.length);
-  const within = ran.flat();
-  console.log(`  ran: ${ran.length} of ${came.size} scripts that came; ${within.filter((of) => of[2]).length} of their ${within.length} functions`);
-  console.log(`  not reached: ${['called', 'not called', 'not come'].map((how) => `${count(how)} ${how}`).join(', ')}`);
-  const groups = new Map();
-  for (const [of, lacked] of last.lacks) {
-    if (last.usable.has(of) || !lacked.length) continue;
-    const group = [...new Set(lacked)].sort().join(' and ');
-    groups.set(group, [...groups.get(group) ?? [], of]);
-  }
-  for (const [group, all] of [...groups].sort((a, b) => b[1].length - a[1].length)) {
-    console.log(`  not usable, lacks ${group}: ${all.length}`);
-    if (isListed) for (const of of all.sort()) console.log(`    ${of}`);
-  }
-  if (isListed) {
-    for (const [how, of] of missed.sort()) console.log(`  ${how}: ${of}`);
-    for (const of of [...last.wrong].sort()) console.log(`  wrong: ${of}`);
-    for (const of of [...last.unstated].sort()) console.log(`  only in the scripts: ${of}`);
+  if (seeds.length < 2) console.log('  one seed: how far two of them lie apart is not known, and --seed 0,1 says it');
+  else for (const [most, all] of counts) {
+    const [named, usable, valued] = [0, 1, 2].map((i) => all.map((of) => of[i])).map((of) => Math.max(...of) - Math.min(...of));
+    console.log(`  ${most}M, how far the seeds ${seeds.join(', ')} lie apart: ${named} named, ${usable} usable, ${valued} fields with a value`);
   }
 }

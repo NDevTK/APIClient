@@ -79,7 +79,7 @@ Get-ChildItem | Unblock-File
 
 Smart App Control refuses programs that are not signed, so it has to be off.
 
-**macOS.** Unpack it, lift the quarantine of a downloaded file once, and start it:
+**macOS.** Nothing but that it starts, holds its sandbox and shows a page is tested here. Unpack it, lift the quarantine of a downloaded file once, and start it:
 
 ```
 tar -xzf apiclient-macos-arm64.tar.gz
@@ -145,7 +145,7 @@ GitHub Actions runs them, and <https://ndevtk.github.io/APIClient/> shows the re
 |---|---|---|
 | `tests`, `heap` | Every test of the workspace and of the sandbox on Linux and Windows, and the heap under Miri | After each landing that reaches them |
 | `test262` | The JavaScript standard's own tests, on the engine | Once a day, when the engine changed |
-| `packages` | The three downloads, each built and opened on its own system, and on macOS the sandbox | Each night after a change |
+| `packages` | The three downloads, each built and opened on its own system | Each night after a change |
 | `hostile` | The browser against a renderer and servers that lie, and its parsers against made-up bytes | Daily |
 | `chrome-roll` | Whether a newer major Chrome is out, and what differs | Daily |
 

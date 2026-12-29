@@ -289,25 +289,6 @@ pub fn select(
     }
 }
 
-/// HTML §4.8.4.3.5 "update the image data": whether the element uses a source set of more than its `src`.
-pub fn is_used(interpreter: &Interpreter<'_>, mem: &Mem, img: Ref<Node>) -> bool {
-    let of = mem.get(img);
-    if of.name() != QName::html(Name::IMG) {
-        return false;
-    }
-    let srcset = QName::plain(interpreter.store.name("srcset"));
-    let has = |mem: &Mem, r| attributes::get(mem, r, srcset).is_some();
-    let is = |mem: &Mem, r: Ref<Node>, name| mem.get(r).name() == QName::html(name);
-    let picture = of.parent().some().filter(|r| is(mem, *r, Name::PICTURE));
-    let first = picture.and_then(|r| mem.get(r).first().some());
-    let mut before = std::iter::successors(first, |r| mem.get(*r).next().some());
-    has(mem, img)
-        || before
-            .by_ref()
-            .take_while(|r| *r != img)
-            .any(|r| is(mem, r, Name::SOURCE) && has(mem, r))
-}
-
 /// The address that a link with `imagesrcset` preloads.
 pub fn of_link(
     interpreter: &Interpreter<'_>,

@@ -121,7 +121,6 @@ pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, S
         return Err(format!("a {} request has no body", f.method));
     }
     Ok(FetchRequest {
-        is_upgradeable: false,
         method: f.method.clone(),
         url: f.address.clone(),
         destination: Destination::None,
@@ -193,7 +192,6 @@ mod tests {
                 sandbox: Flags::NONE,
                 embedder: crate::embedder_policy::Policy::UnsafeNone,
                 is_secure: true,
-                prohibits_mixed: false,
                 permissions: Arc::default(),
             },
             top_level_site: Site::of_url(&url::Url::parse(site, None).expect("a URL")),

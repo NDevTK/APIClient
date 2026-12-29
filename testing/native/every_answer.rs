@@ -224,7 +224,6 @@ fn ask(
             Destination::Script,
             Destination::Style,
             Destination::Image,
-            Destination::ImageSet,
             Destination::Font,
             Destination::Json,
             Destination::Text,

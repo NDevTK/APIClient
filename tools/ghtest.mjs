@@ -4,7 +4,7 @@
  *   node tools/ghtest.mjs <rev> --lane <name> --chrome     the same, compared then with Chrome over the wire, in pages and in the window
  *   node tools/ghtest.mjs <rev> --lane <name> --tests      every test, clippy, the sandbox's checks and the recursion census on Linux and Windows (tests.yml)
  *
- * macOS is tested with its package alone (packages.yml), as Macs are few.
+ * macOS is not tested: packages.yml builds its package and looks that it opens.
  *
  * A run of the same kind that is at work on the same revision is not started again. The revision goes to claude/lane-<name>, whose
  * tip only moves forward: a <rev> that does not descend from it gets a commit with <rev>'s tree and both as parents, and <rev>

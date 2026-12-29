@@ -105,7 +105,7 @@ request the page makes twice; given `--chrome` alone, each reads the same page i
 requests. `connections_native` compares over how many connections they go, and `wire_timing_native` what the page is told of
 when each part of its loads was done and how large they were. `wire_websocket_native` compares a page's WebSockets over either,
 `wire_events_native` its event streams, its cache modes and the requests that it gives up, `wire_pieces_native` what it sees of itself and of
-replies as they come, `wire_scripts_native` what its modules and its workers ask for and see, `wire_frames_native` what documents of
+replies as they come, `wire_reports_native` what its documents report of themselves and when, `wire_scripts_native` what its modules and its workers ask for and see, `wire_frames_native` what documents of
 other origins in its frames find and ask for, `wire_frame_goes_native` where such documents go and have others go, `wire_clusters_native` how
 those of one origin reach each other, `wire_ports_native` what comes to the MessagePorts that they send each other, `frame_acts_native`
 where the focus and the keys go among them, and of those of the window, which `testing/window_tests.mjs` runs, `window_openers_native` what a page and the windows that it opens find of each other, by clicks in a
@@ -115,7 +115,6 @@ the pointer, `pickers_native` the lists that selects drop down, `window_keys_nat
 them, `window_typing_native` what they type and paste into fields, `window_composing_native` a letter of two keys and what an input method has under
 way, `window_lines_native` the browser's own lines with texts that a renderer draws for it, and `window_zoom_native` what a page has of the zoom that the person gives it.
 `wire_partitioned_native` compares which cookies a page has under which others.
-`wire_mixed_native` compares what an `https:` page and its frames ask plain HTTP for.
 `wire_caches_native` compares what a page has kept in its caches, in frames and once the browser was started again, and `wire_shared_workers_native` the
 workers that several documents have together, with a solver beside them that asks the server nothing.
 `testing/ci/wire_beside_chrome.sh` runs all of these but those of the window, as `programs.yml` does for each landing on main, and for a lane's revision by

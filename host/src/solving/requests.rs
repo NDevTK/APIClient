@@ -175,9 +175,7 @@ pub fn request(
             (Some(policy), None) => policy,
             (None, None) => document.referrer_policy,
             (own, Some(namer)) => namer.policy.or(own).unwrap_or(match asked.destination {
-                Destination::Image | Destination::ImageSet | Destination::Font => {
-                    ReferrerPolicy::default()
-                }
+                Destination::Image | Destination::Font => ReferrerPolicy::default(),
                 _ => document.referrer_policy,
             }),
         },
@@ -233,10 +231,6 @@ pub fn request(
         keepalive: asked.keepalive
             && is_visits
             && asked.body.as_ref().is_none_or(|of| of.len() <= KEPT),
-        is_upgradeable: matches!(
-            asked.destination,
-            Destination::Image | Destination::Audio | Destination::Video
-        ),
     })
 }
 
@@ -354,7 +348,7 @@ pub fn destination(of: &Destination) -> fetch_metadata::Destination {
     match of {
         Destination::None => To::None,
         Destination::Script => To::Script,
-        Destination::Image | Destination::ImageSet => To::Image,
+        Destination::Image => To::Image,
         Destination::Style => To::Style,
         Destination::Json => To::Json,
         Destination::Text => To::Text,
@@ -375,10 +369,7 @@ pub fn destination(of: &Destination) -> fetch_metadata::Destination {
 pub fn answer(asked: &Asked, outcome: Outcome) -> Answer {
     match outcome {
         Outcome::Declined(_) => Answer::Unsent,
-        Outcome::NetworkError { .. }
-        | Outcome::Lost { .. }
-        | Outcome::Walled(_)
-        | Outcome::Mixed => Answer::Failed,
+        Outcome::NetworkError { .. } | Outcome::Lost { .. } | Outcome::Walled(_) => Answer::Failed,
         Outcome::Forbidden(violates) => Answer::Forbidden(violates),
         Outcome::Redirect(paused) => {
             redirected(asked, &paused.response).map_or(Answer::Failed, Answer::Reply)
@@ -421,7 +412,7 @@ fn ends_at(asked: &Asked, response: &Response) -> (Comes, Option<u64>, Vec<u8>) 
 pub fn begins(asked: &Asked, outcome: Outcome) -> Option<Begun> {
     let (first, stream, body) = match outcome {
         Outcome::Declined(_) => return None,
-        Outcome::NetworkError { .. } | Outcome::Walled(_) | Outcome::Mixed => {
+        Outcome::NetworkError { .. } | Outcome::Walled(_) => {
             (Comes::Ends(Ends::Refused, 0), None, Vec::new())
         }
         Outcome::Lost { .. } => (Comes::Ends(Ends::Failed, 0), None, Vec::new()),
@@ -450,10 +441,9 @@ pub fn begins(asked: &Asked, outcome: Outcome) -> Option<Begun> {
     })
 }
 
-/// The answer for a frame that keeps the document that it has, whatever led there. `load`: see `frames::Came::Stays`.
-pub fn stays(asked: &Asked, load: Option<Box<Load>>) -> Answer {
+/// The answer for a frame that keeps the document that it has, whatever led there.
+pub fn stays(asked: &Asked) -> Answer {
     Answer::Reply(Reply {
-        load: load.unwrap_or_else(|| Box::new(Load::none())),
         address: asked.address.clone(),
         filter: Filter::Basic,
         status: 204,
@@ -531,7 +521,7 @@ fn nothing() -> Reply {
 }
 
 /// What a page may know of how the response came: Resource Timing §4.3.
-pub fn load(response: &Response, is_navigation: bool) -> Load {
+fn load(response: &Response, is_navigation: bool) -> Load {
     let is_kept = response.timing.is_kept();
     // No status and no type of an opaque response is told, though its server allows its times.
     let is_opaque = response.tainting == "opaque";
@@ -650,7 +640,6 @@ pub mod tests {
             sandbox: Flags::NONE,
             embedder: crate::embedder_policy::Policy::UnsafeNone,
             is_secure: true,
-            prohibits_mixed: true,
             permissions: Arc::default(),
         }
     }

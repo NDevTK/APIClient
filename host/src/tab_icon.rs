@@ -63,7 +63,6 @@ impl TabIcon {
 /// HTML §4.6.8.9 Link type "icon": the request for the icon that `document` names, which is the page's own act.
 pub fn request(address: &str, document: &DocumentRecord) -> FetchRequest {
     FetchRequest {
-        is_upgradeable: false,
         method: "GET".to_owned(),
         url: address.to_owned(),
         destination: Destination::Image,

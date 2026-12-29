@@ -4,6 +4,7 @@ use crate::act::Act;
 use crate::compose::Composing;
 use crate::fact::{Fact, Held, Learned, Step, Wanted, digest};
 use crate::network::{Made, Requests};
+use crate::shared::Shared;
 use crate::sources::{Read, Source, Sources};
 use crate::step;
 use crate::table::Table;
@@ -100,8 +101,8 @@ pub(crate) struct Way {
     /// The names of those of which one is [`Wanted::is_found`].
     pub found: Table<()>,
     /// What was done to the page from outside, each once it stood, and what is to be done as it stands again.
-    pub acts: Vec<Act>,
-    pub due: Vec<Act>,
+    pub acts: Shared<Act>,
+    pub due: Shared<Act>,
     /// How often it went on from a wait or had an act.
     pub stood: u32,
     /// Whether the page does what the last act led to.
@@ -323,8 +324,11 @@ impl Way {
     }
 
     /// All that is done to the page on the path, from the first act on or behind so many.
-    pub fn all_acts(&self, behind: usize) -> Vec<Act> {
-        let all = self.acts.iter().chain(&self.due);
+    pub fn all_acts(&self, behind: usize) -> Shared<Act> {
+        if behind == 0 && self.due.is_empty() {
+            return self.acts.clone();
+        }
+        let all = self.acts.iter().chain(self.due.iter());
         all.skip(behind).cloned().collect()
     }
 

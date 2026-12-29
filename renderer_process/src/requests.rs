@@ -133,7 +133,7 @@ impl Requests {
             return Asks::Unsaid;
         };
         self.last += 1;
-        let is_image = ask.sent.destination.is_image();
+        let is_image = ask.sent.destination == For::Image;
         let image = is_image.then(|| fragment_of(&ask.sent.address).to_owned());
         let open = Open {
             document: page,
@@ -588,7 +588,6 @@ fn asking(
             For::None => Destination::None,
             For::Script => Destination::Script,
             For::Image | For::Drawing => Destination::Image,
-            For::ImageSet => Destination::ImageSet,
             For::Style => Destination::Style,
             For::Json => Destination::Json,
             For::Text => Destination::Text,
