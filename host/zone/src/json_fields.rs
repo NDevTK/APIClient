@@ -7,7 +7,8 @@
 //! A list is read by its places where one of its items is `null` or two are of different kinds, and as many of one field where they are alike: a
 //! heuristic, with evidence of 2026-12-29. In the JSON of 5 answers of airbnb.com and 3 of google.com 59 of 641 lists with two items or more were so,
 //! and in each the place said what the item is. Against it: 11 of 452 lists in the documents of four published APIs (two of Airflow, crates.io,
-//! Directus) take items of two kinds. Two requests of one endpoint that disagree are both read by their places (`RecordStore`).
+//! Directus) take items of two kinds. In a message each list that stands in a list of like ones is a message too, since no field of one is many lists
+//! (protobuf.dev, "Specifying Field Cardinality"). Two requests of one endpoint that disagree are both read by their places (`RecordStore`).
 //!
 //! Residual. Not covered: a text of JSON that `JSON.stringify()` writes otherwise, as one with spaces or with `\u003d`, and one with a part of which
 //! no text is known. The next diff builds: the page's own spelling between the values. Absence shows as: a field with `[[` at its beginning.
@@ -162,25 +163,36 @@ pub fn lays(body: &mut Composed, known: &BTreeSet<Way>) -> bool {
     }
     let mut ways: Vec<Way> = Vec::new();
     let mut around: Vec<usize> = Vec::new();
+    // Whether each stands in a message.
+    let mut is_within = vec![false; nodes.len()];
     let mut is_changed = false;
     for at in 0..nodes.len() {
         around.truncate(nodes[at].depth);
         let own = around.last().and_then(|_| step(&nodes[at]));
         let before = around.last().map(|holder| ways[*holder].clone());
         ways.push(before.into_iter().flatten().chain(own).collect());
+        let is_item = |holder: &usize| {
+            let is_many = matches!(nodes[*holder].value, NodeValue::Array(_));
+            is_within[*holder] && is_many && nodes[at].wire.is_none()
+        };
+        // No field of a message has lists many times: each of these is a message.
+        let is_message = around.last().is_some_and(is_item);
+        is_within[at] = around.last().is_some_and(|holder| is_within[*holder]);
         around.push(at);
         let items = &held[at];
         let is_laid = items
             .first()
-            .is_some_and(|first| nodes[*first].wire.is_some());
+            .is_some_and(|first| matches!(nodes[*first].wire, Some(Wire::Place { .. })));
+        is_within[at] |= is_laid;
         if !matches!(nodes[at].value, NodeValue::Array(_)) || is_laid || items.is_empty() {
             continue;
         }
         let kinds = items.iter().fold(0, |all, item| all | kind(&nodes[*item]));
-        if kinds & 4 == 0 && kinds.count_ones() < 2 && !known.contains(&ways[at]) {
+        let is_one = is_message || kinds & 4 != 0 || kinds.count_ones() > 1;
+        if !is_one && !known.contains(&ways[at]) {
             continue;
         }
-        is_changed = true;
+        (is_changed, is_within[at]) = (true, true);
         for (number, item) in (1..).zip(items) {
             nodes[*item].wire = Some(Wire::Place { number });
         }
@@ -251,6 +263,15 @@ mod tests {
         ] {
             assert_eq!(fields(mime, sent), wanted, "{mime}");
         }
+        // A list of lists in a message is many messages.
+        let sent = r#"[null,[["k","1"],["l","2"]]]"#;
+        let wanted = [
+            r#"2.[].1="k""#,
+            r#"2.[].2="1""#,
+            r#"2.[].1="l""#,
+            r#"2.[].2="2""#,
+        ];
+        assert_eq!(fields("", sent), wanted);
         // The type says it where the value does not.
         assert_eq!(fields("application/json+protobuf", "[1,2]"), ["1=1", "2=2"]);
     }
@@ -261,6 +282,7 @@ mod tests {
             ("[1,2]", &["[]=1", "[]=2"][..]),
             (r#"{"ids":["a","b"]}"#, &["ids.[]=\"a\"", "ids.[]=\"b\""]),
             (r#"[{"5":1},{"5":2}]"#, &["[].5=1", "[].5=2"]),
+            ("[[1,2],[3]]", &["[].[]=1", "[].[]=2", "[].[]=3"]),
             (
                 r#"{"in":[["k",1],["l",2]]}"#,
                 &["in.[].1=\"k\"", "in.[].2=1", "in.[].1=\"l\"", "in.[].2=2"],

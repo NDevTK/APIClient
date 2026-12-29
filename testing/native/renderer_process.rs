@@ -226,6 +226,8 @@ fn reply(address: &str, status: u16, body: Vec<u8>) -> Reply {
 struct Said {
     findings: Vec<Finding>,
     attacked: Vec<records::Attacked>,
+    /// The numbers of the records that the page asks for by itself.
+    by_default: Vec<u32>,
     gaps: Vec<String>,
     threw: Vec<String>,
     asked: Vec<Asked>,
@@ -268,7 +270,9 @@ fn solve_with(heard: &mut Heard, number: u32, server: fn(&Asked) -> Answer) -> S
                 Long::Finding { finding } => said.findings.push(finding),
                 Long::Better { .. } => {}
                 Long::Attacked { run, .. } => said.attacked.push(run),
-                Long::Unled { .. } => {}
+                Long::Unled { record, by_person } => {
+                    said.by_default.extend((!by_person).then_some(record));
+                }
                 Long::Question { question } => said.questions.push(question),
                 Long::Text { text } => said.texts.push(text.text),
                 Long::Composed { number, end } => said.composed.push((number, end)),
@@ -429,13 +433,26 @@ fn rows_are_as_stated() {
                 }
             }
         }
+        // One that goes where the page's own do is judged by its fields, which the host does over all of them.
+        let is_own = |run: &&records::Attacked| {
+            let path = |address: &str| address.split('?').next().map(str::to_owned);
+            let text = |runs: &[records::Run]| -> String {
+                runs.iter().filter_map(|of| of.text.as_deref()).collect()
+            };
+            let its = said.records.iter();
+            let mut its = its.filter(|of| said.by_default.contains(&of.number));
+            its.any(|of| {
+                text(&of.method) == *run.method && path(&text(&of.address)) == path(&run.address)
+            })
+        };
+        let mut theirs = said.attacked.iter().filter(|run| !is_own(run)).peekable();
         if visit
             .surface
-            .is_some_and(|is_one| is_one == said.attacked.is_empty())
+            .is_some_and(|is_one| is_one == theirs.peek().is_none())
         {
             wrong.push(format!(
                 "{address}: an attacker's part in {:?}",
-                said.attacked
+                theirs.collect::<Vec<_>>()
             ));
         }
         for (id, _, attack) in &visit.finding {

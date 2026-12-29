@@ -23,7 +23,7 @@ use apiclient_zone::{groups, json_fields, operation, sent_body};
 use crypto::digest::EvpMd;
 use csp::sandbox::Flags;
 use fetch_metadata::Destination;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::fit;
 use super::questions::{Told, how};
@@ -284,19 +284,54 @@ fn is_attackers(record: &Record, source: &SourceOf) -> bool {
     record.given == 0 && matches!(source.class, Class::Attacker | Class::Address)
 }
 
-/// Whether an attacker chooses this place of the source, and not the page's address alone, which whoever sends a person there does: the page took all of
-/// its query or its fragment, or who linked here. docs/spec/tool-output.md, what the page sends by default.
-fn is_chosen(record: &Record, place: &Place) -> bool {
-    let Some(source) = record.sources.get(place.source as usize) else {
-        return false;
-    };
-    let length = source.texts.as_ref().map(|of| of.held.length);
-    let is_whole = match &*source.name {
+/// The runs of a record that an attacker decides, and not the page's address alone, which whoever sends a person there does: of that a text has all
+/// of the query or the fragment, in pieces where it escapes something of it, or who linked here (docs/spec/tool-output.md, what the page sends by
+/// default).
+struct Chosen<'r> {
+    record: &'r Record,
+    /// Those that have a source whole, each by its place in memory and the source's number.
+    whole: HashSet<(*const Run, u32)>,
+}
+
+impl<'r> Chosen<'r> {
+    fn of(record: &'r Record) -> Chosen<'r> {
+        let mut whole = HashSet::new();
+        for runs in record.values() {
+            // From where to where the text has each source.
+            let mut spans: BTreeMap<u32, (u32, u32)> = BTreeMap::new();
+            for place in runs.iter().flat_map(|run| run.from.iter()) {
+                let (from, to) = spans.entry(place.source).or_insert((u32::MAX, 0));
+                (*from, *to) = ((*from).min(place.from), (*to).max(place.to));
+            }
+            spans.retain(|source, span| {
+                let source = record.sources.get(*source as usize);
+                source.is_some_and(|source| is_whole(source, *span))
+            });
+            for run in runs {
+                let its = run.from.iter().map(|place| place.source);
+                let its = its.filter(|source| spans.contains_key(source));
+                whole.extend(its.map(|source| (std::ptr::from_ref(run), source)));
+            }
+        }
+        Chosen { record, whole }
+    }
+
+    fn has(&self, run: &Run, place: &Place) -> bool {
+        let source = self.record.sources.get(place.source as usize);
+        let is_whole = self
+            .whole
+            .contains(&(std::ptr::from_ref(run), place.source));
+        source.is_some_and(|source| is_attackers(self.record, source)) && !is_whole
+    }
+}
+
+fn is_whole(source: &SourceOf, (from, to): (u32, u32)) -> bool {
+    let is_to_its_end = source.texts.as_ref().map(|of| of.held.length) == Some(to);
+    match &*source.name {
         "document.referrer" => true,
-        "location.search" => place.from <= 1 && Some(place.to) == length,
-        name => name.starts_with("location.") && place.from == 0 && Some(place.to) == length,
-    };
-    is_attackers(record, source) && !is_whole
+        "location.search" => from <= 1 && is_to_its_end,
+        name => name.starts_with("location.") && from == 0 && is_to_its_end,
+    }
 }
 
 /// The shape of a text without the numbers of the messages that its unknowns are read from.
@@ -366,7 +401,8 @@ fn cookie_at(units: &[u16], place: &Place) -> Option<String> {
 
 /// What a part that is not the page's own was read from.
 /// `cookies`: the units of each source that is that.
-fn unknown(record: &Record, cookies: &[Vec<u16>], run: &Run) -> Option<Unknown> {
+fn unknown(chosen: &Chosen<'_>, cookies: &[Vec<u16>], run: &Run) -> Option<Unknown> {
+    let record = chosen.record;
     if run.from.is_empty() && run.text.is_some() {
         return None;
     }
@@ -378,7 +414,7 @@ fn unknown(record: &Record, cookies: &[Vec<u16>], run: &Run) -> Option<Unknown> 
         };
         of.add(Read {
             source: source.name.to_string(),
-            is_attackers: is_chosen(record, place),
+            is_attackers: chosen.has(run, place),
             path: match &place.path {
                 Some(path) => way(path),
                 None => {
@@ -402,8 +438,10 @@ fn whole(runs: &[Run]) -> String {
 }
 
 /// The names of the attacker's sources of a text's parts.
-fn attackers<'r>(record: &'r Record, runs: impl IntoIterator<Item = &'r Run>) -> Vec<String> {
-    let of = runs.into_iter().flat_map(|run| run.from.iter());
+fn attackers<'r>(chosen: &Chosen<'r>, runs: impl IntoIterator<Item = &'r Run>) -> Vec<String> {
+    let record = chosen.record;
+    let of = runs.into_iter();
+    let of = of.flat_map(|run| run.from.iter().map(move |place| (run, place)));
     let name = |place: &Place| {
         let source = &record.sources[place.source as usize];
         match parameter_at(source, place) {
@@ -412,8 +450,8 @@ fn attackers<'r>(record: &'r Record, runs: impl IntoIterator<Item = &'r Run>) ->
         }
     };
     let names: BTreeSet<String> = of
-        .filter(|place| is_chosen(record, place))
-        .map(name)
+        .filter(|(run, place)| chosen.has(run, place))
+        .map(|(_, place)| name(place))
         .collect();
     names.into_iter().collect()
 }
@@ -626,6 +664,7 @@ fn replies(record: &Record, told: &Told) -> Vec<(String, RequestOf)> {
 /// `told`: what the paths of its document were asked.
 pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>, told: &Told) -> ApiRow {
     let (record, is_cut) = &fit::read(record);
+    let chosen = &Chosen::of(record);
     let is_forced = record.given > 0;
     let is_own = record.sources.iter().all(|of| of.is_visits);
     let provenance = match (is_forced, is_own) {
@@ -656,13 +695,13 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>, told
     let runs = record.runs();
     let body_runs = &runs[runs.len() - body_spans.len()..];
     let in_headers = record.headers.iter().filter_map(|of| {
-        let names = attackers(record, of.value.iter());
+        let names = attackers(chosen, of.value.iter());
         (!names.is_empty()).then(|| (of.name.to_string(), names))
     });
     let roots = AttackerRoots {
-        address: attackers(record, record.address.iter()),
+        address: attackers(chosen, record.address.iter()),
         headers: in_headers.collect(),
-        body: attackers(record, body_runs.iter().copied()),
+        body: attackers(chosen, body_runs.iter().copied()),
     };
     let is_reached =
         !(roots.address.is_empty() && roots.headers.is_empty() && roots.body.is_empty());
@@ -804,13 +843,14 @@ fn offers(record: &Record, row: &mut ApiRow) {
 /// Its runs by their numbers, those that no path had with what may stand there.
 fn spans(record: &Record) -> Vec<Span> {
     let cookies: Vec<Vec<u16>> = record.sources.iter().map(cookies).collect();
+    let chosen = Chosen::of(record);
     let mut holes = record.holes.iter().peekable();
     let span = |(i, run): (u32, &Run)| {
         while holes.next_if(|of| of.run < i).is_some() {}
         let hole = holes.next_if(|of| of.run == i && run.text.is_none());
         Span {
             text: run.text.as_ref().map(|text| text.to_string()),
-            unknown: unknown(record, &cookies, run),
+            unknown: unknown(&chosen, &cookies, run),
             is_optional: hole.is_some_and(|of| of.optional),
             called: hole.and_then(|of| of.called.as_ref().map(|name| name.to_string())),
             stands: hole.map(|of| Stands {
@@ -1175,6 +1215,34 @@ mod tests {
         };
         assert_eq!(of(0), (true, true, 1));
         assert_eq!(of(1), (false, false, 0));
+        // All of it in the pieces that an escape makes is the page's address, and one of them is theirs.
+        let held = || Words {
+            begin: Str::new("#a\\b").unwrap(),
+            length: 4,
+            behind: None,
+        };
+        let is_theirs = |pieces: &[(u32, u32)]| {
+            let mut record = record_of(0);
+            let mut source = record.sources[0].clone();
+            source.texts = Some(TextsOf {
+                visit: held(),
+                held: held(),
+            });
+            record.sources = List::new(vec![source]).unwrap();
+            let piece = |(from, to): &(u32, u32)| {
+                let place = Place {
+                    from: *from,
+                    to: *to,
+                    ..place.clone()
+                };
+                [run("x", vec![place]), run("%5C", vec![])]
+            };
+            record.address = List::new(pieces.iter().flat_map(piece).collect()).unwrap();
+            !attackers(&Chosen::of(&record), record.address.iter()).is_empty()
+        };
+        assert!(!is_theirs(&[(0, 2), (3, 4)]));
+        assert!(is_theirs(&[(1, 2), (3, 4)]));
+        assert!(is_theirs(&[(0, 2)]));
     }
 
     #[test]
