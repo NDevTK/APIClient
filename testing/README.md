@@ -100,9 +100,10 @@ window without a screen, `window_history_native` where Back and Forward lead in 
 and on Linux `frame_pictures_native` the pixels of the window that shows them and what each hears of
 the pointer, `pickers_native` the lists that selects drop down, `window_keys_native` what the browser's own keys do and what a page hears of
 them, `window_typing_native` what they type and paste into fields, `window_composing_native` a letter of two keys and what an input method has under
-way, and `window_zoom_native` what a page has of the zoom that the person gives it.
+way, `window_lines_native` the browser's own lines with texts that a renderer draws for it, and `window_zoom_native` what a page has of the zoom that the person gives it.
 `wire_partitioned_native` compares which cookies a page has under which others.
-`wire_caches_native` compares what a page has kept in its caches, in frames and once the browser was started again.
+`wire_caches_native` compares what a page has kept in its caches, in frames and once the browser was started again, and `wire_shared_workers_native` the
+workers that several documents have together, with a solver beside them that asks the server nothing.
 `testing/ci/wire_beside_chrome.sh` runs all of these, as `programs.yml` does for each landing on main, and for a lane's revision by
 `node tools/ghtest.mjs <rev> --lane <name> --chrome`.
 
@@ -139,7 +140,9 @@ node testing/sites.mjs out <results> --chrome /opt/chrome-for-testing-<version>/
 `testing/apps.mjs` measures how much of an app's API the solver learns logged out: it fetches published apps whose archive holds the built front
 end and the server's endpoints, serves the files and refuses everything else with 401, and says after 20, 60 and 200 million units of work how
 many of the endpoints it named, how many of them with usable values, how many requests are whole without a value that the tool made up, and
-which requests no endpoint takes. The archives, by their addresses and
+which requests no endpoint takes. It says also how many of the scripts that came ran, and how many of their functions some path called, since
+what stands behind a screen that no path draws is in none of the other numbers. A reply comes behind some work and not in the order of the
+requests, as in the product; `--seed` draws another order. The archives, by their addresses and
 hashes, stand in the file, and stay in the directory that `--dir` names.
 
 ```

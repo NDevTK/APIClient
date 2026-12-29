@@ -413,6 +413,12 @@ impl Machine {
         } else {
             NAMED[self.0 as usize].0
         };
+        let at = if self.0 >= NATIVE {
+            (self.0 - NATIVE) as usize
+        } else {
+            (1 << 15) + self.0 as usize
+        };
+        let _zm = renderer_base::zz::member(at);
         run(step)
     }
 

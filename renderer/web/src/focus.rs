@@ -786,8 +786,11 @@ pub fn framed(s: &mut Step<'_, '_>) -> Next {
                 return ends;
             };
             // §6.6.7 "The autofocus attribute", the insertion steps.
-            let is_apart = !frames::has_own_around(s.interpreter, s.mem);
-            if is_apart || kept::focused(s.mem, page).is_some() {
+            let is_apart = !frames::has_own_around(s.interpreter, s.mem)
+                || !frames::flags(s.interpreter, s.mem).acts_alone();
+            let is_taken = page_focus::is_in_page(s.interpreter, s.mem)
+                || kept::focused(s.mem, page).is_some();
+            if is_apart || is_taken {
                 kept::end_candidates(s.mem, page);
                 return ends;
             }

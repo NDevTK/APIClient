@@ -31,7 +31,7 @@ use renderer_js::map::Map;
 use renderer_js::need;
 use renderer_js::object::{ObjectValue, Row, tag};
 use renderer_js::store::Store;
-use renderer_layout::fresh::{self, Carrier, Carries, Fresh};
+use renderer_layout::fresh::{self, Carrier, Carries, Fresh, Sees};
 use renderer_layout::place::{Advances, Own};
 use renderer_layout::style::{Position, word};
 use std::collections::HashSet;
@@ -325,6 +325,7 @@ fn union(all: &[Sides]) -> f64 {
 
 /// The machine of a frame that compares each place with that of the frame before, of the elements that the frame changed.
 pub fn looks(s: &mut Step<'_, '_>) -> Next {
+    let _zs = renderer_base::zz::scope(5);
     /// Those elements, each an `Of` behind the one around it, and how many had their turn.
     const FRESH: usize = CELL;
     const AT: usize = CELL + 1;
@@ -348,7 +349,7 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
             let name = s.mem.get(r).names[1];
             let mut before = thread(s.interpreter).looks.take(name);
             let found = need!(view::asked(s, document, |view| {
-                before.fresh(view.laid(), false)
+                before.fresh(view.laid(), Sees::Places)
             }));
             let looks = &mut thread(s.interpreter).looks;
             let (found, carriers) = found.unwrap_or_default();

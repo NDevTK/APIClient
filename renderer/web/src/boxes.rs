@@ -19,7 +19,7 @@ use crate::sheets::{self, Styled};
 use crate::shown;
 use crate::state::States;
 use crate::tree::is_connected;
-use crate::{image, platform, rendering, svg_files, window};
+use crate::{image, intersection, platform, rendering, svg_files, window};
 use renderer_base::Work;
 use renderer_css::containers;
 use renderer_css::counter_style::CounterStyles;
@@ -195,12 +195,31 @@ impl Making {
         until: Until,
         work: &mut Work,
     ) -> Poll<There> {
+        let _zs = renderer_base::zz::scope(3);
         let mut stage = held(&self.stage);
         let States { store, mem } = source.answers.states;
         let document = source.document;
         let mut now = stage.take().unwrap_or(Stage::Begins);
         let layouts = &mut *held(&self.layouts);
+        let mut zc = renderer_base::zz::cpu();
+        let mut zs = 9;
         let done = loop {
+            {
+                let c = renderer_base::zz::cpu();
+                if zs < 9 {
+                    renderer_base::zz::add(zs, c - zc);
+                }
+                zc = c;
+                zs = match &now {
+                    Stage::Begins => 0,
+                    Stage::Boxes(..) => 1,
+                    Stage::Sized(..) => 2,
+                    Stage::Faces(..) => 3,
+                    Stage::Lines(..) => 4,
+                    Stage::Fits(..) => 5,
+                    _ => 6,
+                };
+            }
             now = match now {
                 Stage::Begins => {
                     let Poll::Ready(told) = source.styled.told(source.answers, work) else {
@@ -268,6 +287,8 @@ impl Making {
                         now = Stage::Boxes(builder, rests);
                         break Poll::Pending;
                     }
+                    renderer_base::zz::add(7, builder.made as f64);
+                    renderer_base::zz::add(8, f64::from(held(&self.before).is_none()));
                     if held(&self.before).is_none() {
                         let others = rests.as_ref().map_or(0, |_| layouts.whole);
                         layouts.whole = others + builder.made;
@@ -370,6 +391,19 @@ impl Making {
                 }
             };
         };
+        if zs < 9 {
+            renderer_base::zz::add(zs, renderer_base::zz::cpu() - zc);
+        }
+        if done == Poll::Ready(There::Yes) && until == Until::Lines {
+            use renderer_base::zz;
+            let t: Vec<String> = (0..9).map(|at| format!("{:.2}", zz::take(at))).collect();
+            zz::say(&format!(
+                "B at {:.0} doc {:?} begin,make,sized,faces,lines,fits,rest,made,anew {}",
+                zz::now(),
+                document,
+                t.join(" ")
+            ));
+        }
         *stage = Some(now);
         self.is_between.store(done.is_pending(), Ordering::Relaxed);
         done
@@ -613,10 +647,15 @@ pub fn ready_as_is(s: &mut Step<'_, '_>) -> Result<Arc<Styled>, Next> {
 pub fn styles_ready(s: &mut Step<'_, '_>) -> Result<(), Next> {
     let document = window::document(s.interpreter, s.mem);
     loop {
-        animation::tick(s.interpreter, s.mem);
+        {
+            let _z = renderer_base::zz::scope(12);
+            animation::tick(s.interpreter, s.mem);
+        }
         made_ready(s, Until::Styles)?;
         let count = Changes::count(s.mem, document);
+        let zz = renderer_base::zz::scope(13);
         let styled = css::settled(s.interpreter, s.mem);
+        drop(zz);
         if Changes::count(s.mem, document) == count {
             styled.forget_past();
             return Ok(());
@@ -629,6 +668,7 @@ pub fn styles_ready(s: &mut Step<'_, '_>) -> Result<(), Next> {
 fn made_ready(s: &mut Step<'_, '_>, until: Until) -> Result<Arc<Styled>, Next> {
     let document = window::document(s.interpreter, s.mem);
     let mut styled = sheets::styled(s.interpreter, s.mem);
+    let _z = renderer_base::zz::scope(14);
     if !styled.boxes.is_done() && fonts::follow(s.interpreter, s.mem, styled.rules()) {
         styled = sheets::styled(s.interpreter, s.mem);
     }
@@ -1126,7 +1166,7 @@ pub fn keep(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, to: 
     let zoom = window::sizes(interpreter, mem).zoom;
     let [left, top] = to.map(LayoutUnit::pixels);
     let to = [left, top, zoom].map(Value::number);
-    rendering::cross_again(interpreter, mem);
+    intersection::is_scrolled(interpreter, mem);
     let frames = rendering::of(interpreter, mem);
     let frames = mem.edit(frames);
     frames.scrolled = frames.scrolled.wrapping_add(1);
@@ -1322,6 +1362,7 @@ impl<'a> View<'a> {
 
     /// cssom-view-1 §6 getClientRects(): from the corner of what the window shows.
     pub fn rects(&self, r: Ref<Node>) -> Vec<Rect> {
+        let _z = renderer_base::zz::scope(8);
         let all = self.laid.rects(r, self.window().at).into_iter();
         if self.zoom == 1.0 {
             return all.collect();

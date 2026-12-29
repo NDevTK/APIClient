@@ -1,12 +1,14 @@
 //! A table that is given Ahem, whose letters are all as wide as the text is high, as the machine's one font.
 
 use renderer_faces::{Ask, FaceTable, Font, Question};
+use renderer_layout::caret_flow::segments;
 use renderer_layout::justify::Justify;
 use renderer_layout::lines::{Faces, Units};
 use renderer_layout::style::{
     Collapse, Family, Float, Font as Asked, Length, LineHeight, TextAlign, TextStyle,
 };
 use renderer_layout::unit::LayoutUnit;
+use unicode::segment::Kind;
 
 const AHEM: &[u8] = include_bytes!("../../layout/tests/Ahem.ttf");
 
@@ -167,19 +169,52 @@ fn a_machine_may_have_no_font() {
     assert_eq!(widths, [0.0, 0.0]);
 }
 
-/// The machine's font for the first letter has the others too, and is there already. A line that begins behind that letter is drawn all the same.
+/// The machine's font for the first letter may have the others too, and be there already. A line that begins behind that letter is drawn all the same,
+/// wherever in a word that is.
 #[test]
 fn a_part_of_a_text_has_what_all_of_it_has() {
     let mut table = FaceTable::default();
     let style = style(&["None"]);
     let by = |question: &Question| matches!(question, Question::Character(..)).then_some(OWN);
-    for text in ["a", "abcd"].map(units) {
+    let texts = [
+        "a",
+        "abcd",
+        "\u{4F60}\u{597D}\u{FF0C}\u{4E16}\u{754C}",
+        "a \u{E1B}\u{E31}\u{E49}\u{E19} \u{E19}\u{E49}\u{E33}",
+        "\u{645}\u{64F}\u{631}\u{652}\u{62D}\u{628}\u{627} a",
+        "a\u{1F469}\u{200D}\u{1F467} \u{1F1E9}\u{1F1EA}\u{1F1EB}\u{1F1F7} 1\u{FE0F}\u{20E3} \u{2764}\u{FE0F}\u{1F44D}\u{1F3FD}",
+    ];
+    for text in texts.map(units) {
         while !table.has(&style, &text) {
             answer(&mut table, by);
         }
-        let last = Units::is_from_left(text.len() - 1..text.len());
-        let mut widths = Vec::new();
-        table.advances(&style, &text, last, &mut widths);
-        assert_eq!(widths.len(), 1);
+        // No line ends within one of these.
+        for start in segments(&text, Kind::Grapheme) {
+            let start = start as usize;
+            let rest = Units::is_from_left(start..text.len());
+            let mut widths = Vec::new();
+            table.advances(&style, &text, rest, &mut widths);
+            assert_eq!(widths.len(), text.len() - start);
+        }
     }
+}
+
+/// A text that nobody asked the faces of ends no renderer that is shipped: they are asked for, and it is to be drawn again.
+#[test]
+#[cfg_attr(debug_assertions, should_panic(expected = "a text is measured once"))]
+fn a_text_that_was_not_asked_about_is_drawn_again() {
+    let mut table = FaceTable::default();
+    let (style, text) = (style(&["None"]), units("ab"));
+    let mut widths = Vec::new();
+    let all = || Units::is_from_left(0..2);
+    table.advances(&style, &text, all(), &mut widths);
+    assert_eq!(widths, [0.0; 2]);
+    assert!(table.takes_late() && !table.takes_late());
+    let by = |question: &Question| matches!(question, Question::Character(..)).then_some(OWN);
+    while !table.has(&style, &text) {
+        answer(&mut table, by);
+    }
+    widths.clear();
+    table.advances(&style, &text, all(), &mut widths);
+    assert!(widths[0] > 20.0 && !table.takes_late());
 }

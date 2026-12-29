@@ -1509,6 +1509,7 @@ pub enum Destination {
     /// The empty one, of an EventSource.
     Events,
     Worker,
+    SharedWorker,
     Report,
     /// None: what it has is in `Sent::kept`.
     Kept,
@@ -1721,7 +1722,7 @@ impl Sent {
                 Use::Kept => Destination::Kept,
                 Use::Socket | Use::Says => Destination::Socket,
                 Use::Events => Destination::Events,
-                Use::Worker => Destination::Worker,
+                Use::Worker => worker::destination(mem, worker::for_whom(mem, r)),
                 Use::Font => Destination::Font,
                 Use::Track => Destination::Track,
                 Use::Image | Use::LazyImage | Use::Backdrop => Destination::Image,
@@ -1737,7 +1738,10 @@ impl Sent {
                 Use::Frame | Use::FrameLoads => Destination::Frame,
                 Use::Media if player::is_video(mem, of.element) => Destination::Video,
                 Use::Media => Destination::Audio,
-                Use::Module if of.is_owners != 0 => Destination::Worker,
+                Use::Module if of.is_owners != 0 => {
+                    let r = worker::of_realm(mem, of.realm);
+                    worker::destination(mem, r.expect("its owner asks for it"))
+                }
                 _ => Destination::Script,
             },
         }

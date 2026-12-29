@@ -1117,6 +1117,7 @@ fn a_worker_runs_beside_the_page_as_in_chrome() {
     check("worker");
     check("worker_module");
     check("worker-more");
+    check("shared_worker");
 }
 
 #[test]
@@ -1199,6 +1200,7 @@ fn a_document_is_stopped_as_in_chrome() {
 fn a_policy_puts_the_page_in_a_sandbox() {
     check("sandbox-alone");
     check("sandbox-allows");
+    check("sandbox-by-itself");
 }
 
 #[test]
@@ -1229,6 +1231,7 @@ fn what_a_link_names_is_fetched_as_in_chrome() {
 #[test]
 fn a_rejection_that_nobody_handles_is_told_as_in_chrome() {
     check("rejections");
+    check("rejections-in-frames");
 }
 
 #[test]
@@ -1961,6 +1964,7 @@ fn transforms_move_boxes_as_in_chrome() {
 fn grids_are_laid_out_as_in_chrome() {
     check("grid");
     check("grid-items");
+    check("subgrid");
 }
 
 #[test]

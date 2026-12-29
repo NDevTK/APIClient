@@ -379,6 +379,8 @@ pub struct Web {
     pub worker_runs: Machine,
     pub worker_says: Machine,
     pub worker_failed: Machine,
+    pub worker_connects: Machine,
+    pub worker_threw: Machine,
     pub message: Machine,
     pub clicked: Machine,
     pub fills: Machine,
@@ -1137,6 +1139,13 @@ pub fn tables(is_asked: bool) -> Tables {
     let worker_runs = machine(&mut tables, "worker runs", 1, crate::worker::runs);
     let worker_says = machine(&mut tables, "worker says", 0, crate::worker::says);
     let worker_failed = machine(&mut tables, "worker failed", 1, crate::worker::failed);
+    let worker_connects = machine(
+        &mut tables,
+        "worker connects",
+        0,
+        crate::shared_worker::connected,
+    );
+    let worker_threw = machine(&mut tables, "worker threw", 0, crate::shared_worker::threw);
     let message = machine(&mut tables, "message", 2, crate::channel::from_outside);
     let calls = machine(&mut tables, "calls", 3, crate::uncalled::call);
     let calls_in_place = machine(&mut tables, "calls_in_place", 3, crate::uncalled::in_place);
@@ -1707,6 +1716,8 @@ pub fn tables(is_asked: bool) -> Tables {
         worker_runs,
         worker_says,
         worker_failed,
+        worker_connects,
+        worker_threw,
         message,
         clicked,
         fills,
@@ -1837,7 +1848,9 @@ pub fn built(home: Home) -> Option<Vec<Built>> {
     if let Some(mut own) = of(home) {
         // What a worker's global object, its navigator and its location have of the mixins that a window's have too.
         let window = match home {
-            Home::WorkerGlobalScope | Home::DedicatedWorkerGlobalScope => Home::Window,
+            Home::WorkerGlobalScope
+            | Home::DedicatedWorkerGlobalScope
+            | Home::SharedWorkerGlobalScope => Home::Window,
             Home::WorkerNavigator => Home::Navigator,
             Home::WorkerLocation => Home::Location,
             _ => return Some(own),

@@ -284,6 +284,19 @@ pub fn has_none(
     Ok(is_none)
 }
 
+fn place_of(mem: &Mem, object: Ref<Object>) -> Ref<Spot> {
+    let place = mem.get(object).own_cell(0);
+    let place = place.as_handle::<{ tag::STATE }, Spot>();
+    place.expect("an object of JSON has its place")
+}
+
+/// What `further` does at most, where so many members are known: each name is told from all others.
+pub fn price_of_further(mem: &Mem, object: Ref<Object>, known: usize) -> u64 {
+    let of = mem.get(place_of(mem, object));
+    let names = known as u64 + u64::from(of.length) + u64::from(of.lacks.len() / 2);
+    names * names
+}
+
 /// Has the path say that an object of the text has no member but those that are `known`, or how many more: the name of each is an unknown
 /// that is none of the others, and its value a member that the text at hand lacks. Gives the names of those that it has, first of the ones that
 /// the page read by name.
@@ -293,10 +306,7 @@ pub fn further(
     object: Ref<Object>,
     known: &[Value],
 ) -> Result<Vec<Value>, Question> {
-    let place = mem.get(object).own_cell(0);
-    let place = place
-        .as_handle::<{ tag::STATE }, Spot>()
-        .expect("an object of JSON has its place");
+    let place = place_of(mem, object);
     let store = interpreter.store;
     let (mut read, mut given): (Vec<Value>, Vec<Value>) = (Vec::new(), Vec::new());
     let lacks = *mem.get(place).lacks;

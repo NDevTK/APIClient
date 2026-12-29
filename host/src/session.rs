@@ -9,6 +9,7 @@ use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 
 use apiclient_messages::caches::Done;
+use apiclient_messages::standing::Connects;
 use apiclient_messages::visit::{
     Act as OfPointer, Area, Bounds, Brand, Browser, Clip, Copied as Clipped, Dialog, Did,
     Disposition, Hints, How, Input, Key as OfKey, Keys, LONGEST, MARKUP, Menu, NavigationType,
@@ -58,12 +59,12 @@ use crate::find_bar::{self, Find, ToNext};
 use crate::font_service::FontService;
 use crate::history_page::{self, HistoryPage};
 use crate::history_store::{self, Budget, HistoryStore};
-use crate::lettering;
 use crate::navigation_controller::{
     Entry, NavigationController, NavigationId, Traversal, Within as Goes,
 };
 use crate::opener_policy::{self, Stands};
 use crate::own_page::{Own, OwnPage};
+use crate::own_text::{self, TextPage, Writer};
 use crate::page_dialog::{self, Asker, By, PageDialog, SignIn};
 use crate::page_leave::{self, Load, PageLeave, Whose, Why};
 use crate::page_view;
@@ -92,7 +93,6 @@ use crate::suggestions::{Does as OfBar, Known, Omnibox};
 use crate::tab_icon::{self, TabIcon};
 use crate::tab_strip_model::{Opened, TabId};
 use crate::text_edit::{self, Points, TextEdit};
-use crate::title_page::{Line, TitlePage};
 use crate::toolbar;
 use crate::ui::{self, Link, PersonAct, Ui};
 use crate::visit::{self, Form, To, essence};
@@ -327,7 +327,7 @@ enum Named {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OwnOf {
     Panel,
-    Title,
+    Text(Writer),
     History,
 }
 
@@ -344,7 +344,8 @@ struct View {
     copied: Option<Copied>,
     panel: PanelView,
     panel_page: PanelPage,
-    title_page: TitlePage,
+    /// By whose they are.
+    text_pages: [TextPage; 2],
     history_page: HistoryPage,
     is_panel_open: bool,
     /// The window has the whole screen, by F11, and shows nothing of the browser's own above the page.
@@ -353,7 +354,7 @@ struct View {
     is_in_page: bool,
     panel_width: PanelWidth,
     /// The sizes of the page's area, of the panel's and of the title's, in the window's pixels.
-    areas: [[u32; 2]; 3],
+    areas: [[u32; 2]; 2],
     display: Option<Display>,
     under: Under,
     /// When the window has to show another state for that alone.
@@ -487,13 +488,13 @@ impl View {
             copied: None,
             panel: PanelView::new(confirm),
             panel_page: PanelPage::default(),
-            title_page: TitlePage::default(),
+            text_pages: own_text::ALL.map(TextPage::of),
             history_page: HistoryPage::default(),
             is_panel_open,
             is_full: false,
             is_in_page: true,
             panel_width,
-            areas: [[0; 2]; 3],
+            areas: [[0; 2]; 2],
             display: None,
             under: Under::nothing(),
             tells_at: None,
@@ -525,6 +526,11 @@ impl View {
     fn is_through(&mut self, solving: &Solving) {
         let is_ready = self.panel_page.own.is_ready(solving);
         if let Some(given) = self.given.take_if(|_| is_ready) {
+            eprintln!(
+                "ZZ {:.0} through after {:.1}",
+                zz_now(),
+                given.elapsed().as_secs_f64() * 1e3
+            );
             self.took = given.elapsed();
         }
     }
@@ -541,8 +547,16 @@ impl View {
         let areas = (self.areas[1], self.scale());
         let is_due = self.is_panel_due && self.is_panel_open && !self.is_held;
         if is_due && self.panel_page.is_ready((pump, &mut *solving), areas) {
+            let zz = Instant::now();
             let state = self.panel.state(store, zone, speakers);
+            let zs = zz.elapsed();
             self.panel_page.show(solving, state);
+            eprintln!(
+                "ZZ {:.0} shows: state {:.1} show {:.1}",
+                zz_now(),
+                zs.as_secs_f64() * 1e3,
+                (zz.elapsed() - zs).as_secs_f64() * 1e3
+            );
             self.is_panel_due = false;
             self.given = Some(Instant::now());
         }
@@ -559,7 +573,7 @@ impl View {
     fn own(&self, page: solving::PageId) -> Option<&OwnPage> {
         Some(match self.own_of(page)? {
             OwnOf::Panel => &self.panel_page.own,
-            OwnOf::Title => &self.title_page.own,
+            OwnOf::Text(whose) => &self.text_pages[whose as usize].own,
             OwnOf::History => &self.history_page.own,
         })
     }
@@ -568,7 +582,8 @@ impl View {
     fn own_of(&self, page: solving::PageId) -> Option<OwnOf> {
         let all = [
             (&self.panel_page.own, OwnOf::Panel),
-            (&self.title_page.own, OwnOf::Title),
+            (&self.text_pages[0].own, OwnOf::Text(own_text::ALL[0])),
+            (&self.text_pages[1].own, OwnOf::Text(own_text::ALL[1])),
             (&self.history_page.own, OwnOf::History),
         ];
         let found = all.into_iter().find(|(own, _)| own.page() == Some(page));
@@ -580,7 +595,7 @@ impl View {
         match self.own_of(page) {
             Some(OwnOf::Panel) => self.panel_page.own.is_acted(),
             Some(OwnOf::History) => self.history_page.own.is_acted(),
-            Some(OwnOf::Title) | None => {}
+            Some(OwnOf::Text(_)) | None => {}
         }
     }
 
@@ -1763,6 +1778,39 @@ impl Session {
         })
     }
 
+    /// The document made a SharedWorker, whose worker may be there.
+    fn connects(&mut self, by: Root, to: Connects, document: DocumentRecord) {
+        let site = self.solving.site(by);
+        let key = site.and_then(|site| Session::storage_key(&document, &site));
+        let Some(begins) = self.solving.connects(by, to, (document, key)) else {
+            return;
+        };
+        let opens = Session::opens_worker(&begins);
+        let room = platform::commit_room().saturating_sub(RESERVE);
+        self.solving.begins_worker(&self.pump, begins, opens, room);
+    }
+
+    /// What the document finds that a worker's renderer opens with: it is where that is that made the worker.
+    ///
+    /// Residual. Not covered: `crossOriginIsolated` of a SharedWorker. The next diff builds: the worker's own agent cluster by the policy of its
+    /// response. Absence shows as: a worker with `Cross-Origin-Embedder-Policy` that has no SharedArrayBuffer.
+    fn opens_worker(begins: &solving::Begins) -> Option<Opens> {
+        let mut window = Window::COMMON;
+        window.is_hidden = true;
+        Some(Opens {
+            kind: Str::new("text/html")?,
+            browser: browser()?,
+            window,
+            time: solving::now(),
+            policies: begins.of.policies.clone(),
+            within: begins.within(),
+            stands: Some(begins.of.clone()),
+            seed: solving::random(),
+            secret: std::array::from_fn(|_| solving::random()),
+            ..Opens::at(begins.document.url())?
+        })
+    }
+
     /// What the page finds as it opens, from the zone's own stores. `of`: for a document in a frame.
     fn opens(
         &mut self,
@@ -1890,10 +1938,10 @@ impl Session {
                     Some(view) if view.panel_page.own.page() == Some(picture.of.0) => {
                         (view.link.show_panel)(Some(picture));
                     }
-                    Some(view) if view.title_page.own.page() == Some(picture.of.0) => {
-                        (view.link.show_title)(Some(picture));
-                    }
-                    Some(view) => (view.link.show_page)(picture),
+                    Some(view) => match view.own_of(picture.of.0) {
+                        Some(OwnOf::Text(whose)) => (view.link.show_texts)(whose, Some(picture)),
+                        _ => (view.link.show_page)(picture),
+                    },
                     // Nobody looks, and the next one may be drawn.
                     None => {
                         let sees = page_view::Sees::nothing(&picture);
@@ -1934,6 +1982,10 @@ impl Session {
         let did = match did {
             Did::Posts { post } => return self.solving.posts(page, post),
             Did::Ports { does } => return self.solving.port_does(page, &does),
+            Did::Worker { does } => return self.solving.worker_does(page, does),
+            // Of the document that one speaks as nobody sees anything.
+            _ if self.solving.is_workers(page) => return,
+            Did::Connects { to } => return self.connects((page, of), to, document),
             Did::Focuses { window, is_left } => {
                 let tab = self.solving.focuses((page, of), window, is_left);
                 if let Some(tab) = tab.and_then(|tab| self.tab_with(tab)) {
@@ -2152,6 +2204,8 @@ impl Session {
             Did::Windows { .. }
             | Did::Posts { .. }
             | Did::Ports { .. }
+            | Did::Connects { .. }
+            | Did::Worker { .. }
             | Did::Leaves { .. }
             | Did::Focuses { .. }
             | Did::Tabs { .. }
@@ -3028,7 +3082,7 @@ impl Session {
         let (own, area) = match of {
             OwnOf::Panel => (&mut view.panel_page.own, pointer::Area::Panel),
             OwnOf::History => (&mut view.history_page.own, pointer::Area::Page),
-            OwnOf::Title => return,
+            OwnOf::Text(_) => return,
         };
         match (own.did(did), of) {
             (None, _) => {}
@@ -3356,7 +3410,9 @@ impl Session {
         if let Some(mut view) = self.views.remove(&at) {
             view.link.quit.close();
             view.panel_page.own.leaves(&mut self.solving);
-            view.title_page.own.leaves(&mut self.solving);
+            for of in &mut view.text_pages {
+                of.own.leaves(&mut self.solving);
+            }
             view.history_page.leaves(&mut self.solving);
         }
     }
@@ -3809,6 +3865,7 @@ impl Session {
         let own = self.owner(who.page());
         let what = match own {
             Some(_) => "OWN",
+            None if self.solving.is_workers(who.page()) => "WORKER",
             None if gone.is_framed => "FRAME",
             None if gone.is_visits => "PAGE",
             None => "SOLVER",
@@ -3827,9 +3884,10 @@ impl Session {
             if view.history_page.own.page() == Some(who.page()) {
                 view.history_page.ended();
             }
-            if view.title_page.own.page() == Some(who.page()) {
-                view.title_page.ended();
-                (view.link.show_title)(None);
+            for (whose, of) in own_text::ALL.into_iter().zip(&mut view.text_pages) {
+                if of.is_its(who.page()) && !of.ended() {
+                    (view.link.show_texts)(whose, None);
+                }
             }
         }
     }
@@ -3991,6 +4049,7 @@ impl Session {
             for page in self.solving.ends_hidden(Instant::now()) {
                 self.gives_up_of(page, true);
             }
+            let next_worker = self.solving.sweeps_workers(Instant::now());
             self.begins_next();
             self.solving.run_visits(Instant::now());
             self.settle();
@@ -4019,7 +4078,9 @@ impl Session {
             for view in self.views.values_mut() {
                 let own = (&self.pump, &mut self.solving);
                 view.show_panel(own, &self.store, &mut self.zone, &self.speakers);
-                view.title_page.goes_on(&mut self.solving);
+                for of in &mut view.text_pages {
+                    of.goes_on((&self.pump, &mut self.solving));
+                }
                 view.history_page.goes_on(&mut self.solving);
             }
             self.give_work();
@@ -4041,6 +4102,7 @@ impl Session {
                 next_key,
                 next_silent,
                 next_read,
+                next_worker,
                 self.ends_by,
                 self.views.values().filter_map(View::news_at).min(),
                 self.views.values().filter_map(|view| view.tells_at).min(),
@@ -4164,7 +4226,8 @@ impl Session {
         let of = &self.tabs[self.tabs.active(at)];
         match of.solved.map(|(page, _)| self.solving.standing(page)) {
             None if of.history.is_loading() => Solver::Running,
-            None | Some(solving::Standing::Done) => Solver::Done,
+            None => Solver::None,
+            Some(solving::Standing::Done) => Solver::Done,
             Some(solving::Standing::Works) => Solver::Running,
             Some(solving::Standing::Gone) => Solver::Stopped,
             Some(solving::Standing::Paused) => Solver::Paused,
@@ -4324,6 +4387,7 @@ impl Session {
             PersonAct::Closes => self.window_closes(at),
             PersonAct::Display(display) => view.display = Some(display),
             PersonAct::Areas(sizes) => view.areas = sizes,
+            PersonAct::Texts(asked) => view.text_pages[asked.whose as usize].asks(asked),
             PersonAct::Painted => {
                 let address = self.first.take();
                 if self.restores_last && self.opens_last(at) {
@@ -4872,9 +4936,15 @@ impl Session {
                 InPanel::Key(key) => {
                     view.changed = true;
                     // One that the panel has no use for scrolls its document.
-                    if !(key.pressed && view.panel.key(&key))
-                        && let (Some(page), Some(given)) = (page, keyed(&key))
-                    {
+                    let zz = Instant::now();
+                    let zk = key.pressed && view.panel.key(&key);
+                    eprintln!(
+                        "ZZ {:.0} key {} took {:.1}",
+                        zz_now(),
+                        key.key,
+                        zz.elapsed().as_secs_f64() * 1e3
+                    );
+                    if !zk && let (Some(page), Some(given)) = (page, keyed(&key)) {
                         if is_enter(&key) {
                             view.is_acted(page);
                         }
@@ -5241,19 +5311,7 @@ impl Session {
         let is_panel_gone = view.panel_page.own.is_gone();
         let is_live = |root: Root| self.solving.is_live(root.0);
         let tabs = self.tabs.strip(at).all();
-        let mut tabs: Vec<TabShown> = tabs.map(|(id, tab)| shown(id, tab, is_live)).collect();
-        let mut lines = Vec::new();
-        for of in &mut tabs {
-            // The toolbar's own faces cannot draw it.
-            if !lettering::draws(&of.title) {
-                of.line = Some(lines.len());
-                lines.push(Line {
-                    title: of.title.clone(),
-                    is_front: of.id == active,
-                    of: self.tabs[of.id].solved,
-                });
-            }
-        }
+        let tabs: Vec<TabShown> = tabs.map(|(id, tab)| shown(id, tab, is_live)).collect();
         let address = of.history.current_url().unwrap_or_default();
         let title = Some(of.title.trim()).filter(|title| !title.is_empty());
         let title = named(title.unwrap_or(&of.address_text()));
@@ -5262,21 +5320,6 @@ impl Session {
             view.title = title;
         }
         let zoom = self.zooms.of(address);
-        let letters = toolbar::letters(view.scale());
-        let own = (&self.pump, &mut self.solving);
-        if lines.is_empty() {
-            let pages: Vec<_> = self
-                .tabs
-                .strip(at)
-                .all()
-                .filter_map(|(_, of)| of.solved)
-                .collect();
-            if view.title_page.is_idle(own.1, &pages) {
-                (view.link.show_title)(None);
-            }
-        } else if !view.title_page.show(own, &lines, letters, view.areas[2]) {
-            tabs.iter_mut().for_each(|of| of.line = None);
-        }
         (view.link.show)(Arc::new(Shown {
             tabs,
             active,
@@ -5370,7 +5413,6 @@ fn shown(id: TabId, tab: &Tab, is_live: impl Fn(Root) -> bool) -> TabShown {
         address: tab.address(),
         is_insecure: tab.is_insecure(),
         title: tab.title.trim().to_owned(),
-        line: None,
         is_loading: tab.history.is_loading() || is_open,
     }
 }
@@ -5549,4 +5591,9 @@ fn sender(sender: &SentBy) -> Option<Speaker> {
         top_level_site: sender.top_level_site.clone()?,
         place: "the page".to_owned(),
     })
+}
+
+fn zz_now() -> f64 {
+    static BEGAN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    BEGAN.get_or_init(Instant::now).elapsed().as_secs_f64() * 1e3
 }

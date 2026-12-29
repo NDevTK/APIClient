@@ -10,3 +10,4 @@ false
 true
 own,submit,invalid,submit,submit
 undefined
+SecurityError: Failed to execute 'lock' on 'ScreenOrientation': The window is sandboxed and lacks the 'allow-orientation-lock' flag.

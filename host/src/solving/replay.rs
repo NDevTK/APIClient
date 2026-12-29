@@ -16,6 +16,28 @@ pub enum Came {
     FrameLoaded,
 }
 
+impl Came {
+    /// Whether nothing comes behind it.
+    pub fn is_last(&self) -> bool {
+        match self {
+            Came::Socket(hears) => hears.is_last(),
+            Came::Stream(comes) => matches!(comes, Comes::Ends(..) | Comes::Forbidden(_)),
+            Came::FrameLoaded => true,
+        }
+    }
+
+    /// How many bytes it has, about.
+    fn weight(&self) -> usize {
+        const BESIDE: usize = 64;
+        BESIDE
+            + match self {
+                Came::Socket(Hears::Piece { bytes, .. }) => bytes.len(),
+                Came::Stream(Comes::Bytes(bytes)) => bytes.len(),
+                _ => 0,
+            }
+    }
+}
+
 /// One that the visit made.
 struct Made {
     asked: Asked,
@@ -53,6 +75,11 @@ pub struct Replay {
     at: u32,
     /// Whether the visit makes no more.
     is_over: bool,
+    /// How many bytes more are kept of what comes one thing after another, of a worker whose solvers have it all from the beginning, or none where the
+    /// solver takes it as it comes.
+    room: Option<usize>,
+    /// Whether what there was of it is with somebody else, who wants nothing of what comes yet: see `hands_on`.
+    is_handed_on: bool,
 }
 
 /// Whether two renderers ask the same, each by numbers of its own.
@@ -97,6 +124,9 @@ impl Replay {
     }
 
     pub fn answered(&mut self, place: usize, answer: Answer, took: u32, namer: Option<Namer>) {
+        if self.is_handed_on {
+            return;
+        }
         let of = &mut self.made[place];
         of.is_elsewhere = answer == Answer::Elsewhere;
         let was = of.answer.replace((answer, took, namer));
@@ -105,12 +135,48 @@ impl Replay {
 
     /// This came of a request of the visit's that has more than one answer.
     pub fn hears(&mut self, place: usize, came: Came, took: u32) {
+        if self.is_handed_on {
+            return;
+        }
         let of = &mut self.made[place];
         if came == Came::FrameLoaded && std::mem::replace(&mut of.is_loaded, true) {
             // `ends` said it: a visit that rested for good goes on where a message of another page comes.
             return;
         }
+        if let Some(room) = &mut self.room {
+            let Some(left) = room.checked_sub(came.weight()) else {
+                return;
+            };
+            *room = left;
+        }
         of.heard.push((came, took));
+    }
+
+    /// One that has so many bytes of room for what its requests hear.
+    pub fn with_room(room: usize) -> Replay {
+        Replay {
+            room: Some(room),
+            ..Replay::default()
+        }
+    }
+
+    /// All that there is of it, of a page that ends: what it asked for may have its answer behind that.
+    pub fn hands_on(&mut self) -> Replay {
+        let handed_on = Replay {
+            is_handed_on: true,
+            ..Replay::default()
+        };
+        std::mem::replace(self, handed_on)
+    }
+
+    /// Whether what comes of its requests is kept for solvers that ask later.
+    pub fn is_kept(&self) -> bool {
+        self.room.is_some()
+    }
+
+    /// What came of the request at this place so far.
+    pub fn heard_at(&self, place: usize) -> &[(Came, u32)] {
+        &self.made[place].heard
     }
 
     /// What the solver is to be told of its requests of which more comes.
@@ -133,6 +199,23 @@ impl Replay {
     /// The visit did something at this moment of the page's clock.
     pub fn passes(&mut self, at: u32) {
         self.at = self.at.max(at);
+    }
+
+    /// Where one stands that is the same as this one and that `is_free` allows.
+    pub fn place(&self, asked: &Asked, is_free: impl Fn(usize) -> bool) -> Option<usize> {
+        let mut made = self.made.iter().enumerate();
+        made.find(|(place, of)| is_free(*place) && is_same(&of.asked, asked))
+            .map(|(place, _)| place)
+    }
+
+    /// The answer of the one at this place, once it has one that nobody took.
+    pub fn answer_at(&self, place: usize) -> Option<&(Answer, u32, Option<Namer>)> {
+        self.made[place].answer.as_ref()
+    }
+
+    /// Whether the visit did something behind this moment, and so all that is before it.
+    pub fn is_past(&self, at: u32) -> bool {
+        self.is_over || self.at > at
     }
 
     /// The visit makes no more, and what of it has no answer has none for good.
@@ -215,6 +298,18 @@ mod tests {
     fn numbers(known: &[(Box<Asked>, Has)]) -> Vec<(u32, bool)> {
         let one = |(asked, has): &(Box<Asked>, Has)| (asked.request.0, *has != Has::Nothing);
         known.iter().map(one).collect()
+    }
+
+    /// A worker ends with requests that have no answer yet.
+    #[test]
+    fn what_was_handed_on_takes_no_more() {
+        let mut replay = Replay::with_room(9);
+        let place = replay.makes(at(3, "https://a.test/1"));
+        let kept = replay.hands_on();
+        replay.answered(place, Answer::Failed, 9, None);
+        replay.hears(place, Came::FrameLoaded, 9);
+        assert_eq!(kept.answer_at(place), None);
+        assert!(kept.heard_at(place).is_empty());
     }
 
     /// Whichever of the two renderers comes to it first.

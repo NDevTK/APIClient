@@ -46,7 +46,8 @@ pub struct Asked {
 
 /// Whether a request is for the script that a worker begins with, and not for one that a module among these imports.
 pub fn is_first_of_worker(destination: &Destination, mode: &Mode) -> bool {
-    *destination == Destination::Worker && *mode == Mode::SameOrigin
+    let is_workers = matches!(destination, Destination::Worker | Destination::SharedWorker);
+    is_workers && *mode == Mode::SameOrigin
 }
 
 /// One whose messages are not all there.
