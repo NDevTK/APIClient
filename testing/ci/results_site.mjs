@@ -64,9 +64,9 @@ const ended = github('workflows/tests.yml/runs?per_page=100&status=completed').w
   .map((run) => ({ id: run.id, at: run.run_started_at, sha: run.display_title.split(' ')[1] })).filter((run) => /^[0-9a-f]{40}$/.test(run.sha) && onMain(run.sha));
 const tests = ended.filter((run, i) => ended.findIndex((other) => other.sha === run.sha) === i).slice(0, 15).map((run) => {
   const { jobs } = github(`runs/${run.id}/jobs`);
-  return { ...run, os: ['check (ubuntu', 'check (windows', 'window (ubuntu', 'window (windows'].map((name) => {
+  return { ...run, os: ['check (ubuntu', 'check (windows'].map((name) => {
     const job = jobs.find((j) => j.name.startsWith(name));
-    return job && { said: name.startsWith('window') ? counted(job) : undefined, run: job.html_url, closed: job.conclusion === 'success' || job.conclusion === 'failure',
+    return job && { said: counted(job), run: job.html_url, closed: job.conclusion === 'success' || job.conclusion === 'failure',
       steps: job.steps.filter((step) => step.conclusion === 'success' || step.conclusion === 'failure').map((step) => ({ name: step.name, rc: Number(step.conclusion === 'failure') })) };
   }) };
 });
@@ -94,10 +94,10 @@ const wptSection = areas.map(({ name, table, rows, sum }) => table
 const cell = (p) => {
   if (!p) return '<td class="none">not run</td>';
   const red = p.steps.filter((s) => s.rc !== 0);
-  if (p.said) return `<td><i class="v-${red.length ? 'FAIL' : 'PASS'}"></i><a href="${esc(p.run)}">${esc(p.said)}</a></td>`;
   if (!p.closed) return `<td><i class="v-OTHER"></i><a href="${esc(p.run)}">ended early</a></td>`;
-  return red.length ? `<td><i class="v-FAIL"></i><a href="${esc(p.run)}">fails: ${esc(red.map((s) => s.name).join(', '))}</a></td>`
-                    : `<td><i class="v-PASS"></i><a href="${esc(p.run)}">all pass</a></td>`;
+  const window = p.said ? `<br><span class="soft">The window: ${esc(p.said)}</span>` : '';
+  return red.length ? `<td><i class="v-FAIL"></i><a href="${esc(p.run)}">fails: ${esc(red.map((s) => s.name).join(', '))}</a>${window}</td>`
+                    : `<td><i class="v-PASS"></i><a href="${esc(p.run)}">all pass</a>${window}</td>`;
 };
 
 const systems = (names, rows) => `<div class="scroll"><table><thead><tr><th>Revision</th>${names.map((name) => `<th>${name}</th>`).join('')}</tr></thead><tbody>
@@ -139,7 +139,7 @@ ${downloads}
 <h2>Web platform tests, in the browser</h2><p class="soft">Of the subtests that Chrome passes by wpt.fyi, how many we pass. All are run each night after a change. A page that is compared with another as pictures counts as one.</p>
 <div class="scroll"><div class="wpt"><table><thead><tr><th>Area</th><th>Share</th><th>We pass</th><th>Chrome passes</th><th>Pages</th></tr></thead></table>
 ${wptSection}</div></div>
-<h2>Every test, for what landed</h2><p class="soft">Format, lints, the workspace's tests, what the sandbox refuses, and what a person does in the window: a test of that which cannot run on a system says so and is counted apart.</p>${systems(['Linux', 'Windows', 'The window on Linux', 'The window on Windows'], tests)}
+<h2>Every test, for what landed</h2><p class="soft">Format, lints, the workspace's tests, what the sandbox refuses, and what a person does in the window: a test of that which cannot run on a system says so and is counted apart.</p>${systems(['Linux', 'Windows'], tests)}
 </body></html>
 `;
 mkdirSync(out, { recursive: true });
