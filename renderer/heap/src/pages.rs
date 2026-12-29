@@ -70,6 +70,8 @@ struct Own {
     first: [Cell<*mut Page>; SIZES],
     /// Which nobody else knows: see `Block`.
     code: usize,
+    /// The bytes that it took and did not give back, of the system too: less than none where it had them of others.
+    taken: Cell<isize>,
     /// The blocks that other threads gave back.
     mail: AtomicPtr<Block>,
 }
@@ -117,9 +119,12 @@ pub fn size_of_block(layout: Layout) -> Option<usize> {
     if layout.size() > MOST - ZONE || layout.align() > LINE {
         return None;
     }
-    // Those of more than 512 bytes begin at a multiple of `LINE`.
-    let least = if layout.align() > ALIGN { 513 } else { 1 };
-    let last = (layout.size() + ZONE).max(least) - 1;
+    debug_assert!(layout.size() > 0, "nobody asks for nothing");
+    let mut last = layout.size() + ZONE - 1;
+    if layout.align() > ALIGN {
+        // Those of more than 512 bytes begin at a multiple of `LINE`.
+        last = last.max(512);
+    }
     Some(if last < 512 {
         last / 16
     } else {
@@ -137,28 +142,46 @@ const fn bytes(of: usize) -> usize {
     }
 }
 
+/// The bytes that this thread took and did not give back.
+pub fn taken() -> usize {
+    let own = OWN.get();
+    // SAFETY: what a thread has is never let go.
+    let taken = if own.is_null() {
+        0
+    } else {
+        unsafe { (*own).taken.get() }
+    };
+    taken.max(0) as usize
+}
+
+/// This thread took so many more bytes, of the system.
+pub fn counts(bytes: isize) {
+    if let Some(own) = own() {
+        // SAFETY: as above.
+        let taken = unsafe { &(*own).taken };
+        taken.set(taken.get() + bytes);
+    }
+}
+
 /// A block of this size for so many bytes, or null where the system has no more memory.
 #[inline(always)]
 pub fn take(of: usize, length: usize) -> *mut u8 {
     let own = OWN.get();
-    let mut block = null_mut();
-    if !own.is_null() {
-        // SAFETY: what a thread has is never let go, and its pages are its own. A page that is listed stands.
-        unsafe {
-            let page = (*own).first[of].get();
-            if !page.is_null() {
-                block = Page::pops(page, own);
-            }
+    if own.is_null() {
+        return take_slowly(of, length);
+    }
+    // SAFETY: what a thread has is never let go, and its pages are its own. A page that is listed stands.
+    let block = unsafe {
+        let page = (*own).first[of].get();
+        if page.is_null() {
+            return take_slowly(of, length);
         }
+        Page::pops(page, own, length)
+    };
+    match block.is_null() {
+        true => take_slowly(of, length),
+        false => block.cast(),
     }
-    if block.is_null() {
-        block = take_slowly(of);
-    }
-    if IS_CHECKED && !block.is_null() {
-        // SAFETY: it was just taken.
-        unsafe { Page::begins(block.cast(), length) };
-    }
-    block.cast()
 }
 
 /// Gives a block back that `take` gave.
@@ -177,10 +200,11 @@ pub unsafe fn give(at: *mut u8, of: usize, length: usize) {
     // page's, or goes to its owner.
     unsafe {
         let owner = (*page).owner;
-        match owner == own {
-            true => Page::pushes(page, at.cast(), own),
-            false => mails(owner, at.cast()),
+        if owner != own {
+            return mails(owner, at.cast(), length);
         }
+        (*own).taken.set((*own).taken.get() - length as isize);
+        Page::pushes(page, at.cast(), own);
     }
 }
 
@@ -190,6 +214,7 @@ pub unsafe fn give(at: *mut u8, of: usize, length: usize) {
 /// As for `give`, but for the end.
 #[inline(always)]
 pub unsafe fn resize(at: *mut u8, of: usize, [from, to]: [usize; 2]) {
+    counts(to as isize - from as isize);
     if IS_CHECKED {
         // SAFETY: as promised.
         unsafe {
@@ -234,7 +259,7 @@ fn head_of(begins: usize) -> usize {
 
 #[cold]
 #[inline(never)]
-fn take_slowly(of: usize) -> *mut Block {
+fn take_slowly(of: usize, length: usize) -> *mut u8 {
     let Some(own) = own() else {
         return null_mut();
     };
@@ -248,9 +273,9 @@ fn take_slowly(of: usize) -> *mut Block {
                 }
                 continue;
             }
-            let block = Page::pops(page, own);
+            let block = Page::pops(page, own, length);
             if !block.is_null() {
-                return block;
+                return block.cast();
             }
             if !Page::carves(page, own) {
                 Page::unlists(page, own);
@@ -270,6 +295,7 @@ fn own() -> Option<*const Own> {
         let new = Own {
             first: [const { Cell::new(null_mut()) }; SIZES],
             code: RandomState::new().build_hasher().finish() as usize,
+            taken: Cell::new(0),
             mail: AtomicPtr::new(null_mut()),
         };
         // SAFETY: the memory is for it, and nobody else has it.
@@ -280,9 +306,10 @@ fn own() -> Option<*const Own> {
 }
 
 /// # Safety
-/// The block is of a page of this owner, and nobody uses it.
+/// The block is of a page of this owner, had so many bytes, and nobody uses it.
 #[cold]
-unsafe fn mails(owner: *const Own, block: *mut Block) {
+unsafe fn mails(owner: *const Own, block: *mut Block, length: usize) {
+    counts(-(length as isize));
     // SAFETY: what a thread has is never let go, and all may write to its mail.
     let (mail, code) = unsafe { (&(*owner).mail, (*owner).code) };
     let mut first = mail.load(Ordering::Relaxed);
@@ -550,9 +577,9 @@ impl Page {
         }
     }
 
-    /// A free block, or null.
+    /// A free block, for so many bytes, or null.
     #[inline(always)]
-    unsafe fn pops(page: *mut Page, own: *const Own) -> *mut Block {
+    unsafe fn pops(page: *mut Page, own: *const Own, length: usize) -> *mut Block {
         // SAFETY: as promised. A free block has the next in its first word.
         unsafe {
             let block = (*page).free.get();
@@ -572,7 +599,9 @@ impl Page {
                     "a free block is in no use"
                 );
                 Page::notes(page, block);
+                Page::begins(block.cast(), length);
             }
+            (*own).taken.set((*own).taken.get() + length as isize);
             block
         }
     }
