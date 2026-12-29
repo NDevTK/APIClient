@@ -15,6 +15,13 @@ export const BACK = bar(25), FORWARD = bar(59), RELOAD = bar(93), ADDRESS = bar(
 export const type = (text) => [...text].map((c) => `key ${c} Unidentified 0 ${c}`);
 export const go = (address) => [...ADDRESS, ...type(address), 'key Enter Enter 13'];
 
+// A tab among so many in a window so wide, at its place from 0 on: the pointer on its title and on its cross.
+export function tab(place, tabs, width = 1400) {
+  const own = Math.min(238, (width - 52) / tabs), left = 12 + place * own;
+  const at = (x) => `move ${Math.round(x)} 20`;
+  return { on: at(left + 0.4 * own), cross: at(left + own - 22) };
+}
+
 // The panel of a window so wide: its edge, its four tabs, and the first button of a detail (host/src/panel_page/panel.html).
 export function panel(width) {
   const left = width - PANEL, at = (x, y) => click(left + x, TOP + y);
