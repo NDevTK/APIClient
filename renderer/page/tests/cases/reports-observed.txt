@@ -11,21 +11,21 @@ TypeError: Failed to construct 'ReportingObserver': Please use the 'new' operato
 TypeError: Failed to construct 'ReportBody': Illegal constructor
 TypeError: Failed to construct 'CSPViolationReportBody': Illegal constructor
 1
-  is ReportingObserver disconnectev,observeev,takeRecordsev,constructorv,Symbol(Symbol.toStringTag)v ReportingObserver
+  is ReportingObserver Symbol(Symbol.toStringTag)v,constructorv,disconnectev,observeev,takeRecordsev ReportingObserver
 0  
 at once 0
 as the script is over 1 0
 first 1 true 1 1 true true
-  is Report typeeg,urleg,bodyeg,toJSONev,Symbol(Symbol.toStringTag)v no constructor
-  is CSPViolationReportBody documentURLeg,referrereg,blockedURLeg,effectiveDirectiveeg,originalPolicyeg,sourceFileeg,sampleeg,dispositioneg,statusCodeeg,lineNumbereg,columnNumbereg,toJSONev,constructorv,Symbol(Symbol.toStringTag)v CSPViolationReportBody
-  is ReportBody toJSONev,constructorv,Symbol(Symbol.toStringTag)v ReportBody
+  is Report Symbol(Symbol.toStringTag)v,bodyeg,toJSONev,typeeg,urleg no constructor
+  is CSPViolationReportBody Symbol(Symbol.toStringTag)v,blockedURLeg,columnNumbereg,constructorv,dispositioneg,documentURLeg,effectiveDirectiveeg,lineNumbereg,originalPolicyeg,referrereg,sampleeg,sourceFileeg,statusCodeeg,toJSONev CSPViolationReportBody
+  is ReportBody Symbol(Symbol.toStringTag)v,constructorv,toJSONev ReportBody
   says {"type":"csp-violation","url":"http://HOST/reports-observed.html","body":{"sourceFile":null,"lineNumber":null,"columnNumber":null,"documentURL":"http://HOST/reports-observed.html","referrer":"","blockedURL":"http://HOST/a.png","effectiveDirective":"img-src","originalPolicy":"img-src 'none'; report-to one; report-uri none","sample":"","disposition":"enforce","statusCode":200}} true false false
 reported Uncaught Error: of the first
 taken 0
 of no type 1 true
 event img-src http://HOST/a.png
 first 2 true 3 1 true true
-  says {"type":"csp-violation","url":"http://HOST/reports-observed.html","body":{"sourceFile":"http://HOST/reports-observed.html","lineNumber":60,"columnNumber":5,"documentURL":"http://HOST/reports-observed.html","referrer":"","blockedURL":"eval","effectiveDirective":"script-src","originalPolicy":"script-src 'unsafe-inline' 'report-sample'","sample":"say('a text runs')","disposition":"report","statusCode":200}} true false false
+  says {"type":"csp-violation","url":"http://HOST/reports-observed.html","body":{"sourceFile":"http://HOST/reports-observed.html","lineNumber":here+48,"columnNumber":5,"documentURL":"http://HOST/reports-observed.html","referrer":"","blockedURL":"eval","effectiveDirective":"script-src","originalPolicy":"script-src 'unsafe-inline' 'report-sample'","sample":"say('a text runs')","disposition":"report","statusCode":200}} true false false
   says {"type":"csp-violation","url":"http://HOST/reports-observed.html","body":{"sourceFile":null,"lineNumber":null,"columnNumber":null,"documentURL":"http://HOST/reports-observed.html","referrer":"","blockedURL":"http://HOST/b.png","effectiveDirective":"img-src","originalPolicy":"img-src 'none'; report-to one; report-uri none","sample":"","disposition":"enforce","statusCode":200}} true false false
   says {"type":"csp-violation","url":"http://HOST/reports-observed.html","body":{"sourceFile":null,"lineNumber":null,"columnNumber":null,"documentURL":"http://HOST/reports-observed.html","referrer":"","blockedURL":"http://HOST/c.png","effectiveDirective":"img-src","originalPolicy":"img-src 'none'; report-to one; report-uri none","sample":"","disposition":"enforce","statusCode":200}} true false false
 taken 3

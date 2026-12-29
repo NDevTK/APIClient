@@ -5288,6 +5288,7 @@ Interface {
         Member { name: "statusCode", flags: 0, what: Attribute(&[(T::UnsignedShort as _, Required)], Never, None) },
         Member { name: "lineNumber", flags: 0, what: Attribute(&[(T::UnsignedLongOrNull as _, Required)], Never, None) },
         Member { name: "columnNumber", flags: 0, what: Attribute(&[(T::UnsignedLongOrNull as _, Required)], Never, None) },
+        Member { name: "toJSON", flags: 0, what: Operation(&[Signature { takes: &[], gives: T::Object as _ }]) },
     ],
 },
 Interface {
