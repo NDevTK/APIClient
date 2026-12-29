@@ -224,6 +224,8 @@ pub fn begins_again(store: &Store, mem: &mut Mem, r: Ref<Loop>) {
     (of.times, of.ready, of.opened) = (times, Ready::Loading as u16, 0);
     (of.deferred, of.ordered) = (List::default(), List::default());
     (of.modules, of.import_map) = (Ref::NONE, Ref::NONE);
+    let frames = of.frames;
+    mem.edit(frames).images = Ref::NONE;
 }
 
 /// Milliseconds since the window's time began.

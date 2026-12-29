@@ -290,8 +290,8 @@ fn note(
                 mem.edit(site).images = new;
             }
             Of::Document => {
-                let window = window::window(interpreter, mem);
-                mem.edit(window).images = new;
+                let frames = rendering::of(interpreter, mem);
+                mem.edit(frames).images = new;
             }
         }
         new
@@ -628,7 +628,7 @@ impl Images {
     pub fn of(interpreter: &Interpreter<'_>, mem: &Mem) -> Images {
         Images {
             all: mem.get(window::site(interpreter, mem)).images,
-            own: mem.get(window::window(interpreter, mem)).images,
+            own: mem.get(rendering::of(interpreter, mem)).images,
         }
     }
 }
