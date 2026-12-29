@@ -5,10 +5,10 @@
 //! wayland-client and the protocols' declarations are the versions that winit has locked. A client of our own could not share that
 //! connection, whose reading libwayland parts among its queues. They go as the window's input becomes this crate's own, with winit's.
 //!
-//! What is dragged over a window comes to the same device, "wl_data_device: drag-and-drop", which winit leaves alone: see drop_forms.rs for the
-//! forms of it that are read.
+//! What is dragged over a window comes to the same device, "wl_data_device: drag-and-drop", which winit leaves alone, and what the shell has dragged
+//! goes out by it: see drop_forms.rs for the forms.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
@@ -18,11 +18,12 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
+use wayland_client::backend::ObjectId;
 use wayland_client::globals::{Global, GlobalList, GlobalListContents, registry_queue_init};
 use wayland_client::protocol::wl_data_device_manager::DndAction;
 use wayland_client::protocol::{
     wl_callback, wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source,
-    wl_keyboard, wl_pointer, wl_registry, wl_seat,
+    wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_surface,
 };
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop, event_created_child,
@@ -126,6 +127,8 @@ struct State {
     held: [Held; 2],
     /// What another program drags over a window.
     over: Option<Over>,
+    /// The last press of a button, by the same.
+    pressed: Option<(usize, u32)>,
     /// The last press or key, or the coming of the keys, and in which seat it was.
     serial: Option<(usize, u32)>,
     seats: Vec<Seat>,
@@ -404,10 +407,7 @@ impl Link {
             let actions = over.data::<Forms>();
             let actions = actions.map_or(0, |of| of.1.load(Ordering::Relaxed));
             let mut carried = Carried::default();
-            for (action, its) in [
-                (DndAction::Copy, effect::COPY),
-                (DndAction::Move, effect::MOVE),
-            ] {
+            for (action, its) in ACTIONS {
                 if actions & u32::from(action) != 0 {
                     carried.allowed |= its;
                 }
@@ -437,6 +437,44 @@ impl Link {
         let thread = std::thread::Builder::new().name("drops".to_owned());
         // Where there is none, nothing is said of it.
         let _ = thread.spawn(of);
+    }
+
+    /// The compositor has what the shell of this window has dragged from here on, and the pointer until it is let go: "wl_data_device: start_drag".
+    /// Whether it does.
+    pub fn drags(&self, window: usize, carried: &Carried) -> bool {
+        // SAFETY: the surface is winit's, of this connection and of this interface, and lives as long as its window, whose loop calls this.
+        let surface = unsafe {
+            let of = wl_surface::WlSurface::interface();
+            ObjectId::from_ptr(of, std::ptr::with_exposed_provenance_mut(window))
+        };
+        let surface = surface.ok();
+        let surface =
+            surface.and_then(|of| wl_surface::WlSurface::from_id(&self.connection, of).ok());
+        let state = lock(&self.state);
+        let Some((surface, (seat, serial))) = surface.zip(state.pressed) else {
+            return false;
+        };
+        let forms: BTreeMap<_, _> = carried.forms().into_iter().collect();
+        let names: Vec<&str> = forms.keys().copied().collect();
+        let given = GivenOut {
+            forms: Arc::new(forms),
+            window,
+            does: AtomicU32::new(0),
+        };
+        let source = self.clipboards.create_data_source(&self.queue, given);
+        names
+            .iter()
+            .for_each(|form| source.offer((*form).to_owned()));
+        let mut actions = DndAction::None;
+        for (action, its) in ACTIONS {
+            if carried.allowed & its != 0 {
+                actions |= action;
+            }
+        }
+        source.set_actions(actions);
+        let device = &state.seats[seat].clipboard;
+        device.start_drag(Some(&source), &surface, None, serial);
+        self.flush().is_ok()
     }
 
     /// `drag_over::does` is another now.
@@ -490,33 +528,54 @@ fn forms(contents: &Contents) -> impl Iterator<Item = &'static str> {
     text.chain(html).chain(picture).chain(custom)
 }
 
+/// The effects that a compositor knows. A link is none of them.
+const ACTIONS: [(DndAction, u32); 2] = [
+    (DndAction::Copy, effect::COPY),
+    (DndAction::Move, effect::MOVE),
+];
+
+/// What the source of a drag has, whose shell this window has, and what the other program would do with it by now.
+struct GivenOut {
+    forms: Arc<BTreeMap<&'static str, Vec<u8>>>,
+    window: usize,
+    does: AtomicU32,
+}
+
+/// Sends the bytes that `of` has on a thread of their own, since who asks takes them in its own time.
+fn sends(to: OwnedFd, of: impl FnOnce(&mut dyn FnMut(&[u8])) + Send + 'static) {
+    if SENDING.fetch_add(1, Ordering::Relaxed) >= SENDS {
+        SENDING.fetch_sub(1, Ordering::Relaxed);
+        return;
+    }
+    let run = move || {
+        let mut to = File::from(to);
+        // One that closed its end wants no more.
+        of(&mut |bytes| _ = to.write_all(bytes));
+        SENDING.fetch_sub(1, Ordering::Relaxed);
+    };
+    let thread = std::thread::Builder::new().name("clipboard send".to_owned());
+    if thread.spawn(run).is_err() {
+        SENDING.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 /// What a source has.
 struct Given(Selection, u64, Arc<Contents>);
 
 impl Given {
-    /// Sends one form on a thread of its own, since who asks takes it in its own time.
+    /// Sends one form.
     fn sends(&self, form: &str, to: OwnedFd) {
         let contents = Arc::clone(&self.2);
         let form = form.to_owned();
-        if SENDING.fetch_add(1, Ordering::Relaxed) >= SENDS {
-            SENDING.fetch_sub(1, Ordering::Relaxed);
-            return;
-        }
-        let of = move || {
+        sends(to, move |to| {
             let bytes = match &form[..] {
                 HTML => contents.html.as_ref().map(|html| html.text.as_bytes()),
                 PNG => contents.picture.as_ref().map(|of| &of.file[..]),
                 CUSTOM => contents.custom.as_deref(),
                 _ => contents.text.as_ref().map(String::as_bytes),
             };
-            // One that closed its end wants no more.
-            let _ = File::from(to).write_all(bytes.unwrap_or_default());
-            SENDING.fetch_sub(1, Ordering::Relaxed);
-        };
-        let thread = std::thread::Builder::new().name("clipboard send".to_owned());
-        if thread.spawn(of).is_err() {
-            SENDING.fetch_sub(1, Ordering::Relaxed);
-        }
+            to(bytes.unwrap_or_default());
+        });
     }
 
     /// Somebody else holds the selection.
@@ -630,8 +689,12 @@ impl Dispatch<wl_pointer::WlPointer, usize> for Listener {
         _: &Connection,
         _: &QueueHandle<Listener>,
     ) {
-        if let wl_pointer::Event::Button { serial, .. } = event {
-            lock(&own.state).serial = Some((*seat, serial));
+        if let wl_pointer::Event::Button { serial, state, .. } = event {
+            let mut own = lock(&own.state);
+            own.serial = Some((*seat, serial));
+            if state == WEnum::Value(wl_pointer::ButtonState::Pressed) {
+                own.pressed = Some((*seat, serial));
+            }
         }
     }
 }
@@ -756,6 +819,45 @@ impl Dispatch<wl_data_source::WlDataSource, Given> for Listener {
                 source.destroy();
             }
             _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_data_source::WlDataSource, GivenOut> for Listener {
+    fn event(
+        _: &mut Listener,
+        source: &wl_data_source::WlDataSource,
+        event: wl_data_source::Event,
+        given: &GivenOut,
+        _: &Connection,
+        _: &QueueHandle<Listener>,
+    ) {
+        let does = match event {
+            wl_data_source::Event::Send { mime_type, fd } => {
+                let forms = Arc::clone(&given.forms);
+                return sends(fd, move |to| {
+                    to(forms.get(&mime_type[..]).map_or(&[][..], |of| &of[..]));
+                });
+            }
+            wl_data_source::Event::Action { dnd_action } => {
+                let its = |of: &&(DndAction, u32)| dnd_action == WEnum::Value(of.0);
+                let does = ACTIONS.iter().find(its).map_or(0, |of| of.1);
+                given.does.store(does, Ordering::Relaxed);
+                Some(Does::Outside(Some(does)))
+            }
+            wl_data_source::Event::DndFinished => {
+                Some(Does::Took(given.does.load(Ordering::Relaxed)))
+            }
+            wl_data_source::Event::Cancelled => Some(Does::Took(0)),
+            _ => None,
+        };
+        let is_over = matches!(does, Some(Does::Took(_)));
+        if let (Some(does), Some(link)) = (does, link()) {
+            let window = given.window;
+            (link.tells)(Said { window, does });
+        }
+        if is_over {
+            source.destroy();
         }
     }
 }

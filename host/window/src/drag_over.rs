@@ -5,6 +5,7 @@
 //! `NSDraggingDestination` of a view of our own in place of winit's. Absence shows as: a link that is dragged over the window from Safari does nothing.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -41,7 +42,7 @@ pub struct Said {
 }
 
 /// Tells the loop of the windows.
-pub type Tells = Box<dyn Fn(Said) + Send + Sync>;
+pub type Tells = Arc<dyn Fn(Said) + Send + Sync>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Does {
@@ -50,6 +51,12 @@ pub enum Does {
     Moves(f64, f64),
     Leaves,
     Falls,
+    /// What `Waker::drags` said is over a window of another program, which would do this with it by now, or over none any more. OLE says none of it.
+    #[cfg(target_os = "linux")]
+    Outside(Option<u32>),
+    /// It was let go over one, which did this with it, or the system had it and that is over.
+    #[cfg(not(target_os = "macos"))]
+    Took(u32),
 }
 
 /// What the drag does where it is, as the shell said last: one of `effect`, or 0. A person has one pointer, and so there is one.
@@ -102,6 +109,10 @@ impl DragOver {
                 self.left = true;
             }
             Does::Falls => self.falls = true,
+            #[cfg(target_os = "linux")]
+            Does::Outside(_) => unreachable!("the shell's own goes out by it"),
+            #[cfg(not(target_os = "macos"))]
+            Does::Took(_) => unreachable!("the shell's own goes out by it"),
         }
     }
 

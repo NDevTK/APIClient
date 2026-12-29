@@ -114,18 +114,27 @@ fn png_format() -> Option<u32> {
     (format != 0).then_some(format)
 }
 
-/// Puts this there, which ends in a NUL where it is a text.
-fn put<T: Copy>(_open: &Open, format: u32, all: &[T]) -> Result<(), String> {
-    // SAFETY: the block has room for all of it, nobody else knows it until SetClipboardData, and whoever has it then frees it.
+/// A block of memory with this in it, which is the caller's to free.
+pub fn block(all: &[u8]) -> Result<HGLOBAL, String> {
+    // SAFETY: the block has room for all of it, and nobody else knows it yet.
     unsafe {
-        let block = GlobalAlloc(GMEM_MOVEABLE, size_of_val(all));
+        let block = GlobalAlloc(GMEM_MOVEABLE, all.len());
         if block.is_null() {
             return Err(failed("no memory for the clipboard"));
         }
-        let to = GlobalLock(block).cast::<T>();
+        let to = GlobalLock(block).cast::<u8>();
         assert!(!to.is_null(), "a block just made is locked");
         to.copy_from_nonoverlapping(all.as_ptr(), all.len());
         GlobalUnlock(block);
+        Ok(block)
+    }
+}
+
+/// Puts this there, which ends in a NUL where it is a text.
+fn put(_open: &Open, format: u32, all: &[u8]) -> Result<(), String> {
+    let block = block(all)?;
+    // SAFETY: the block is this one's until SetClipboardData took it.
+    unsafe {
         if SetClipboardData(format, block as HANDLE).is_null() {
             let why = failed("the clipboard took nothing");
             GlobalFree(block);
@@ -203,6 +212,25 @@ fn with_line_ends(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\n', "\r\n")
 }
 
+/// All but its picture, each by its format. The text is there without the others too.
+pub fn forms(of: &Contents) -> Vec<(u32, Vec<u8>)> {
+    let mut all = Vec::new();
+    if let Some(text) = &of.text {
+        let units = with_line_ends(text);
+        let units = units.encode_utf16().chain([0]);
+        all.push((CF_UNICODETEXT, units.flat_map(u16::to_ne_bytes).collect()));
+    }
+    if let Some((html, format)) = of.html.as_ref().zip(html_format()) {
+        let mut bytes = cf_html::write(&html.text);
+        bytes.push(0);
+        all.push((format, bytes));
+    }
+    if let Some((custom, format)) = of.custom.as_ref().zip(custom_format()) {
+        all.push((format, custom.clone()));
+    }
+    all
+}
+
 pub fn write(on: Selection, contents: Contents) -> Result<(), String> {
     if on != Selection::Clipboard {
         return Err("there is no such clipboard".to_owned());
@@ -213,19 +241,8 @@ pub fn write(on: Selection, contents: Contents) -> Result<(), String> {
     if unsafe { EmptyClipboard() } == 0 {
         return Err(failed("the clipboard was not emptied"));
     }
-    if let Some(text) = contents.text {
-        let units = with_line_ends(&text);
-        let units: Vec<u16> = units.encode_utf16().chain([0]).collect();
-        put(&open, CF_UNICODETEXT, &units)?;
-    }
-    // The text is there without it too.
-    if let Some((html, format)) = contents.html.zip(html_format()) {
-        let mut bytes = cf_html::write(&html.text);
-        bytes.push(0);
+    for (format, bytes) in forms(&contents) {
         put(&open, format, &bytes)?;
-    }
-    if let Some((custom, format)) = contents.custom.zip(custom_format()) {
-        put(&open, format, &custom)?;
     }
     // As in Chromium the file is before the bitmap, for programs that take the first that they know.
     if let Some(picture) = contents.picture {

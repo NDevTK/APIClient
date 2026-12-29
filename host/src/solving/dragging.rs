@@ -7,8 +7,11 @@
 //! What the person drags out of another program comes over any document that the pointer is over, by the same rule: that hears the types while it is
 //! over it, and has the texts and the files themselves once they are let go there. No record of the solver has any of it.
 //!
-//! Residual. Not covered: a drag to another program. The next diff builds: the source's side of the system's drags in `host/window`, which goes on where
-//! the pointer leaves this program's windows. Absence shows as: a link of a page that cannot be dropped on the desktop.
+//! Over a window of another program that has what is dragged, as `host/window` says, and no document of the browser hears of it. Its source hears at the
+//! end what that did with it.
+//!
+//! Residual. Not covered: a file that a page makes for another program, by Chrome's `DownloadURL`. The next diff builds: the download of its address into
+//! the place that the other program names. Absence shows as: an attachment of a mail that cannot be dragged to the desktop.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -19,6 +22,7 @@ use apiclient_messages::visit::{
 };
 use apiclient_messages::{List, Str, custom_data};
 use apiclient_window::Carried;
+use apiclient_window::clipboard::Markup;
 use url::Url;
 
 use super::pointing::Space;
@@ -83,6 +87,8 @@ pub struct Drag {
     is_behind: bool,
     /// What it does there.
     effect: u32,
+    /// It is over another program, which would do this with it.
+    outside: Option<u32>,
     /// When somebody was last told of it, or none before that.
     told: Option<Instant>,
     /// When the button was let go.
@@ -130,12 +136,18 @@ pub struct ForBrowser {
     pub source: Option<Root>,
 }
 
+/// RFC 2483 §5 The text/uri-list Internet Media Type: the first line that is an address.
+fn line(list: &str) -> Option<&str> {
+    let mut lines = list.lines();
+    lines.find(|line| !line.is_empty() && !line.starts_with('#'))
+}
+
+/// What stands for an address that is kept from who is not to know it.
+const BLOCKED: &str = "about:blank#blocked";
+
 /// The first address of a list, if a server has it.
 pub fn first(list: &str) -> Option<Url> {
-    let line = list
-        .lines()
-        .find(|line| !line.is_empty() && !line.starts_with('#'))?;
-    Url::parse(line, None).filter(|url| matches!(url.scheme(), "http" | "https"))
+    Url::parse(line(list)?, None).filter(|url| matches!(url.scheme(), "http" | "https"))
 }
 
 /// An address as a page may have it, where Chrome's `ChildProcessSecurityPolicyImpl::CanRequestURL` lets it know the like.
@@ -147,7 +159,7 @@ fn link(address: &str) -> Option<String> {
     );
     let address = of.as_str().to_owned();
     Some(match is_kept && address != "about:blank" {
-        true => "about:blank#blocked".to_owned(),
+        true => BLOCKED.to_owned(),
         false => address,
     })
 }
@@ -217,6 +229,7 @@ impl Drag {
             asked: None,
             is_behind: false,
             effect: 0,
+            outside: None,
             told: Some(Instant::now()),
             dropped: None,
         }
@@ -233,7 +246,37 @@ impl Drag {
     }
 
     pub fn effect(&self) -> u32 {
-        self.effect
+        self.outside.unwrap_or(self.effect)
+    }
+
+    /// Whether it is over another program.
+    pub fn is_outside(&self) -> bool {
+        self.outside.is_some()
+    }
+
+    /// What of it another program may have.
+    pub fn carried(&self) -> Carried {
+        let (mut of, mut custom) = (Carried::default(), Vec::new());
+        for DragText { kind, text } in self.data.texts.iter() {
+            let whole = text.to_string();
+            match &kind[..] {
+                "text/plain" => of.contents.text = Some(whole),
+                "text/html" => {
+                    of.contents.html = Some(Markup {
+                        text: whole,
+                        part: None,
+                    })
+                }
+                "text/uri-list" => {
+                    of.address = line(text).and_then(link).filter(|of| of != BLOCKED);
+                }
+                kind => custom.push([kind, &whole].map(|of| of.encode_utf16().collect())),
+            }
+        }
+        let has_custom = !custom.is_empty();
+        of.contents.custom = has_custom.then(|| custom_data::write(&custom));
+        of.allowed = self.data.allowed;
+        of
     }
 
     /// The first address of a `text/uri-list` (RFC 2483 §5 The text/uri-list Internet Media Type), or else the text, and the document that it
@@ -337,6 +380,17 @@ impl Solving {
         }
     }
 
+    /// What a page has dragged is over another program from now on, which would do this with it, or did, or over none any more.
+    pub fn drag_is_outside(&mut self, does: Option<u32>) {
+        let Some(drag) = self.drag.as_mut().filter(|drag| drag.is_own()) else {
+            return;
+        };
+        let was = std::mem::replace(&mut drag.outside, does);
+        if was.is_none() != does.is_none() && drag.asked.is_none() && drag.dropped.is_none() {
+            self.goes_over();
+        }
+    }
+
     /// The browser itself took what was dragged: its source hears what became of it, and no page of the rest.
     pub fn is_taken(&mut self) {
         if let Some(mut drag) = self.drag.take() {
@@ -397,7 +451,7 @@ impl Solving {
 
     /// The outermost document that would hear of the drag where the pointer is, and where it is in that.
     fn under_drag(&self) -> Option<(Root, [f64; 2])> {
-        let drag = self.drag.as_ref()?;
+        let drag = self.drag.as_ref().filter(|drag| drag.outside.is_none())?;
         let at = [drag.at.at.0, drag.at.at.1];
         let is_in = |root: Root, at: [f64; 2]| {
             let size = self.size_of(root).map(f64::from);
@@ -589,9 +643,15 @@ impl Solving {
 
     /// The button was let go, and what is under the pointer said what that does.
     fn drops(&mut self) {
-        let Some(drag) = self.drag.take() else {
+        let Some(mut drag) = self.drag.take() else {
             return;
         };
+        if let Some(does) = drag.outside {
+            (drag.effect, drag.is_nowhere) = (does, false);
+            if let Some(over) = drag.over.take() {
+                self.leaves(over, &drag.at);
+            }
+        }
         if let Some(over) = drag.over {
             if drag.effect == 0 || drag.is_nowhere {
                 self.leaves(over, &drag.at);

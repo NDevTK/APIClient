@@ -23,10 +23,24 @@ struct Source {
     /// The window that it drags over, and who hears the messages for that.
     to: Window,
     proxy: Window,
+    /// Which window its messages name: Chromium's browsers name the proxy.
+    named: Window,
 }
 
 /// The form that is sent in parts, a byte each.
 const PARTED: &str = "text/html";
+
+/// The window of this title.
+pub fn window(server: &RustConnection, root: Window, title: &str) -> Window {
+    let all = server.query_tree(root).expect("sent").reply();
+    let name = |of| {
+        let asked = server.get_property(false, of, AtomEnum::WM_NAME, AtomEnum::ANY, 0, 64);
+        let named = asked.expect("sent").reply();
+        named.is_ok_and(|of| of.value == title.as_bytes())
+    };
+    let mut all = all.expect("the windows").children.into_iter();
+    all.find(|of| name(*of)).expect("a window of the title")
+}
 
 impl Source {
     fn atom(&self, name: &str) -> Atom {
@@ -37,14 +51,7 @@ impl Source {
     fn over(title: &str) -> Source {
         let (server, screen) = x11rb::connect(None).expect("an X server");
         let root = server.setup().roots[screen].root;
-        let all = server.query_tree(root).expect("sent").reply();
-        let name = |of| {
-            let asked = server.get_property(false, of, AtomEnum::WM_NAME, AtomEnum::ANY, 0, 64);
-            let named = asked.expect("sent").reply();
-            named.is_ok_and(|of| of.value == title.as_bytes())
-        };
-        let mut all = all.expect("the windows").children.into_iter();
-        let to = all.find(|of| name(*of)).expect("a window of the title");
+        let to = window(&server, root, title);
         let own = server.generate_id().expect("a number");
         let (class, aux) = (WindowClass::INPUT_OUTPUT, CreateWindowAux::new());
         let made = server.create_window(0, own, root, 0, 0, 1, 1, 0, class, 0, &aux);
@@ -55,6 +62,7 @@ impl Source {
             own,
             to,
             proxy: to,
+            named: to,
         };
         let proxy = source.words(to, "XdndProxy");
         source.proxy = *proxy.first().expect("the window has a proxy");
@@ -73,7 +81,7 @@ impl Source {
     }
 
     fn says(&self, name: &str, data: [u32; 5]) {
-        let of = ClientMessageEvent::new(32, self.to, self.atom(name), data);
+        let of = ClientMessageEvent::new(32, self.named, self.atom(name), data);
         let sent = self
             .server
             .send_event(false, self.proxy, EventMask::NO_EVENT, of);
@@ -194,7 +202,8 @@ fn carries(heard: &mut Heard, what: &str, wanted: &Option<Carried>) {
 
 /// Files go over the window of this title and away, and a link falls on it.
 pub fn falls(title: &str, heard: &mut Heard) {
-    let source = Source::over(title);
+    let mut source = Source::over(title);
+    source.named = source.proxy;
     let files = [(
         "text/uri-list",
         b"file:///tmp/a%20b\r\nfile:///c\r\n".to_vec(),
@@ -215,8 +224,14 @@ pub fn falls(title: &str, heard: &mut Heard) {
     heard.until("at the pointer's place", moved((40.0, 50.0)));
     source.moves(60, 70);
     heard.until("and go with it", moved((60.0, 70.0)));
+    let answer = source.hears("XdndStatus");
+    assert_eq!(
+        answer[0], source.proxy,
+        "who asked is answered by the name that it gave"
+    );
     source.says("XdndLeave", [source.own, 0, 0, 0, 0]);
     carries(heard, "until they are elsewhere", &None);
+    source.named = source.to;
     let link = "https://a.test/\nA page"
         .encode_utf16()
         .flat_map(u16::to_ne_bytes);

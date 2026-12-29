@@ -41,7 +41,8 @@ const FRAME = `<!doctype html>${STYLE}<div id=a draggable=true>A</div><div id=b>
 const TAKES = 'does = { dragover(e) { if (e.target.id === "b") e.preventDefault(); } }';
 const MOVES = 'does = { dragstart(e) { e.dataTransfer.setData("text/plain", "mine"); e.dataTransfer.setData("x/y", "z"); e.dataTransfer.effectAllowed = "copyMove"; }, dragover(e) { if (e.target.id === "b") { e.preventDefault(); e.dataTransfer.dropEffect = "move"; } }, drop(e) { e.preventDefault(); } }';
 const ACROSS = 'if (own === "page") document.querySelector("iframe").src = "http://b.test:" + location.port + "/f?takes"';
-/* What the page is told first, and then the ways of the pointer: places, DOWN and UP, and what it has from outside by CARRIES until FALLS. */
+/* What the page is told first, and then the ways of the pointer: places, DOWN and UP, what it has from outside by CARRIES until FALLS, and OUTSIDE where
+ * another program has what the page has dragged, and would do this with it, until one that names nothing. */
 const CASES = {
   near: ['', [[40, 40], 'DOWN', [42, 40], [43, 42], 'UP']],
   nobody: ['', [[40, 40], 'DOWN', [50, 45], [150, 50], [210, 50], [220, 50], [395, 50], [400, 50], 'UP', [405, 60]]],
@@ -81,6 +82,8 @@ const CASES = {
   link_to_strip: ['', [[40, 130], 'DOWN', [50, 130], [500, -64], 'UP']],
   link_to_tab: ['', [[40, 130], 'DOWN', [50, 130], [120, -64], 'UP']],
   files_leave: [TAKES, ['CARRIES one.txt', [40, 40], [210, 40], 'CARRIES']],
+  goes_out: [MOVES, [[40, 40], 'DOWN', [50, 45], [210, 50], 'OUTSIDE copy', 'UP']],
+  comes_back: [MOVES, [[40, 40], 'DOWN', [50, 45], [210, 50], 'OUTSIDE copy', 'OUTSIDE', [220, 50], [225, 50], 'UP']],
   gives_up: [TAKES, [[40, 40], 'DOWN', [50, 45], [210, 50], [220, 50], 'ESCAPE', 'UP', [230, 60]]],
 };
 /* What the host alone says by one step or by all, where Chrome has not the like. On Windows a drag that stands still is told again soon, and falls with no button
@@ -94,6 +97,8 @@ const ALONE = {
   links_to_strip: ['"FALLS"', 'page asks for it from site none, undefined'],
   link_to_strip: ['"UP"', 'page asks for it from site undefined, undefined'],
   link_to_tab: ['"UP"', 'page asks for it from site undefined, undefined'],
+  goes_out: ['"UP"', 'page dragend a 210,50 0 copyMove|copy|text/plain+x/y|string text/plain +string x/y ||  false, page pointerover b, page mouseout a, page mouseover b, page pointermove b, page mousemove b'],
+  comes_back: ['"UP"', 'page drop b 225,50 1 copyMove|move|text/plain+x/y|string text/plain +string x/y ||mine  true, page dragend a 225,50 0 copyMove|move|text/plain+x/y|string text/plain +string x/y ||  false, page pointerover b, page mouseout a, page mouseover b, page pointermove b, page mousemove b'],
   files_leave: [null, `page dragenter a, page dragover a, page dragenter b, page dragleave a, ${IS_WINDOWS ? 'page dragover b, ' : ''}page dragleave b`],
 };
 const names = Object.keys(CASES).filter((name) => !args.only || args.only.split(',').includes(name));
@@ -132,9 +137,9 @@ async function drives({ opens, does, names }) {
       await does(step);
       await nap(250);
       for (const end = Date.now() + LATE; said.length === count && Date.now() < end;) await nap(50);
-      // Of a drag that is under way its source hears the end.
+      // Of a drag that is under way its source hears the end, but for one that is gone, since its tab took the link.
       const has = (kind) => said.some(([, line]) => line.split(' ')[1] === kind);
-      if (step === 'UP' && has('drag')) {
+      if (step === 'UP' && has('drag') && name !== 'link_to_tab') {
         for (const end = Date.now() + ENDS; !has('dragend') && Date.now() < end;) await nap(100);
         if (!has('dragend')) said.push([Date.now(), `page: no dragend within ${ENDS / 1000} s of the button`, at]);
       }
@@ -210,7 +215,7 @@ async function hosts() {
       own.ended = new Promise((r) => own.on('close', (code, signal) => r(signal ?? String(code))));
       host = own;
     },
-    does: (step) => host.stdin.write(`${Array.isArray(step) ? `move ${step[0]} ${step[1] + TOP}` : step.startsWith('CARRIES') ? ['carries', ...parts(step).flat()].join(' ') : { ESCAPE: 'key Escape Escape 27', ENTER: 'key Enter Enter 13 \\r', DOWN: 'press', UP: 'release', FALLS: 'fall' }[step]}\n`),
+    does: (step) => host.stdin.write(`${Array.isArray(step) ? `move ${step[0]} ${step[1] + TOP}` : step.startsWith('CARRIES') ? ['carries', ...parts(step).flat()].join(' ') : step.startsWith('OUTSIDE') ? step.toLowerCase() : { ESCAPE: 'key Escape Escape 27', ENTER: 'key Enter Enter 13 \\r', DOWN: 'press', UP: 'release', FALLS: 'fall' }[step]}\n`),
   });
   await ends();
   rmSync(profile, { recursive: true, force: true });
