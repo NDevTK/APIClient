@@ -70,6 +70,9 @@ pub(crate) struct Answered {
     pub question: u32,
     /// Where in the page's code it was asked.
     pub place: (u32, u32),
+    /// How much the page had done by then, for the check that a path which is made again goes the same way.
+    #[cfg(debug_assertions)]
+    pub work: u64,
     pub answer: bool,
 }
 
@@ -278,6 +281,8 @@ impl Way {
         way.answers = self.answers.with(Answered {
             question,
             place,
+            #[cfg(debug_assertions)]
+            work: self.work,
             answer: yes,
         });
         if given {
@@ -538,6 +543,8 @@ impl Way {
                 self.answers.with(Answered {
                     question,
                     place,
+                    #[cfg(debug_assertions)]
+                    work: self.work,
                     answer: false,
                 })
             },

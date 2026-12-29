@@ -250,6 +250,9 @@ pub(crate) struct Requests {
     page: Option<Open>,
     /// Those of which it knows that they did not leave.
     unsent: Trail<Open>,
+    /// The last moment until which an agent computed while no answer came: none that is known later has one before it, or a path that is made again
+    /// would have it sooner than this one had.
+    passed: Option<f64>,
     pub given: Trail<Given>,
     pub count: u32,
 }
@@ -852,6 +855,7 @@ impl Explorer<'_> {
             false => had.or_else(|| self.next_answer(here)),
         };
         let Some(given) = next.filter(|given| given.at <= until) else {
+            here.way.requests.passed = Some(until);
             return;
         };
         match had {
@@ -866,7 +870,7 @@ impl Explorer<'_> {
         let is_composing = here.way.composing.of.is_some();
         let of = &mut here.way.requests;
         let entries = &self.network.entries;
-        let mut unsent = of.unsent.clone();
+        let (mut unsent, passed) = (of.unsent.clone(), of.passed);
         let mut next: Option<Given> = None;
         of.open.retain(|open| {
             let of = &entries[open.entry as usize];
@@ -874,6 +878,7 @@ impl Explorer<'_> {
                 let now = self.pages.time_of(&self.world, open.id);
                 let came = open.at + took;
                 let at = came.max(now);
+                let at = passed.map_or(at, |passed| at.max(passed.next_up()));
                 if next.is_none_or(|next| came < next.came) {
                     let is_none = false;
                     next = Some(Given {
