@@ -632,6 +632,18 @@ impl Tree {
         at
     }
 
+    /// Gives back the room that was made for more, once the text is read: the tree stays as long as the page does.
+    pub fn close(&mut self) {
+        self.nodes.shrink_to_fit();
+        self.places.shrink_to_fit();
+        self.lists.shrink_to_fit();
+        self.scopes.shrink_to_fit();
+        self.bindings.shrink_to_fit();
+        self.functions.shrink_to_fit();
+        self.classes.shrink_to_fit();
+        self.regexps.shrink_to_fit();
+    }
+
     /// The binding that a declaration's name is.
     pub fn declared(&self, at: At) -> Option<u32> {
         match self.node(at) {
