@@ -446,7 +446,7 @@ impl Explorer<'_> {
             let kind = source.tree.functions[number as usize].kind;
             !matches!(kind, Script | Module | Eval | Fields | Statics)
         };
-        !self.called.contains(&code) && !self.known.contains(&code) && is_function()
+        !self.is_called(code) && !self.known.contains(&code) && is_function()
     }
 
     /// These were found in the world of this base.
@@ -550,7 +550,8 @@ impl Explorer<'_> {
                 unreachable!("it waits to be called");
             };
             // Another path may have called it meanwhile.
-            if !self.called.contains(&waits.closure.code) {
+            if !self.is_called(waits.closure.code) {
+                self.uncalled.inside.alone.remove(&waits.closure.code);
                 break (why, place, waits);
             }
             if let For::Beside { misses, is_behind } = why {
@@ -627,7 +628,8 @@ impl Explorer<'_> {
             return;
         }
         let called = here.way.called().expect("just seen");
-        if called.inside.is_some() {
+        if let Some((code, _)) = &called.inside {
+            self.uncalled.inside.alone.remove(code);
             let arm = self.queue.arm(called.to());
             self.queue.has_asked(arm);
             return self.waits_to_call();
