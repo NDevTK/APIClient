@@ -22,14 +22,14 @@ const { origin, step, area, holds, ends } = await scripted(args.host, (pathname,
   const named = `http://localhost%20%20:x@${host}/named`;
   const page = { '/': first, '/named': `<!doctype html><title>x</title><body>${link(0, `location = '${named}'; void 0`)}<script>${says} says('named', document.referrer.split('/').pop())</script>`, '/opens': link(0, "open('/plain', '_blank', 'popup,width=300,height=400'); void 0"), '/plain': `<!doctype html><title>x</title><script>${says} says('plain')</script>` }[pathname];
   res.writeHead(page ? 200 : 204, { 'content-type': 'text/html' }).end(page);
-}, ['--host-resolver-rules', 'MAP * 127.0.0.1']);
+}, ['--host-resolver-rules', 'MAP * 127.0.0.1'], { size: [1000, 800] });
 const slow = origin.replace('127.0.0.1', 'localhost') + '/slow';
 // Without the sign beside it, which says that something loads.
 const BAR = [130, MIDDLE - 14, 700, MIDDLE + 18], POPUP = [0, 0, 500, 26];
 const T = 'key t KeyT 84';
 const enter = [...type(slow), 'key Enter Enter 13 \\r', 'wait 700'];
 
-await step('the page is there', ['resize 1000 800'], ['there']);
+await step('the page is there', [], ['there']);
 const own = await area(['drawn'], BAR);
 await step('it goes to another page', click(200, TOP + 550), ['named ']);
 const named = await area(['drawn'], BAR);
