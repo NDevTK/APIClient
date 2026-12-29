@@ -418,6 +418,8 @@ pub struct Web {
     pub drop_writes: Machine,
     /// `fullscreen::answers`.
     pub screen_answers: Machine,
+    /// `fullscreen::settles`.
+    pub screen_settles: Machine,
     /// `keys::had_ping`.
     pub had_ping: Machine,
     /// `observer::notify` and `timeline::notify`.
@@ -1217,6 +1219,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let drag_scrolls = machine(&mut tables, "drag_scrolls", 0, crate::drag::scrolls_on);
     let drop_writes = machine(&mut tables, "drop_writes", 3, crate::editing::drop::writes);
     let screen_answers = machine(&mut tables, "screen_answers", 1, crate::fullscreen::answers);
+    let screen_settles = machine(&mut tables, "screen_settles", 2, crate::fullscreen::settles);
     let had_ping = machine(&mut tables, "had_ping", 1, crate::keys::had_ping);
     let notify = machine(&mut tables, "notify", 5, crate::observer::notify);
     let arrived = machine(&mut tables, "arrived", 1, module::arrived);
@@ -1832,6 +1835,7 @@ pub fn tables(is_asked: bool) -> Tables {
         drag_scrolls,
         drop_writes,
         screen_answers,
+        screen_settles,
         had_ping,
         notify,
         observe,
