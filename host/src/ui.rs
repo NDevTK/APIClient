@@ -19,6 +19,7 @@ use apiclient_window::{
 
 use crate::confirmation::{Answer, Confirmation, Shown as Confirming};
 use crate::context_menu::{self, Came};
+use crate::drag_picture::{DragPicture, Seen};
 use crate::edit_line::Field;
 use crate::embeds::TabView;
 use crate::lettering::{Sheet, plain};
@@ -102,6 +103,8 @@ pub struct Link {
     pub say: Says,
     /// Has the pointer look so over the page or the panel.
     pub point: Box<dyn Fn(Area, Cursor) + Send>,
+    /// What is dragged, or nothing any more.
+    pub drags: Box<dyn Fn(Option<Seen>) + Send>,
     /// Brings the window to the person's front.
     pub raise: Box<dyn Fn() + Send>,
     /// Gives it the whole screen, or as much as it had before.
@@ -132,6 +135,7 @@ enum Told {
     Texts(Writer, Option<Picture>),
     Picks(Option<Offer>),
     Menu(context_menu::Offer),
+    Drags(Option<Seen>),
     Gone(Root),
     /// The page of this document is shown by another window from now on, which takes what is here of it.
     Hands(Root, Takes),
@@ -188,6 +192,8 @@ pub struct Ui {
     origin: (f64, f64),
     confirming: Option<Confirming>,
     menu: Option<context_menu::Open>,
+    /// What is dragged: its picture, once the window was painted since that was said.
+    drags: Option<Result<DragPicture, Seen>>,
     frame: Frame,
     /// The pointer on the window's own frame.
     hold: Hold,
@@ -256,6 +262,7 @@ pub fn ends(
         origin: (0.0, 0.0),
         confirming: None,
         menu: None,
+        drags: None,
         frame: Frame::default(),
         hold: Hold::default(),
         pointed: None,
@@ -280,7 +287,7 @@ pub fn ends(
     let (hands, takes) = (teller(), teller());
     let (raises, fills) = (window.clone(), window.clone());
     let (stands, names) = (window.clone(), window.clone());
-    let (menus, drawn) = (teller(), teller());
+    let (menus, drawn, drags) = (teller(), teller(), teller());
     let link = Link {
         show: Box::new(move |shown| shows(Told::Shows(shown))),
         show_page: Box::new(move |picture| pictures(Told::Page(picture))),
@@ -294,6 +301,7 @@ pub fn ends(
         is_drawn: Box::new(move |root, number, frame| drawn(Told::Drawn(root, number, frame))),
         say: Box::new(move |text| says(Told::Says(text))),
         point: Box::new(move |over, cursor| cursors(Told::Cursor(over, cursor))),
+        drags: Box::new(move |of| drags(Told::Drags(of))),
         raise: Box::new(move || {
             raises.raise();
         }),
@@ -545,7 +553,7 @@ impl Ui {
             self.point(&input);
         }
         if let Input::PointerMoved { .. } = input {
-            return false;
+            return self.drags.is_some();
         }
         if self.confirming.is_some() {
             self.confirm(input);
@@ -1093,6 +1101,10 @@ impl Shell for Ui {
                 }
                 Told::Picks(offer) => self.is_picked(offer),
                 Told::Menu(offer) => self.opens_menu(offer),
+                Told::Drags(of) => {
+                    self.is_other |= self.drags.is_some();
+                    self.drags = of.map(Err);
+                }
                 Told::Gone(root) => {
                     self.is_other |= self.front.is_some_and(|front| front == root);
                     let is_its = |_: &Root, of: &mut TabView| of.page.root() == Some(root);
@@ -1153,7 +1165,7 @@ impl Shell for Ui {
         let is_covered = shown.is_some_and(|(_, screen)| screen.covers());
         let has_last = has_last && !std::mem::take(&mut self.is_other);
         let has_last = has_last && self.confirming.is_none() && !is_covered;
-        let has_last = has_last && self.menu.is_none();
+        let has_last = has_last && self.menu.is_none() && self.drags.is_none();
         self.lay_out(width, height);
         if !std::mem::replace(&mut self.is_painted, true) {
             self.act(PersonAct::Painted);
@@ -1190,6 +1202,14 @@ impl Shell for Ui {
                 };
                 sheet.draw(target, width, whole);
             }
+        }
+        if let Some(Err(of)) = &self.drags {
+            let cut = DragPicture::cut(target, width as usize, self.places[0], *of);
+            self.drags = cut.map(Ok);
+        }
+        if let Some(Ok(picture)) = &self.drags {
+            picture.paint(target, width as usize, self.pointer);
+            self.is_other = true;
         }
         if let Some((_, screen)) = self.shown.as_ref().filter(|_| is_covered) {
             screen.paint_over(target, self.places[0]);
