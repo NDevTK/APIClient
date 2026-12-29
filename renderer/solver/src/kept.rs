@@ -2,7 +2,7 @@
 
 use crate::explorer::{Explorer, Here, Item, Waiting};
 use crate::fact::{Outside, Said, said};
-use crate::network::{MADE, Made};
+use crate::network::{Given, MADE, Made};
 use crate::queue::{Rank, To};
 use crate::sources::{Read, Source};
 use crate::stand::Stand;
@@ -45,6 +45,10 @@ pub(crate) struct Visitor {
 }
 
 impl Visitor {
+    pub fn leads(self) -> bool {
+        self.leads
+    }
+
     /// It had a turn of so much work.
     pub fn goes_on(&mut self, work: u64, brings: bool) {
         *self = match brings {
@@ -84,6 +88,10 @@ pub(crate) struct Kept {
     others: BTreeMap<(u64, u64), Box<Waiting>>,
     count: u64,
     has_begun: bool,
+    /// Whether one of these began where the server refused the visit something.
+    was_let_in: bool,
+    /// Whether the page of the one that leads was drawn, so that somebody could do something there.
+    pub has_stood: bool,
     turns: u32,
     /// The answers that one of these went on with beside another: where in the code each was asked for, and of which member.
     parted: HashSet<((u32, u32), Option<Name>, bool)>,
@@ -100,6 +108,19 @@ impl Kept {
             self.count += 1;
             self.others.insert((of.place(), self.count), path);
         }
+    }
+
+    /// This one leads, unless the page of another was drawn.
+    fn begins(&mut self, mut path: Box<Waiting>) {
+        let leads = !self.has_stood;
+        if leads && let Some(mut other) = self.leader.take() {
+            let of = other.rank.visitors.as_mut();
+            of.expect("it is one of the visitor's").leads = false;
+            self.put(other);
+        }
+        let of = path.rank.visitors.as_mut();
+        of.expect("it is one of the visitor's").leads = leads;
+        self.put(path);
     }
 
     /// Whether none of these went on with this answer there yet. Another that would, and differs from the one that did by what it was asked before,
@@ -254,6 +275,27 @@ impl Explorer<'_> {
         if has_all {
             self.finds_item(&mut here.way, source, Text::from(MADE));
         }
+    }
+
+    /// The server refuses the visit what it asked for with its credentials, for the first time. Who signed in differs from the visit from here on
+    /// and not before, so another path goes on from here with a reply that is made up, and does not do again what the page did until now. A page
+    /// that asks its storage alone who is there has no such place, and there the read of an item is it: see [`Explorer::may_have`].
+    pub(crate) fn is_let_in(&mut self, here: &Here, given: Given) {
+        if std::mem::replace(&mut self.kept.was_let_in, true) {
+            return;
+        }
+        let other = self.world.fork();
+        let mine = self.world.switch(other);
+        let mut way = here.way.clone();
+        way.printed = self.pages.interpreter.printed.clone();
+        way.is_kept = true;
+        self.gives(&mut way, given);
+        self.pages.waits_again(&mut self.world);
+        let other = self.world.switch(mine);
+        let rank = Rank::of_visitor(Visitor::default(), &way);
+        let mut path = Waiting::at(Stand::at(other, way));
+        path.rank = rank;
+        self.kept.begins(path.into());
     }
 
     /// The path has an item in the storage that the visit has not.

@@ -956,6 +956,16 @@ impl Explorer<'_> {
         self.queue.put(Item::World(path.into()));
     }
 
+    /// Fetch §4.6 "HTTP-network-or-cache fetch": whether the request at this place has "includeCredentials".
+    fn has_credentials(&self, entry: u32) -> bool {
+        let sent = &self.network.entries[entry as usize].sent;
+        match sent.credentials {
+            "include" => true,
+            "same-origin" => self.is_own(&sent.address),
+            _ => false,
+        }
+    }
+
     /// The path has the answer that is next. Beside one that has an error of the network where a script reads the reply another goes on with
     /// one that is made up, as beside one whose request did not leave: what the page does with a reply is to be seen all the same.
     fn has_answer(&mut self, here: &mut Here, given: Given) {
@@ -977,6 +987,11 @@ impl Explorer<'_> {
             let is_made = true;
             return self.give_answer(here, Given { is_made, ..given });
         }
+        let is_asked = is_refused && !has_failed && self.has_credentials(given.open.entry);
+        if is_asked && is_first && here.is_visits() && self.person.is_none() {
+            let is_made = true;
+            self.is_let_in(here, Given { is_made, ..given });
+        }
         let is_free = here.aim.is_none() && here.way.given() == 0;
         if has_failed && is_free && is_first {
             let is_made = true;
@@ -989,7 +1004,7 @@ impl Explorer<'_> {
         self.gives(&mut here.way, given);
     }
 
-    fn gives(&mut self, way: &mut Way, given: Given) {
+    pub(crate) fn gives(&mut self, way: &mut Way, given: Given) {
         let of = &mut way.requests;
         of.given = of.given.with(given);
         of.count += 1;
