@@ -246,7 +246,7 @@ impl Resolver {
             };
             self.now = None;
             let (own, pseudo) = split(rules, found);
-            let asked = Cell::new(pseudo.as_ref().is_some_and(|all| may_ask(rules, all)));
+            let asked = Cell::new(false);
             let subject = Subject {
                 rules,
                 of,
@@ -261,6 +261,7 @@ impl Resolver {
             };
             let made = maker.each(&subject, passed.as_ref());
             self.round.began(next, &made.plain);
+            let asks = asked.get() || may_ask(rules, &pseudo, &made.style);
             let entry = Entry {
                 style: made.style,
                 plain: made.plain,
@@ -272,7 +273,7 @@ impl Resolver {
                 depth,
                 states: self.states(rules, of, next),
                 placed: made.placed,
-                asks: asked.get(),
+                asks,
             };
             self.entries.entry(next, || entry);
         }
@@ -888,13 +889,14 @@ impl Maker {
     }
 }
 
-/// Whether one of the rules of pseudo-elements, which are made each time that they are asked for, may ask for something of a container.
-pub(crate) fn may_ask(rules: &Scopes, found: &[Found]) -> bool {
-    let is_one = |found: &Found| {
-        let rules = rules.get(found.set);
-        rules.has_container_units || rules.asks_containers()
-    };
-    found.iter().any(is_one)
+/// Whether one of the rules for the pseudo-elements of an element with this style, which are made each time that they are asked for, may ask for
+/// something of a container.
+pub(crate) fn may_ask(rules: &Scopes, found: &Option<Arc<[Found]>>, style: &Style) -> bool {
+    let mut found = found.iter().flat_map(|all| all.iter());
+    found.any(|found| {
+        let rule = rules.get(found.set).get(found.rule);
+        rule.expect("it was found").may.asks(style)
+    })
 }
 
 /// What tells the rules from all others as long as `held` has theirs.

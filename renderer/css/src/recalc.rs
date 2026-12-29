@@ -1260,7 +1260,7 @@ impl Resolver {
             (old.rules.clone(), old.pseudo.clone())
         };
         work.charge(8);
-        let asked = Cell::new(pseudo.as_ref().is_some_and(|all| may_ask(rules, all)));
+        let asked = Cell::new(false);
         let subject = Subject {
             rules,
             of,
@@ -1330,6 +1330,7 @@ impl Resolver {
             true => self.states(rules, of, r),
             false => old.states.clone(),
         };
+        let asks = asked.get() || may_ask(rules, &pseudo, &style);
         let entry = self.entries.entry(r, || unreachable!("it is there"));
         *entry = Entry {
             style,
@@ -1339,7 +1340,7 @@ impl Resolver {
             rules: own,
             placed,
             states,
-            asks: asked.get(),
+            asks,
             ..old
         };
         Poll::Ready(())
