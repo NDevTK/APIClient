@@ -9,7 +9,8 @@ use crate::given::Given;
 use crate::member::{Built, NEW, does, thread, web};
 use crate::request::{self, Use};
 use crate::style::tokenized;
-use crate::{exception, frames, geometry, platform, player, rendering, tasks, view};
+use crate::watched::{self, Watched};
+use crate::{exception, frames, geometry, platform, player, rendering, tasks, view, vitals};
 use renderer_base::hash::Seeded;
 use renderer_css::numeric::Unit;
 use renderer_css::token::Kind as Token;
@@ -23,14 +24,15 @@ use renderer_js::machine::{Next, OWN, Step};
 use renderer_js::need;
 use renderer_js::object::{ObjectValue, Row};
 use renderer_js::text;
+use renderer_layout::fresh::Sees;
 use renderer_layout::lines::Faces;
 use renderer_layout::shape;
 use renderer_layout::style::{Overflow, word};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The cells of an observer's `Row`: its callback, `root`, the margins of the root and of what scrolls, each a `Row` of its numbers and
-/// one of which of them are shares, the texts of both, a `Row` of the thresholds, `delay`, `trackVisibility`, its registrations and its
-/// queued entries.
+/// one of which of them are shares, the texts of both, a `Row` of the thresholds, `delay`, `trackVisibility`, its registrations, which are
+/// `Watched`, and a `Row` of its queued entries.
 const CALLBACK: u32 = 0;
 const ROOT: u32 = 1;
 const ROOT_MARGIN: u32 = 2;
@@ -42,6 +44,8 @@ const DELAY: u32 = 7;
 const TRACKS: u32 = 8;
 const TARGETS: u32 = 9;
 const QUEUE: u32 = 10;
+/// See `watched::number`.
+const NUMBER: u32 = 11;
 
 /// Those of an "IntersectionObserverRegistration": the element, "previousThresholdIndex" and "lastUpdateTime".
 const TARGET: u32 = 0;
@@ -185,7 +189,8 @@ fn new(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let kept = row(call.mem, thresholds.into_iter().map(Value::number));
     let texts = [0, 1].map(|i: usize| text::of_str(call.mem, &margin_text(&margins[i])));
     let margins = [0, 1].map(|i: usize| keep_margin(call.mem, &margins[i]));
-    let [targets, queue] = [(); 2].map(|()| row(call.mem, []));
+    let (targets, queue) = (Watched::new(call.mem).value(), row(call.mem, []));
+    let number = watched::number(call.interpreter, call.mem);
     let cells = [
         call.given(0),
         root,
@@ -198,6 +203,7 @@ fn new(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
         tracks,
         targets,
         queue,
+        number,
     ];
     let state = row(call.mem, cells);
     let home = Home::IntersectionObserver;
@@ -205,34 +211,37 @@ fn new(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     platform::made(call, r)
 }
 
-/// Gives an observer these registrations. One without any is watched for no longer. Chrome 159 drops what waits for the callback of a
-/// target that is no longer observed.
-fn watch(interpreter: &Interpreter<'_>, mem: &mut Mem, observer: Value, targets: &[Value]) {
-    let kept = Row::at(cell(mem, state(mem, observer), TARGETS));
-    let list = List::default().extend(mem, targets.iter().copied());
-    mem.edit(kept).cells = list;
-    let queue = Row::at(cell(mem, state(mem, observer), QUEUE));
-    let mut waiting = all(mem, *mem.get(queue).cells);
-    let of_entry = |mem: &Mem, of: &Value| cell(mem, state(mem, *of), ENTRY_TARGET);
-    let is_left = |of: &Value| {
-        let target = of_entry(mem, of);
-        targets.iter().any(|of| cell(mem, *of, TARGET) == target)
+/// Takes a target out, or with none all of them. An observer without any is watched for no longer. Chrome 159 drops what waits for the
+/// callback of a target that is no longer observed.
+fn unwatch(interpreter: &Interpreter<'_>, mem: &mut Mem, observer: Value, target: Option<Value>) {
+    let kept = state(mem, observer);
+    let targets = Watched::at(cell(mem, kept, TARGETS));
+    let is_gone = match target {
+        Some(target) => targets.remove(mem, target),
+        None => !targets.is_empty(mem),
     };
+    if !is_gone {
+        return;
+    }
+    let queue = Row::at(cell(mem, kept, QUEUE));
+    let mut waiting = all(mem, *mem.get(queue).cells);
     let count = waiting.len();
-    waiting.retain(is_left);
+    waiting.retain(|of| {
+        let of_entry = cell(mem, state(mem, *of), ENTRY_TARGET);
+        target.is_some_and(|target| of_entry != target)
+    });
     if waiting.len() < count {
         let waiting = List::default().extend(mem, waiting);
         mem.edit(queue).cells = waiting;
     }
-    let r = rendering::of(interpreter, mem);
-    let mut observers = all(mem, *mem.get(r).crossings);
-    match observers.iter().position(|of| *of == observer) {
-        None if !targets.is_empty() => observers.push(observer),
-        Some(at) if targets.is_empty() => drop(observers.remove(at)),
-        _ => return,
+    if target.is_none() {
+        targets.clear(mem);
     }
-    let observers = List::default().extend(mem, observers);
-    mem.edit(r).crossings = observers;
+    if targets.is_empty(mem) {
+        let (r, number) = (rendering::of(interpreter, mem), cell(mem, kept, NUMBER));
+        let all_of = watched::note(mem, mem.get(r).crossings, (observer, number), false);
+        mem.edit(r).crossings = all_of;
+    }
 }
 
 fn part<const PART: u32>(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
@@ -263,29 +272,30 @@ pub const OBSERVER: &[Built] = &[
     does("delay", part::<DELAY>),
     does("trackVisibility", part::<TRACKS>),
     does("observe", |call| {
-        let mut targets = rows(call.mem, call.this, TARGETS);
-        let target = call.given(0);
-        if targets
-            .iter()
-            .any(|of| cell(call.mem, *of, TARGET) == target)
-        {
+        let (target, observer) = (call.given(0), call.this);
+        let kept = state(call.mem, observer);
+        let targets = Watched::at(cell(call.mem, kept, TARGETS));
+        if targets.has(call.mem, target) {
             return Ok(Value::UNDEFINED);
         }
         let new = [target, Value::int(-1), Value::number(f64::NEG_INFINITY)];
-        targets.push(row(call.mem, new));
-        watch(call.interpreter, call.mem, call.this, &targets);
+        let new = row(call.mem, new);
+        targets.add(call.mem, target, new);
+        let r = rendering::of(call.interpreter, call.mem);
+        let (all_of, number) = (call.mem.get(r).crossings, cell(call.mem, kept, NUMBER));
+        let all_of = watched::note(call.mem, all_of, (observer, number), true);
+        call.mem.edit(r).crossings = all_of;
         rendering::cross_again(call.interpreter, call.mem);
         rendering::ask(call.interpreter, call.mem);
         Ok(Value::UNDEFINED)
     }),
     does("unobserve", |call| {
-        let (target, mut targets) = (call.given(0), rows(call.mem, call.this, TARGETS));
-        targets.retain(|of| cell(call.mem, *of, TARGET) != target);
-        watch(call.interpreter, call.mem, call.this, &targets);
+        let target = Some(call.given(0));
+        unwatch(call.interpreter, call.mem, call.this, target);
         Ok(Value::UNDEFINED)
     }),
     does("disconnect", |call| {
-        watch(call.interpreter, call.mem, call.this, &[]);
+        unwatch(call.interpreter, call.mem, call.this, None);
         Ok(Value::UNDEFINED)
     }),
     does("takeRecords", |call| {
@@ -567,6 +577,15 @@ pub fn comes_near(s: &mut Step<'_, '_>) -> Next {
     Next::Return(Value::UNDEFINED)
 }
 
+/// A box or the window was scrolled, which `fresh` does not find: the next look is at all targets.
+pub fn is_scrolled(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    rendering::cross_again(interpreter, mem);
+    let own = vitals::of(interpreter, mem);
+    if mem.get(own).names[2] != 0.0 {
+        mem.edit(own).names[2] = 0.0;
+    }
+}
+
 /// §3.2.10 "run the update intersection observations steps", of a frame.
 pub fn crossed(s: &mut Step<'_, '_>) -> Next {
     if rendering::is_crossed(s.interpreter, s.mem) {
@@ -577,7 +596,20 @@ pub fn crossed(s: &mut Step<'_, '_>) -> Next {
     let all_of = rendering::of(s.interpreter, s.mem);
     let now = tasks::now(s.interpreter, s.mem);
     let (mut is_told, mut known) = (false, Left::default());
-    for observer in all(s.mem, *s.mem.get(all_of).crossings) {
+    // A target is found as it was as long as nothing of it, of what is around it and of the root is another.
+    let own = vitals::of(s.interpreter, s.mem);
+    let name = s.mem.get(own).names[2];
+    let mut before = thread(s.interpreter).looks.take(name);
+    let fresh = boxes::view(s.interpreter, s.mem, &styled, |view| {
+        let found = view.map(|view| before.fresh(view.laid(), Sees::All).0);
+        let found = found.unwrap_or_default().into_iter();
+        found
+            .map(|of| of.of)
+            .collect::<HashSet<Ref<Node>, Seeded>>()
+    });
+    let name = thread(s.interpreter).looks.keep(before);
+    s.mem.edit(own).names[2] = name;
+    for observer in watched::observers(s.mem, s.mem.get(all_of).crossings) {
         let kept = state(s.mem, observer);
         let root = node::of_value(cell(s.mem, kept, ROOT));
         let root = root.some().filter(|r| !s.mem.get(*r).is_a(Kind::Document));
@@ -595,7 +627,7 @@ pub fn crossed(s: &mut Step<'_, '_>) -> Next {
                 .collect(),
         };
         let delay = number(s.mem, kept, DELAY);
-        let mut targets = rows(s.mem, observer, TARGETS);
+        let mut targets = Watched::at(cell(s.mem, kept, TARGETS)).all(s.mem);
         let count = targets.len();
         targets.retain(|of| now - number(s.mem, *of, UPDATED) >= delay);
         if targets.len() < count {
@@ -603,6 +635,23 @@ pub fn crossed(s: &mut Step<'_, '_>) -> Next {
             rendering::ask(s.interpreter, s.mem);
         }
         s.work.charge(targets.len() as u64);
+        // One that was passed over for its delay may have missed a change.
+        if delay == 0.0 {
+            boxes::view(s.interpreter, s.mem, &styled, |view| {
+                let Some(view) = view else {
+                    return;
+                };
+                // What has no box of its own is not among those that are found.
+                let is_same = |r: Ref<Node>| !fresh.contains(&r) && view.own(r).is_some();
+                let has_root = root.is_none_or(is_same);
+                targets.retain(|of| {
+                    let r = node::of_value(cell(s.mem, *of, TARGET));
+                    let is_new = cell(s.mem, *of, INDEX) == Value::int(-1);
+                    is_new || !(has_root && is_same(r))
+                });
+            });
+        }
+        thread(s.interpreter).looks.targets += targets.len();
         let mut faces = thread(s.interpreter).faces.take();
         let found: Vec<Seen> = boxes::view(s.interpreter, s.mem, &styled, |view| {
             let of = |of: &Value| {
@@ -685,7 +734,7 @@ pub fn tells(s: &mut Step<'_, '_>) -> Next {
         0 => {
             let r = rendering::of(s.interpreter, s.mem);
             s.mem.edit(r).is_told = 0;
-            let observers = all(s.mem, *s.mem.get(r).crossings);
+            let observers = watched::observers(s.mem, s.mem.get(r).crossings);
             let observers = row(s.mem, observers);
             s.set(ALL, observers);
             s.set_number(DONE, 0.0);

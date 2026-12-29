@@ -117,7 +117,7 @@ pub fn request(
     if asked.body.is_some() && matches!(&asked.method[..], "GET" | "HEAD") {
         return Err(format!("a body with the method {}", asked.method));
     }
-    if let Some(why) = shapes::lie(asked) {
+    if let Some(why) = shapes::lie(asked, document.sandbox) {
         let (method, address, mode) = (&asked.method, &asked.address, &asked.mode);
         return Err(format!(
             "{why}: {method} {address:?} for {:?}, {mode:?}",

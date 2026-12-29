@@ -28,7 +28,7 @@ const drag = (x, y, far) => [`move ${x} ${y}`, 'press', `move ${x + far} ${y}`];
 await step('the first page', ['resize 1000 700'], ['first loads 1000']);
 await step('a frame of the system leaves the strip alone', [...drag(GRIP, 18, 20), 'release', ...click(1000 - CLOSE, 18)], [], [does('moves')]);
 await step('the browser draws its own', ['unframed'], []);
-await seen('with its buttons', ['drawn'], [[1000 - CLOSE, 17], [1000 - LARGE, 17]], '1000x700 202124 dde3ec');
+await seen('with its buttons', ['drawn'], [[1000 - CLOSE, 19], [1000 - LARGE, 19]], '1000x700 202124 d3e3fd');
 await step('the strip moves the window once it is dragged', drag(GRIP, 18, 8), [], [does('moves')]);
 await step('so far', [`move ${GRIP + 9} 18`], [does('moves')]);
 await step('a tab that is alone does so too', drag(60, 18, 20), [does('moves')]);

@@ -235,21 +235,29 @@ pub fn are_long_texts(store: &Store, mem: &Mem, compare: Compare, a: Value, b: V
     (order || x == y) && x.min(y) as usize > PIECE
 }
 
-/// How two texts stand to each other. A step asks it of short ones; of long ones the solver does, for an example.
+/// How two texts stand to each other, which their first units mostly say. A step asks it of short ones; of long ones the solver does, for an
+/// example.
 pub fn text_order(store: &Store, mem: &Mem, a: Value, b: Value) -> Ordering {
-    let (x, y) = (
-        text::len(store, mem, a) as usize,
-        text::len(store, mem, b) as usize,
-    );
-    if x.max(y) > PIECE {
-        return text::whole(store, mem, a)
-            .units()
-            .cmp(text::whole(store, mem, b).units());
+    if [a, b]
+        .iter()
+        .any(|v| text::in_pieces(store, mem, *v).is_some())
+    {
+        let [a, b] = [a, b].map(|v| text::whole(store, mem, v));
+        return a.units().cmp(b.units());
     }
+    let (x, y) = (text::len(store, mem, a), text::len(store, mem, b));
+    let common = x.min(y) as usize;
     let (mut left, mut right) = ([0; PIECE], [0; PIECE]);
-    text::read(store, mem, a, 0, &mut left[..x]);
-    text::read(store, mem, b, 0, &mut right[..y]);
-    left[..x].cmp(&right[..y])
+    for from in (0..common).step_by(PIECE) {
+        let count = PIECE.min(common - from);
+        text::read(store, mem, a, from as u32, &mut left[..count]);
+        text::read(store, mem, b, from as u32, &mut right[..count]);
+        let order = left[..count].cmp(&right[..count]);
+        if order != Ordering::Equal {
+            return order;
+        }
+    }
+    x.cmp(&y)
 }
 
 /// ECMAScript §7.2.15 IsStrictlyEqual ( x, y ).

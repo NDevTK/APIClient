@@ -374,7 +374,7 @@ fn received(
         )
     };
     let (name, value) = (part(set.name), part(set.value));
-    let name = store.intern(text::whole(store, mem, name));
+    let name = text::name(store, mem, name);
     let domain = String::from_utf8_lossy(&set.domain);
     let path = String::from_utf8_lossy(&set.path);
     let domain = match set.host_only {

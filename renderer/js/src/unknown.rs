@@ -265,6 +265,30 @@ pub fn example(mem: &Mem, v: Value) -> Option<Value> {
     known(mem, v).or_else(|| Some(mem.get(as_unknown(v)?).example).filter(|v| *v != Value::HOLE))
 }
 
+/// A value of the sort that an unknown without an example has, where the path's answers put it: a path that needs one goes on with that.
+pub fn stand_in(mem: &Mem, v: Value) -> Option<Value> {
+    match sort(mem, v)? {
+        Sort::Boolean => Some(Value::TRUE),
+        Sort::Number => {
+            let of = mem.get(as_unknown(v)?).domain.some().map(|r| mem.get(r));
+            let (low, high) = of.map_or((f64::NEG_INFINITY, f64::INFINITY), |of| (of.low, of.high));
+            let is_in = |v: &f64| low < *v && *v < high;
+            let near = [
+                1.0,
+                low.floor() + 1.0,
+                high.ceil() - 1.0,
+                (low + high) / 2.0,
+                low,
+            ];
+            near.into_iter()
+                .find(is_in)
+                .or(Some(low))
+                .map(Value::number)
+        }
+        _ => None,
+    }
+}
+
 /// An unknown out of `source`, with an example or a hole.
 pub fn from_outside(store: &Store, mem: &mut Mem, source: Name, example: Value) -> Value {
     let (r, unknown) = mem.make::<Unknown>(0);
@@ -344,10 +368,11 @@ pub fn sort(mem: &Mem, v: Value) -> Option<Sort> {
     }
 }
 
-/// Whether an operator on the value gives a number for sure: it is of a primitive sort, or a source, which holds a text or null.
+/// Whether an operator on the value gives a number for sure: it is of a primitive sort, or a source, which holds a text or null, or stands in
+/// a text of JSON, which has no BigInt.
 pub fn is_no_bigint(mem: &Mem, v: Value) -> bool {
     let is_source = as_unknown(v).is_some_and(|r| mem.get(r).source().is_some());
-    is_source || sort(mem, v).is_some()
+    is_source || spot::of(mem, v).is_some() || sort(mem, v).is_some()
 }
 
 /// The unknown whose whole text `v` is, what the path knows it to be, or `v` itself. One that need not be a text is not its own text:

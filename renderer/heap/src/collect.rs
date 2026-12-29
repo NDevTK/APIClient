@@ -11,7 +11,7 @@ use crate::mem::{Mem, PLACES, RUN_PLAIN, RUN_VALUES, run_blocks};
 use crate::packed;
 use crate::record::{Head, Kind, Record, Ref, words_as};
 use crate::stack::Stack;
-use crate::table::{BITS, Entry, Table, below, set_entry};
+use crate::table::{BITS, ENTRIES, Entry, Table, below, set_entry};
 use crate::value::Value;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -279,8 +279,14 @@ impl Sweep<'_> {
         let each = 1 << (BITS * (level - 1));
         let from = self.from / PLACES;
         let mut left = 0;
-        let entries: Vec<_> = below(&self.mem.heap.arena, unit).collect();
-        for (index, below) in entries {
+        let mut entries = [ZERO; ENTRIES];
+        for (index, below) in below(&self.mem.heap.arena, unit) {
+            entries[index] = below;
+        }
+        for (index, below) in entries.into_iter().enumerate() {
+            if below == ZERO {
+                continue;
+            }
             let block = first + index as u64 * each;
             if block + each <= from {
                 left += 1;
@@ -328,15 +334,17 @@ impl Sweep<'_> {
         }
         self.kept += 1;
         let mut whole = packed::unpack(arena, unit);
-        let dead =
-            |head: &(usize, u8, usize)| head.0 >= start && head.1 != 0 && live >> head.0 & 1 == 0;
-        let dead: Vec<_> = packed::heads(&whole).filter(dead).collect();
-        if dead.is_empty() {
-            return unit;
+        let (mut at, mut has_dead) = (0, false);
+        while let Some((_, kind, places)) = packed::head(&whole, at) {
+            if at >= start && kind != 0 && live >> at & 1 == 0 {
+                whole[at..at + places].fill(0);
+                whole[at] = Head::dead(places).word();
+                has_dead = true;
+            }
+            at += places;
         }
-        for (offset, _, places) in dead {
-            whole[offset..offset + places].fill(0);
-            whole[offset] = Head::dead(places).word();
+        if !has_dead {
+            return unit;
         }
         if arena.class(unit) != WHOLE {
             let packed = packed::pack(arena, &mut self.mem.units, &whole, arena.state(unit));

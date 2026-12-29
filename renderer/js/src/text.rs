@@ -601,6 +601,16 @@ fn own_units(store: &Store, mem: &Mem, piece: Piece, into: &mut [u16]) {
         Form::Leaf(r) => {
             let leaf = mem.get(r);
             assert!(from.end <= leaf.len as usize, "a unit past a text's end");
+            if leaf.wide == 0 && start.is_multiple_of(8) {
+                for (into, word) in into.chunks_mut(8).zip(&leaf.words[start / 8..]) {
+                    let bytes = word.to_le_bytes().map(u16::from);
+                    match <&mut [u16; 8]>::try_from(&mut *into) {
+                        Ok(into) => *into = bytes,
+                        Err(_) => into.copy_from_slice(&bytes[..into.len()]),
+                    }
+                }
+                return;
+            }
             let (bits, each) = if leaf.wide != 0 { (16, 4) } else { (8, 8) };
             for (into, i) in into.iter_mut().zip(from) {
                 *into =
@@ -610,13 +620,12 @@ fn own_units(store: &Store, mem: &Mem, piece: Piece, into: &mut [u16]) {
         Form::Flat(r) => {
             let flat = mem.get(r);
             let (wide, latin1, units) = (flat.wide != 0, *flat.latin1, *flat.units);
-            for (into, i) in into.iter_mut().zip(from) {
-                let unit = if wide {
-                    units.get(mem, i as u32)
-                } else {
-                    latin1.get(mem, i as u32).map(u16::from)
-                };
-                *into = unit.expect("a unit inside the text");
+            let from = from.start as u32..from.end as u32;
+            let mut into = into.iter_mut();
+            let mut put = |unit| *into.next().expect("as many as were asked") = unit;
+            match wide {
+                true => units.each(mem, from, put),
+                false => latin1.each(mem, from, |unit| put(unit.into())),
             }
         }
         form => unreachable!("{form:?} has no units of its own"),
@@ -950,7 +959,31 @@ pub fn unit_text(store: &Store, mem: &mut Mem, v: Value, index: u32) -> Value {
 /// The whole text, for the store and for output.
 #[track_caller]
 pub fn whole(store: &Store, mem: &Mem, v: Value) -> Text {
-    Text::from_units(&units(store, mem, v))
+    if let Form::Name(name) = form(mem, v) {
+        return store.text(name).clone();
+    }
+    let len = len(store, mem, v) as usize;
+    if len > PIECE {
+        return Text::from_units(&units(store, mem, v));
+    }
+    let mut units = [0; PIECE];
+    read(store, mem, v, 0, &mut units[..len]);
+    Text::from_units(&units[..len])
+}
+
+/// The store's name of the whole text.
+#[track_caller]
+pub fn name(store: &Store, mem: &Mem, v: Value) -> Name {
+    if let Form::Name(name) = form(mem, v) {
+        return name;
+    }
+    let len = len(store, mem, v) as usize;
+    if len > PIECE {
+        return store.intern(whole(store, mem, v));
+    }
+    let mut units = [0; PIECE];
+    read(store, mem, v, 0, &mut units[..len]);
+    store.name_of(&units[..len])
 }
 
 record! {

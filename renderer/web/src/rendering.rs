@@ -8,6 +8,7 @@ use crate::animation;
 use crate::event;
 use crate::event_timing;
 use crate::frames;
+use crate::fullscreen;
 use crate::largest_paint;
 use crate::layout_shift;
 use crate::media;
@@ -22,6 +23,7 @@ use crate::shown;
 use crate::smil;
 use crate::tasks::{self, FRAME};
 use crate::visibility;
+use crate::watched;
 use crate::window;
 use renderer_dom::focus as kept;
 use renderer_dom::fragment;
@@ -70,8 +72,10 @@ record! {
         scrolls: List<Value>,
         /// What a press scrolled that is over, which the next frame tells of the end.
         rested: Ref<Node>,
-        pub sizes: List<Value>,
-        pub crossings: List<Value>,
+        pub sizes: Ref<Map>,
+        pub crossings: Ref<Map>,
+        /// How many observers of both kinds were made.
+        pub observers: f64,
         /// When it comes, and the ones before it.
         pub pace: Ref<Pace>,
         /// The events of animations that the next frame tells of, each a row of `animation::tell`, and the animations whose finish
@@ -177,8 +181,8 @@ pub fn wake(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     if of.is_framed != 0 && mem.get(of.pace).from <= next {
         return;
     }
-    let is_watched = !of.sizes.is_empty()
-        || !of.crossings.is_empty()
+    let is_watched = watched::has_any(mem, of.sizes)
+        || watched::has_any(mem, of.crossings)
         || !of.lazy.is_empty()
         || frames::has_far(interpreter, mem);
     let is_open = !waits(interpreter, mem);
@@ -239,7 +243,8 @@ pub fn moves(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     animation::begins(interpreter, mem);
     animation::tick(interpreter, mem);
     let of = mem.get(r);
-    let is_watched = !of.sizes.is_empty() || !of.crossings.is_empty() || !of.lazy.is_empty();
+    let is_observed = watched::has_any(mem, of.sizes) || watched::has_any(mem, of.crossings);
+    let is_watched = is_observed || !of.lazy.is_empty();
     let count = Changes::count(mem, document);
     if is_seen && !is_watched && of.seen != count {
         mem.edit(r).seen = count;
@@ -380,6 +385,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
     const LARGEST: i32 = 22;
     const SHIFTS: i32 = 23;
     const LOOKED: i32 = 24;
+    const SCREENS: i32 = 25;
     let all = of(s.interpreter, s.mem);
     let nth = |s: &Step<'_, '_>, i: u32| s.mem.get(s.row(SCROLLS)).cells.get(s.mem, i);
     match s.stage() {
@@ -536,7 +542,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             need!(animation::timeline::take_times(s));
             match animation::update_all(s.interpreter, s.mem, s.work) {
                 true => s.run(web(s.interpreter.store).checkpoint, [], GOT, TELLS),
-                false => s.to(CALLS),
+                false => s.to(SCREENS),
             }
         }
         TELLS => {
@@ -553,13 +559,24 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             let events = *s.mem.get(s.row(TOLD)).cells;
             let Some(event) = events.get(s.mem, done) else {
                 s.set_number(DONE, 0.0);
-                return s.to(CALLS);
+                return s.to(SCREENS);
             };
             s.set_number(DONE, f64::from(done + 1));
             let outside = Value::int(crate::target::OUTSIDE);
             let [event, target] = [0, 1].map(|i| cell(s.mem, event, i));
             let given = [event, target, outside];
             s.run(web(s.interpreter.store).dispatch, given, GOT, MOVED)
+        }
+        // "Run the fullscreen steps".
+        SCREENS => {
+            let Some((kind, target)) = fullscreen::next_event(s.interpreter, s.mem) else {
+                return s.to(CALLS);
+            };
+            let flags = event::flag::BUBBLES | event::flag::COMPOSED;
+            let new = event::create(s.interpreter, s.mem, Home::Event, kind, flags, &[]);
+            let outside = Value::int(crate::target::OUTSIDE);
+            let given = [Value::object(new), Value::object(target), outside];
+            s.run(web(s.interpreter.store).dispatch, given, GOT, SCREENS)
         }
         CALLS => s.run(web(s.interpreter.store).callbacks, [], GOT, RESTS),
         // "Recalculate styles", with which animations and transitions begin.
@@ -577,7 +594,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             }
             s.to(SIZES)
         }
-        SIZES => match s.mem.get(all).sizes.is_empty() {
+        SIZES => match !watched::has_any(s.mem, s.mem.get(all).sizes) {
             true => s.to(FOCUSES),
             false => s.run(web(s.interpreter.store).resized, [], GOT, FOCUSES),
         },
@@ -604,7 +621,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             }
             // The frame shows it so, whether anything in it asked for that.
             pointed::is_laid(s.mem, document);
-            match s.mem.get(all).crossings.is_empty() {
+            match !watched::has_any(s.mem, s.mem.get(all).crossings) {
                 true => s.to(COMES_NEAR),
                 false => s.run(web(s.interpreter.store).crossed, [], GOT, COMES_NEAR),
             }

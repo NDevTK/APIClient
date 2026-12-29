@@ -13,6 +13,7 @@ use crate::download_box;
 use crate::downloads;
 use crate::edit_line::{EditLine, Field};
 use crate::find_bar;
+use crate::full_screen;
 use crate::hover;
 use crate::lettering::{Sheet, plain};
 use crate::marker::{self, Colour};
@@ -50,6 +51,8 @@ pub struct Shown {
     pub is_panel_open: bool,
     /// The window has the whole screen, and the page all of it.
     pub is_full: bool,
+    /// See `full_screen::FullScreen::words`.
+    pub full: Option<[String; 2]>,
     /// It is a popup, whose page has nothing above it but its address.
     pub is_popup: bool,
     /// Whether its process ended and is not started again by itself.
@@ -221,9 +224,6 @@ pub struct Parts {
 
 impl Parts {
     /// Of a window whose panel the person gave this width.
-    ///
-    /// Residual. Not covered: Chrome's words on how to leave it, which stand over the page for a while. The next diff builds: them, over the page as a
-    /// dialog is. Absence shows as: a person who does not know of F11.
     pub fn of([width, height]: [u32; 2], scale: f64, wanted: Option<f64>, above: Above) -> Parts {
         let panel = panel_width(f64::from(width) / scale, wanted) * scale;
         let line = (scale.round() as u32).max(1);
@@ -290,6 +290,7 @@ pub struct Screen {
     suggestions: Option<suggestions::Layout>,
     marker: Option<marker::Layout>,
     hover: hover::Layout,
+    full: full_screen::Layout,
     /// Its pixels, once they were made.
     drawn: RefCell<Option<Vec<u32>>>,
 }
@@ -297,6 +298,7 @@ pub struct Screen {
 impl Screen {
     /// `pointer`: where that is, in the window's pixels.
     pub fn of(shown: &Shown, parts: Parts, pointer: (f64, f64), texts: &mut OwnTexts) -> Screen {
+        texts.is_behind = parts.is_behind;
         let mut sheet = Sheet::default();
         let whole = toolbar::Over {
             width: parts.width,
@@ -315,11 +317,13 @@ impl Screen {
             suggestions: None,
             marker: None,
             hover: hover::Layout::default(),
+            full: full_screen::Layout::default(),
             drawn: RefCell::default(),
         };
         let page = parts.page(shown.is_panel_open);
         let said = [&shown.link, &shown.tip].map(Option::as_deref);
         screen.hover = hover::Layout::of(said, (page, pointer), parts.scale, texts);
+        screen.full = full_screen::Layout::of(shown.full.as_ref(), page, parts.scale);
         let dialog = shown.dialog.as_ref();
         screen.dialog = dialog.map(|of| page_dialog::Layout::of(of, page, parts.scale, texts));
         let find = shown.find.as_ref();
@@ -487,6 +491,7 @@ impl Screen {
             || self.suggestions.is_some()
             || self.marker.is_some()
             || !self.hover.is_empty()
+            || !self.full.is_empty()
     }
 
     /// Whether what is at this place over the page hears nothing of the page's.
@@ -500,6 +505,7 @@ impl Screen {
     /// Draws what stands over the page over what is there.
     pub fn paint_over(&self, target: &mut [u32], page: Place) {
         self.hover.paint(target, self.parts.width);
+        self.full.paint(target, self.parts.width);
         if let Some(dialog) = &self.dialog {
             dialog.paint(target, self.parts.width, page);
         }
@@ -583,6 +589,7 @@ mod tests {
             refused: None,
             is_panel_open: true,
             is_full: false,
+            full: None,
             is_popup: false,
             is_panel_gone: false,
             is_panel_written: false,

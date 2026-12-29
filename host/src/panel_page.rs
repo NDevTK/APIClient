@@ -15,6 +15,7 @@ use crate::panel_state::{
 };
 use crate::record_detail::{COPY_FORMS, Choices, DetailLine, Tone};
 use crate::record_row::marked;
+use crate::request_text::MADE_TEXT;
 use crate::solving::Solving;
 
 const ADDRESS: &str = "https://panel.invalid/";
@@ -285,23 +286,27 @@ fn tabs(page: &mut Page, state: &PanelState) {
             "<a class='tab{on}{alarm}' href='{link}'>{name}<span class=count>{count}</span></a>"
         );
     }
-    let (class, says) = match state.solver {
-        Solver::Running => ("works", "the solver works"),
-        Solver::Done => ("done", "the solver is done"),
-        Solver::Stopped => ("stopped", "the solver stopped"),
-        Solver::Paused => ("stopped", "the solver is paused"),
-        Solver::Full => ("stopped", "solver out of memory"),
+    let says = match state.solver {
+        Solver::None => None,
+        Solver::Running => Some(("works", "the solver works")),
+        Solver::Done => Some(("done", "the solver is done")),
+        Solver::Stopped => Some(("stopped", "the solver stopped")),
+        Solver::Paused => Some(("stopped", "the solver is paused")),
+        Solver::Full => Some(("stopped", "solver out of memory")),
     };
-    put!(
-        page,
-        "<div class='stands {class}'><span class=dot></span>{says}</div></div>"
-    );
+    if let Some((class, says)) = says {
+        put!(
+            page,
+            "<div class='stands {class}'><span class=dot></span>{says}</div>"
+        );
+    }
+    put!(page, "</div>");
 }
 
 /// Why the solver ended before it had run what it could reach, if it did.
 fn ended(solver: Solver) -> Option<&'static str> {
     match solver {
-        Solver::Running | Solver::Done => None,
+        Solver::None | Solver::Running | Solver::Done => None,
         Solver::Stopped => Some("The solver\u{2019}s engine ended before it was done."),
         Solver::Paused => Some("The solver gave its memory back before it was done."),
         Solver::Full => Some("The solver ran out of memory before it was done."),
@@ -478,11 +483,18 @@ fn fields(page: &mut Page, fields: &[Field]) {
                         false => Plain(&short(of)).to_string(),
                     });
                     let values: Vec<String> = values.collect();
-                    put!(page, " {}", values.join(" <i>|</i> "));
+                    let between = match field.is_list {
+                        true => "<i>,</i> ",
+                        false => " <i>|</i> ",
+                    };
+                    put!(page, " {}", values.join(between));
                     if field.more > 0 {
                         put!(page, " <i>+{}</i>", field.more);
                     }
                     put!(page, "</span>");
+                }
+                Some(example) if field.is_made && *example == MADE_TEXT => {
+                    put!(page, " <i>text</i></span>");
                 }
                 Some(example) if example.is_empty() => put!(page, " <i>empty</i></span>"),
                 Some(example) => put!(page, " {}</span>", Plain(&short(example))),
@@ -675,6 +687,13 @@ fn empty(panel: &PanelState) -> String {
         return format!("Nothing here holds \"{}\".", panel.filter);
     }
     let said = match (panel.tab, panel.solver) {
+        (Tab::Findings, Solver::None) => {
+            "There is no page in this tab yet. Once one is open, each attack on it that is proven stands here with its steps."
+        }
+        (Tab::Api, Solver::None) => {
+            "There is no page in this tab yet. Once one is open, the requests that its code makes and can make stand here."
+        }
+        (_, Solver::None) => "There is no page in this tab yet.",
         (Tab::Findings, Solver::Running) => "Nothing proven yet. The solver is still looking.",
         (Tab::Api, Solver::Running) => "No request found yet. The solver is still looking.",
         (Tab::Findings, Solver::Stopped | Solver::Paused | Solver::Full) => {
@@ -746,6 +765,7 @@ mod tests {
             is_left_out: false,
             values: Vec::new(),
             more: 0,
+            is_list: false,
         }];
         (state.filter, state.typing) = (bad.to_owned(), Some((bad.to_owned(), bad.to_owned())));
         let list = markup(&state);
@@ -782,6 +802,37 @@ mod tests {
             assert!(
                 of.contains("&lt;/a&gt;&lt;a href=&#39;#1-send&#39; onclick=x&gt;&quot;&amp;lt;")
             );
+        }
+    }
+
+    /// The items of a list are no choice, and a text that nobody has is no value.
+    #[test]
+    fn a_field_says_what_its_values_are() {
+        let field = |name: &str, example: &str, values: &[&str]| Field {
+            part: "body",
+            name: name.to_owned(),
+            example: Some(example.to_owned()),
+            is_attackers: false,
+            is_made: values.is_empty(),
+            is_open: false,
+            is_left_out: false,
+            values: values.iter().map(|of| (*of).to_owned()).collect(),
+            more: 0,
+            is_list: name == "tags",
+        };
+        let mut state = PanelState::of(Tab::Api, vec![request("/a")]);
+        state.rows[0].fields = vec![
+            field("tags", "new", &["new", "trial"]),
+            field("role", "guest", &["guest", "admin"]),
+            field("email", MADE_TEXT, &[]),
+        ];
+        let of = markup(&state);
+        for said in [
+            "<b>tags</b> new<i>,</i> trial<",
+            "<b>role</b> guest <i>|</i> admin<",
+            "<b>email</b> <i>text</i><",
+        ] {
+            assert!(of.contains(said), "{of}");
         }
     }
 
@@ -841,6 +892,9 @@ mod tests {
         let mut panel = PanelState::of(Tab::Findings, Vec::new());
         panel.solver = Solver::Done;
         assert!(empty(&panel).contains("does not make the page safe"));
+        panel.solver = Solver::None;
+        assert!(empty(&panel).starts_with("There is no page in this tab yet."));
+        assert!(!markup(&panel).contains("solver"));
         panel.filter = "a".to_owned();
         assert_eq!(empty(&panel), "Nothing here holds \"a\".");
     }

@@ -7,7 +7,7 @@
 "use strict";
 import { hostArguments } from './host_session.mjs';
 import { scripted } from './scripted_windows.mjs';
-import { BACK, RELOAD, TOP, click, command, go as goes } from './window_places.mjs';
+import { BACK, RELOAD, TOP, MIDDLE, click, command, go as goes } from './window_places.mjs';
 
 const args = hostArguments('window_isolated_native.mjs', ['host'], ' [--only <words of a row>]');
 
@@ -48,7 +48,7 @@ const OTHER = `const bank = (c, more = '') => at('bank', '/in?c=' + c + more), r
 const link = (to, more = '') => `<a href="${to}" ${more} style="position:absolute;left:0;top:0;width:300px;height:100px;background:#0f0"></a>`;
 /* Not so soon behind the press before that it is a second click. */
 const go = (address) => ['wait 600', ...goes(address)];
-const A = 'key a KeyA 65 a', LINK = click(150, TOP + 50), WAIT = 'wait 700', CONTROL = 'ControlLeft 17';
+const A = 'key a KeyA 65 a', LINK = click(150, TOP + 50), WAIT = 'wait 700';
 
 let port = 0, isHome = false;
 const { origin, step, holds, told, startsAgain, ends } = await scripted(args.host, (pathname, res) => {
@@ -92,7 +92,7 @@ async function table(isOn) {
 
   for (const [what, key, method] of [['a script', 'get'], ['a form', 'gets'], ['a form that posts', 'post', 'POST'], ['a window', 'opens'], ['a window that knows nothing of it', 'alone']]) await row(what, `by-${key}`, [evil(`by-${key}`, `key=${key}`)], [A], { method });
   await row('a link', 'link', [['evil', '/link?c=link', 'stands link']], LINK);
-  await row('a link with Ctrl', 'control', [['evil', '/link?c=control', 'stands control']], [`down Control ${CONTROL}`, ...LINK, `up Control ${CONTROL}`, 'key Escape Escape 27'], { runs: false });
+  await row('a link with Ctrl', 'control', [['evil', '/link?c=control', 'stands control']], [...command(...LINK), 'key Escape Escape 27'], { runs: false });
   await row('the middle button', 'middle', [['evil', '/link?c=middle', 'stands middle']], [`move 150 ${TOP + 50}`, 'press auxiliary', 'release auxiliary'], { runs: false });
   await row('a refresh', 'meta', [], go(at('evil', '/meta?c=meta')));
   await row('a redirect of an address that the person wrote', 'typed', [], go(at('evil', '/redirect?c=typed')));
@@ -148,6 +148,6 @@ await step('the first page of the site', ['resize 1000 700', ...go(at('bank', '/
 await table(false);
 /* What a stranger opened there before is gone once the site is isolated. */
 await step('a stranger opens the site, which is isolated then', ['key Escape Escape 27', ...go(at('evil', '/?c=late&run=get'))], ['ran late signed=in alone']);
-await step('and it begins anew at its first page', [...click(134, 58), 'wait 900', 'key \\s Space 32 \\s', 'wait 300', 'key Enter Enter 13', WAIT, 'says anew'], ['ran  signed=in alone', '[window] @SAYS anew'], ['ran late signed=in alone']);
+await step('and it begins anew at its first page', [...click(134, MIDDLE), 'wait 900', 'key \\s Space 32 \\s', 'wait 300', 'key Enter Enter 13', WAIT, 'says anew'], ['ran  signed=in alone', '[window] @SAYS anew'], ['ran late signed=in alone']);
 await table(true);
 await ends();

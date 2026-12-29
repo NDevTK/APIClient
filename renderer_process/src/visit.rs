@@ -217,6 +217,7 @@ pub fn sizes(of: &Sizes) -> Window {
         prefers_dark: of.owner.asks_dark,
         is_hidden: of.is_hidden,
         is_popup: of.is_popup,
+        is_full: of.is_full,
         owner: Framing {
             is_dark: of.owner.is_dark,
             has_bars: of.owner.has_bars,
@@ -262,6 +263,14 @@ pub fn done(own: u32, input: &Given) -> Input {
         Given::Pings { number } => Input::Pings {
             window: own,
             number: *number,
+        },
+        Given::Fills { is_on } => Input::Fills {
+            window: own,
+            is_on: *is_on,
+        },
+        Given::FrameFills { window, is_on } => Input::FrameFills {
+            window: window.0,
+            is_on: *is_on,
         },
         Given::Menu { choice } => Input::Menu(match choice {
             Choice::Copies => Chosen::Copies,
@@ -839,6 +848,7 @@ fn happened(of: Happened) -> Option<Did> {
         },
         Happened::LeavesKey(act) => Did::LeavesKey { act },
         Happened::HadKey(act) => Did::HadKey { act },
+        Happened::Fills(is_on) => Did::Fills { is_on },
         Happened::HadPing(number) => Did::HadPing { number },
         Happened::LeavesWheel(act) => Did::LeavesWheel { act },
         Happened::Captures(is_held) => Did::Captures { is_held },

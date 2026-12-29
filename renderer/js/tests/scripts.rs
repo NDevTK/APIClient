@@ -154,23 +154,62 @@ fn an_array_is_opened_and_closed_as_in_chrome() {
 }
 
 /// What a script takes of a path's work.
-fn work_of(source: &str) -> u64 {
-    let store = Store::new();
-    let (mut world, _) = begin(&store, source);
-    let mut interpreter = Interpreter::new(&store);
-    let mut charged = 0;
+fn turns_of(interpreter: &mut Interpreter<'_>, source: &str, quantum: u32) -> Vec<u64> {
+    let store = interpreter.store;
+    let (mut world, _) = begin(store, source);
+    let mut turns = Vec::new();
     loop {
-        let mut work = Work::new(1 << 16);
+        let mut work = Work::new(quantum);
         let path = world.anchor();
         let rest = interpreter.run(&mut world.mem, &mut world.stack, path, &mut work);
-        charged += work.charged();
+        turns.push(work.charged());
         match rest {
             Rest::Quantum => {}
             Rest::Full => world.collect(),
-            Rest::Missing(code) => renderer_js::make(&store, code, 1 << 20).expect("built"),
-            Rest::Done(_) => return charged,
+            Rest::Missing(code) => renderer_js::make(store, code, 1 << 20).expect("built"),
+            Rest::Pattern(id) => renderer_js::pattern::make(store, id, 1 << 20),
+            Rest::Done(_) => return turns,
             rest => panic!("{rest:?}"),
         }
+    }
+}
+
+fn work_of(source: &str) -> u64 {
+    let turns = turns_of(&mut Interpreter::new(&Store::new()), source, 1 << 16);
+    turns.iter().sum()
+}
+
+#[test]
+fn a_turn_ends_with_what_an_instruction_costs() {
+    // The instruction that asks for a pattern first pays for it, also where another path had it made.
+    let regexp = |i: u32| format!("/abcdefghijklmnopqrstuvwxyz{i}/;");
+    let one = work_of(&regexp(10));
+    let all: String = (10..60).map(regexp).collect();
+    let store = Store::new();
+    turns_of(&mut Interpreter::new(&store), &all, 100);
+    let most = turns_of(&mut Interpreter::new(&store), &all, 100);
+    let most = most.into_iter().max().expect("a turn");
+    assert!(most < 100 + one, "{most} units, where a pattern is {one}");
+}
+
+/// What a built-in does in one step where it may is what its machine does, in as much work and in the same turns.
+#[test]
+fn a_built_in_of_one_step_does_what_its_machine_does() {
+    let source = include_str!("texts/quick.js");
+    let expected: Vec<&str> = include_str!("texts/quick.txt").lines().collect();
+    let store = Store::new();
+    for quantum in [1 << 16, 1000, 7] {
+        let [ours, machines] = [false, true].map(|by_machines| {
+            let mut interpreter = Interpreter::new(&store);
+            // What each run finds made is the same.
+            turns_of(&mut interpreter, source, 1 << 16);
+            interpreter.printed.clear();
+            interpreter.by_machines = by_machines;
+            let turns = turns_of(&mut interpreter, source, quantum);
+            assert_eq!(lines(&interpreter), expected, "in turns of {quantum}");
+            turns
+        });
+        assert_eq!(ours, machines, "in turns of {quantum}");
     }
 }
 

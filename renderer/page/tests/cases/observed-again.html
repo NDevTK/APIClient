@@ -1,0 +1,36 @@
+<!doctype html>
+<style>div { width: 50px; height: 20px } .wide { width: 70px }</style>
+<div id=a></div><div id=b></div><div id=c></div>
+<script>/*print*/
+const names = (entries) => entries.map((of) => of.target.id).join();
+const after = () => new Promise((then) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(then, 60))));
+const all = [a, b, c], toggle = () => all.forEach((of) => of.classList.toggle('wide')), hide = () => all.forEach((of) => { of.hidden = !of.hidden; });
+addEventListener('load', async () => {
+  const sizes = new ResizeObserver((of) => print('sizes', names(of))), others = new ResizeObserver((of) => print('other sizes', names(of)));
+  const step = async (name, run) => { print('-- ' + name); run(); await after(); };
+  await step('first', () => { all.forEach((of) => sizes.observe(of)); others.observe(b); });
+  await step('by the same box', () => sizes.observe(a));
+  await step('by the same box as it is by default', () => sizes.observe(b, { box: 'content-box' }));
+  await step('by another box', () => sizes.observe(a, { box: 'border-box' }));
+  await step('others are the order', toggle);
+  await step('one less', () => { sizes.unobserve(b); sizes.unobserve(b); toggle(); });
+  await step('none and one again', () => { sizes.disconnect(); sizes.observe(c); toggle(); });
+  sizes.disconnect(); others.disconnect();
+  const seen = new IntersectionObserver((of) => print('seen', names(of), of.map((of) => of.isIntersecting))), beside = new IntersectionObserver((of) => print('beside', names(of)));
+  await step('seen first', () => { all.forEach((of) => seen.observe(of)); beside.observe(b); });
+  await step('seen again', () => { for (let i = 0; i < 50; i++) all.forEach((of) => seen.observe(of)); });
+  await step('seen anew', () => { seen.unobserve(a); seen.observe(a); });
+  await step('hidden', hide);
+  await step('left out before it is told', () => { hide(); requestAnimationFrame(() => setTimeout(() => print('waits', seen.takeRecords().length))); });
+  await step('none', () => { seen.disconnect(); seen.disconnect(); hide(); });
+  await step('one of them again', () => { hide(); seen.observe(b); });
+  // As many as a page may have, each found by itself.
+  const many = Array.from({ length: 300 }, () => document.body.appendChild(document.createElement('p')));
+  let count = 0;
+  const counts = new IntersectionObserver((of) => { count += of.length; });
+  await step('many', () => { many.forEach((of) => counts.observe(of)); many.forEach((of) => counts.observe(of)); });
+  print(count);
+  await step('half of them', () => { many.forEach((of, i) => i % 2 && counts.unobserve(of)); many.forEach((of) => { of.style.display = 'none'; }); });
+  print(count);
+});
+</script>
