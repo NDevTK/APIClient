@@ -49,6 +49,7 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const seed = `http://127.0.0.1:${server.address().port}/`;
 const records = [], NEXT = 'GET /forced/next?of=t9x', composed = new Set(), OF_CHUNK = `POST ${seed}forced/by-chunk`;
 const session = await hostSession(args, seed, {
+  solves: true,
   done: () => ['GET /end', NEXT].every((what) => asked.some((r) => r.what === what)) && composed.has(OF_CHUNK),
   after: 15000,
   line: (name, record) => { if (name === '@RECORD' && /\/forced\//.test(record.address)) { composed.add(`${record.method} ${record.address}`); records.push(JSON.stringify(record)); } },

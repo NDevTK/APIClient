@@ -90,7 +90,7 @@ const compare = (who, all) => {
     rows.push([`${who}: ${name}`, own === line, own ?? 'nothing']);
   }
 };
-const [ours, last] = await told((address, done) => hostSession(args, address, { done, ms: 90000, extra: ['--disable-solver'] }));
+const [ours, last] = await told((address, done) => hostSession(args, address, { done, ms: 90000 }));
 compare('this browser', ours);
 if (args.chrome) {
   const dir = mkdtempSync(join(tmpdir(), 'partitioned-'));
