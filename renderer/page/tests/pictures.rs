@@ -803,7 +803,13 @@ fn a_caret_blinks_by_the_picture_of_its_first_moment() {
             panic!("the faces are there");
         };
         let group = shown.painted.caret.expect("it has the focus") as usize;
-        assert_eq!(shown.painted.list.groups[group].opacity, 1.0);
+        let list = &shown.painted.list;
+        assert_eq!(list.groups[group].opacity, 1.0);
+        let mut runs = list.runs.iter();
+        assert!(
+            runs.any(|run| run.place.group == Some(group as u32)),
+            "what is drawn of it fades with its group"
+        );
         let (next, motion) = painting.moves();
         assert_eq!(
             next.is_some_and(|next| (next - 500.0).abs() < 0.01),
