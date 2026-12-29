@@ -277,3 +277,20 @@ fn what_the_visit_says_is_work_of_those_that_parted_from_it() {
     let expected = ["a", "b", "c", "c d"];
     assert!(expected.iter().all(|of| ends.contains(*of)), "{ends:?}");
 }
+
+/// What a change moves begins to move on each path that asks, though one that asked before shares the styles.
+#[test]
+fn a_transition_begins_on_each_of_the_paths() {
+    let store = renderer_page::asked_store();
+    let markup = "<style>#d { opacity: 0; transition: opacity 1s } #d.on { opacity: 1 }</style><div id=d></div><script>
+        const seen = () => Number(getComputedStyle(d).opacity);
+        seen();
+        d.className = 'on';
+        new DOMMatrix('translate(1px)');
+        if (unknown('h', '') === 'a') print('a', seen() < 1); else print('b', seen() < 1);</script>";
+    let mut explorer = Explorer::new(&store, markup, &Visit::of(&[]));
+    while !matches!(explorer.turn(1000), Waits::Nothing | Waits::Again(4..)) {}
+    let ends = explorer.ended.iter().map(|end| end.printed.join(" "));
+    let ends: std::collections::BTreeSet<_> = ends.collect();
+    assert_eq!(ends.into_iter().collect::<Vec<_>>(), ["a true", "b true"]);
+}

@@ -1082,6 +1082,26 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     new
 }
 
+/// The same as `styled`, which this is, for who makes the style of an element that had none or takes what a change moved. Worlds share the styles from a
+/// fork on, and what is made and taken there says which animations begin, so one that is not alone with them goes on with its own: else that
+/// went by what other paths did before.
+pub fn alone(interpreter: &mut Interpreter<'_>, mem: &mut Mem, styled: Arc<Styled>) -> Arc<Styled> {
+    let mut all = taken(mem);
+    let at = all
+        .iter()
+        .position(|(of, _)| *of == styled.document)
+        .expect("the world has these styles");
+    all.swap_remove(at);
+    // This one and no other.
+    let own = match Arc::strong_count(&styled) {
+        1 => styled,
+        _ => Arc::new(styled.apart(&mut thread(interpreter).sheets.layouts)),
+    };
+    all.push((own.document, Of::Now(own.clone())));
+    mem.keep_derived(Arc::new(All(all)));
+    own
+}
+
 /// The window of a document that nobody sees: CreateStagingDocumentForMarkupSanitization, which tells markup nothing of the real one.
 const STAGE: [u32; 2] = [800, 600];
 
@@ -1387,6 +1407,38 @@ fn set(
 }
 
 impl Styled {
+    fn apart(&self, layouts: &mut Option<Arc<Mutex<Layouts>>>) -> Styled {
+        Styled {
+            document: self.document,
+            is_staged: self.is_staged,
+            seen: self.seen,
+            rules: self.rules.clone(),
+            scopes: self.scopes.clone(),
+            trees: self.trees.clone(),
+            maker: self.maker.clone(),
+            resolver: Mutex::new(held(&self.resolver).clone()),
+            boxes: Making::new(layouts, Some(&self.boxes)),
+            base: self.base.clone(),
+            is_quirky: self.is_quirky,
+            schemes: self.schemes,
+            sizes: self.sizes,
+            owners: self.owners.clone(),
+            given: self.given.clone(),
+            faces: self.faces.clone(),
+            fonts: self.fonts.clone(),
+            adopted: self.adopted.clone(),
+            tree: self.tree,
+            ids: Mutex::new(held(&self.ids).of(self.document)),
+            canvases: self.canvases.clone(),
+            arrows: Mutex::new(held(&self.arrows).clone()),
+        }
+    }
+
+    /// Whether the element has a style, be it one that a change reaches.
+    pub fn has_style(&self, element: Ref<Node>) -> bool {
+        held(&self.resolver).has(element)
+    }
+
     /// A font was measured that it asked for, by which the document has other styles.
     pub fn is_old(&self) -> bool {
         self.fonts.is_old()
