@@ -45,7 +45,10 @@ fn place(name: Name, shape: ShapeId) -> usize {
 }
 
 /// The names of texts that were made at run time and served as keys, each where its handle has it.
-pub struct Named(Box<[Cell<(Value, Era, Name)>]>, BuildHasherDefault<NumberHasher>);
+pub struct Named(
+    Box<[Cell<(Value, Era, Name)>]>,
+    BuildHasherDefault<NumberHasher>,
+);
 
 impl Named {
     pub fn new() -> Named {
