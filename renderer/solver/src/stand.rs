@@ -86,26 +86,25 @@ impl Replay {
 
     /// The path is asked its next question at this place. In a build with asserts, whether that is where the path of before was asked it, and for the
     /// side of a question whether the page did as much until there.
+    #[cfg(not(debug_assertions))]
+    pub fn meets(&self, _: &Way, _: (u32, u32)) {}
+
+    #[cfg(debug_assertions)]
     pub fn meets(&self, way: &Way, place: (u32, u32)) {
-        #[cfg(debug_assertions)]
-        {
-            // The question that is asked now is among those of the way already.
-            let number = way.questions();
-            let was = self.places.get(number);
-            if was.is_some_and(|was| *was != place) {
-                drifts(&format!(
-                    "it is asked at {place:?} what was asked at {was:?}: {}",
-                    self.says(way)
-                ));
-            }
-            if self.parts.is_some() && number == self.answers.len() && way.work != self.work {
-                drifts(&format!(
-                    "it did {} units until the question at {place:?}, and {} before",
-                    way.work, self.work
-                ));
-            }
+        let number = way.questions();
+        let was = self.places.get(number);
+        if was.is_some_and(|was| *was != place) {
+            drifts(&format!(
+                "it is asked at {place:?} what was asked at {was:?}: {}",
+                self.says(way)
+            ));
         }
-        let _ = (way, place);
+        if self.parts.is_some() && number == self.answers.len() && way.work != self.work {
+            drifts(&format!(
+                "it did {} units until the question at {place:?}, and {} before",
+                way.work, self.work
+            ));
+        }
     }
 
     /// How far the path is on its way there.

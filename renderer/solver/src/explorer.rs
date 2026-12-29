@@ -1377,7 +1377,7 @@ impl<'s> Explorer<'s> {
         let (root, way) = match stand.root {
             Some(root) => (root, stand.way),
             None => {
-                (self.from_station(&stand.way)).unwrap_or_else(|| (self.first_world(), stand.way))
+                (self.last_station(&stand.way)).unwrap_or_else(|| (self.first_world(), stand.way))
             }
         };
         self.enter(root);
