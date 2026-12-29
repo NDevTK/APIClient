@@ -1019,7 +1019,7 @@ impl Shell for Ui {
             Input::Left => true,
             _ => self.is_behind,
         };
-        let is_other = is_behind != self.is_behind && self.frame.shows_keys();
+        let is_other = is_behind != self.is_behind;
         self.is_behind = is_behind;
         if is_other {
             self.lay_out(self.width, self.height);

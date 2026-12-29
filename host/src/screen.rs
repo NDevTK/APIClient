@@ -298,6 +298,7 @@ pub struct Screen {
 impl Screen {
     /// `pointer`: where that is, in the window's pixels.
     pub fn of(shown: &Shown, parts: Parts, pointer: (f64, f64), texts: &mut OwnTexts) -> Screen {
+        texts.is_behind = parts.is_behind;
         let mut sheet = Sheet::default();
         let whole = toolbar::Over {
             width: parts.width,

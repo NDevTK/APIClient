@@ -76,19 +76,6 @@ pub enum Frame {
     Shell { is_large: bool, buttons: Buttons },
 }
 
-impl Frame {
-    /// Whether it looks otherwise while the person writes in another window.
-    pub fn shows_keys(self) -> bool {
-        matches!(
-            self,
-            Frame::Shell {
-                buttons: Buttons::Windows { .. },
-                ..
-            }
-        )
-    }
-}
-
 /// How the buttons of a frame look.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Buttons {

@@ -15,7 +15,10 @@ use crate::screen::{Above, Act, BLUE, CHOSEN, FAINT, INK, MUTED, PAPER, RED, Sho
 use crate::window_frame::{self, Part};
 use crate::zoom_levels::Zooms;
 
-const STRIP: u32 = 0x00dd_e3ec;
+/// The ground of the strip, in the window that the person writes in and in one behind it.
+const STRIP: [u32; 2] = [0x00d3_e3fd, 0x00dd_e3e9];
+/// The line below the toolbar.
+const BELOW: u32 = 0x00dd_e2e9;
 /// The line along the upper edge of a window of Windows, which the system draws along the others alone (`BrowserFrameViewWin::PaintTitlebar`), and what is
 /// shown of the button that closes with the pointer on it (`kColorCaptionCloseButtonBackgroundHovered`).
 const TOP_LINE: [(u32, u8); 2] = [(0x0026_2626, 0xa8), (0x0055_5555, 0x80)];
@@ -26,7 +29,7 @@ const FIELD: u32 = 0x00ed_f1f7;
 const ALARM: u32 = 0x00fc_e8e6;
 
 /// In logical pixels: how high the strip and the toolbar are, how far a button is from the next, and how wide a tab may be.
-pub const STRIP_HEIGHT: f32 = 36.0;
+pub const STRIP_HEIGHT: f32 = 40.0;
 const BAR_HEIGHT: f32 = 44.0;
 const STEP: f32 = 34.0;
 const TAB_WIDTH: f32 = 260.0;
@@ -237,7 +240,7 @@ pub fn lay_out(
         return bar.laid;
     }
     let bottom = STRIP_HEIGHT + BAR_HEIGHT;
-    bar.fill([0.0, 0.0, right, STRIP_HEIGHT], STRIP);
+    bar.fill([0.0, 0.0, right, STRIP_HEIGHT], bar.strip());
     bar.fill([0.0, STRIP_HEIGHT, right, bottom], PAPER);
     bar.tabs(shown, beside);
     bar.frame(over, [right, STRIP_HEIGHT]);
@@ -245,11 +248,15 @@ pub fn lay_out(
     let left = bar.solver(shown, right);
     let left = bar.zoom(shown.zoom, left);
     bar.address(shown, [8.0 + 3.0 * STEP + 4.0, left - 8.0]);
-    bar.fill([0.0, bottom - 1.0, right, bottom], STRIP);
+    bar.fill([0.0, bottom - 1.0, right, bottom], BELOW);
     bar.laid
 }
 
 impl Bar<'_> {
+    fn strip(&self) -> u32 {
+        STRIP[usize::from(self.texts.is_behind)]
+    }
+
     fn area(&self, sides: [f32; 4]) -> Rect {
         let [left, top, right, bottom] = sides.map(|side| (side * self.scale).round());
         Rect {
@@ -295,7 +302,7 @@ impl Bar<'_> {
             }
             if !is_large {
                 let line = self.scale.floor() / self.scale;
-                let color = blend(TOP_LINE[usize::from(over.is_behind)], STRIP);
+                let color = blend(TOP_LINE[usize::from(over.is_behind)], self.strip());
                 self.fill([0.0, 0.0, right, line], color);
             }
             return;
@@ -337,7 +344,7 @@ impl Bar<'_> {
                 (false, false) => (0, 0x1a),
                 (false, true) => (0, 0x33),
             };
-            blend(of, STRIP)
+            blend(of, self.strip())
         });
         let own = Rect {
             left: area.left + gap,
@@ -348,7 +355,7 @@ impl Bar<'_> {
         }
         let color = match pointed {
             Some(_) if is_closes => 0x00ff_ffff,
-            None if over.is_behind => blend((0, 0x66), STRIP),
+            None if over.is_behind => blend((0, 0x66), self.strip()),
             _ => 0,
         };
         let (side, line) = ((10.0 * self.scale).round(), self.scale.round());
@@ -699,7 +706,9 @@ impl Bar<'_> {
                 let place = place((WRITTEN * by).min(area.right - area.left));
                 let radius = (place.bottom - place.top) / 2.0;
                 self.sheet.fill_round(place, [radius; 2], colour.ground());
-                self.sheet.frame_round(place, radius, 1.5 * by, BLUE);
+                if !self.texts.is_behind {
+                    self.sheet.frame_round(place, radius, 1.5 * by, BLUE);
+                }
                 self.laid.places.push((place, Act::MarkerField));
                 let inner = Rect {
                     left: place.left + PAD * by,
@@ -727,7 +736,7 @@ impl Bar<'_> {
     fn origin(&mut self, shown: &Shown, [beside, right]: [f32; 2]) {
         let bottom = POPUP as f32;
         self.fill([0.0, 0.0, right, bottom], PAPER);
-        self.fill([0.0, bottom - 1.0, right, bottom], STRIP);
+        self.fill([0.0, bottom - 1.0, right, bottom], BELOW);
         let area = self.area([12.0, 0.0, beside - 12.0, bottom - 1.0]);
         if area.is_empty() {
             return;
@@ -759,8 +768,9 @@ impl Bar<'_> {
         self.act(sides, Act::Address);
         let own = self.of(14.0);
         let is_edited = shown.editing.is_some();
+        let has_keys = is_edited && !self.texts.is_behind;
         self.sheet
-            .fill_round(area, [radius; 2], if is_edited { PAPER } else { FIELD });
+            .fill_round(area, [radius; 2], if has_keys { PAPER } else { FIELD });
         let has_site = shown.has_site && !is_edited && area.right - area.left > 80.0 * self.scale;
         if has_site {
             let middle = f32::midpoint(sides[1], sides[3]);
@@ -774,7 +784,7 @@ impl Bar<'_> {
             right: area.right - 14.0 * self.scale,
             ..area
         };
-        if is_edited {
+        if has_keys {
             self.sheet.frame_round(area, radius, 2.0 * self.scale, BLUE);
         }
         if within.is_empty() {

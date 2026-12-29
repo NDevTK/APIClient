@@ -10,7 +10,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hostArguments } from './host_session.mjs';
-import { TOP, click, command, go } from './window_places.mjs';
+import { TOP, MIDDLE, click, command, go } from './window_places.mjs';
 
 const args = hostArguments('window_permission_native.mjs', ['host'], ' [--pictures <dir>]');
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -69,7 +69,7 @@ const nothing = async (name) => { await nap(1200); row(name, !told.some((of) => 
 const page = click(450, TOP + 550), LEFT = 675 - 20, LINE = TOP - 5 + 20 + 30 + 42 + 18 + 19;
 const ALLOW = click(LEFT - 42, LINE), BLOCK = click(LEFT - 84 - 10 - 42, LINE), CROSS = click(675 - 12 - 14, TOP - 5 + 16 + 14);
 // The button at the left end of the address.
-const SITE = click(137, 58);
+const SITE = click(137, MIDDLE);
 const key = (name, code, number) => `key ${name} ${code} ${number}`;
 const ENTER = key('Enter', 'Enter', 13), ESCAPE = key('Escape', 'Escape', 27), TAB = key('Tab', 'Tab', 9);
 const opens = async (address) => { put(go(address)); await until(() => told.some((of) => of.includes('ready'))); await nap(300); told = []; };
@@ -131,7 +131,7 @@ put('copied of-later', 'drawn', page);
 await expects('the next start of the browser knows it still', 'later has of-later and has of-later at granted');
 put(SITE);
 await nap(900); await picture();
-put(ALLOW);
+put(ENTER);
 await expects('the button at the address takes it back', 'later changes to prompt');
 await asks();
 await nap(700);

@@ -5,7 +5,7 @@
 "use strict";
 import { hostArguments } from './host_session.mjs';
 import { scripted } from './scripted_windows.mjs';
-import { BACK, TOP, click, command, type } from './window_places.mjs';
+import { BACK, MIDDLE, TOP, click, command, type } from './window_places.mjs';
 
 const args = hostArguments('window_marker_native.mjs', ['host']);
 const { origin, step, seen, holds, told, ends } = await scripted(args.host, (pathname, res) => {
@@ -17,7 +17,7 @@ const { origin, step, seen, holds, told, ends } = await scripted(args.host, (pat
 });
 
 /* Before the address: the label or the marker, and beneath it the colours. Beside the page's title: its colour on the tab. */
-const PLACE = click(158, 58), IN = [152, 58], ON_TAB = [26, 21], colour = (at) => ['wait 200', ...click(148 + 6 + 26 * at + 13, 93)];
+const PLACE = click(158, MIDDLE), IN = [152, MIDDLE], ON_TAB = [26, 21], colour = (at) => ['wait 200', ...click(148 + 6 + 26 * at + 13, MIDDLE + 35)];
 const NONE = 'edf1f7', RED = 'fad2cf', GREEN = 'ceead6', has = (ground, tab) => `1000x700 ${ground} ${tab}`;
 const looks = (what, acts, ground, tab) => seen(what, [...acts, 'wait 200'], [IN, ON_TAB], has(ground, tab));
 

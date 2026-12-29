@@ -48,7 +48,7 @@ await seen('with its page below its address', ['window 2'], [[150, 32], [150, 34
 await step('which has the keys', ['key a KeyA 65 a'], ['key a']);
 await step('the page that opened it moves it', ['window 1', ...page], ['[window 2] @STANDS 100 120 300 234', 'later 300,200,300,234,100,120,false']);
 await step('and has it be larger', page, ['[window 2] @STANDS 100 120 400 300', 'resized 400,266,400,300,100,120,false', 'later 400,266,400,300,100,120,false']);
-await step('but no window with tabs', page, ['own 1400,820,1400,900,0,0,true']);
+await step('but no window with tabs', page, [`own 1400,${900 - TOP},1400,900,0,0,true`]);
 await step('a window comes to the front', page, ['[window 2] @RAISED']);
 await step('and none in front of what the browser asks', page, ['[window] @RAISED', 'stays 400,266,400,300,100,120,false']);
 await step('until that is answered', ['key Escape Escape 27'], ['answered']);
