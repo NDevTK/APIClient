@@ -3,6 +3,7 @@
 
 use super::requests::Namer;
 use apiclient_messages::Request;
+use apiclient_messages::own::Own;
 use apiclient_messages::sockets::Hears;
 use apiclient_renderer::{Answer, Asked, Comes};
 use crypto::digest::EvpMd;
@@ -92,8 +93,8 @@ fn is_same(a: &Asked, b: &Asked) -> bool {
         by: b.by,
         ..a.clone()
     };
-    match (&a.kept, &b.kept) {
-        (Some(a), Some(b)) => a.is_like(b),
+    match (&a.own, &b.own) {
+        (Some(Own::Caches { does: a }), Some(Own::Caches { does: b })) => a.is_like(b),
         _ => a.address == b.address && as_b() == *b,
     }
 }
@@ -102,8 +103,7 @@ fn is_same(a: &Asked, b: &Asked) -> bool {
 pub fn summed(asked: &Asked) -> Asked {
     let sum = |body: &[u8]| EvpMd::Sha256.digest(body);
     Asked {
-        kept: asked.kept.as_ref().map(|does| does.with_bodies(sum)),
-        databases: asked.databases.as_ref().map(|does| does.summed(sum)),
+        own: asked.own.as_ref().map(|own| own.summed(sum)),
         ..asked.clone()
     }
 }
