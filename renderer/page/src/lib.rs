@@ -25,6 +25,7 @@ use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{Path, example};
+pub use renderer_web::body::ahead as text_of_script;
 pub use renderer_web::caches::does as caches;
 pub use renderer_web::context_menu::Choice;
 use renderer_web::cookie;

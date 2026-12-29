@@ -144,6 +144,29 @@ pub fn spelled(store: &Store, mem: &mut Mem, body: Value) -> Value {
     spells(store, mem, body, &bytes, Encoding::UTF_8)
 }
 
+/// The text of a script as its reply alone says it, one without a charset in UTF-8, for who reads it before the page has it: what it is to the
+/// page is found as it comes there.
+pub fn ahead(reply: &Reply, is_module: bool) -> Text {
+    let charset = || {
+        let kind = MimeType::parse(&reply.kind_of_content())?;
+        Encoding::of_label(kind.parameter("charset")?)
+    };
+    let of = match is_module {
+        true => Encoding::UTF_8,
+        false => charset().unwrap_or(Encoding::UTF_8),
+    };
+    let (of, mark) = match Encoding::of_mark(&reply.body) {
+        Some((marked, mark)) if !is_module || marked == Encoding::UTF_8 => (marked, mark),
+        _ => (of, 0),
+    };
+    if mark == 0 && reply.body.is_ascii() && encoding::keeps_ascii(of) {
+        return Text::Latin1(reply.body.clone());
+    }
+    let mut units = Vec::with_capacity(reply.body.len());
+    Decoder::new(of).decode(&reply.body[mark..], true, &mut units);
+    Text::from_units(&units)
+}
+
 /// The text that these bytes of a body spell, which is the body itself where all of it is of ASCII.
 fn spells(store: &Store, mem: &mut Mem, body: Value, bytes: &[u8], of: Encoding) -> Value {
     let is_whole = bytes.len() as u32 == text::len(store, mem, body);

@@ -739,6 +739,9 @@ impl Explorer<'_> {
     /// What the visit waits for behind a turn.
     pub(crate) fn person_waits(&self) -> Option<Waits> {
         let person = self.person.as_ref()?;
+        if !self.ahead.is_empty() {
+            return Some(Waits::New);
+        }
         let Some(path) = &person.asleep else {
             return Some(match self.outside.is_empty() {
                 true if self.visit.is_none() => Waits::Nothing,
