@@ -256,6 +256,7 @@ pub struct Web {
     pub picker_chosen: Machine,
     pub picker_chose: Machine,
     pub picker_draws: Machine,
+    pub picker_slides: Machine,
     pub files_chosen: Machine,
     pub clipboard_settles: Machine,
     pub clipboard_writes: Machine,
@@ -1329,6 +1330,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let picker_chosen = machine(&mut tables, "picker_chosen", 2, picker::brings_chosen);
     let picker_chose = machine(&mut tables, "picker_chose", 1, picker::chose);
     let picker_draws = machine(&mut tables, "picker_draws", 1, picker::draws);
+    let picker_slides = machine(&mut tables, "picker_slides", 1, picker::slides);
     let picker_offers = machine(&mut tables, "picker_offers", 0, picker::offers);
     let picker_renews = machine(&mut tables, "picker_renews", 0, picker::renews);
     let picker_renewed = machine(&mut tables, "picker_renewed", 4, picker::renewed);
@@ -1710,6 +1712,7 @@ pub fn tables(is_asked: bool) -> Tables {
         picker_chosen,
         picker_chose,
         picker_draws,
+        picker_slides,
         clipboard_settles,
         clipboard_writes,
         clipboard_type,
