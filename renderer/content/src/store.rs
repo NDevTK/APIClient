@@ -547,7 +547,7 @@ struct Indexes {
     written: HashSet<Name>,
     numbers: HashSet<u64>,
     /// The digests of each `name=value` that stands whole in a constant, or in an address in the markup, and of the values that
-    /// the markup has for a script or a form.
+    /// the markup has for a form.
     pairs: HashSet<u64>,
     in_markup: HashSet<u64>,
 }
@@ -825,7 +825,7 @@ impl Store {
         self.is_asked.load(Ordering::Relaxed)
     }
 
-    /// An attribute of the page's markup, of which a script or a form may take the value.
+    /// The value of an attribute of the page's markup that a form or a link has it send.
     pub fn put_markup(&self, text: &str) {
         let mut indexes = self.indexes();
         indexes.in_markup.insert(digest(text));

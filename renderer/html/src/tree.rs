@@ -678,15 +678,15 @@ impl Step<'_> {
         }
     }
 
-    /// Tells the store what a script or a form may take of the token's attributes, for who asks which texts the page has of itself.
+    /// Tells the store what a form or a link of the token has it send, for who asks which texts the page has of itself. A value that only a script
+    /// reads is no such one: it may be a number of the server's for each of the elements.
     fn tells_constants(&self) {
         let mut values = self.token_values();
         while let (Some(name), Some(value)) = (values.next(), values.next()) {
             let name = QName::of_value(name).map(|name| self.store.text(name.local()));
             let is_its = |name: &Text| {
-                let is_data = "data-".encode_utf16().eq(name.units().take(5));
                 let all = ["value", "href", "src", "action", "formaction"];
-                is_data || all.iter().any(|of| name.is(of))
+                all.iter().any(|of| name.is(of))
             };
             if name.is_some_and(is_its) {
                 self.store

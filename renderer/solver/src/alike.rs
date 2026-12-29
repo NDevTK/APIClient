@@ -16,6 +16,9 @@ use std::collections::BTreeSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use url::percent;
 
+/// Any arguments of a function that nothing in the page was seen to call.
+const ARGUMENTS: &str = "arguments";
+
 /// What a part of a text is told by.
 #[derive(Hash)]
 enum Mark {
@@ -59,9 +62,12 @@ fn within(way: u64, name: impl Hash) -> u64 {
     hasher.finish()
 }
 
-/// The name of a source, but for what tells which of several it was: a message or a reply of the path by its number, and the request that the reply
-/// is to by what tells that apart.
+/// The name of a source, but for what tells which of several it was: a message or a reply of the path by its number, the request that the reply
+/// is to by what tells that apart, and the function that nothing called by which of the page's it is.
 fn any(store: &Store, name: String) -> String {
+    if name.starts_with("arguments of ") {
+        return ARGUMENTS.to_owned();
+    }
     if let Some(rest) = name.strip_prefix("message ") {
         return format!(
             "message{}",

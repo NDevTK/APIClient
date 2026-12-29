@@ -17,7 +17,7 @@ use apiclient_view::surface::{
     FindingRow, Header, InputClass, LeftRequest, Location, Param, Provenance, Reached, RecordClass,
     RequestOf, RequestPart, SentHere, SourceInput, UrlAuthority,
 };
-use apiclient_view::unknown::{How, Read, Span, Stands, Unknown, Why, spelled};
+use apiclient_view::unknown::{How, Read, Span, Stands, Unknown, Why};
 use apiclient_zone::egress_policy::method_is_safe;
 use apiclient_zone::{groups, json_fields, operation, sent_body};
 use crypto::digest::EvpMd;

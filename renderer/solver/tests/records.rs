@@ -490,6 +490,7 @@ fn a_time_makes_no_other_request() {
         "go(n => fetch('gen?action=load&r=' + Math.random().toString(36) + n))",
         "go(n => fetch('gen?' + new URLSearchParams({ at: new Date(1e12 + n).toISOString(), action: 'load' })))",
         "go(n => fetch('gen', { method: 'POST', body: JSON.stringify({ action: 'load', id: btoa('x' + n), seq: n }) }))",
+        "const d = document.createElement('div'); d.innerHTML = '<a data-id=x1></a><a data-id=x2></a>'; go(n => fetch('gen?id=' + d.children[n].dataset.id))",
         "go(n => fetch('gen', { method: 'POST', body: JSON.stringify({ all: Array(n + 1).fill({ at: n }) }) }))",
         "go(n => fetch('gen', { method: 'POST', headers: { 'x-trace': 'id-' + n }, body: new URLSearchParams({ v: JSON.stringify({ at: 't' + n }) }) }))",
     ];
@@ -500,7 +501,7 @@ fn a_time_makes_no_other_request() {
         "go(n => fetch('gen?' + 'ab'[n] + '=' + Date.now()))",
         "go(n => fetch('gen', { method: 'POST', body: JSON.stringify({ v: JSON.stringify({ do: ['load', 'delete'][n] }) }) }))",
         "go(n => fetch('gen', { method: 'POST', body: JSON.stringify({ query: 'query A' + n }) }))",
-        "const d = document.createElement('div'); d.innerHTML = '<a data-do=x1></a><a data-do=x2></a>'; go(n => fetch('gen?do=' + d.children[n].dataset.do))",
+        "const d = document.createElement('div'); d.innerHTML = '<input value=x1><input value=x2>'; go(n => fetch('gen?do=' + d.children[n].value))",
     ];
     let ask = |script: &str| {
         let script = format!("const go = ask => {{ ask(0); ask(1) }}; {script}");
