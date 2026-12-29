@@ -170,6 +170,11 @@ impl Replay {
         std::mem::replace(self, handed_on)
     }
 
+    /// No solver asks any more.
+    pub fn is_for_none(&mut self) {
+        self.room = None;
+    }
+
     /// Whether what comes of its requests is kept for solvers that ask later.
     pub fn is_kept(&self) -> bool {
         self.room.is_some()
