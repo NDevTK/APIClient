@@ -441,6 +441,12 @@ impl Room {
         self.too_few.is_none_or(|had| memory > had)
     }
 
+    /// Whether one that rests with so many bytes is to give some back, where its part is so many now. An eighth is a placeholder: what is free
+    /// changes with each program of the machine, and to give back is work.
+    fn is_too_much(&self, holds: u64, part: u64) -> bool {
+        part < self.may && holds > part + part / 8
+    }
+
     /// It did so much, of which so much went into making paths again. `is_full`: its paths took all.
     fn did(&mut self, is_full: bool, done: u64, again: u64) {
         let work = done.saturating_sub(self.looked.0);
@@ -1019,12 +1025,17 @@ impl Worker {
 
     /// Gives it the next slice of work, so many milliseconds after its page began, and so many bytes of memory.
     fn runs(&mut self, at: u32, memory: u64) {
+        self.room.too_few = None;
+        self.goes_on(SLICE, at, memory);
+    }
+
+    fn goes_on(&mut self, work: u32, at: u32, memory: u64) {
         self.state = State::Runs;
-        (self.room.may, self.room.too_few) = (memory, None);
+        self.room.may = memory;
         (self.is_told, self.is_read, self.moves) = (false, false, None);
         self.renderer.say(&ToRenderer::Solve {
             document: DOCUMENT,
-            work: SLICE,
+            work,
             memory,
             at,
         });
@@ -3774,6 +3785,24 @@ impl Solving {
         }
     }
 
+    /// Has the solvers that rest and nobody sees give back what they have beyond their part, which one has that stands still, or waits for a moment
+    /// or an answer: the one in view would make its paths again beside them. It is no slice of work, and needs no processor for long.
+    pub fn give_back(&mut self, shown: Option<PageId>, room: u64) {
+        let has_too_much = |(id, page): (&PageId, &Visited)| {
+            let solver = page.solver.as_ref().filter(|_| Some(*id) != shown)?;
+            let rests = matches!(solver.state, State::Rests(_));
+            let part = self.part_of(*id, shown, room);
+            (rests && solver.room.is_too_much(solver.holds, part)).then_some((*id, part))
+        };
+        let all: Vec<_> = self.pages.iter().filter_map(has_too_much).collect();
+        for (id, part) in all {
+            let page = self.pages.get_mut(&id).expect("just seen");
+            let at = page.at(Instant::now());
+            let solver = page.solver.as_mut().expect("just seen");
+            solver.goes_on(0, at, part);
+        }
+    }
+
     /// Gives a page that is ready its next slice, where the machine has `room` left for the solvers.
     pub fn solve(&mut self, page: PageId, shown: Option<PageId>, room: u64) {
         let memory = self.part_of(page, shown, room);
@@ -4924,6 +4953,9 @@ mod tests {
         room.too_few = None;
         room.did(true, 3 * LOOKED, LOOKED);
         assert!(!room.is_enough(100), "its paths take all");
+        let gives = [(100, 100), (90, 80), (91, 80), (20, 80)];
+        let gives = gives.map(|(holds, part)| room.is_too_much(holds, part));
+        assert_eq!(gives, [false, false, true, false]);
     }
 
     #[test]
