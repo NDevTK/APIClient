@@ -121,8 +121,23 @@ enum File {
     Here(Arc<[u8]>),
 }
 
+/// What a text's style chooses among what is there, which the next text mostly asks for again.
+struct Chosen {
+    font: Asked,
+    fonts: Arc<[Source]>,
+    /// §5.2 "first available font".
+    first: Option<Arc<Face>>,
+    /// That is the face of the first of the fonts.
+    leads: bool,
+}
+
+/// How many styles are remembered with what they choose: those of a page's lines go by turns.
+const CHOSEN: usize = 16;
+
 #[derive(Default)]
 pub struct FaceTable {
+    /// The one asked for last is the first. None of them outlives something new that is there.
+    chosen: Vec<Chosen>,
     questions: Vec<Question>,
     /// None while the answer is out.
     answers: HashMap<Question, Option<Option<Font>>, Seeded>,
@@ -229,6 +244,7 @@ impl FaceTable {
         let answer = self.answers.get_mut(question).expect("it was asked");
         assert!(answer.is_none(), "question {number} was answered twice");
         *answer = Some(font);
+        self.chosen.clear();
     }
 
     /// The next bytes of a file. One that ends without any is there no more.
@@ -240,6 +256,7 @@ impl FaceTable {
         if last {
             let all = std::mem::take(all);
             self.files.insert(file, File::Here(all.into()));
+            self.chosen.clear();
         }
     }
 
@@ -323,6 +340,26 @@ impl FaceTable {
             }
         }
         if waits { Err(Waits) } else { Ok(fonts) }
+    }
+
+    /// The fonts of a style, and the first available of them.
+    fn chosen(&mut self, font: &Asked) -> Result<&Chosen, Waits> {
+        match self.chosen.iter().position(|of| of.font == *font) {
+            Some(at) => self.chosen[..=at].rotate_right(1),
+            None => {
+                let fonts = self.fonts(font)?;
+                let own = fonts.first().map(|font| self.face_of(font, ' '));
+                let new = Chosen {
+                    leads: own.transpose()?.flatten().is_some(),
+                    first: self.first_of(&fonts)?,
+                    font: font.clone(),
+                    fonts: fonts.into(),
+                };
+                self.chosen.truncate(CHOSEN - 1);
+                self.chosen.insert(0, new);
+            }
+        }
+        Ok(&self.chosen[0])
     }
 
     /// The face of a font, for the character if it is for only some. None where the font is no font, or is not there yet.
@@ -419,29 +456,45 @@ impl FaceTable {
         units: &[u16],
         range: Range<usize>,
     ) -> Result<(Vec<Part>, bool), Waits> {
-        let fonts = self.fonts(font)?;
-        let first = self.first_of(&fonts)?;
+        let chosen = self.chosen(font)?;
+        let (fonts, first) = (chosen.fonts.clone(), chosen.first.clone());
+        let leader = first.as_ref().filter(|_| chosen.leads);
         let wish = Wish::of(font, None);
         let mut parts: Vec<Part> = Vec::new();
         let mut known: HashMap<(Vec<char>, Sort), Option<Arc<Face>>, Seeded> = HashMap::default();
         let mut waits = false;
         let mut beside: Vec<Arc<Face>> = Vec::new();
         let mut run = None;
+        // What `matching` finds first for a character, where that is the first available font.
+        let lead = |c: char| {
+            let is_its = match fonts.first()? {
+                Source::Machine(..) => true,
+                Source::Page(face, ..) => face.is_for(c),
+            };
+            leader.filter(|face| is_its && face.glyph(c).is_some())
+        };
         for cluster in runs::clusters(units, range) {
             let of = (cluster.script, cluster.sort);
             if run.replace(of) != Some(of) && !beside.is_empty() {
                 beside.clear();
                 known.clear();
             }
-            let drawn: Vec<char> = cluster
-                .text
-                .iter()
-                .copied()
-                .filter(|c| runs::is_drawn(*c))
-                .collect();
-            let key = (drawn, cluster.sort);
-            let face = match known.get(&key) {
-                Some(face) => face.clone(),
+            // One letter that the first face of all has is nearly every cluster, and needs no look further.
+            let leads = match cluster.text[..] {
+                [c] if cluster.sort == Sort::Text && runs::is_drawn(c) => lead(c),
+                _ => None,
+            };
+            let mut key = (Vec::new(), cluster.sort);
+            if leads.is_none() {
+                key.0
+                    .extend(cluster.text.iter().filter(|c| runs::is_drawn(**c)));
+            }
+            let same = match leads {
+                Some(face) => Some(Some(face.clone())),
+                None => known.get(&key).cloned(),
+            };
+            let face = match same {
+                Some(face) => face,
                 None => {
                     let found = match key.0.is_empty() {
                         false => self.matching((&fonts, wish), &key.0, cluster.sort, &mut beside),
@@ -595,9 +648,8 @@ impl Faces for FaceTable {
     }
 
     fn first(&mut self, style: &TextStyle) -> Option<Arc<Face>> {
-        let first = self
-            .fonts(&style.font)
-            .and_then(|fonts| self.first_of(&fonts));
+        let chosen = self.chosen(&style.font);
+        let first = chosen.map(|chosen| chosen.first.clone());
         first.unwrap_or_else(|Waits| {
             self.lacks();
             None
@@ -648,15 +700,16 @@ impl Faces for FaceTable {
     }
 
     fn own(&mut self, number: u64, bytes: &mut dyn FnMut() -> Vec<u8>) -> bool {
-        let read = || Face::read(bytes().into(), 0).map(Arc::new);
+        let read = || {
+            self.chosen.clear();
+            Face::read(bytes().into(), 0).map(Arc::new)
+        };
         self.own.entry(number).or_insert_with(read).is_some()
     }
 
     fn wants(&mut self, style: &TextStyle, c: char) -> Option<Option<u32>> {
-        let Ok(fonts) = self.fonts(&style.font) else {
-            return None;
-        };
-        for font in &fonts {
+        let fonts = self.chosen(&style.font).ok()?.fonts.clone();
+        for font in fonts.iter() {
             if let Source::Page(face, ..) = font
                 && face.file.is_none()
             {
