@@ -4,14 +4,13 @@
 //! Residual. Not covered: the layers of COLR, the drawings of SVG, and the grey bitmaps of EBLC and CBLC. The next diff builds: COLR version
 //! 0, outlines over one another. Absence shows as: an emoji of a page's own font in the colour of the text.
 
-use crate::table::{Bytes, Tables};
+use crate::table::{Bytes, Data, Tables};
 use std::ops::Range;
-use std::sync::Arc;
 
 /// A picture of a glyph, for one size of the text.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Picture {
-    font: Arc<[u8]>,
+    font: Data,
     file: Range<usize>,
     /// How many pixels of a text are one of the picture's.
     pub scale: f32,
