@@ -20,7 +20,7 @@ use url::percent;
 const ARGUMENTS: &str = "arguments";
 
 /// What a part of a text is told by.
-#[derive(Hash)]
+#[derive(PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Mark {
     Is(String),
     /// Put together on the path.
@@ -306,11 +306,17 @@ impl<'s> Alike<'s> {
         }
         // What an operator or a conversion of the language makes of a value that is no text.
         let is_word = matches!(text, "" | "true" | "false" | "null" | "undefined");
-        is_word || self.store.is_written(&text.into()) || self.store.is_in_markup(text)
+        is_word || self.store.is_literal(&text.into()) || self.store.is_in_markup(text)
     }
 
+    /// One that is put together with something from elsewhere is told by where that is from: how many pieces the page puts around it is its own affair.
     fn marked(&mut self, way: u64, units: &[Unit], by: By) {
-        let marks = self.marks(units, by);
+        let mut marks = self.marks(units, by);
+        if by != By::Units && marks.len() > 1 {
+            marks.retain(|mark| matches!(mark, Mark::Of(_)));
+            marks.sort_unstable();
+            marks.dedup();
+        }
         self.said.insert(within(way, marks));
     }
 

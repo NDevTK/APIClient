@@ -6,7 +6,7 @@
 
 use crate::code::{Code, Op};
 use crate::source::{Entry, Plan, Source};
-use crate::tree::Tree;
+use crate::tree::{Node, Tree};
 use renderer_base::hash::Seeded;
 use renderer_base::{Shelf, Text};
 use std::borrow::Borrow;
@@ -546,10 +546,23 @@ struct Indexes {
     /// The texts and the numbers that are constants of the codes that were made, a number by its bits.
     written: HashSet<Name>,
     numbers: HashSet<u64>,
-    /// The digests of each `name=value` that stands whole in a constant, or in an address in the markup, and of the values that
-    /// the markup has for a form.
+    /// The texts that stand in a source, whether or not the function that has them was called.
+    literals: HashSet<Name>,
+    /// The digests of each `name=value` that stands whole in one of these, or in an address in the markup, and of the values that the markup has
+    /// for a form.
     pairs: HashSet<u64>,
     in_markup: HashSet<u64>,
+}
+
+fn literals(tree: &Tree) -> HashSet<Name> {
+    let text = |node: &Node| match node {
+        Node::Text(name)
+        | Node::Piece {
+            cooked: Some(name), ..
+        } => Some(*name),
+        _ => None,
+    };
+    tree.nodes.iter().filter_map(text).collect()
 }
 
 fn digest(text: &str) -> u64 {
@@ -574,7 +587,7 @@ pub struct Store {
     sources: Shelf<Source>,
     codes: Shelf<Code>,
     indexes: Mutex<Indexes>,
-    /// Whether the constants are asked for, so that `pairs` and `in_markup` are kept.
+    /// Whether the constants are asked for, so that `literals`, `pairs` and `in_markup` are kept.
     is_asked: AtomicBool,
 }
 
@@ -748,7 +761,16 @@ impl Store {
         tree: Tree,
         plan: Plan,
     ) -> u32 {
+        let literals = if self.is_asked_constants() {
+            literals(&tree)
+        } else {
+            HashSet::new()
+        };
+        let own = literals.iter().map(|name| self.text(*name).to_string());
+        let own: Vec<u64> = own.flat_map(|text| pairs(&text)).collect();
         let mut indexes = self.indexes();
+        indexes.literals.extend(literals);
+        indexes.pairs.extend(own);
         let known = indexes.digests.get(&digest).into_iter().flatten().copied();
         let same = known.into_iter().find(|source| {
             let source = self.sources.get(*source);
@@ -787,10 +809,6 @@ impl Store {
             .expect("2^32 property sites");
         let own = code.constants.iter();
         let names = own.clone().filter_map(|of| of.as_name().map(Name));
-        if self.is_asked.load(Ordering::Relaxed) {
-            let texts = names.clone().map(|name| self.text(name).to_string());
-            indexes.pairs.extend(texts.flat_map(|text| pairs(&text)));
-        }
         indexes.written.extend(names);
         // A whole number may stand in the instruction.
         let whole = code.ops.iter().filter_map(|op| match op {
@@ -816,7 +834,7 @@ impl Store {
         self.indexes().numbers.contains(&number.abs().to_bits())
     }
 
-    /// Keeps from now on what [`Store::is_written_pair`] and [`Store::is_in_markup`] answer by.
+    /// Keeps from now on what [`Store::is_literal`], [`Store::is_written_pair`] and [`Store::is_in_markup`] answer by.
     pub fn asks_constants(&self) {
         self.is_asked.store(true, Ordering::Relaxed);
     }
@@ -832,7 +850,14 @@ impl Store {
         indexes.pairs.extend(pairs(text));
     }
 
-    /// Whether `name=value` of a query stands so in a text that a function that was called has, or the markup.
+    /// Whether the text stands so in a source: it does from when that came on, so that the answer goes by no path.
+    pub fn is_literal(&self, text: &Text) -> bool {
+        let indexes = self.indexes();
+        let name = indexes.names.get(&Units::of(text) as &dyn Sought);
+        name.is_some_and(|name| indexes.literals.contains(name))
+    }
+
+    /// Whether `name=value` of a query stands so in a text of a source, or in the markup.
     pub fn is_written_pair(&self, pair: &str) -> bool {
         self.indexes().pairs.contains(&digest(pair))
     }
