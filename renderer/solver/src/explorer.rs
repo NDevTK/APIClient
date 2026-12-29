@@ -12,7 +12,7 @@ use crate::compose::{Composed, Recipe};
 use crate::fact::{Fact, Held, Learned, Outside, Said, Step, Wanted, said};
 use crate::gone::{Gone, Laned};
 use crate::kept::{Kept, Visitor};
-use crate::network::{Given, Left, MADE, Made, Marks, Network, Requests, Then};
+use crate::network::{Ahead, Given, Left, MADE, Made, Marks, Network, Requests, Then};
 use crate::person::Person;
 use crate::pictures::Pictures;
 use crate::plan::Plan;
@@ -36,7 +36,7 @@ use renderer_js::object::Row;
 use renderer_js::spot::is_of_code;
 use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{Holds, Question};
-use renderer_js::{interpret, machine, pattern, text};
+use renderer_js::{Reading, interpret, machine, pattern, text};
 use renderer_page::source::{Class, STATUS, TYPED, replied_to, source as source_of};
 use renderer_page::{Faces, Noted, Offers, Pages, ReadsImage, Rest, Says, Visit};
 use renderer_regexp::{Match, Outcome, Program};
@@ -77,7 +77,12 @@ struct Begun {
     ticks: bool,
     /// Where it was asked something.
     asked: HashSet<Vec<(u32, u32)>>,
+    /// The text that it evaluates next, as far as that is read.
+    reading: Option<Reading>,
 }
+
+/// The work of a piece of a text that is read between two looks at what else there is to do. The path paid for the text as it asked.
+pub(crate) const READS: u32 = 8_192;
 
 impl Waiting {
     /// A path that goes on from where it stands, and seeks the other answers of what it is asked from now on.
@@ -519,6 +524,10 @@ pub struct Explorer<'s> {
     pub(crate) worked: u64,
     pub(crate) walked: u64,
     pub(crate) queue: Queue,
+    /// The scripts that came to the visit and are read before its page has them: see [`Explorer::reads_ahead`].
+    pub(crate) ahead: VecDeque<Ahead>,
+    /// The work that these have before the next turn of the page, which is as much as its last one took.
+    pub(crate) ahead_first: u64,
     pub(crate) again: VecDeque<Box<Seek>>,
     /// See `Visit::is_apart`, and whether the page reads the name of its window.
     pub(crate) is_apart: bool,
@@ -702,6 +711,8 @@ impl<'s> Explorer<'s> {
             walked: 0,
             marked: 0,
             queue: Queue::default(),
+            ahead: VecDeque::new(),
+            ahead_first: 0,
             again: VecDeque::new(),
             is_apart: visit.is_apart,
             reads_name: false,
@@ -890,8 +901,15 @@ impl<'s> Explorer<'s> {
         if self.is_full() {
             return Waits::Full;
         }
+        if self.reads_ahead() {
+            return Waits::New;
+        }
         if self.begun.is_outside {
-            return Waits::Answers;
+            self.ahead_first = u64::from(READS);
+            return match self.ahead.is_empty() {
+                true => Waits::Answers,
+                false => Waits::New,
+            };
         }
         let next = match self.begun.path.take() {
             Some(path) => Some(Turn::Of(Item::World(path))),
@@ -921,6 +939,7 @@ impl<'s> Explorer<'s> {
             }
         }
         self.spent = work.charged() + std::mem::take(&mut self.copied);
+        self.ahead_first = self.spent.max(u64::from(READS));
         self.checks_walks();
         self.listens.extend(self.pages.listens());
         if self.begun.path.is_some() {
@@ -1517,6 +1536,7 @@ impl<'s> Explorer<'s> {
             brings: here.brings,
             ticks: here.ticks,
             asked,
+            reading: None,
             path: Some(Self::parted(root, here, work)),
         };
     }
@@ -1616,6 +1636,7 @@ impl<'s> Explorer<'s> {
         self.leaves_station(&mut here);
         self.is_way_back = here.is_made_again();
         let mut asked = std::mem::take(&mut self.begun.asked);
+        let mut reading = self.begun.reading.take();
         self.pages.interpreter.printed = std::mem::take(&mut here.way.printed);
         #[cfg(debug_assertions)]
         if self.forgets && !self.begun.is_on {
@@ -1655,6 +1676,24 @@ impl<'s> Explorer<'s> {
             let of_picture = work.charged() - before;
             counted += of_picture;
             self.painted += of_picture;
+            if painted.is_ready()
+                && let Some(mut text) = reading.take()
+            {
+                let piece = &mut Work::new(READS);
+                match text.goes_on(self.store, &mut self.world, piece) {
+                    Poll::Pending => {
+                        let left = u32::try_from(work.left()).unwrap_or(0).max(1);
+                        self.goes_on_in(here, asked, (left, false), work);
+                        self.begun.reading = Some(text);
+                        return;
+                    }
+                    Poll::Ready(Ok(())) => {}
+                    Poll::Ready(Err(what)) => {
+                        gap = Some(what);
+                        break Pages::thrown(&self.world);
+                    }
+                }
+            }
             let rest = match painted {
                 Poll::Pending => Rest::Quantum,
                 Poll::Ready(()) => self.pages.run(&mut self.world, work),
@@ -1738,12 +1777,7 @@ impl<'s> Explorer<'s> {
                 }
                 Rest::Script(Script::Read { text, entry, given }) => {
                     self.compiles(&here, &entry, &text, given);
-                    let quantum = u32::MAX >> 1;
-                    let read = renderer_js::read(self.store, &mut self.world, text, entry, quantum);
-                    if let Err(what) = read {
-                        gap = Some(what);
-                        break Pages::thrown(&self.world);
-                    }
+                    reading = Some(Reading::of(text, entry));
                 }
                 Rest::Script(Script::Gap(what)) => {
                     gap = Some(what);
