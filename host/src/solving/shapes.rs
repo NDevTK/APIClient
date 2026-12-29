@@ -59,9 +59,11 @@ pub fn lie(asked: &Asked, sandbox: Flags) -> Option<&'static str> {
         Destination::Kept => asked.kept.is_some(),
         Destination::Report => {
             let is_its = |(name, value): &(String, Vec<u8>)| {
-                let kinds = [(REPORT, Mode::NoCors), (REPORTS, Mode::Cors)];
-                name.eq_ignore_ascii_case("content-type")
-                    && kinds.contains(&(&value[..], asked.mode))
+                let kind = match asked.mode {
+                    Mode::Cors => REPORTS,
+                    _ => REPORT,
+                };
+                name.eq_ignore_ascii_case("content-type") && value == kind
             };
             method == "POST" && matches!(&asked.headers[..], [of] if is_its(of))
         }
