@@ -1185,6 +1185,19 @@ impl<'s> Interpreter<'s> {
                     }
                 }};
             }
+            macro_rules! compares {
+                ($compare:expr, $a:expr, $b:expr) => {{
+                    let (compare, a, b) = ($compare, $a, $b);
+                    match (compare, Value::ints(a, b)) {
+                        (Compare::StrictEqual, _) => equal!(a, b),
+                        (Compare::Less, Some((a, b))) => a < b,
+                        (Compare::LessEqual, Some((a, b))) => a <= b,
+                        (Compare::Greater, Some((a, b))) => a > b,
+                        (Compare::GreaterEqual, Some((a, b))) => a >= b,
+                        _ => answer!(Question::Compare(compare, a, b)),
+                    }
+                }};
+            }
             // After an instruction that made records.
             macro_rules! made {
                 () => {
@@ -1311,21 +1324,30 @@ impl<'s> Interpreter<'s> {
                             (Some((a, b)), Math::And) => Value::int(a & b),
                             (Some((a, b)), Math::Or) => Value::int(a | b),
                             (Some((a, b)), Math::Xor) => Value::int(a ^ b),
-                            _ => math!(math, a, b),
+                            _ => match (a.as_number(), b.as_number()) {
+                                (Some(a), Some(b)) => operate::numbers(math, a, b),
+                                _ => math!(math, a, b),
+                            },
                         };
                     }
                     Op::AddInt { to, a, value } => {
                         let a = at!(a);
                         at!(to) = match a.as_int().and_then(|a| a.checked_add(value)) {
                             Some(v) => Value::int(v),
-                            None => math!(Math::Add, a, Value::int(value)),
+                            None => match a.as_number() {
+                                Some(a) => Value::number(a + f64::from(value)),
+                                None => math!(Math::Add, a, Value::int(value)),
+                            },
                         };
                     }
                     Op::SubInt { to, a, value } => {
                         let a = at!(a);
                         at!(to) = match a.as_int().and_then(|a| a.checked_sub(value)) {
                             Some(v) => Value::int(v),
-                            None => math!(Math::Sub, a, Value::int(value)),
+                            None => match a.as_number() {
+                                Some(a) => Value::number(a - f64::from(value)),
+                                None => math!(Math::Sub, a, Value::int(value)),
+                            },
                         };
                     }
                     Op::MathInt { math, to, a, value } => {
@@ -1338,14 +1360,27 @@ impl<'s> Interpreter<'s> {
                             }
                             (Some(a), Math::Sar) => Value::int(a.wrapping_shr(value as u32)),
                             (Some(a), Math::Shl) => Value::int(a.wrapping_shl(value as u32)),
-                            _ => math!(math, a, Value::int(value)),
+                            _ => match a.as_number() {
+                                Some(a) => operate::numbers(math, a, f64::from(value)),
+                                None => math!(math, a, Value::int(value)),
+                            },
                         };
                     }
                     Op::Increase { to, a, by } => {
                         let a = at!(a);
                         at!(to) = match a.as_int().and_then(|a| a.checked_add(i32::from(by))) {
                             Some(v) => Value::int(v),
-                            None => done!(self.increase(mem, a, by)),
+                            None => {
+                                let a = match self.unary(mem, Unary::Numeric, a) {
+                                    Ok(value) => value,
+                                    Err(Fault::Object) => {
+                                        let how = if by > 0 { Unary::Up } else { Unary::Down };
+                                        machine!(Machine::Unary, [a, Value::int(how as i32)])
+                                    }
+                                    Err(fault) => break 'run Ok(self.leave_with(mem, fault)),
+                                };
+                                done!(self.increase(mem, a, by))
+                            }
                         };
                     }
                     Op::Compare { compare, to, a, b } => {
@@ -1467,6 +1502,24 @@ impl<'s> Interpreter<'s> {
                     Op::JumpUnless { compare, a, b, at } => {
                         let (a, b) = (at!(a), at!(b));
                         let yes = answer!(Question::Compare(compare, a, b));
+                        jump!(!yes, at);
+                    }
+                    Op::JumpIfConstant {
+                        compare,
+                        a,
+                        index,
+                        at,
+                    } => {
+                        let yes = compares!(compare, at!(a), code.constants[index as usize]);
+                        jump!(yes, at);
+                    }
+                    Op::JumpUnlessConstant {
+                        compare,
+                        a,
+                        index,
+                        at,
+                    } => {
+                        let yes = compares!(compare, at!(a), code.constants[index as usize]);
                         jump!(!yes, at);
                     }
 

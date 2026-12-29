@@ -349,6 +349,41 @@ fn order(store: &Store, mem: &Mem, a: Value, b: Value) -> Result<Option<Ordering
     Ok(number(store, mem, a)?.partial_cmp(&number(store, mem, b)?))
 }
 
+/// What a comparison comes to where a look at the two values says it: of numbers, of what is undefined or null, and of texts of one row.
+pub fn at_hand(store: &Store, mem: &Mem, compare: Compare, a: Value, b: Value) -> Option<bool> {
+    if let (Some(a), Some(b)) = (a.as_number(), b.as_number()) {
+        return Some(match compare {
+            Compare::Less => a < b,
+            Compare::LessEqual => a <= b,
+            Compare::Greater => a > b,
+            Compare::GreaterEqual => a >= b,
+            Compare::Equal | Compare::StrictEqual => a == b,
+            Compare::NotEqual | Compare::StrictNotEqual => a != b,
+        });
+    }
+    let (is_loose, says) = match compare {
+        Compare::StrictEqual => (false, true),
+        Compare::StrictNotEqual => (false, false),
+        Compare::Equal => (true, true),
+        Compare::NotEqual => (true, false),
+        _ => return None,
+    };
+    let is_nothing = |v| v == Value::UNDEFINED || v == Value::NULL;
+    let is_equal = if text::is_text(a) && text::is_text(b) {
+        text::same_rows(store, mem, a, b)?
+    } else if is_loose && (is_nothing(a) || is_nothing(b)) {
+        match kind(if is_nothing(a) { b } else { a }) {
+            Kind::Undefined | Kind::Null => true,
+            Kind::Object(r) => mem.get(r).is_undetectable(),
+            Kind::Unknown(_) => return None,
+            _ => false,
+        }
+    } else {
+        return None;
+    };
+    Some(is_equal == says)
+}
+
 pub fn compare(
     store: &Store,
     mem: &Mem,

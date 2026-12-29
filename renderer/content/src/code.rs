@@ -214,6 +214,19 @@ pub enum Op {
         b: Reg,
         at: u32,
     },
+    /// The same two with a constant for `b`. `compare` is no `StrictNotEqual`, for which the other of the two stands.
+    JumpIfConstant {
+        compare: Compare,
+        a: Reg,
+        index: u8,
+        at: u32,
+    },
+    JumpUnlessConstant {
+        compare: Compare,
+        a: Reg,
+        index: u8,
+        at: u32,
+    },
 
     /// A binding used before its declaration ran is a ReferenceError; `name` is the constant that says which.
     Initialized {
