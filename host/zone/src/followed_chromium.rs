@@ -71,8 +71,8 @@ fn identity_of(text: &str, platform: &str) -> Result<Identity, String> {
     let Some(row) = rows.find_dict(platform) else {
         return Err(format!(
             "the followed Chrome is not measured on {platform}: tools/followed_chromium.json's platform rows \
-             are {:?}, and the host presents only the OS it runs on. Run host-matrix's measure job on a {platform} \
-             runner (testing/ci/measure_chrome.sh) and add the row its chrome-<platform>.md states",
+             are {:?}, and the host presents only the OS it runs on. Run chrome-roll.yml with its version, whose measure job has a \
+             {platform} runner (testing/ci/measure_chrome.sh), and add the row its chrome-<platform>.md states",
             rows.iter().map(|(name, _)| name).collect::<Vec<_>>()
         ));
     };
