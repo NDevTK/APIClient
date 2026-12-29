@@ -15,7 +15,7 @@ use crate::style::tokenized;
 use crate::stylesheet::Adopted;
 use crate::tree::is_connected;
 use crate::visit::{Bounds, Window};
-use crate::{address, body, document, fonts, imports, media};
+use crate::{address, body, css, document, fonts, imports, media};
 use crate::{platform, scheme, script, stylesheet, svg_files, tasks, window};
 use ::fonts::Face;
 use encoding::Encoding;
@@ -77,6 +77,8 @@ pub struct Read {
     sheets: HashMap<(Text, bool), Arc<Sheet>, Seeded>,
     /// The rows of sheets that were used last.
     sets: Vec<Set>,
+    /// Those that register a property each: see `css::sheet_of`.
+    pub properties: HashMap<Text, Arc<Sheet>, Seeded>,
     /// The browser's own sheet. Its rows are found by its place, so all have the one.
     own: Option<Arc<Sheet>>,
     /// The browser's rules alone, and those of shadow trees.
@@ -702,7 +704,10 @@ fn sheets(
         }
         used.extend(whole.used);
     }
-    for r in Adopted::of(store, mem, scope).sheets {
+    let Adopted {
+        sheets, registered, ..
+    } = Adopted::of(store, mem, scope);
+    for r in sheets {
         if stylesheet::is_disabled(mem, r) {
             continue;
         }
@@ -721,6 +726,11 @@ fn sheets(
             let sheet = parsed(interpreter, &text, false);
             used.push(Used::whole(Origin::Author, sheet, base.clone()));
         }
+    }
+    // css-properties-values-api-1 §2: what a script registers goes before each `@property`, whose last one counts.
+    for of in registered.chunks(css::CELLS) {
+        let sheet = css::sheet_of(interpreter, mem, of);
+        used.push(Used::whole(Origin::Author, sheet, None));
     }
     Sheets {
         used,

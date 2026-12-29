@@ -1967,6 +1967,12 @@ fn grids_are_laid_out_as_in_chrome() {
     check("subgrid");
 }
 
+/// CSS Properties and Values API 1 §4.1 The registerProperty() Function, what it refuses, and what its values are and become.
+#[test]
+fn a_script_registers_properties() {
+    check("register-property");
+}
+
 #[test]
 fn tables_are_laid_out_as_in_chrome() {
     check("table_layout");
