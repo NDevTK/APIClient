@@ -15,6 +15,7 @@ use apiclient_messages::picture::{
 use apiclient_messages::ports::{Goes, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::sockets::Says;
+use apiclient_messages::standing::{self, Connects, Script, Stands};
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{
     Act as PointerAct, Delta, Did, Disposition, Header, How, Input, Menu, Opens, Owner, Place,
@@ -314,6 +315,8 @@ fn drawn(number: u32) -> ToHost {
             track: 0,
             holds: none(),
             writes: None,
+            lines: List::new(Vec::new()).expect("none"),
+            letters: List::new(Vec::new()).expect("none"),
             ground: 0,
             scrollers: none(),
             layers: none(),
@@ -352,6 +355,16 @@ fn guarded(message: ToHost, count: u32, says: &[&str]) -> Vec<Act> {
     std::iter::once(asks(message)).chain(guards).collect()
 }
 
+/// It has made this document for a frame.
+fn stands(window: Navigable, address: &str) -> Act {
+    asks(did_of(Did::FrameStands {
+        window,
+        address: Str::new(address).expect("it is short"),
+        text: Bytes::new(Vec::new()).expect("it is short"),
+        replaces: false,
+    }))
+}
+
 fn cancel(request: u32) -> Act {
     let request = Request(request);
     asks(ToHost::Cancel { request })
@@ -388,6 +401,52 @@ fn by_next(mut message: ToHost) -> Act {
 fn sets_cookie() -> ToHost {
     let cookie = Str::new("a=1; Path=/").expect("it is short");
     did_of(Did::Cookie { cookie })
+}
+
+/// It makes a SharedWorker of this address, whose port is one that the zone gave, or not.
+fn connects(address: &str, script: Option<Script>, port: Goes) -> ToHost {
+    let worker = Stands {
+        address: Str::new(address).expect("it is short"),
+        name: Str::new("").expect("none"),
+        is_module: false,
+        credentials: Credentials::Include,
+        is_without_same_site: false,
+        extended_lifetime: true,
+        policies: List::new(Vec::new()).expect("none"),
+        script,
+    };
+    did_of(Did::Connects {
+        to: Connects { worker, port },
+    })
+}
+
+/// Workers that it may not have, one with a port that is none, and words of a worker that it is not.
+fn connects_what_it_may_not(own: &str, far: &str) -> Vec<Act> {
+    let port = |port, is_new| Goes {
+        port: Port(port),
+        is_new,
+        heard: 7,
+    };
+    let script = Script {
+        kind: Str::new("text/javascript").expect("short"),
+        bytes: Bytes::new(*b"close()").expect("short"),
+    };
+    let said = [
+        connects(far, None, port(1, true)),
+        connects(own, Some(script), port(2, true)),
+        connects(&format!("blob:{own}"), None, port(3, true)),
+        connects("x", None, port(4, true)),
+        connects(own, None, port(5, false)),
+        connects(own, None, port(u32::MAX, true)),
+        did_of(Did::Worker {
+            does: standing::Does::Fails,
+        }),
+        did_of(Did::Worker {
+            does: standing::Does::Closes,
+        }),
+    ];
+    let behind = [asks(ask(1, own)), Hears(1)];
+    said.into_iter().map(asks).chain(behind).collect()
 }
 
 struct Lie {
@@ -441,6 +500,21 @@ fn lies(own: &str) -> Vec<Lie> {
             "gives up twice",
             true,
             vec![asks(ask(1, &own("a"))), cancel(1), cancel(1)],
+        ),
+        (
+            "makes a document for a window that is not there",
+            true,
+            vec![stands(Navigable(5), "about:blank")],
+        ),
+        (
+            "makes one for its own window as if a frame had it",
+            true,
+            vec![stands(Navigable::OWN, "about:blank")],
+        ),
+        (
+            "makes one that a server has",
+            false,
+            vec![enters(), stands(Navigable(1), far)],
         ),
         ("gives up what it never asked", false, vec![cancel(7)]),
         (
@@ -723,6 +797,11 @@ fn lies(own: &str) -> Vec<Lie> {
             "has a cache keep what is not there",
             true,
             keeps_what_is_not_there(),
+        ),
+        (
+            "connects to workers that it may not have",
+            true,
+            connects_what_it_may_not(&own("shared"), &far("shared")),
         ),
         (
             "reports what is no report",

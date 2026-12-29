@@ -146,7 +146,6 @@ pub fn renew(interpreter: &mut Interpreter<'_>, mem: &mut Mem, is_alone: bool) {
     let frame = mem.get(old).frame;
     match is_alone {
         true => {
-            frames::drop_requests(interpreter, mem, realm);
             worker::is_left(interpreter, mem, realm);
             interpreter.renew(mem);
         }

@@ -18,11 +18,14 @@ use apiclient_messages::fonts::File;
 use apiclient_messages::ports::{Does, Goes, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::sockets::Says;
+use apiclient_messages::standing::{self, Connects, Stands};
 use apiclient_messages::visit::{
     Area, Bounds, Delta, Did, Disposition, How, LONGEST, Owner, Place, Size, Target, Window, Zoom,
 };
 use apiclient_messages::windows::{self, Navigable, Post, To};
-use apiclient_messages::{Bytes, Document, Field, List, Piece, Request, Str, ToHost, Waits, frame};
+use apiclient_messages::{
+    Bytes, Credentials, Document, Field, List, Piece, Request, Str, ToHost, Waits, frame,
+};
 use apiclient_net_stack::websockets::websocket_basic_handshake_stream::compute_sec_websocket_accept;
 use apiclient_sandbox::Channel;
 use hosts::{Asked, Chance, Has, Host, Programs, Seen, Sends, Server, all, is_renderer};
@@ -265,7 +268,7 @@ fn did(chance: &mut Chance) -> Did {
         width: chance.one(&[0, 1, 300, u32::MAX]),
         height: chance.one(&[0, 1, 300, u32::MAX]),
     };
-    match chance.below(14) {
+    match chance.below(16) {
         0 => Did::Title { title: words },
         1..=3 => Did::Entry {
             address,
@@ -284,7 +287,13 @@ fn did(chance: &mut Chance) -> Did {
         11 | 12 => {
             let window = Navigable(chance.one(&[0, 1, 2, 1 << 31, (1 << 31) + 1]));
             let is = chance.below(2) == 0;
-            match chance.below(12) {
+            match chance.below(13) {
+                12 => Did::FrameStands {
+                    window,
+                    address,
+                    text: Bytes::new(*b"a").expect("short"),
+                    replaces: is,
+                },
                 9 => Did::Places { bounds },
                 4 => Did::Captures { is_held: is },
                 5 => Did::Closes { window },
@@ -313,6 +322,28 @@ fn did(chance: &mut Chance) -> Did {
                 },
             }
         }
+        14 => Did::Worker {
+            does: chance.one(&[standing::Does::Fails, standing::Does::Closes]),
+        },
+        15 => Did::Connects {
+            to: Connects {
+                worker: Stands {
+                    address,
+                    name: words,
+                    is_module: chance.below(2) == 0,
+                    credentials: Credentials::SameOrigin,
+                    is_without_same_site: chance.below(2) == 0,
+                    extended_lifetime: chance.below(2) == 0,
+                    policies: List::new(Vec::new()).expect("it is short"),
+                    script: None,
+                },
+                port: Goes {
+                    port: Port(chance.one(&[0, 1, 2, 1 << 31, (1 << 31) + 1])),
+                    is_new: chance.below(2) == 0,
+                    heard: chance.one(&[0, 1, u32::MAX]),
+                },
+            },
+        },
         10 => Did::Loaded,
         _ => Did::Leaves {
             to: Target {
@@ -408,6 +439,11 @@ fn made(last: u32, how: u64) -> ToHost {
                     around,
                     place,
                     name,
+                    entered: chance.one(&[
+                        windows::Entered::Script,
+                        windows::Entered::Asks,
+                        windows::Entered::Rests,
+                    ]),
                 },
                 1 => windows::Change::Named { window, name },
                 5 => windows::Change::Local { window },

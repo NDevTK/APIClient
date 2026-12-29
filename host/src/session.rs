@@ -9,8 +9,9 @@ use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 
 use apiclient_messages::caches::Done;
+use apiclient_messages::standing::Connects;
 use apiclient_messages::visit::{
-    Act as OfPointer, Area, Bounds, Brand, Browser, Clip, Copied as Clipped, Delta, Dialog, Did,
+    Act as OfPointer, Area, Bounds, Brand, Browser, Clip, Copied as Clipped, Dialog, Did,
     Disposition, Hints, How, Input, Key as OfKey, Keys, LONGEST, MARKUP, Menu, NavigationType,
     Opens, Owner, Permission, Permits, Permitted, Picks, Pointer, Policy, Rows, Size, Stores,
     Target, Window, Within, Zoom,
@@ -58,10 +59,12 @@ use crate::find_bar::{self, Find, ToNext};
 use crate::font_service::FontService;
 use crate::history_page::{self, HistoryPage};
 use crate::history_store::{self, Budget, HistoryStore};
-use crate::lettering;
-use crate::navigation_controller::{Entry, NavigationController, NavigationId, Within as Goes};
+use crate::navigation_controller::{
+    Entry, NavigationController, NavigationId, Traversal, Within as Goes,
+};
 use crate::opener_policy::{self, Stands};
 use crate::own_page::{Own, OwnPage};
+use crate::own_text::{self, TextPage, Writer};
 use crate::page_dialog::{self, Asker, By, PageDialog, SignIn};
 use crate::page_leave::{self, Load, PageLeave, Whose, Why};
 use crate::page_view;
@@ -89,7 +92,6 @@ use crate::suggestions::{Does as OfBar, Known, Omnibox};
 use crate::tab_icon::{self, TabIcon};
 use crate::tab_strip_model::{Opened, TabId};
 use crate::text_edit::{self, Points, TextEdit};
-use crate::title_page::{Line, TitlePage};
 use crate::toolbar;
 use crate::ui::{self, Link, PersonAct, Ui};
 use crate::visit::{self, Form, To, essence};
@@ -324,7 +326,7 @@ enum Named {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OwnOf {
     Panel,
-    Title,
+    Text(Writer),
     History,
 }
 
@@ -341,7 +343,8 @@ struct View {
     copied: Option<Copied>,
     panel: PanelView,
     panel_page: PanelPage,
-    title_page: TitlePage,
+    /// By whose they are.
+    text_pages: [TextPage; 2],
     history_page: HistoryPage,
     is_panel_open: bool,
     /// The window has the whole screen, by F11, and shows nothing of the browser's own above the page.
@@ -350,7 +353,7 @@ struct View {
     is_in_page: bool,
     panel_width: PanelWidth,
     /// The sizes of the page's area, of the panel's and of the title's, in the window's pixels.
-    areas: [[u32; 2]; 3],
+    areas: [[u32; 2]; 2],
     display: Option<Display>,
     under: Under,
     /// When the window has to show another state for that alone.
@@ -386,7 +389,7 @@ struct Follows {
     tab: TabId,
     document: visit::Document,
     /// See `Entry::state`.
-    state: Vec<u8>,
+    state: Arc<[u8]>,
     /// The page whose own act led to it, or that is loaded again.
     from: Option<solving::PageId>,
     behind: Option<solving::PageId>,
@@ -484,13 +487,13 @@ impl View {
             copied: None,
             panel: PanelView::new(confirm),
             panel_page: PanelPage::default(),
-            title_page: TitlePage::default(),
+            text_pages: own_text::ALL.map(TextPage::of),
             history_page: HistoryPage::default(),
             is_panel_open,
             is_full: false,
             is_in_page: false,
             panel_width,
-            areas: [[0; 2]; 3],
+            areas: [[0; 2]; 2],
             display: None,
             under: Under::nothing(),
             tells_at: None,
@@ -556,7 +559,7 @@ impl View {
     fn own(&self, page: solving::PageId) -> Option<&OwnPage> {
         Some(match self.own_of(page)? {
             OwnOf::Panel => &self.panel_page.own,
-            OwnOf::Title => &self.title_page.own,
+            OwnOf::Text(whose) => &self.text_pages[whose as usize].own,
             OwnOf::History => &self.history_page.own,
         })
     }
@@ -565,7 +568,8 @@ impl View {
     fn own_of(&self, page: solving::PageId) -> Option<OwnOf> {
         let all = [
             (&self.panel_page.own, OwnOf::Panel),
-            (&self.title_page.own, OwnOf::Title),
+            (&self.text_pages[0].own, OwnOf::Text(own_text::ALL[0])),
+            (&self.text_pages[1].own, OwnOf::Text(own_text::ALL[1])),
             (&self.history_page.own, OwnOf::History),
         ];
         let found = all.into_iter().find(|(own, _)| own.page() == Some(page));
@@ -577,7 +581,7 @@ impl View {
         match self.own_of(page) {
             Some(OwnOf::Panel) => self.panel_page.own.is_acted(),
             Some(OwnOf::History) => self.history_page.own.is_acted(),
-            Some(OwnOf::Title) | None => {}
+            Some(OwnOf::Text(_)) | None => {}
         }
     }
 
@@ -1320,6 +1324,7 @@ impl Session {
         let opaque = self.zone.opaque();
         let how = self.tabs[tab].history.how();
         let is_new = how == NavigationType::Navigates;
+        let is_back = how == NavigationType::Traverses;
         match response.map(|response| visit::document(&entry.address, response, how, opaque)) {
             Ok(None) => {
                 self.tabs[tab].history.stop();
@@ -1331,7 +1336,7 @@ impl Session {
                 self.stands(tab, &document);
                 // A redirect leads to an address that the state was not made for.
                 if document.record.url() != entry.address {
-                    entry.state.clear();
+                    entry.state = Arc::default();
                     entry.address = document.record.url().to_owned();
                 }
                 if !is_posted {
@@ -1341,7 +1346,14 @@ impl Session {
                 if is_new && !entry.is_attack {
                     self.visits(tab, &entry.address, entry.is_typed);
                 }
-                self.tabs[tab].history.finalize(entry);
+                let of = &mut self.tabs[tab];
+                of.history.finalize(entry);
+                let places = match is_back {
+                    true => of.history.target(0).map(|of| of.1).unwrap_or_default(),
+                    false => BTreeMap::new(),
+                };
+                self.solving.stays_at(of.window, places);
+                self.history_is(tab, None);
                 let next = Follows {
                     tab,
                     document,
@@ -1618,11 +1630,26 @@ impl Session {
         if !self.solving.leave(root, is_its) {
             return;
         }
-        let page = root.0;
+        self.gives_up_of(root.0, false);
+    }
+
+    /// HTML §7.5.11 Aborting a document load, which the end of a page's documents comes to: what is on its way has nobody who waits for it.
+    /// `may_leave`: what it asked for as it went still does, as Chrome 159 mostly has sent it by then.
+    fn gives_up_of(&mut self, page: solving::PageId, may_leave: bool) {
         let is_its = |then: &Then| matches!(then, Then::Solving(owed) if owed.is_visits(page) && !owed.is_keepalive());
         let waiting = self.waiting.iter().filter(|(_, then)| is_its(then));
-        let fetches = waiting.map(|(fetch, _)| *fetch).collect();
-        self.zone.withdraw(&mut self.net, &fetches);
+        let mut fetches: BTreeSet<FetchId> = waiting.map(|(fetch, _)| *fetch).collect();
+        match may_leave {
+            true => fetches.retain(|fetch| self.zone.is_out(*fetch)),
+            false => self.zone.withdraw(&mut self.net, &mut fetches),
+        }
+        // A WebSocket whose handshake left ends with the others of its page.
+        fetches.retain(
+            |fetch| matches!(&self.waiting[fetch], Then::Solving(owed) if !owed.is_socket()),
+        );
+        for fetch in fetches {
+            self.gives_up(fetch);
+        }
     }
 
     /// Every page from now on has its visit and nobody who solves it.
@@ -1688,6 +1715,8 @@ impl Session {
 
     /// A document for a frame begins in a renderer of its own, or its container shows nothing.
     fn frames(&mut self, framed: Framed) {
+        // It finds the entry that came with it.
+        self.histories_go_on();
         let essence = framed.document.computed_type.split(';').next();
         let kind = Str::new(essence.unwrap_or_default());
         let (page, request) = (framed.around.page, framed.around.request);
@@ -1708,7 +1737,8 @@ impl Session {
                 framed.sized.clone(),
                 Str::new(&framed.around.name[..])?,
             );
-            self.opens(tab, &framed.document, (kind, &[]), Some(of))
+            let state = framed.state.clone();
+            self.opens(tab, &framed.document, (kind, &state), Some(of))
         });
         let room = platform::commit_room().saturating_sub(RESERVE);
         let is_there =
@@ -1731,6 +1761,39 @@ impl Session {
         Some(match document.is_cross_site {
             true => format!("{origin}^{}", top_level_site.key()),
             false => origin,
+        })
+    }
+
+    /// The document made a SharedWorker, whose worker may be there.
+    fn connects(&mut self, by: Root, to: Connects, document: DocumentRecord) {
+        let site = self.solving.site(by);
+        let key = site.and_then(|site| Session::storage_key(&document, &site));
+        let Some(begins) = self.solving.connects(by, to, (document, key)) else {
+            return;
+        };
+        let opens = Session::opens_worker(&begins);
+        let room = platform::commit_room().saturating_sub(RESERVE);
+        self.solving.begins_worker(&self.pump, begins, opens, room);
+    }
+
+    /// What the document finds that a worker's renderer opens with: it is where that is that made the worker.
+    ///
+    /// Residual. Not covered: `crossOriginIsolated` of a SharedWorker. The next diff builds: the worker's own agent cluster by the policy of its
+    /// response. Absence shows as: a worker with `Cross-Origin-Embedder-Policy` that has no SharedArrayBuffer.
+    fn opens_worker(begins: &solving::Begins) -> Option<Opens> {
+        let mut window = Window::COMMON;
+        window.is_hidden = true;
+        Some(Opens {
+            kind: Str::new("text/html")?,
+            browser: browser()?,
+            window,
+            time: solving::now(),
+            policies: begins.of.policies.clone(),
+            within: begins.within(),
+            stands: Some(begins.of.clone()),
+            seed: solving::random(),
+            secret: std::array::from_fn(|_| solving::random()),
+            ..Opens::at(begins.document.url())?
         })
     }
 
@@ -1818,6 +1881,7 @@ impl Session {
     /// Does what the visits did whose moment has come. When the next one's does.
     fn take_acts(&mut self) -> Option<Instant> {
         loop {
+            self.histories_go_on();
             match self.solving.next_act(Instant::now()) {
                 Ok(act) => self.did(act),
                 Err(next) => {
@@ -1860,10 +1924,10 @@ impl Session {
                     Some(view) if view.panel_page.own.page() == Some(picture.of.0) => {
                         (view.link.show_panel)(Some(picture));
                     }
-                    Some(view) if view.title_page.own.page() == Some(picture.of.0) => {
-                        (view.link.show_title)(Some(picture));
-                    }
-                    Some(view) => (view.link.show_page)(picture),
+                    Some(view) => match view.own_of(picture.of.0) {
+                        Some(OwnOf::Text(whose)) => (view.link.show_texts)(whose, Some(picture)),
+                        _ => (view.link.show_page)(picture),
+                    },
                     // Nobody looks, and the next one may be drawn.
                     None => {
                         let sees = page_view::Sees::nothing(&picture);
@@ -1904,6 +1968,10 @@ impl Session {
         let did = match did {
             Did::Posts { post } => return self.solving.posts(page, post),
             Did::Ports { does } => return self.solving.port_does(page, &does),
+            Did::Worker { does } => return self.solving.worker_does(page, does),
+            // Of the document that one speaks as nobody sees anything.
+            _ if self.solving.is_workers(page) => return,
+            Did::Connects { to } => return self.connects((page, of), to, document),
             Did::Focuses { window, is_left } => {
                 let tab = self.solving.focuses((page, of), window, is_left);
                 if let Some(tab) = tab.and_then(|tab| self.tab_with(tab)) {
@@ -2030,6 +2098,22 @@ impl Session {
             let (tab, site) = (of.tab, of.site.clone());
             return self.hidden_did(page, (tab, &site), did, &document);
         }
+        if let Did::Entry {
+            address,
+            state,
+            how,
+        } = &did
+            && let Some((window, frame)) = self.solving.frame_of((page, of))
+            && !frame.is_empty()
+        {
+            if let Some(tab) = self.tab_with(window) {
+                let (address, state, how) = (address.to_string(), state.to_vec(), within(how));
+                let history = &mut self.tabs[tab].history;
+                history.frame_stands(&frame, address, state, how);
+                self.history_is(tab, Some((page, how)));
+            }
+            return;
+        }
         if let Some(around) = self.solving.around(page, of) {
             let (container, request) = (around.page, around.request);
             return self.frame_did((page, of), (container, request), did, &document);
@@ -2083,18 +2167,14 @@ impl Session {
                 state,
                 how,
             } => {
-                let how = match how {
-                    How::Pushed => Goes::Pushed,
-                    How::Replaced => Goes::Replaced,
-                    How::Went { delta } => Goes::Went(delta.0),
-                };
+                let how = within(&how);
                 let address = address.to_string();
                 let history = &mut self.tabs[tab].history;
                 let is_there = history.stands(address.clone(), state.to_vec(), how);
                 if is_there && how == Goes::Pushed && !self.tabs[tab].history.is_attack() {
                     self.visits(tab, &address, false);
                 }
-                self.is_changed(tab);
+                self.history_is(tab, Some((page, how)));
             }
             Did::Reloads => {
                 self.solving.asks_to_go(page);
@@ -2110,6 +2190,8 @@ impl Session {
             Did::Windows { .. }
             | Did::Posts { .. }
             | Did::Ports { .. }
+            | Did::Connects { .. }
+            | Did::Worker { .. }
             | Did::Leaves { .. }
             | Did::Focuses { .. }
             | Did::Tabs { .. }
@@ -2135,14 +2217,9 @@ impl Session {
             | Did::HadPing { .. }
             | Did::LeavesWheel { .. }
             | Did::Stops
+            | Did::FrameStands { .. }
             | Did::Turns { .. } => unreachable!("they were taken before"),
-            Did::Goes { delta } => {
-                let history = &mut self.tabs[tab].history;
-                if let Some((navigation, entry)) = history.traverse_by_delta(delta.0, false) {
-                    let by = (navigation, Whose::Page { is_active: true });
-                    self.load(tab, entry, CacheMode::Default, by, None);
-                }
-            }
+            Did::Goes { delta } => self.traverses(tab, delta.0, Some((page, solving::DOCUMENT))),
         }
     }
 
@@ -2820,10 +2897,6 @@ impl Session {
     }
 
     /// The document that a frame shows did something. Its title and its icon are nothing of the page's.
-    ///
-    /// Residual. Not covered: its entries are none of the page's session history, `history.back()` in it does nothing, and one that a form brought is
-    /// loaded again without what the form sent. The next diff builds: the one history of all the documents of a page. Absence shows as: a person
-    /// who goes back and leaves the page, where Chrome has the frame go back.
     fn frame_did(
         &mut self,
         (page, of): (solving::PageId, Document),
@@ -2871,8 +2944,87 @@ impl Session {
                 };
                 self.leaves((page, of), to, document.clone(), true);
             }
+            Did::Goes { delta } => {
+                if let Some(tab) = self.tab_of((page, of)) {
+                    self.traverses(tab, delta.0, Some((page, of)));
+                }
+            }
             _ => {}
         }
+    }
+
+    /// The tab goes so many entries on, or back, as the person has it or a document of its page, `by`: HTML §7.4.3 "traverse the history by a delta".
+    fn traverses(&mut self, tab: TabId, delta: i32, by: Option<Root>) {
+        let Some(traversal) = self.tabs[tab].history.step(delta) else {
+            return;
+        };
+        if by.is_some_and(|by| !self.solving.may_traverse(by, &traversal)) {
+            return;
+        }
+        let is_person = by.is_none();
+        let history = &mut self.tabs[tab].history;
+        match traversal {
+            Traversal::Loads => {
+                if let Some((navigation, entry)) = history.traverse_by_delta(delta, is_person) {
+                    let whose = match is_person {
+                        true => Whose::Person,
+                        false => Whose::Page { is_active: true },
+                    };
+                    let by = (navigation, whose);
+                    self.load(tab, entry, CacheMode::ForceCache, by, None);
+                }
+            }
+            Traversal::Within(moves) => {
+                let to = history.target(delta).expect("it was found");
+                let window = self.tabs[tab].window;
+                let told = self.solving.traverses(window, &moves, &to);
+                self.tabs[tab].history.goes(delta, told, is_person);
+                self.history_is(tab, None);
+            }
+        }
+    }
+
+    /// The person did something in pages of tabs, and frames of these have other documents.
+    fn histories_go_on(&mut self) {
+        for window in self.solving.acted() {
+            if let Some(tab) = self.tab_with(window) {
+                self.tabs[tab].history.is_acted_in();
+            }
+        }
+        for of in self.solving.went() {
+            let Some(tab) = self.tab_with(of.tab) else {
+                continue;
+            };
+            let history = &mut self.tabs[tab].history;
+            match of.to {
+                solving::Shows::New { place, replaces } => {
+                    history.frame_goes(&of.frame, place, replaces);
+                    self.solving.forgets(of.tab, &of.frame);
+                }
+                solving::Shows::Back { place, address } => {
+                    history.frame_is_back(&of.frame, &place, &address);
+                }
+            }
+            self.history_is(tab, None);
+        }
+    }
+
+    /// The history of the tab is another, which its documents are told, but for the page that did it, as far as it counts by itself.
+    ///
+    /// Residual. Not covered: a script at the beginning of the document of a frame that is in the renderer of its container, which may run before
+    /// that hears of the entry that came with it. The next diff builds: the count with the answer to the request. Absence shows as:
+    /// `history.length` there that is one less than in Chrome.
+    fn history_is(&mut self, tab: TabId, by: Option<(solving::PageId, Goes)>) {
+        let of = &self.tabs[tab];
+        let (before, behind) = of.history.around();
+        let count = |entries| u32::try_from(entries).expect("no more than there may be");
+        let now = solving::Steps {
+            at: count(before),
+            count: count(before + 1 + behind),
+            is_joint: of.history.is_joint(),
+        };
+        self.solving.tells_steps(of.window, now, by);
+        self.is_changed(tab);
     }
 
     /// A document goes somewhere, or has another window go there.
@@ -2916,7 +3068,7 @@ impl Session {
         let (own, area) = match of {
             OwnOf::Panel => (&mut view.panel_page.own, pointer::Area::Panel),
             OwnOf::History => (&mut view.history_page.own, pointer::Area::Page),
-            OwnOf::Title => return,
+            OwnOf::Text(_) => return,
         };
         match (own.did(did), of) {
             (None, _) => {}
@@ -3245,7 +3397,9 @@ impl Session {
         if let Some(mut view) = self.views.remove(&at) {
             view.link.quit.close();
             view.panel_page.own.leaves(&mut self.solving);
-            view.title_page.own.leaves(&mut self.solving);
+            for of in &mut view.text_pages {
+                of.own.leaves(&mut self.solving);
+            }
             view.history_page.leaves(&mut self.solving);
         }
     }
@@ -3457,12 +3611,7 @@ impl Session {
         let mut into = self.with_tabs(at);
         for window in last {
             let tabs = window.tabs.into_iter().map(|kept| {
-                let entries = kept.entries.into_iter().map(|of| Entry {
-                    address: of.address,
-                    title: of.title,
-                    state: of.state,
-                    ..Entry::default()
-                });
+                let entries = kept.entries.into_iter().map(Entry::restored);
                 let history = NavigationController::restored(entries.collect(), kept.current);
                 Tab::again(self.solving.tab(), history)
             });
@@ -3535,8 +3684,7 @@ impl Session {
             if id == self.tabs.active(at) {
                 window.active = window.tabs.len();
             }
-            let entries = entries.iter().filter(is_kept);
-            let entries = entries.map(|of| (&of.address[..], &of.title[..], &of.state[..]));
+            let entries = entries.iter().filter(is_kept).map(Entry::as_kept);
             window.tabs.push(session_store::Tab::of(entries, current));
         }
         window
@@ -3636,6 +3784,14 @@ impl Session {
         }
     }
 
+    /// Ends the fetch of a request whose page wants no answer to it any more.
+    fn gives_up(&mut self, fetch: FetchId) {
+        self.zone.cancel(&mut self.net, fetch);
+        if let Some(Then::Solving(owed)) = self.waiting.remove(&fetch) {
+            self.solving.cancelled(owed);
+        }
+    }
+
     /// Does what the renderer's words come to, of a page whose document came in a tab of this site.
     fn has_heard(
         &mut self,
@@ -3647,12 +3803,12 @@ impl Session {
             self.waiting.insert(fetch, Then::Solving(owed));
         }
         for request in heard.cancels {
-            let is_it = |_: &FetchId, then: &mut Then| matches!(then, Then::Solving(owed) if owed.is_of(who, request));
+            let is_it =
+                |then: &Then| matches!(then, Then::Solving(owed) if owed.is_of(who, request));
             // One that had its answer without a fetch, as a frame has that another renderer shows, crossed that answer: nothing is out for it.
-            let found = self.waiting.extract_if(.., is_it).next();
-            if let Some((fetch, Then::Solving(owed))) = found {
-                self.zone.cancel(&mut self.net, fetch);
-                self.solving.cancelled(owed);
+            let found = self.waiting.iter().find(|(_, then)| is_it(then));
+            if let Some(fetch) = found.map(|(fetch, _)| *fetch) {
+                self.gives_up(fetch);
             }
         }
         for asked in heard.fonts {
@@ -3696,6 +3852,7 @@ impl Session {
         let own = self.owner(who.page());
         let what = match own {
             Some(_) => "OWN",
+            None if self.solving.is_workers(who.page()) => "WORKER",
             None if gone.is_framed => "FRAME",
             None if gone.is_visits => "PAGE",
             None => "SOLVER",
@@ -3714,9 +3871,10 @@ impl Session {
             if view.history_page.own.page() == Some(who.page()) {
                 view.history_page.ended();
             }
-            if view.title_page.own.page() == Some(who.page()) {
-                view.title_page.ended();
-                (view.link.show_title)(None);
+            for (whose, of) in own_text::ALL.into_iter().zip(&mut view.text_pages) {
+                if of.is_its(who.page()) && !of.ended() {
+                    (view.link.show_texts)(whose, None);
+                }
             }
         }
     }
@@ -3816,44 +3974,41 @@ impl Session {
             };
             self.solving.opens(owed, socket, &mut zone);
         }
-        loop {
-            let finished = self.zone.take_finished();
+        while self.zone.has_finished() {
             // What a reply sets is there before a script has the reply.
             self.tells_cookies();
-            if finished.is_empty() {
+            let Some((fetch, outcome)) = self.zone.next_finished() else {
                 return;
-            }
-            for (fetch, outcome) in finished {
-                let then = self.waiting.remove(&fetch);
-                match then.expect("every fetch the session began waits in its table") {
-                    Then::Solving(owed) => {
-                        let mut zone = solving::Zone {
-                            net: &mut self.net,
-                            fetch: &mut self.zone,
-                        };
-                        self.solving.answered(owed, outcome, &mut zone);
+            };
+            let then = self.waiting.remove(&fetch);
+            match then.expect("every fetch the session began waits in its table") {
+                Then::Solving(owed) => {
+                    let mut zone = solving::Zone {
+                        net: &mut self.net,
+                        fetch: &mut self.zone,
+                    };
+                    self.solving.answered(owed, outcome, &mut zone);
+                }
+                Then::Seed {
+                    tab,
+                    entry,
+                    navigation,
+                } => self.responds(tab, entry, navigation, outcome),
+                Then::File {
+                    address,
+                    suggested,
+                    origin,
+                } => self.keeps_answer(&address, &suggested, &origin, outcome),
+                Then::Icon(tab, address) => {
+                    if let Some(tab) = self.tabs.get_mut(tab) {
+                        tab.icon.came(address, &outcome);
                     }
-                    Then::Seed {
-                        tab,
-                        entry,
-                        navigation,
-                    } => self.responds(tab, entry, navigation, outcome),
-                    Then::File {
-                        address,
-                        suggested,
-                        origin,
-                    } => self.keeps_answer(&address, &suggested, &origin, outcome),
-                    Then::Icon(tab, address) => {
-                        if let Some(tab) = self.tabs.get_mut(tab) {
-                            tab.icon.came(address, &outcome);
-                        }
-                    }
-                    Then::PersonSend(at, n) => {
-                        // The window may have closed.
-                        if let Some(view) = self.views.get_mut(&at) {
-                            view.panel.replied(n, outcome);
-                            view.changed = true;
-                        }
+                }
+                Then::PersonSend(at, n) => {
+                    // The window may have closed.
+                    if let Some(view) = self.views.get_mut(&at) {
+                        view.panel.replied(n, outcome);
+                        view.changed = true;
                     }
                 }
             }
@@ -3879,7 +4034,10 @@ impl Session {
             let next_silent = self.asks_about_silent();
             let next_news = self.solving.tells_windows();
             let next_picture = self.take_pictures();
-            self.solving.ends_hidden(Instant::now());
+            for page in self.solving.ends_hidden(Instant::now()) {
+                self.gives_up_of(page, true);
+            }
+            let next_worker = self.solving.sweeps_workers(Instant::now());
             self.begins_next();
             self.solving.run_visits(Instant::now());
             self.settle();
@@ -3908,7 +4066,9 @@ impl Session {
             for view in self.views.values_mut() {
                 let own = (&self.pump, &mut self.solving);
                 view.show_panel(own, &self.store, &mut self.zone, &self.speakers);
-                view.title_page.goes_on(&mut self.solving);
+                for of in &mut view.text_pages {
+                    of.goes_on((&self.pump, &mut self.solving));
+                }
                 view.history_page.goes_on(&mut self.solving);
             }
             self.give_work();
@@ -3930,6 +4090,7 @@ impl Session {
                 next_key,
                 next_silent,
                 next_read,
+                next_worker,
                 self.ends_by,
                 self.views.values().filter_map(View::news_at).min(),
                 self.views.values().filter_map(|view| view.tells_at).min(),
@@ -4196,6 +4357,7 @@ impl Session {
             PersonAct::Closes => self.window_closes(at),
             PersonAct::Display(display) => view.display = Some(display),
             PersonAct::Areas(sizes) => view.areas = sizes,
+            PersonAct::Texts(asked) => view.text_pages[asked.whose as usize].asks(asked),
             PersonAct::Painted => {
                 let address = self.first.take();
                 if self.restores_last && self.opens_last(at) {
@@ -4883,27 +5045,13 @@ impl Session {
 
     fn toolbar(&mut self, tab: TabId, act: Act) {
         let of = &mut self.tabs[tab];
-        let traverse = |session: &mut Session, by| {
-            let of = &mut session.tabs[tab];
-            let page = of.solved.filter(|_| of.history.is_within(by));
-            let goes = Input::Goes { delta: Delta(by) };
-            if page.is_some_and(|root| session.solving.person(root, goes)) {
-                return;
-            }
-            let history = &mut session.tabs[tab].history;
-            if let Some((navigation, entry)) = history.traverse_by_delta(by, true) {
-                session.load(
-                    tab,
-                    entry,
-                    CacheMode::Default,
-                    (navigation, Whose::Person),
-                    None,
-                );
-            }
-        };
         match act {
-            Act::Back => traverse(self, -1),
-            Act::Forward => traverse(self, 1),
+            Act::Back | Act::Forward => {
+                let by = if matches!(act, Act::Back) { -1 } else { 1 };
+                if let Some(delta) = of.history.beyond(by) {
+                    self.traverses(tab, delta, None);
+                }
+            }
             Act::Reload => self.reloads(tab, CacheMode::NoCache),
             Act::Stop => {
                 let is_open = std::mem::take(&mut of.is_open);
@@ -5126,19 +5274,7 @@ impl Session {
         let is_panel_gone = view.panel_page.own.is_gone();
         let is_live = |root: Root| self.solving.is_live(root.0);
         let tabs = self.tabs.strip(at).all();
-        let mut tabs: Vec<TabShown> = tabs.map(|(id, tab)| shown(id, tab, is_live)).collect();
-        let mut lines = Vec::new();
-        for of in &mut tabs {
-            // The toolbar's own faces cannot draw it.
-            if !lettering::draws(&of.title) {
-                of.line = Some(lines.len());
-                lines.push(Line {
-                    title: of.title.clone(),
-                    is_front: of.id == active,
-                    of: self.tabs[of.id].solved,
-                });
-            }
-        }
+        let tabs: Vec<TabShown> = tabs.map(|(id, tab)| shown(id, tab, is_live)).collect();
         let address = of.history.current_url().unwrap_or_default();
         let title = Some(of.title.trim()).filter(|title| !title.is_empty());
         let title = named(title.unwrap_or(&of.address_text()));
@@ -5147,21 +5283,6 @@ impl Session {
             view.title = title;
         }
         let zoom = self.zooms.of(address);
-        let letters = toolbar::letters(view.scale());
-        let own = (&self.pump, &mut self.solving);
-        if lines.is_empty() {
-            let pages: Vec<_> = self
-                .tabs
-                .strip(at)
-                .all()
-                .filter_map(|(_, of)| of.solved)
-                .collect();
-            if view.title_page.is_idle(own.1, &pages) {
-                (view.link.show_title)(None);
-            }
-        } else if !view.title_page.show(own, &lines, letters, view.areas[2]) {
-            tabs.iter_mut().for_each(|of| of.line = None);
-        }
         (view.link.show)(Arc::new(Shown {
             tabs,
             active,
@@ -5197,6 +5318,15 @@ impl Session {
             requests,
             is_early,
         }));
+    }
+}
+
+/// How a document came to an entry of its own.
+fn within(how: &How) -> Goes {
+    match how {
+        How::Pushed => Goes::Pushed,
+        How::Replaced => Goes::Replaced,
+        How::Went { delta } => Goes::Went(delta.0),
     }
 }
 
@@ -5246,7 +5376,6 @@ fn shown(id: TabId, tab: &Tab, is_live: impl Fn(Root) -> bool) -> TabShown {
         address: tab.address(),
         is_insecure: tab.is_insecure(),
         title: tab.title.trim().to_owned(),
-        line: None,
         is_loading: tab.history.is_loading() || is_open,
     }
 }

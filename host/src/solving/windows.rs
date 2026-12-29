@@ -6,16 +6,18 @@
 //! the zone's records.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 
 use apiclient_messages::ports::Port;
 use apiclient_messages::visit::LONGEST;
-use apiclient_messages::windows::{Change, From, Name, Navigable, Post, Posted, To};
+use apiclient_messages::windows::{Change, Entered, From, Name, Navigable, Post, Posted, To};
 use apiclient_messages::{Bytes, Str};
 use csp::sandbox::Flags;
 
 use super::PageId;
 use super::exchange::{Exchange, Stamp};
 use super::ports::{Comes, End, Numbers, Ports, Waits};
+use crate::navigation_controller::{Key, MOST as HISTORY, Place, Within, is_in};
 
 /// A window, by a number that no other has, and that is greater than those of the window around it and of its opener.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -32,6 +34,10 @@ struct Window {
     group: u64,
     /// §7.3.2.2 "opener browsing context" of a tab's own.
     opener: Option<Id>,
+    /// Which frame of its page it is, or empty for a tab's own.
+    key: Key,
+    /// Where it stands in the entry that its page was loaded again for, until its first document is asked for.
+    place: Option<Arc<Place>>,
 }
 
 /// What a renderer was told of a window: its name, the origin of the document that it shows, and its opener.
@@ -115,6 +121,18 @@ pub struct Windows {
     /// How much of what each page posted to windows waits for their renderers.
     waits: Waits,
     exchange: Exchange,
+    /// Of each tab whose page or whose frame was led back to an entry: the places there of the frames that are to come into it.
+    kept: BTreeMap<Id, BTreeMap<Key, Arc<Place>>>,
+    /// What each page knows of the history of a tab, and how many entries it made.
+    steps: BTreeMap<(PageId, Id), (Steps, u32)>,
+}
+
+/// How many entries the history of a tab has and which is the current one, and whether some are of frames alone.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Steps {
+    pub at: u32,
+    pub count: u32,
+    pub is_joint: bool,
 }
 
 impl Windows {
@@ -153,6 +171,8 @@ impl Windows {
             shown: None,
             group,
             opener: None,
+            key: Key::default(),
+            place: None,
         };
         self.all.insert(id, window);
         self.is_shown(id, shown);
@@ -266,6 +286,11 @@ impl Windows {
         let id = self.of(page, window);
         let id = id.filter(|id| self.all.contains_key(id));
         id.map(|id| self.outermost(id))
+    }
+
+    /// Whether the window is not closed.
+    pub fn is_there(&self, id: Id) -> bool {
+        self.all.contains_key(&id)
     }
 
     /// The page that has the document of a tab, and the number of its window there.
@@ -465,6 +490,8 @@ impl Windows {
             // Whoever has the container of another said that it goes.
             self.is_shown(id, None);
             let of = self.all.remove(&id);
+            self.kept.remove(&id);
+            self.steps.retain(|(_, of), _| *of != id);
             let is_tabs = of.is_some_and(|of| of.around.is_none());
             for channel in self.channels.values_mut() {
                 channel.told.remove(&id);
@@ -492,27 +519,33 @@ impl Windows {
     }
 
     /// The renderer of a page says this of its windows. What it says of any other is of one that is gone by now, or of none.
-    pub fn changes(&mut self, page: PageId, change: Change) {
+    pub fn changes(&mut self, page: PageId, change: Change) -> Option<(Navigable, Arc<Place>)> {
         match change {
             Change::Enters {
                 window,
                 around,
                 place,
                 name,
+                entered,
             } => {
                 let is_new = window != Navigable::OWN && self.of(page, window).is_none();
                 let around = self.of(page, around);
                 let around = around.filter(|_| is_new && window.is_given_here());
-                let Some(around) = around.filter(|id| self.all.contains_key(id)) else {
-                    return;
-                };
+                let around = around.filter(|id| self.all.contains_key(id))?;
                 if self.all[&around].shown != Some(page)
                     || self.below(self.outermost(around)).len() >= MOST
                 {
-                    return;
+                    return None;
                 }
                 let group = self.all[&around].group;
                 let id = self.adds(Some(around), name, (Some(page), group));
+                let key = self.key(around, id, (place, entered));
+                let outermost = self.outermost(around);
+                let kept = self.kept.get_mut(&outermost);
+                let to = kept.and_then(|kept| kept.remove(&key));
+                let of = self.all.get_mut(&id).expect("just made");
+                of.key = key;
+                of.place = to.clone().filter(|_| entered == Entered::Asks);
                 let inner = &mut self.all.get_mut(&around).expect("just seen").inner;
                 let place = inner.len().min(place as usize);
                 inner.insert(place, id);
@@ -525,15 +558,16 @@ impl Windows {
                 };
                 channel.told.insert(id, told);
                 self.tells(page, id);
+                return to
+                    .filter(|to| entered == Entered::Rests && !to.is_made)
+                    .map(|to| (window, to));
             }
             Change::Opener {
                 window,
                 opener: None,
             } => {
                 let is_its = |id: &Id| self.all[id].shown == Some(page);
-                let Some(id) = self.at(page, window).filter(is_its) else {
-                    return;
-                };
+                let id = self.at(page, window).filter(is_its)?;
                 self.all.get_mut(&id).expect("just seen").opener = None;
                 let channel = self.channels.get_mut(&page).expect("just seen");
                 channel.told.entry(id).or_default().opener = None;
@@ -555,13 +589,123 @@ impl Windows {
             Change::Leaves { window } => {
                 let id = self.of(page, window);
                 let around = id.and_then(|id| Some((id, self.all.get(&id)?.around?)));
-                let Some((id, around)) = around.filter(|_| window.is_given_here()) else {
-                    return;
-                };
+                let (id, around) = around.filter(|_| window.is_given_here())?;
                 let inner = &mut self.all.get_mut(&around).expect("it is there").inner;
                 inner.retain(|of| *of != id);
                 self.leaves(id);
             }
+        }
+        None
+    }
+
+    /// Which frame of its page a window is that came into this one: by its name, where that is no other's beside it, or by its place, and one that a
+    /// script made by nothing that another would have.
+    fn key(&self, around: Id, id: Id, (place, entered): (u32, Entered)) -> Key {
+        let own = |id: &Id| self.all[id].key.clone();
+        let (outer, name) = (own(&around), &self.all[&id].name);
+        let key = |own: &str| -> Key {
+            match outer.is_empty() {
+                true => own.into(),
+                false => format!("{outer}/{own}").into(),
+            }
+        };
+        let is_free = |key: &Key| !self.all[&around].inner.iter().any(|id| own(id) == *key);
+        let by_name = key(&format!("={}", name.replace('/', "\u{0}")));
+        let by_place = key(&place.to_string());
+        let mut all = [(!name.is_empty()).then_some(by_name), Some(by_place)].into_iter();
+        let found = all.find_map(|key| key.filter(is_free));
+        let found = found.filter(|_| entered != Entered::Script);
+        found.unwrap_or_else(|| key(&format!("+{}", id.0)))
+    }
+
+    /// The tab that the window of this page is in, and which of its frames it is, or empty for its own.
+    pub fn keyed(&self, page: PageId, window: Navigable) -> Option<(Id, Key)> {
+        let id = self.of(page, window)?;
+        let key = self.all.get(&id)?.key.clone();
+        Some((self.outermost(id), key))
+    }
+
+    /// The window of a tab that is this frame, or its own.
+    fn with_key(&self, tab: Id, key: &str) -> Option<Id> {
+        let mut all = self.below(tab).into_iter();
+        all.find(|id| *self.all[id].key == *key)
+    }
+
+    /// The page that shows a document in this frame of the tab, and the number of the window there.
+    pub fn showing(&self, tab: Id, key: &str) -> Option<(PageId, Navigable)> {
+        let id = self.with_key(tab, key)?;
+        let page = self.all[&id].shown?;
+        Some((page, *self.channels.get(&page)?.numbers.get(&id)?))
+    }
+
+    /// The same of the page that has the frame's container.
+    pub fn holding(&self, tab: Id, key: &str) -> Option<(PageId, Navigable)> {
+        let id = self.with_key(tab, key)?;
+        let page = self.all[&self.all[&id].around?].shown?;
+        Some((page, *self.channels.get(&page)?.numbers.get(&id)?))
+    }
+
+    /// Where the frame stands whose first document its page asks for, if that is an entry that it was led back to. It is said once.
+    pub fn takes_place(&mut self, page: PageId, window: Navigable) -> Option<Arc<Place>> {
+        let id = self.of(page, window)?;
+        self.all.get_mut(&id)?.place.take()
+    }
+
+    /// The frame, or with an empty key the page, of a tab has a new document, in which the frames that come stand at these places.
+    pub fn keeps(&mut self, tab: Id, key: &str, places: BTreeMap<Key, Arc<Place>>) {
+        let kept = self.kept.entry(tab).or_default();
+        kept.retain(|of, _| !key.is_empty() && !is_in(of, key));
+        kept.extend(places);
+        if kept.is_empty() {
+            self.kept.remove(&tab);
+        }
+    }
+
+    /// The pages that are to hear that the history of a tab is so, each with the number of the window there and how many entries it made itself.
+    pub fn steps(&mut self, tab: Id, now: Steps) -> Vec<(PageId, Navigable, u32)> {
+        let all = self.below(tab);
+        let pages: BTreeSet<PageId> = all.iter().filter_map(|id| self.all[id].shown).collect();
+        self.steps
+            .retain(|(page, of), _| *of != tab || pages.contains(page));
+        let mut told = Vec::new();
+        for page in pages {
+            let number = self.channels.get(&page);
+            let Some(number) = number.and_then(|of| of.numbers.get(&tab)) else {
+                continue;
+            };
+            // It began with what there was.
+            let alone = Steps {
+                is_joint: false,
+                ..now
+            };
+            let (knows, made) = self.steps.entry((page, tab)).or_insert((alone, 0));
+            if std::mem::replace(knows, now) != now {
+                told.push((page, *number, *made));
+            }
+        }
+        told
+    }
+
+    /// A document of this page went to another entry of its own, which its renderer counts by itself. The history is so by now.
+    pub fn counts(&mut self, page: PageId, tab: Id, (how, now): (Within, Steps)) {
+        let is_new = how == Within::Pushed;
+        let Some((knows, made)) = self.steps.get_mut(&(page, tab)) else {
+            let alone = Steps {
+                is_joint: false,
+                ..now
+            };
+            let knows = (alone, u32::from(is_new));
+            self.steps.insert((page, tab), knows);
+            return;
+        };
+        *made += u32::from(is_new);
+        match how {
+            Within::Pushed => {
+                knows.count = (knows.at + 2).min(HISTORY as u32);
+                knows.at = knows.count - 1;
+            }
+            // One that went to an entry of its own does not always know which one of all that is, and is told.
+            Within::Replaced | Within::Went(_) => {}
         }
     }
 
@@ -834,6 +978,7 @@ impl Windows {
                     around,
                     place,
                     name,
+                    entered: Entered::Script,
                 });
             };
             let channel = self.channels.get_mut(&page).expect("just seen");
@@ -1011,6 +1156,7 @@ mod tests {
             around: Navigable(around),
             place,
             name: name(of),
+            entered: Entered::Script,
         }
     }
 

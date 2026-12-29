@@ -11,6 +11,7 @@ mod raster;
 mod records;
 mod requests;
 mod sockets;
+mod standing;
 mod vectors;
 mod visit;
 
@@ -353,6 +354,19 @@ fn solves(
                 let of = documents.get_mut(&document).expect("it was committed");
                 let was = of.runs;
                 of.posted(at, &bytes, last);
+                if of.runs && !was {
+                    running.push_back(document);
+                }
+            }
+            Some(ToRenderer::Goes {
+                document,
+                at,
+                bytes,
+                last,
+            }) => {
+                let of = documents.get_mut(&document).expect("it was committed");
+                let was = of.runs;
+                of.goes(at, &bytes, last);
                 if of.runs && !was {
                     running.push_back(document);
                 }

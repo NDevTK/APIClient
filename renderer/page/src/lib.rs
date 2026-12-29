@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 pub mod drawing;
+pub mod own_lines;
 pub mod picture;
 mod selected;
 pub mod source;
@@ -31,6 +32,7 @@ pub use renderer_web::editing::composition::Composes;
 use renderer_web::filling;
 pub use renderer_web::filling::Sort as Entered;
 use renderer_web::frames::Frame;
+pub use renderer_web::history::Steps;
 use renderer_web::load_timing;
 use renderer_web::loading;
 pub use renderer_web::loading::Reads;
@@ -51,6 +53,7 @@ pub use renderer_web::request::{Comes, Ends};
 pub use renderer_web::root::{Around, Flags, Inherited};
 use renderer_web::script::{self, Prepared, Prepares};
 pub use renderer_web::search_params::name_in;
+pub use renderer_web::shared_worker;
 use renderer_web::sheets::{self, Beside};
 pub use renderer_web::simple_dialog::Kind as Asks;
 use renderer_web::simple_dialog::{self, Dialog};
@@ -59,9 +62,9 @@ pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
 use renderer_web::uncalled;
 pub use renderer_web::visit::{
-    Act, Bounds, Browser, Changed, Clip, Copied, Entry, File, Framing, Happened, Hints, How, Key,
-    Keys, Load, Navigated, NavigationType, Noted, Permits, Permitted, Pointer, Sizes, TextPiece,
-    Timing, Visit, Window,
+    Act, Bounds, Browser, Changed, Clip, Copied, Entry, File, Framing, Goes, Happened, Hints, How,
+    Key, Keys, Load, Navigated, NavigationType, Noted, Permits, Permitted, Pointer, Sizes,
+    TextPiece, Timing, Visit, Window,
 };
 pub use renderer_web::web_socket::Heard;
 use renderer_web::{
@@ -390,6 +393,9 @@ impl<'s> Pages<'s> {
         let top = frames::top(&self.interpreter, &world.mem);
         loading::begin(&mut self.interpreter, &mut world.mem, top);
         self.stands(world, path, top);
+        if let Some(stands) = &visit.stands {
+            shared_worker::stands(&mut self.interpreter, &mut world.mem, stands);
+        }
     }
 
     /// Whether the document in this window has yet to hear that it goes, before the next one comes with [`Pages::joins`].
@@ -671,15 +677,6 @@ impl<'s> Pages<'s> {
     pub fn hides(&self, world: &mut World) {
         let page = world.anchor::<Page>();
         world.mem.edit(page).leaving = 1;
-        self.waits_again(world);
-    }
-
-    /// Goes so many entries on in the session history, as who runs the page asks for it: a [`Rest::Leaves`] follows where that is
-    /// the entry of another document, and nothing where there is none.
-    pub fn go(&mut self, world: &mut World, delta: i32) {
-        self.at_top(world, |interpreter, mem| {
-            history::go_on(interpreter, mem, delta.into(), true);
-        });
         self.waits_again(world);
     }
 

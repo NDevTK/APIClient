@@ -1117,6 +1117,7 @@ fn a_worker_runs_beside_the_page_as_in_chrome() {
     check("worker");
     check("worker_module");
     check("worker-more");
+    check("shared_worker");
 }
 
 #[test]
@@ -1199,6 +1200,7 @@ fn a_document_is_stopped_as_in_chrome() {
 fn a_policy_puts_the_page_in_a_sandbox() {
     check("sandbox-alone");
     check("sandbox-allows");
+    check("sandbox-by-itself");
 }
 
 #[test]

@@ -157,3 +157,24 @@ fn a_page_ends_behind_its_visitor() {
     }
     assert_eq!(explorer.records.len(), 1);
 }
+
+/// A number of which the path knows no more than where it lies is one that lies there, where the page has a timer wait so long.
+#[test]
+fn a_number_that_nobody_knows_is_waited_for() {
+    let script =
+        "if (localStorage.getItem('seen')) fetch('session').then(r => r.json()).then(got => {
+            const ends = got.ends ?? 0;
+            if (ends > 10 && ends < 1000) setTimeout(() => fetch('renewed'), ends - 5);
+        })";
+    let store = renderer_page::asked_store();
+    let markup = format!("<!doctype html><body><script>{script}</script>");
+    let visit = [("location.href", ADDRESS), ("window.name", "")];
+    let mut explorer = Explorer::new(&store, &markup, &Visit::of(&visit));
+    while !matches!(explorer.turn(1000), Waits::Nothing | Waits::Again(4..)) {
+        for ask in explorer.asks() {
+            explorer.came(ask.number, Came::Unsent);
+        }
+    }
+    let gaps: Vec<&str> = explorer.ended.iter().filter_map(|end| end.gap).collect();
+    assert_eq!(gaps, [""; 0]);
+}

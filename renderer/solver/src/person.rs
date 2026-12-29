@@ -8,9 +8,10 @@ use crate::stand::Stand;
 use renderer_heap::Value;
 use renderer_page::caches::Change;
 use renderer_page::others::From;
+use renderer_page::shared_worker::Thrown;
 use renderer_page::{
-    Act, Area, Became, Changed, Choice, Clip, Composes, Edit, File, Key, Keys, Pages, Permits,
-    Pointer, TextPiece, Visit, Window,
+    Act, Area, Became, Changed, Choice, Clip, Composes, Edit, File, Goes, Key, Keys, Pages,
+    Permits, Pointer, Steps, TextPiece, Visit, Window,
 };
 use std::collections::VecDeque;
 
@@ -63,8 +64,13 @@ pub enum Input {
     },
     Pointer(u32, Pointer),
     Key(Typed),
-    /// So many entries on in the session history.
-    Goes(i32),
+    Goes(Goes),
+    History {
+        window: u32,
+        steps: Steps,
+        is_joint: bool,
+        heard: u32,
+    },
     /// What `Changed` has of the same names, with their texts and bytes.
     Windows(Became),
     PostsTaken(u32),
@@ -134,9 +140,13 @@ pub enum Input {
     FrameGoes {
         window: u32,
         number: u32,
+        is_first: bool,
     },
     Posted(Posted),
     PortCloses(u32),
+    /// See `Changed::Connects`, and the one behind it.
+    Connects(u32),
+    ConnectFails(u32, Option<Thrown>),
     Focuses {
         window: u32,
         is_left: bool,
@@ -299,9 +309,26 @@ impl Input {
             }),
             Input::Content { edits, seen } => Changed::Content { edits, seen },
             Input::Windows(what) => Changed::Windows(what),
-            Input::FrameGoes { window, number } => Changed::FrameGoes {
+            Input::Goes(goes) => Changed::Goes(goes),
+            Input::History {
+                window,
+                steps,
+                is_joint,
+                heard,
+            } => Changed::History {
+                window: *window,
+                steps: *steps,
+                is_joint: *is_joint,
+                heard: *heard,
+            },
+            Input::FrameGoes {
+                window,
+                number,
+                is_first,
+            } => Changed::FrameGoes {
                 window: *window,
                 number: *number,
+                is_first: *is_first,
             },
             Input::Moves {
                 window,
@@ -323,6 +350,8 @@ impl Input {
                 ports: &of.ports,
             },
             Input::PortCloses(number) => Changed::PortCloses(*number),
+            Input::Connects(number) => Changed::Connects(*number),
+            Input::ConnectFails(number, thrown) => Changed::ConnectFails(*number, thrown.as_ref()),
             Input::Focuses { window, is_left } => Changed::Focuses {
                 window: *window,
                 is_left: *is_left,
@@ -375,8 +404,7 @@ impl Input {
                 number: *number,
                 sizes: *sizes,
             },
-            Input::Goes(_)
-            | Input::Joins { .. }
+            Input::Joins { .. }
             | Input::Reads { .. }
             | Input::Draws { .. }
             | Input::Answers { .. } => {
@@ -507,7 +535,6 @@ impl Explorer<'_> {
                 self.pages.pass(&mut self.world, at - now);
                 let world = &mut self.world;
                 match input {
-                    Input::Goes(delta) => self.pages.go(world, delta),
                     Input::Answers {
                         number,
                         is_ok,

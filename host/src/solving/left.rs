@@ -71,6 +71,13 @@ impl Stands {
         self.going.extend(was.map(|was| (was, new, now + HELD)));
     }
 
+    /// The window of the frame that shows this document.
+    pub fn window_of(&self, document: Document) -> Option<Navigable> {
+        let mut all = self.shown.iter();
+        all.find(|(_, of)| **of == document)
+            .map(|(window, _)| *window)
+    }
+
     /// The frame is there no more.
     pub fn removed(&mut self, window: Navigable, by: Document, now: Instant) {
         self.comes(window, by, None, now);
@@ -81,6 +88,18 @@ impl Stands {
     pub fn leaves(&mut self, document: Document, now: Instant) {
         self.shown.retain(|_, of| *of != document);
         self.going.push((document, None, now + HELD));
+    }
+
+    /// Whether it is shown, and all that it stands in.
+    pub fn is_shown(&self, document: Document) -> bool {
+        let mut of = Some(document);
+        while let Some(here) = of {
+            if self.gone.has(here) || self.going.iter().any(|(gone, ..)| *gone == here) {
+                return false;
+            }
+            of = self.around.get(&here).copied();
+        }
+        true
     }
 
     /// Whether this one is heard, which speaks now.

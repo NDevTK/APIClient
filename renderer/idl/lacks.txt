@@ -220,6 +220,30 @@ Window.pushManager
 Window.restore
 Window.setResizable
 Worker.onmessageerror
+shared FontFace.features
+shared FontFace.palettes
+shared FontFace.variations
+shared FontFaceSetLoadEvent
+shared MessagePort.onclose
+shared NetworkInformation.downlinkMax
+shared NetworkInformation.type
+shared Notification.navigate
+shared Performance.measureUserAgentSpecificMemory
+shared Performance.memory
+shared PerformanceEntry.id
+shared Permissions.request
+shared Permissions.revoke
+shared ReadableStream.from
+shared TextMetrics.emHeightAscent
+shared TextMetrics.emHeightDescent
+shared Worker
+shared WorkerGlobalScope.onoffline
+shared WorkerGlobalScope.ononline
+shared WorkerNavigator.clearAppBadge
+shared WorkerNavigator.ml
+shared WorkerNavigator.serviceWorker
+shared WorkerNavigator.setAppBadge
+shared WorkerNavigator.usb
 worker FontFace.features
 worker FontFace.palettes
 worker FontFace.variations

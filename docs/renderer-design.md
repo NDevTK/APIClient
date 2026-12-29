@@ -398,8 +398,12 @@ A change of the tree goes to every renderer of the page, so the zone keeps for e
 change: a later one takes the place of the one that waits. What waits is never more than the tree, however often a page changes it.
 
 **Navigation and history.** A frame that navigates makes an entry of the page's one session history (HTML 7.4.1.4), which the zone keeps:
-an entry names for each navigable the document it had. Going back asks for the document of each navigable that differs, in the renderer of its
-cluster.
+an entry has a place for each frame that went anywhere or that the parser made, and entries between which a frame did not move share its place, as
+Chromium's `FrameNavigationEntry` is shared. A place is what a document stands at: its address, what asked for it, the state that its scripts gave
+it. Going there has the frames whose places differ go, outermost first. Where only entries of the same document are between the two, its renderer
+goes there by itself with the address and state that it is given; else the document is asked for, from the store of replies whatever its age, in the
+renderer of its cluster. A page that comes back finds its parsed frames at their places. A document hears how many entries there are and at which the page is,
+as they change. The Back button passes over the entries that a page made before the person did anything in it, by the zone's own count of acts.
 
 **Messages between them.** `Post` names the document that speaks, the navigable that is to hear, the target origin that the script gave, and
 the value as bytes, in the form in which the state of a history entry is kept. The zone puts the sender's origin on it from its record,
@@ -492,10 +496,9 @@ person chose reaches the page in the field's renderer alone, and is an input of 
 
 1. Until a later one: an IntersectionObserver sees no more than its own window; a frame that stands in one group with something else by a
    blending, a filter or a mask, or by two opacities, has an empty place.
-2. Popups, whose windows are roots of the same tree with an opener, and the one session history of the page.
-3. Of the solver of such documents, which each renderer's first one has: the visit's messages for its unforced path, the documents that come
+2. Of the solver of such documents, which each renderer's first one has: the visit's messages for its unforced path, the documents that come
    beside the first, forced worlds' messages and relays.
-4. What the first left out.
+3. What the first left out.
 
 ### Workers that outlive their page
 
@@ -504,11 +507,13 @@ So neither is an agent of a page's world, as a dedicated worker is: the zone kee
 worker and 3.2% start a SharedWorker, 30.4% touch `caches` and 19.9% read one (Chrome's counters of 24 December 2026, fetched on the 26th).
 
 **What both kinds share** is a *standing worker* (`host/src/solving/standing.rs`): a renderer that the zone begins for a script, whose world has that
-one agent and no document, no picture and no window. It is known by its storage key (origin, and the site of the tab where it is another), its
-script's address and what its kind adds; it has a record of its own (`DocumentRecord`: the script's address, its response's policies and embedder
-policy, the key's origin), and clients, each a document or a worker of the zone's records. It counts against the memory that visits have. It
-ends when its kind says so, or as a page's renderer does, and who waited for it is told. Its `fetch`, sockets, caches, ports and timers are those of
-any worker. A `SharedWorker` is this with a name, a `connect` for each client by a port of the zone's, and its end behind the last client's.
+one agent and a document that no script sees, which speaks as the one that made the worker and asks for the script. It is known by its storage key
+(origin, and the site of the tab where it is another), its script's address and what its kind adds; it has a record of its own (`DocumentRecord`: the
+script's address, its response's policies and embedder policy, the key's origin; the policies of its maker where no server has the script), and clients,
+each a document of the zone's records. It counts against the memory that visits have. It ends when its kind says so, or as a page's renderer does, and
+who waited for it is told. Its `fetch`, sockets, caches, ports and timers are those of any worker. A `SharedWorker` is this with a name, a `connect` for
+each client by a port of the zone's, and its end behind the last client's. Where that went with the page of its tab, Chrome keeps the page to go back to and
+the worker with it, which does nothing meanwhile; so does the zone.
 
 **What the zone keeps of a service worker**, in the profile and for each storage key: the registrations by scope, each with its installing, waiting
 and active version; of a version the address, type and bytes of its script and of all that it imported while it was installed, its state, and
@@ -566,7 +571,9 @@ one, a socket, a request of the solver, or one that the person sends from the pa
 
 **On a path.** All of these come from the visit's unforced run (`Did`), and the conversation refuses them from a renderer of all paths, so what a
 forced path registers, stores or answers stays in its world.
-- A worker has a solver of its own beside its visit, one for each script by its bytes, as a document of Level 1 under its own origin. Its unforced path has
+- A `SharedWorker` that a path makes is an agent of that path's world, with the page and all that the page says to it, and what it asks on the visit's path has
+  the answers that the visit's own worker had (`host/src/solving/worker_replay.rs`).
+- A service worker has a solver of its own beside its visit, one for each script by its bytes, as a document of Level 1 under its own origin. Its unforced path has
   the events that the visit had, as a page's has its messages. Its handlers are entries of their own: much of an app's API stands in one, and a
   page that never goes offline never comes to it.
 - What others reach of it: `fetch` of a navigation below its scope, whose address a link sets, so that a text of it in an answer that is
@@ -576,11 +583,11 @@ forced path registers, stores or answers stays in its world.
 
 **In which order it is built.** Nothing of `navigator.serviceWorker` is there before 3, since a page that finds it waits for `ready`.
 1. The caches in the zone, which pages have at once.
-2. The standing worker, by a test that has the zone begin one.
+2. The standing worker, with SharedWorker as its first user, which is no more than a constructor and an event on top of it.
 3. Registration, `install`, `activate`, `ready`, the controller, and `fetch` for documents and all that they ask for, over WPT `/service-workers/`.
 4. Messages, clients, update, unregister, navigation preload (3.4%).
 5. Its solver, with what others reach of it.
-6. SharedWorker. Then static routes (2.3%); push, sync and notifications stay absent until something can send one.
+6. Static routes (2.3%); push, sync and notifications stay absent until something can send one.
 
 ### Two loops
 
