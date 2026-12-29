@@ -7,7 +7,7 @@ mod ahem;
 
 use ahem::Ahem;
 use renderer_page::{Answer, Reply, Visit};
-use renderer_solver::{Came, Explorer};
+use renderer_solver::{Came, Explorer, Waits};
 
 /// What each turn that is over cost, with the records that it made, and how many calls of `turn` there were.
 fn turns(page: &str, forgets: bool) -> (Vec<String>, usize) {
@@ -46,6 +46,28 @@ fn turns(page: &str, forgets: bool) -> (Vec<String>, usize) {
         }
     }
     (all, calls)
+}
+
+/// What is asked of a layout is paid for by the size of the page.
+#[test]
+fn a_layout_costs_as_much_as_the_page_is_large() {
+    let work = |rows: usize, asks: &str| {
+        let store = renderer_page::store();
+        let page = format!(
+            "<!doctype html>{}<script>for (let i = 0; i < 9; i++) {{ document.body.title = i; {asks} }}</script>",
+            "<p>a</p>".repeat(rows)
+        );
+        let mut explorer = Explorer::new(&store, &page, &Visit::of(&[]));
+        explorer.measures_with(Box::new(Ahem::read()));
+        let mut work = 0;
+        while explorer.turn(1000) == Waits::New {
+            work += explorer.spent();
+        }
+        work
+    };
+    let of = |rows| work(rows, "document.body.offsetHeight") - work(rows, "");
+    let [small, large] = [100, 1000].map(of);
+    assert!(large > 8 * small, "{small} and {large}");
 }
 
 #[test]
