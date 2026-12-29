@@ -546,6 +546,20 @@ pub fn thread<'a>(interpreter: &'a mut Interpreter<'_>) -> &'a mut Thread {
     thread.expect("an interpreter of a store with this crate's tables")
 }
 
+/// Lets go of all that the thread made of what it read, and of what is derived from this world: a path goes on as it would have gone with
+/// that, which is for a test to see.
+#[cfg(debug_assertions)]
+pub fn lets_go(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    sheets::forget(mem);
+    let of = thread(interpreter);
+    (of.curves, of.queries) = (HashMap::default(), Queries::default());
+    (of.xpaths, of.styles) = (Default::default(), Blocks::default());
+    (of.sheets, of.canvases) = (sheets::Read::default(), canvas::Canvases::default());
+    (of.policies, of.looks) = (RefCell::default(), Default::default());
+    of.sized.clear();
+    interpreter.lets_go();
+}
+
 /// Who decodes the images of a page, of which the same bytes are the same at any time.
 pub trait Images {
     /// An image by its file, or none for bytes that are none. `drawn`: the fragment of its address, of an SVG.

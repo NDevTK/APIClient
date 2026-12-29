@@ -313,6 +313,13 @@ impl<'s> Interpreter<'s> {
         }
     }
 
+    /// Lets go of what it keeps of where names were found.
+    #[cfg(debug_assertions)]
+    pub fn lets_go(&mut self) {
+        self.ways = Ways::new();
+        self.seen.fill(UNSEEN);
+    }
+
     /// Says which path the interpreter's own methods are about, before they are called from outside of a run.
     pub fn stand(&mut self, mem: &Mem, path: Ref<Path>) {
         (self.path, self.realm) = (path, mem.get(path).realm);
