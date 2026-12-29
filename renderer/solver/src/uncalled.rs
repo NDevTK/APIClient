@@ -120,6 +120,8 @@ pub(crate) struct Uncalled {
     pub bases: Vec<Base>,
     /// The number of that of the visit as it stood last, and of one where it stood before that and functions were found.
     last: Option<usize>,
+    /// The visit stood there, and was not looked through so soon behind the last time: see [`Explorer::walks_late`].
+    is_owed: bool,
     before: Option<(usize, usize)>,
     pub all: BTreeMap<Place, Of>,
     /// Each by a number that is the less the farther it is from all with a less one: its own among the functions of its script with the bits
@@ -428,12 +430,14 @@ impl Explorer<'_> {
         // What came of a call is there on its own path alone, and no more than the call made is to be looked through.
         let from = here.way.called().map_or(0, |_| here.way.placed);
         if from == 0 && self.worked < self.walks_at {
+            self.uncalled.is_owed |= here.is_visits();
             return;
         }
         // What a worker does goes on beside a call, whatever the page itself has set aside.
         if stands == Stands::Between && self.pages.has_workers(&mut self.world) {
             return;
         }
+        self.uncalled.is_owed &= !here.is_visits();
         let makes = std::mem::take(&mut here.way.makes);
         // Its first scripts are there, and there is more to do than what they go on with.
         self.has_stood |= here.is_visits();
@@ -470,6 +474,32 @@ impl Explorer<'_> {
             self.uncalled.in_place.stands(ground, moment);
         }
         self.wait_to_be_called(found, base, moment);
+    }
+
+    /// Looks the visit through as it stood last, where that was put off for the work of others and there is none. Whether anything is to be called now.
+    ///
+    /// Residual. Not covered: a visit whose world went there for want of memory. The next diff builds: the way back to it, as a path has one. Absence
+    /// shows as: a page of which nothing is called, whose memory others took as it came to rest.
+    pub(crate) fn walks_late(&mut self) -> bool {
+        let last = self.uncalled.last;
+        let Some(last) = last.filter(|_| std::mem::take(&mut self.uncalled.is_owed)) else {
+            return false;
+        };
+        let Some(root) = self.uncalled.bases[last].stand.root.take() else {
+            return false;
+        };
+        let mine = self.world.switch(root);
+        self.has_stood = true;
+        let is_wanted = |code: u32| self.is_unknown(code);
+        let (found, _) = closures(&self.world, 0, None, is_wanted);
+        let has_found = !found.is_empty();
+        if has_found {
+            self.uncalled.moments += 1;
+            self.wait_to_be_called(found, last, MADE + self.uncalled.moments);
+        }
+        let root = self.world.switch(mine);
+        self.uncalled.bases[last].stand.root = Some(root);
+        has_found
     }
 
     /// Whether nothing called the function yet, and nobody waits to. The code of a script, a module or the fields of a class is none that a page calls.

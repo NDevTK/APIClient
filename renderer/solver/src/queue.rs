@@ -424,7 +424,8 @@ impl Lane {
         };
         if rank.goes_on && !item.is_attack() {
             let began = rank.began.expect("it was put here");
-            let stage = u32::BITS - (rank.acted / ACT).leading_zeros();
+            // What loads a script has the share of all the rest, and does not go before that.
+            let stage = u32::BITS - (rank.acted / ACT).leading_zeros() + u32::from(rank.loads);
             if stage > 0 && !self.acting.contains_key(&stage) {
                 // It saved nothing up.
                 let now = self.stages.get(&self.stage).copied().unwrap_or(0);
