@@ -28,6 +28,7 @@ use crate::way::{Later, Mark, Way};
 use renderer_base::{Text, Work, json};
 use renderer_heap::{Heap, Root, Value, World};
 use renderer_js::assumed::words;
+use renderer_js::closures::Walks;
 use renderer_js::interpret::Rest as Script;
 use renderer_js::object::Row;
 use renderer_js::spot::is_of_code;
@@ -472,6 +473,7 @@ pub struct Explorer<'s> {
     pub(crate) store: &'s Store,
     pub(crate) pages: Pages<'s>,
     pub(crate) world: World,
+    pub(crate) walks: Walks,
     /// The empty world that stands where a path runs while none does.
     empty: Option<Root>,
     pub(crate) heap: Arc<Heap>,
@@ -653,6 +655,7 @@ impl<'s> Explorer<'s> {
             store,
             pages,
             world,
+            walks: Walks::default(),
             empty: None,
             heap,
             beside: most / 8 * 3,
