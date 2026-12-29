@@ -157,7 +157,85 @@ fn plain(runs: &Runs) -> String {
         (Some(text), true) => text.clone(),
         _ => "{}".to_owned(),
     };
-    runs.iter().map(of).collect()
+    folded(runs).into_iter().map(of).collect()
+}
+
+/// The same runs with those of a list that the page joined said twice at the most, as `/{},{}`: how many a reply or an argument has is no fact of
+/// the API, and a path is there for each count of them.
+fn folded(runs: &Runs) -> Vec<&Run> {
+    // Two members of one thing, or the same of two elements of a list.
+    let is_beside = |a: &Place, b: &Place| {
+        let parts = |of: &Place| -> Vec<String> {
+            let path = of.path.iter().flat_map(|path| path.split('/'));
+            path.map(str::to_owned).collect()
+        };
+        let (one, other) = (parts(a), parts(b));
+        let last = one.len().saturating_sub(1);
+        let is_number = |part: &String| part.parse::<u32>().is_ok();
+        let mut pairs = one.iter().zip(&other).enumerate();
+        a.source == b.source
+            && one.len() == other.len()
+            && pairs.all(|(at, (a, b))| a == b || at == last || is_number(a) && is_number(b))
+    };
+    let is_same = |a: &Run, b: &Run| match a.from.is_empty() && b.from.is_empty() {
+        true => a.text == b.text,
+        false => {
+            a.from.len() == b.from.len() && a.from.iter().zip(&b.from).all(|(a, b)| is_beside(a, b))
+        }
+    };
+    let mut all: Vec<&Run> = Vec::new();
+    for run in runs {
+        all.push(run);
+        // One of the page's own between each two: a value alone, or a key and its value.
+        for length in [2, 4] {
+            let Some(first) = all.len().checked_sub(2 * length) else {
+                break;
+            };
+            let (one, other) = all[first..].split_at(length);
+            let is_list = one.iter().any(|run| !run.from.is_empty())
+                && one.iter().any(|run| run.from.is_empty());
+            if is_list && one.iter().zip(other).all(|(a, b)| is_same(a, b)) {
+                all.truncate(first + length);
+            }
+        }
+    }
+    all
+}
+
+/// The place of a value in JSON, whichever element of a list it is of, and of a list that was joined whichever member.
+fn any_element(path: &str, is_joined: bool) -> String {
+    let last = path.matches('/').count();
+    let one =
+        |(at, part): (usize, &str)| match part.parse::<u32>().is_ok() || is_joined && at == last {
+            true => "*".to_owned(),
+            false => part.to_owned(),
+        };
+    path.split('/')
+        .enumerate()
+        .map(one)
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Whether the path of the address has nothing where a value goes: a part that is empty between two others, one that a text has for no value or for
+/// an object, or the page's own template with its braces.
+///
+/// Such a request comes of a path where the value is missing, beside that where it is there. It says no endpoint: on crates.io a third of what was said
+/// of its clients had one of these, as `/api/v1/crates//%7Bversion%7D/dependencies`.
+fn lacks_value(address: &str) -> bool {
+    let path = address.split(['?', '#']).next().unwrap_or_default();
+    let path = path.split_once("://").map_or(path, |(_, rest)| rest);
+    let mut parts = path.split('/').skip(1).peekable();
+    while let Some(part) = parts.next() {
+        let is_missing =
+            |of: &str| matches!(of, "undefined" | "null" | "NaN" | "[object%20Object]");
+        let is_template = part.starts_with("%7B") && part.ends_with("%7D");
+        let is_between = part.is_empty() && parts.peek().is_some();
+        if is_between || is_template || part.split(',').any(is_missing) {
+            return true;
+        }
+    }
+    false
 }
 
 /// The members that say which operation of its server a request is for, as host/view/src/endpoint.rs has them.
@@ -585,14 +663,27 @@ impl<'w> Named<'w> {
     }
 
     fn bits(&self, runs: &Runs) -> Vec<Bit> {
+        let all = folded(runs);
+        // A joined list has its members by their own names where they are those of an object.
+        let paths = runs
+            .iter()
+            .flat_map(|run| &run.from)
+            .filter_map(|of| of.path.as_ref());
+        let paths: Vec<_> = paths.filter_map(|path| path.rsplit_once('/')).collect();
+        let is_beside = |(a, b): (&(&str, &str), &(&str, &str))| a.0 == b.0 && a.1 != b.1;
+        let is_list =
+            all.len() < runs.len() && paths.iter().zip(paths.iter().skip(1)).any(is_beside);
         let bit = |run: &Run| match &run.from[..] {
             [] => Bit::Known(run.text.clone()),
             from => {
-                let of = |place: &Place| (self.names[place.source as usize], place.path.clone());
+                let of = |place: &Place| {
+                    let path = place.path.as_ref().map(|path| any_element(path, is_list));
+                    (self.names[place.source as usize], path)
+                };
                 Bit::From(from.iter().map(of).collect())
             }
         };
-        runs.iter().map(bit).collect()
+        all.into_iter().map(bit).collect()
     }
 }
 
@@ -776,9 +867,9 @@ fn what_of_value(what: &Asks) -> What {
 }
 
 /// What the path knows of a run without a text.
-fn knows(named: &Named<'_>, run: &Run) -> Knows {
+fn knows(named: &Named<'_>, values: &stands::Values<'_>, run: &Run) -> Knows {
     let mut of = match named.holes.get(&run.from) {
-        Some(name) => stands::knows(named.way, *name),
+        Some(name) => stands::knows(named.way, values, *name),
         None => Knows::default(),
     };
     let [place] = &run.from[..] else {
@@ -821,6 +912,10 @@ impl Explorer<'_> {
         let (way, parts, made) = self.reads_request(here, asked);
         let way = &way;
         let told = self.told(way, parts, &made);
+        let is_forced = way.called().is_some() || Marks::of(way).forced;
+        if is_forced && lacks_value(&plain(&told.address)) {
+            return false;
+        }
         let shape = Rc::new(told.shape());
         let found = told.found();
         let rests = RestsOn {
@@ -1080,7 +1175,8 @@ impl Explorer<'_> {
                 || number.is_some_and(|number| store.is_written_number(number))
         };
         record.written = record.written_values(is_written).into_iter().collect();
-        let knows = |run: &Run| knows(&named, run);
+        let values = stands::values_of(way);
+        let knows = |run: &Run| knows(&named, &values, run);
         let better = (self.examples).says(&mut record, knows, learns);
         self.better.extend(better);
         record
@@ -1089,7 +1185,28 @@ impl Explorer<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::members;
+    use super::{lacks_value, members};
+
+    #[test]
+    fn an_address_without_its_values_is_told_apart() {
+        let all = [
+            "/a/{}",
+            "https://a.test/",
+            "https://a.test/a/",
+            "/a?b=//c",
+            "/a/{},{}",
+            "/nullable",
+        ];
+        assert!(all.iter().all(|address| !lacks_value(address)));
+        let none = [
+            "https://a.test/a//b",
+            "/a/undefined",
+            "/a/{},null",
+            "/a/%7Bid%7D/b",
+            "/[object%20Object]?a=1",
+        ];
+        assert!(none.iter().all(|address| lacks_value(address)));
+    }
 
     #[test]
     fn the_members_of_json_are_found() {
