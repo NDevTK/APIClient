@@ -362,7 +362,6 @@ fn did(chance: &mut Chance) -> Did {
                 other: chance
                     .one(&[None, Some(0), Some(1), Some(1 << 31), Some((1 << 31) + 1)])
                     .map(Navigable),
-                is_of_link: chance.below(2) == 0,
             },
         },
     }

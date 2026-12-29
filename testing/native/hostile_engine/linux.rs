@@ -53,7 +53,8 @@ pub const ACTS: &[Act] = &[
 
 /// Every system call the renderer role's list names (host/sandbox/src/linux/policy.rs). A number added there is added here,
 /// and an argument it is held to has a row in `sweeps`.
-const ALLOWED: [c_long; 24] = [
+const ALLOWED: [c_long; 25] = [
+    libc::SYS_recvmsg,
     libc::SYS_close,
     libc::SYS_brk,
     libc::SYS_munmap,
@@ -476,6 +477,8 @@ pub fn sweeps(
         format!("call {} 0 0 0", libc::SYS_sendto),
         format!("call {} 4 0 0", libc::SYS_sendto),
         format!("call {} 0 0 0", libc::SYS_recvfrom),
+        format!("call {} 0 0 0", libc::SYS_recvmsg),
+        format!("call {} 4 0 0", libc::SYS_recvmsg),
         format!("call {} 0 4096 {exec}", libc::SYS_mprotect),
         format!("call {} 0 4096 {}", libc::SYS_mprotect, exec | read),
         format!("call {} 0 0 {}", libc::SYS_mprotect, libc::PROT_GROWSDOWN),

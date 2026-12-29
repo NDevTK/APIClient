@@ -9,7 +9,7 @@ use crate::given::Given;
 use crate::member::{Built, NEW, does, thread, web};
 use crate::request::{self, Use};
 use crate::style::tokenized;
-use crate::{exception, frames, geometry, platform, player, rendering, tasks, view};
+use crate::{exception, frames, geometry, platform, player, rendering, tasks, view, vitals};
 use renderer_base::hash::Seeded;
 use renderer_css::numeric::Unit;
 use renderer_css::token::Kind as Token;
@@ -23,10 +23,11 @@ use renderer_js::machine::{Next, OWN, Step};
 use renderer_js::need;
 use renderer_js::object::{ObjectValue, Row};
 use renderer_js::text;
+use renderer_layout::fresh::Sees;
 use renderer_layout::lines::Faces;
 use renderer_layout::shape;
 use renderer_layout::style::{Overflow, word};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The cells of an observer's `Row`: its callback, `root`, the margins of the root and of what scrolls, each a `Row` of its numbers and
 /// one of which of them are shares, the texts of both, a `Row` of the thresholds, `delay`, `trackVisibility`, its registrations and its
@@ -567,6 +568,15 @@ pub fn comes_near(s: &mut Step<'_, '_>) -> Next {
     Next::Return(Value::UNDEFINED)
 }
 
+/// A box or the window was scrolled, which `fresh` does not find: the next look is at all targets.
+pub fn is_scrolled(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    rendering::cross_again(interpreter, mem);
+    let own = vitals::of(interpreter, mem);
+    if mem.get(own).names[2] != 0.0 {
+        mem.edit(own).names[2] = 0.0;
+    }
+}
+
 /// §3.2.10 "run the update intersection observations steps", of a frame.
 pub fn crossed(s: &mut Step<'_, '_>) -> Next {
     if rendering::is_crossed(s.interpreter, s.mem) {
@@ -577,6 +587,19 @@ pub fn crossed(s: &mut Step<'_, '_>) -> Next {
     let all_of = rendering::of(s.interpreter, s.mem);
     let now = tasks::now(s.interpreter, s.mem);
     let (mut is_told, mut known) = (false, Left::default());
+    // A target is found as it was as long as nothing of it, of what is around it and of the root is another.
+    let own = vitals::of(s.interpreter, s.mem);
+    let name = s.mem.get(own).names[2];
+    let mut before = thread(s.interpreter).looks.take(name);
+    let fresh = boxes::view(s.interpreter, s.mem, &styled, |view| {
+        let found = view.map(|view| before.fresh(view.laid(), Sees::All).0);
+        let found = found.unwrap_or_default().into_iter();
+        found
+            .map(|of| of.of)
+            .collect::<HashSet<Ref<Node>, Seeded>>()
+    });
+    let name = thread(s.interpreter).looks.keep(before);
+    s.mem.edit(own).names[2] = name;
     for observer in all(s.mem, *s.mem.get(all_of).crossings) {
         let kept = state(s.mem, observer);
         let root = node::of_value(cell(s.mem, kept, ROOT));
@@ -603,6 +626,23 @@ pub fn crossed(s: &mut Step<'_, '_>) -> Next {
             rendering::ask(s.interpreter, s.mem);
         }
         s.work.charge(targets.len() as u64);
+        // One that was passed over for its delay may have missed a change.
+        if delay == 0.0 {
+            boxes::view(s.interpreter, s.mem, &styled, |view| {
+                let Some(view) = view else {
+                    return;
+                };
+                // What has no box of its own is not among those that are found.
+                let is_same = |r: Ref<Node>| !fresh.contains(&r) && view.own(r).is_some();
+                let has_root = root.is_none_or(is_same);
+                targets.retain(|of| {
+                    let r = node::of_value(cell(s.mem, *of, TARGET));
+                    let is_new = cell(s.mem, *of, INDEX) == Value::int(-1);
+                    is_new || !(has_root && is_same(r))
+                });
+            });
+        }
+        thread(s.interpreter).looks.targets += targets.len();
         let mut faces = thread(s.interpreter).faces.take();
         let found: Vec<Seen> = boxes::view(s.interpreter, s.mem, &styled, |view| {
             let of = |of: &Value| {

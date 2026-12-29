@@ -7,7 +7,6 @@ use apiclient_net_stack::json_object;
 use apiclient_view::endpoint::GroupKey;
 use apiclient_window::Key;
 use apiclient_zone::record_store::RecordStore;
-use url::Url;
 
 use crate::confirmation::{Answer, Ask, Confirmation};
 use crate::egress_list::{EgressList, Group};
@@ -19,7 +18,7 @@ use crate::panel_state::{Count, PanelIntent, PanelState, RowRef, Section, Solver
 use crate::person_send::Speaker;
 use crate::record_list::{Copied, RecordList};
 use crate::send_form::{Asks, Reply, Sent};
-use crate::site::{self, Site};
+use crate::site::Site;
 use crate::solving::Composed;
 use crate::text_edit::TextEdit;
 use crate::text_filter::TextFilter;
@@ -63,9 +62,7 @@ fn sent_outcome(o: &Outcome) -> Sent {
         Outcome::Declined(why) | Outcome::NetworkError { why } | Outcome::Lost { why } => {
             Sent::Failed(why.clone())
         }
-        Outcome::Forbidden(_) | Outcome::Walled(_) => {
-            unreachable!("nothing guards what the person sends, which is no navigation")
-        }
+        Outcome::Forbidden(_) => unreachable!("nothing guards what the person sends"),
         Outcome::Redirect(p) => Sent::Redirected {
             reply: reply(&p.response),
             target: p.target.clone(),
@@ -490,22 +487,6 @@ impl PanelView {
             Tab::NotSent => self.egress.view(&|o, s, v| zone.grant(o, s, v)),
             Tab::Gaps => self.gaps.view(),
         };
-        let opens = match self.tab {
-            Tab::Findings => self.findings.opens(feed),
-            Tab::Api => self.api.opens(feed),
-            Tab::NotSent | Tab::Gaps => None,
-        };
-        let to = opens.and_then(|to| Url::parse(&to, None));
-        let site = to.filter(|to| site::host(to).is_some());
-        let site = site.map(|to| Site::of_url(&to));
-        if let (Some(detail), Some(site)) = (&mut state.detail, site)
-            && detail.open
-            && zone.isolation.has(&site)
-        {
-            detail.warning.get_or_insert(format!(
-                "You isolated {site}, so no other site can open this. It opens here all the same, since you ask for it."
-            ));
-        }
         state.counts = self.counts();
         state.filter = self.filter.text().to_owned();
         let halves = |e: &TextEdit| {

@@ -65,8 +65,6 @@ pub struct Shown {
     pub find: Option<find_bar::Shown>,
     /// Whether the page is of a site that the person can allow something.
     pub has_site: bool,
-    /// Whether the person isolated that: see `isolation`.
-    pub is_isolated: bool,
     /// What stands before the address for the page's origin, where it has one.
     pub marker: Option<marker::Shown>,
     /// How large the site before the person is, in hundredths of what it is by itself.
@@ -563,7 +561,6 @@ mod tests {
             is_panel_gone: false,
             is_panel_written: false,
             has_site: false,
-            is_isolated: false,
             marker: None,
             zoom: 100,
             dialog: None,
@@ -638,13 +635,12 @@ mod tests {
                 dialog: Some(page_dialog::Shown {
                     title: "a.test says".to_owned(),
                     said: "one\ntwo".to_owned(),
-                    ok: "OK".into(),
-                    cancel: Some(page_dialog::CANCEL.into()),
+                    ok: "OK",
+                    cancel: Some(page_dialog::CANCEL),
                     is_question: false,
                     on: None,
                     fields: vec![page_dialog::Field::plain(TextEdit::of_all("three"))],
                     rows: None,
-                    covers: false,
                     at: 0,
                 }),
                 ..shown()

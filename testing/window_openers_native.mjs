@@ -63,8 +63,6 @@ const STEPS = {
   twice: `const all = [open("", "five"), open("", "six")]; says("one act", () => all.map((w) => w && w.name)); all[0].close(); await until(() => document.visibilityState === "visible");`,
   disowned: `const w = open("/d?n=disowned"); await after("disowned"); says("here", () => about(w)); w.close(); await until(() => document.visibilityState === "visible"); says("closed", () => w.closed);`,
   apart: `const w = open("/d?n=apart&coop=same-origin", "seven"); says("at once", () => w.closed); await after("apart"); await later(300); says("there", () => [w.closed, w.opener, seen(w)]); await until(() => document.visibilityState === "visible");`,
-  sent: `const w = open("/sent?to=way&coop=same-origin", "eleven"); await after("way"); await later(300); says("there", () => [w.closed, w.opener, seen(w)]); await until(() => document.visibilityState === "visible");`,
-  sends: `const w = open("/sent?to=last", "twelve"); await after("last"); await later(300); says("there", () => [w.closed, w.opener, seen(w)]); await until(() => document.visibilityState === "visible");`,
   keeps: `const w = open("/d?n=kept", "nine"), got = []; w.mine = 1; w.onload = () => got.push("onload"); for (const name of ["DOMContentLoaded", "load"]) w.addEventListener(name, () => got.push(name));
     await after("kept"); await later(300); says("its window", () => [w.mine, w.mark, got]);
     const went = []; w.addEventListener("pagehide", () => went.push("pagehide")); w.document.addEventListener("visibilitychange", () => went.push("hidden")); w.location = "/d?n=kept again"; await after("kept again"); says("the one before went", () => went);
@@ -104,8 +102,6 @@ const DOCUMENTS = {
   noreferrer: `says("finds", () => [opener, name, document.referrer]); addEventListener("load", async () => { await done(); await later(200); close(); });`,
   disowned: `says("finds", () => seen(opener)); opener = null; says("none", () => [opener, Object.getOwnPropertyDescriptor(window, "opener")?.writable]); delete window.opener; says("none still", () => opener); addEventListener("load", () => done());`,
   apart: `says("finds", () => [opener, name, document.referrer]); addEventListener("load", async () => { await done(); await later(500); close(); });`,
-  way: `says("finds", () => [opener, name, document.referrer]); addEventListener("load", async () => { await done(); await later(500); close(); });`,
-  last: `says("finds", () => [opener, name, document.referrer]); addEventListener("load", async () => { await done(); await later(500); close(); });`,
   leads: `addEventListener("load", async () => { await done(); says("goes", () => { opener.location = A + "/#led"; return "went"; }); await later(500); close(); });`,
   stores: `says("finds", () => [localStorage.getItem("l"), document.cookie]); localStorage.setItem("gone", 1); localStorage.setItem("other", 2); localStorage.setItem("other", 3); localStorage.removeItem("gone"); sessionStorage.setItem("other", 1); document.cookie = "theirs=2"; addEventListener("load", async () => { await done(); await later(200); close(); });`,
   inframe: `document.addEventListener("click", async () => { const w = open(B + "/d?n=offrame", "eight"); says("at once", () => [...about(w), w.name]); await after("offrame"); says("there", () => [...about(w), seen(w)]); w.close(); await later(300); says("closed", () => w.closed); await done("inframe over"); }); addEventListener("load", () => done());`,
@@ -123,8 +119,6 @@ const server = createServer((req, res) => {
   if (url.pathname === '/favicon.ico') { res.writeHead(404); return res.end(); }
   if (url.pathname === '/said') { const [who, what] = JSON.parse(decodeURIComponent(url.search.slice(1))); said.set(who, what); return res.end(); }
   if (url.pathname === '/has') return res.end(JSON.stringify(url.search.slice(1).split(',').every((of) => said.has(decodeURIComponent(of)))));
-  // It states a policy that its target does not, or the target does one that it does not.
-  if (url.pathname === '/sent') { res.writeHead(302, { location: `/d?n=${get('to')}${get('coop') ? '' : '&coop=same-origin'}`, ...(get('coop') && { 'cross-origin-opener-policy': get('coop') }) }); return res.end(); }
   res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store', ...(get('cookie') && { 'set-cookie': `${get('cookie')}=1` }), ...(get('coop') && { 'cross-origin-opener-policy': get('coop') }) });
   res.end(filled(url.pathname === '/' ? PAGE() : `<!doctype html><body><script>${COMMON}</script><script>${DOCUMENTS[get('n')]}</script>`));
 });
