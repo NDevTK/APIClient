@@ -2,7 +2,7 @@
 //! as frames put on the world's stack; and where a result goes that a frame leaves behind.
 
 use crate::assumed::Assumed;
-use crate::builtins::{Call, Home, Role, Run, Stop};
+use crate::builtins::{Call, Home, Native, Role, Run, Stop};
 use crate::codes;
 use crate::convert;
 use crate::interpret::{Interpreter, Leave, Rest};
@@ -498,37 +498,22 @@ impl<'s> Interpreter<'s> {
                 self.type_error(mem, &format!("{name} is not a constructor")),
             ));
         }
+        let has_unknown =
+            as_unknown(this).is_some() || given.iter().any(|v| as_unknown(*v).is_some());
         // What the path has settled an unknown to be is what the function gets.
         let mut settled = Vec::new();
         let (mut this, mut given) = (this, given);
-        if as_unknown(this).is_some() || given.iter().any(|v| as_unknown(*v).is_some()) {
+        if has_unknown {
             let known = |v: &Value| unknown::known(mem, *v).unwrap_or(*v);
             settled.extend(given.iter().map(known));
             this = unknown::known(mem, this).unwrap_or(this);
             given = &settled;
-        }
-        let is_unknown = |mem: &Mem, v: &Value| unknown::known(mem, *v).is_none();
-        if is_unknown(mem, &this) {
-            let all: Vec<Value> = std::iter::once(this).chain(given.iter().copied()).collect();
-            if let Some(read) = self.read_of_text(mem, callee, &all) {
-                return read.map(Some);
+            if let Some(answer) = self.of_unknowns(mem, native, callee, this, given) {
+                return answer.map(Some);
             }
         }
-        if given.iter().any(|v| is_unknown(mem, v))
-            && let Some(text) = self.text_of_codes(mem, callee, given)
-        {
-            return Ok(Some(text));
-        }
-        // A machine of a text's own runs no code of the page where nothing it is given is an object.
-        let is_plain =
-            |v: &Value| unknown::example(mem, *v).is_some_and(|v| v.as_object().is_none());
-        let follows = native.is_pure()
-            || native.home == Intrinsic::TextPrototype as Home
-                && std::iter::once(&this).chain(given).all(is_plain);
-        if follows && (is_unknown(mem, &this) || given.iter().any(|v| is_unknown(mem, v))) {
-            return self.lift(mem, callee, this, given).map(Some);
-        }
-        let mut converted = Vec::new();
+        let mut near = [Value::UNDEFINED; 8];
+        let mut far = Vec::new();
         if native.is_pure() {
             let original = this;
             let first = |interpreter: &mut Self, mem: &mut Mem, to, v| {
@@ -538,12 +523,20 @@ impl<'s> Interpreter<'s> {
                 })
             };
             this = first(self, mem, native.this, this)?;
-            for i in 0..given.len().max(native.takes.len()) {
+            let count = given.len().max(native.takes.len());
+            let converted = match near.get_mut(..count) {
+                Some(near) => near,
+                None => {
+                    far.resize(count, Value::UNDEFINED);
+                    &mut far[..]
+                }
+            };
+            for (i, into) in converted.iter_mut().enumerate() {
                 let to = native.takes.get(i).copied().unwrap_or(native.rest);
                 let v = given.get(i).copied().unwrap_or(Value::UNDEFINED);
-                converted.push(first(self, mem, to, v)?);
+                *into = first(self, mem, to, v)?;
             }
-            given = &converted;
+            given = converted;
         }
         if native.reads_units && text::in_pieces(self.store, mem, this).is_some() {
             let list = List::default().extend(mem, given.iter().copied());
@@ -588,6 +581,37 @@ impl<'s> Interpreter<'s> {
             Run::Quick(run, ..) if !call.interpreter.by_machines => Ok(run(&mut call)),
             Run::Quick(..) | Run::Steps(..) | Run::Passes(..) => Ok(None),
         }
+    }
+
+    /// What a built-in gives where an unknown is among what it is given, if that is said without running it.
+    fn of_unknowns(
+        &mut self,
+        mem: &mut Mem,
+        native: &Native,
+        callee: Ref<Object>,
+        this: Value,
+        given: &[Value],
+    ) -> Option<Result<Value, Stop>> {
+        let is_unknown = |mem: &Mem, v: &Value| unknown::known(mem, *v).is_none();
+        if is_unknown(mem, &this) {
+            let all: Vec<Value> = std::iter::once(this).chain(given.iter().copied()).collect();
+            if let Some(read) = self.read_of_text(mem, callee, &all) {
+                return Some(read);
+            }
+        }
+        if given.iter().any(|v| is_unknown(mem, v))
+            && let Some(text) = self.text_of_codes(mem, callee, given)
+        {
+            return Some(Ok(text));
+        }
+        // A machine of a text's own runs no code of the page where nothing it is given is an object.
+        let is_plain =
+            |v: &Value| unknown::example(mem, *v).is_some_and(|v| v.as_object().is_none());
+        let follows = native.is_pure()
+            || native.home == Intrinsic::TextPrototype as Home
+                && std::iter::once(&this).chain(given).all(is_plain);
+        (follows && (is_unknown(mem, &this) || given.iter().any(|v| is_unknown(mem, v))))
+            .then(|| self.lift(mem, callee, this, given))
     }
 
     /// What the conversion of an argument came to that gave no value: a throw, or the machine that converts all.
