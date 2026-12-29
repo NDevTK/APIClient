@@ -557,6 +557,32 @@ fn a_method_that_nobody_gave_is_not_known() {
     assert_eq!(records(script), all);
 }
 
+/// What a page writes in the place of an object that JSON has no text for is no value of what nobody gave, by whatever it takes that for a window.
+#[test]
+fn an_argument_is_no_window_in_a_message() {
+    let of_window = [
+        "o && o.document && o.location && o.alert && o.setInterval",
+        "o && o.window === o",
+    ];
+    for of_window in of_window {
+        let script = format!("const isWindow = o => {of_window};
+            const write = (key, value) => isWindow(value) ? '$WINDOW' : value && value.$evalAsync && value.$watch ? '$SCOPE' : value;
+            window.api = {{ send(of, next) {{
+                fetch('offer?next=' + JSON.stringify(next, write), {{ method: 'POST', body: JSON.stringify({{ zip: of.zip, kind: 'a' }}, write) }}); }} }};");
+        let all = all_parts(&script);
+        assert!(!all.is_empty(), "{of_window}");
+        for part in all.iter().flatten() {
+            let names = ["$", "document", "window"];
+            assert!(!names.iter().any(|name| part.contains(name)), "{all:?}");
+        }
+        let [zip, next] = [r#"{"zip":{},"kind":"a"}"#, "offer?next={}"];
+        assert!(
+            all.iter().any(|of| of[1].ends_with(next) && of[2] == zip),
+            "{all:?}"
+        );
+    }
+}
+
 /// What a function that nobody called makes a text of is one, or what has a text of its own, and no object whose text says nothing.
 #[test]
 fn an_argument_that_is_joined_is_a_text() {
