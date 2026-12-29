@@ -352,6 +352,9 @@ pub fn data(interpreter: &mut Interpreter<'_>, mem: &mut Mem, bytes: Value) -> V
 
 fn bytes(call: &mut Call<'_, '_>) -> Value {
     let own = platform::state(call.mem, call.this_node());
+    if url_record::is_known(call.mem, own) {
+        return own;
+    }
     let text = url_record::text_of(call.interpreter.store, call.mem, own);
     body::encoded(call.interpreter.store, call.mem, text)
 }
@@ -406,17 +409,27 @@ pub const DATA: &[Built] = &[
 ];
 
 /// §9.3 PushEvent
-pub const EVENT: &[Built] = &[does(NEW, |call| -> Result<Value, Stop> {
-    let made = event::construct(call)?;
-    let r: Ref<Object> = made.as_object().expect("an event");
-    let home = Home::PushEvent;
-    let store = call.interpreter.store;
-    let bytes = match event::member(call.mem, r, home, "data") {
-        Value::UNDEFINED | Value::NULL => return Ok(made),
-        of if text::is_text(of) => body::encoded(store, call.mem, of),
-        of => encoding::units_of(store, call.mem, of),
-    };
-    let data = data(call.interpreter, call.mem, bytes);
-    event::set_member(call.mem, r, home, "data", data);
-    Ok(made)
-})];
+pub const EVENT: &[Built] = &[
+    does(NEW, |call| -> Result<Value, Stop> {
+        let made = event::construct(call)?;
+        let r: Ref<Object> = made.as_object().expect("an event");
+        let home = Home::PushEvent;
+        let store = call.interpreter.store;
+        let bytes = match event::member(call.mem, r, home, "data") {
+            Value::UNDEFINED | Value::NULL => return Ok(made),
+            of if text::is_text(of) => body::encoded(store, call.mem, of),
+            of => encoding::units_of(store, call.mem, of),
+        };
+        let data = data(call.interpreter, call.mem, bytes);
+        event::set_member(call.mem, r, home, "data", data);
+        Ok(made)
+    }),
+    does("data", |call| {
+        let data = event::member(call.mem, call.this_node(), Home::PushEvent, "data");
+        Ok(if data == Value::UNDEFINED {
+            Value::NULL
+        } else {
+            data
+        })
+    }),
+];

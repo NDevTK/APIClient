@@ -31,9 +31,10 @@ const EVENTS = `const events = async () => { const all = []; const t = async (..
   await t('notified', () => new NotificationEvent('x')); await t('of none', () => new NotificationEvent('x', {})); await t('of another', () => new NotificationEvent('x', { notification: {} })); await t('changed', () => { const e = new PushSubscriptionChangeEvent('x'); return [e.oldSubscription, e.newSubscription, e.bubbles, e instanceof ExtendableEvent]; });
   await t('waits', () => new PushEvent('push').waitUntil(1)); await t('made here', () => new Notification('x')); await t('handlers', () => ['push', 'pushsubscriptionchange', 'notificationclick', 'notificationclose'].map((of) => self['on' + of])); return all; };`;
 
-/* The last four lines hear what no server and no person of the test does. */
+/* The last four lines hear what no server and no person of the test does. That its script is asked for again, some time behind the page, is a race with the
+   end of the browser. */
 const WORKER = `${HELPS} ${EVENTS} oninstall = () => skipWaiting(); onactivate = (e) => e.waitUntil(clients.claim());
-onmessage = async (e) => { const { source } = e; source.postMessage([...await both(registration), await tries('state', () => Notification.permission), ...await events()]); };
+onmessage = async (e) => { const { source } = e; source.postMessage([await tries('state', () => Notification.permission), ...await both(registration), ...await events()]); };
 onpush = (e) => { const of = e.data.json(); if (of.kind === 'news') e.waitUntil(registration.showNotification(of.title, { data: { at: '/hidden/news/' + of.id } }).then(() => fetch('/hidden/pushed', { method: 'POST', body: of.id }))); };
 onnotificationclick = (e) => { if (e.action === 'mute') return fetch('/hidden/muted'); e.waitUntil(clients.openWindow(e.notification.data.at)); };
 onpushsubscriptionchange = (e) => e.waitUntil(registration.pushManager.subscribe(key(KEY)).then((now) => fetch('/hidden/changed', { method: 'POST', body: JSON.stringify(now) })));`;
@@ -53,6 +54,6 @@ const answers = (name, { text }) => {
   if (name === 'frame') return text('text/html', FRAME);
   return text('text/html', pages[name] ? pageOf(name, pages[name], { helps: HELPS }) : '');
 };
-const { rows, records } = await pagesBeside(args, { name: 'push', first: 'a', last: 'a', headers: [], answers, solves: '/hidden/news/' }, 60);
+const { rows, records } = await pagesBeside(args, { name: 'push', first: 'a', last: 'a', headers: [], answers, solves: '/hidden/news/', races: (of) => of.includes('/sw.js') }, 60);
 for (const of of ['pushed', 'muted', 'news/', 'changed']) rows.push([`the solver has /hidden/${of}`, records.some(({ address }) => address.includes(`/hidden/${of}`)), `${records.length} records`]);
 report(rows);

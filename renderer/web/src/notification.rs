@@ -12,7 +12,7 @@ use crate::given::Given;
 use crate::member::{Built, NEW, does, next_type_error, steps, thread, web};
 use crate::service_workers::{self, registered_at};
 use crate::url_record::answer;
-use crate::{event, frames, platform, tasks, window};
+use crate::{event, frames, platform, tasks, window, worker};
 use renderer_content::code::Compare;
 use renderer_heap::{Cells, List, Mem, Ref, Value};
 use renderer_idl::Home;
@@ -186,6 +186,10 @@ pub const MEMBERS: &[Built] = &[
     steps(NEW, 2, construct),
     steps("permission", 1, |s| match s.stage() {
         0 => reads_state(s, OWN, 1),
+        // Chrome 159 has this for a worker, where nobody can be asked.
+        _ if worker::of_realm(s.mem, s.interpreter.realm).is_some() && need!(is_open(s, OWN)) => {
+            Next::Return(word(s.interpreter.store, DENIED))
+        }
         _ => Next::Return(s.at(OWN)),
     }),
     does("maxActions", |_| Ok(Value::int(MAX_ACTIONS as i32))),
@@ -288,6 +292,9 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
     const COPIED: i32 = 1;
     const MAY: i32 = 2;
     match s.stage() {
+        0 if service_workers::scope::here(s.interpreter, s.mem).is_some() => {
+            next_type_error(s, "Illegal constructor.")
+        }
         0 => {
             if let Some(why) = refused(s, false) {
                 return next_type_error(s, why);

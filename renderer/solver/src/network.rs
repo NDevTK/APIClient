@@ -518,6 +518,11 @@ impl Explorer<'_> {
             self.says(here, asked, says, sent);
             return true;
         }
+        if asked.purpose == Use::Window {
+            // Behind a click that only a path makes, so no visit has its window open.
+            self.leaves(here, Leaves::To(asked), false);
+            return true;
+        }
         let names = matches!(
             sent.destination,
             Destination::Style
