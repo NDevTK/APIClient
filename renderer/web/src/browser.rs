@@ -157,7 +157,7 @@ pub const DOCUMENT: &[Built] = &[
         |call| {
             let (interpreter, mem) = (&*call.interpreter, &*call.mem);
             Ok(match root::has_origin(interpreter, mem) {
-                true => Value::name(interpreter.store.name(&window::host(interpreter, mem)).0),
+                true => window::visited_value(interpreter, mem, "location.hostname"),
                 false => Value::name(Name::EMPTY.0),
             })
         },
@@ -170,7 +170,7 @@ pub const DOCUMENT: &[Built] = &[
                 let why = "Assignment is forbidden for sandboxed iframes.";
                 return Err(exception::throw(call, "SecurityError", why));
             }
-            let host = window::host(call.interpreter, call.mem);
+            let host = window::visited(call.interpreter, call.mem, "location.hostname");
             let given = call.text_of(0).expect("a DOMString").to_string();
             let is_part = host
                 .strip_suffix(&given)

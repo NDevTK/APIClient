@@ -10,7 +10,6 @@ mod layers;
 mod raster;
 mod records;
 mod requests;
-mod service_workers;
 mod sockets;
 mod standing;
 mod vectors;
@@ -18,8 +17,7 @@ mod visit;
 
 use ::raster::spare as raster_memory;
 use apiclient_messages::fonts::{File, Shared as SharedFont};
-use apiclient_messages::records::Long;
-use apiclient_messages::visit::{Did, Input as Given};
+use apiclient_messages::visit::Input as Given;
 use apiclient_messages::{Document as Number, Reader, Str, ToHost, ToRenderer, frame};
 use apiclient_sandbox::socket::Inbox;
 use apiclient_sandbox::{Channel, Role, lockdown};
@@ -131,16 +129,6 @@ fn say_did(requests: &mut Requests, page: Number, of: &mut Document<'_>, told: T
             records::said(document, did.map(|did| *did))
                 .iter()
                 .for_each(say);
-        }
-        Told::Service { document, at, says } => {
-            let document = requests.document(page, document);
-            let number = |of: u32| requests.number(page, of - 1);
-            let did = service_workers::says(says, number);
-            let did = did.map(|says| Long::Did {
-                at,
-                did: Did::Service { says },
-            });
-            records::said(document, did).iter().for_each(say);
         }
         Told::Took { number, bytes } => requests.takes(page, number, bytes, &say),
         Told::Gone(number) => requests.gone(page, number).iter().for_each(say),
@@ -496,8 +484,8 @@ fn solves(
                         Asks::Came(came) => of.came(ask.number, came),
                         Asks::Unsaid => {
                             say(&gap("a request that no message holds").of(document));
-                            // What a path does to its caches or its workers is then in its own world alone.
-                            let is_kept = ask.sent.kept.is_some() || ask.sent.serves.is_some();
+                            // What a path does to its caches is then in its own world alone.
+                            let is_kept = ask.sent.kept.is_some();
                             let failed = Came::Answer {
                                 answer: Answer::Failed,
                                 took: 0.0,

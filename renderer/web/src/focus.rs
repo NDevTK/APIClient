@@ -605,12 +605,13 @@ pub fn refocus(s: &mut Step<'_, '_>) -> Next {
     let related = if now.is_some() { Ref::NONE } else { new };
     match s.stage() {
         0 if !new.is_none() => {
-            // By a container that has the focus already what it shows has it.
-            let shown = new.some().filter(|_| now == new.some());
-            let shown = shown.and_then(|new| frames::of_element(s.interpreter, s.mem, new));
-            let to = shown.unwrap_or_else(|| frames::current(s.interpreter, s.mem));
-            let given = [frames::value(to), Value::boolean(shown.is_none())];
-            s.run(web(s.interpreter.store).attends, given, GOT, BEGINS)
+            let own = frames::value(frames::current(s.interpreter, s.mem));
+            s.run(
+                web(s.interpreter.store).attends,
+                [own, Value::TRUE],
+                GOT,
+                BEGINS,
+            )
         }
         0 | BEGINS => {
             if now == new.some() || new.some().is_some_and(|new| kept::is_going(s.mem, new)) {

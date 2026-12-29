@@ -116,37 +116,26 @@ pub fn base_of(interpreter: &mut Interpreter<'_>, mem: &mut Mem, document: Ref<N
     base(interpreter, mem, document).0
 }
 
-/// The host with its port, and the path, of what is behind the scheme of an address.
-fn host_of(rest: &str) -> (&str, &str) {
-    let (host, path) = match rest.strip_prefix("//") {
-        Some(rest) => rest.split_at(rest.find('/').unwrap_or(rest.len())),
-        None => ("", rest),
-    };
-    (host.rsplit('@').next().expect("one part at least"), path)
-}
-
 /// HTML §7.2.4: what the getters of a Location answer for this address, written as URL §4.5 "URL serializing" writes it:
-/// a scheme, `//` and a host where it has one, a path, a query and a fragment. The origin of a `blob:` address is that of the one within it: §4.7
-/// Origin.
+/// a scheme, `//` and a host where it has one, a path, a query and a fragment.
 pub fn parts(address: &str) -> [(&'static str, Cow<'_, str>); 9] {
     // One that is there and empty is answered as one that is not.
     let told = |part: &'_ str| part.len() > 1;
     let (rest, hash) = address.split_at(address.find('#').unwrap_or(address.len()));
     let (rest, search) = rest.split_at(rest.find('?').unwrap_or(rest.len()));
     let (protocol, rest) = rest.split_at(rest.find(':').map_or(0, |at| at + 1));
-    let (host, path) = host_of(rest);
+    let (host, path) = match rest.strip_prefix("//") {
+        Some(rest) => rest.split_at(rest.find('/').unwrap_or(rest.len())),
+        None => ("", rest),
+    };
+    let host = host.rsplit('@').next().expect("one part at least");
     // The colon of a port stands behind the bracket of an IPv6 address.
     let port = host.rfind(':').filter(|at| host[*at..].find(']').is_none());
     let (hostname, port) = host.split_at(port.unwrap_or(host.len()));
-    let own = match protocol {
-        "blob:" => path.split_at(path.find(':').map_or(0, |at| at + 1)),
-        _ => (protocol, rest),
-    };
-    let origin = match own.0 {
-        "http:" | "https:" | "ws:" | "wss:" | "ftp:" => {
-            Cow::Owned(format!("{}//{}", own.0, host_of(own.1).0))
-        }
-        _ => Cow::Borrowed("null"),
+    let is_tuple = matches!(protocol, "http:" | "https:" | "ws:" | "wss:" | "ftp:");
+    let origin = match is_tuple {
+        true => Cow::Owned(format!("{protocol}//{host}")),
+        false => Cow::Borrowed("null"),
     };
     let parts = [
         ("location.href", address),
@@ -169,7 +158,12 @@ pub fn parts(address: &str) -> [(&'static str, Cow<'_, str>); 9] {
 /// Whether an address is of an origin, or of whoever asks for it.
 pub fn is_of_origin(address: &str, origin: &str) -> bool {
     match &parts(address)[8].1[..] {
-        "null" => address.starts_with("data:") || address.starts_with("blob:") && origin == "null",
+        "null" => {
+            address.starts_with("data:")
+                || address
+                    .strip_prefix("blob:")
+                    .is_some_and(|own| own.starts_with(origin))
+        }
         own => own == origin,
     }
 }
@@ -437,7 +431,5 @@ mod tests {
         assert_eq!(origin("https://[::1]:8/"), "https://[::1]:8");
         assert_eq!(origin("data:text/html,@"), "null");
         assert!(is_of_origin("http://b.test@a.test/", "http://a.test"));
-        assert!(is_of_origin("blob:https://a.test:8/x", "https://a.test:8"));
-        assert!(!is_of_origin("blob:null/x", "https://a.test:8"));
     }
 }

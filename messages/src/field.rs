@@ -152,18 +152,6 @@ impl<T: Field> Field for Option<T> {
     }
 }
 
-impl<T: Field> Field for Box<T> {
-    const MOST: usize = T::MOST;
-
-    fn write(&self, to: &mut Vec<u8>) {
-        T::write(self, to);
-    }
-
-    fn read(from: &mut Piece<'_>) -> Result<Box<T>, Wrong> {
-        T::read(from).map(Box::new)
-    }
-}
-
 /// A text of at most `N` bytes of UTF-8.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Str<const N: usize>(String);

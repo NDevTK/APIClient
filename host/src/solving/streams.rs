@@ -204,7 +204,7 @@ impl Visited {
             let request = of.request.0;
             match event {
                 FromStream::Bytes(bytes) => {
-                    zone.fetch.stream_taken(zone.net, send, bytes.len());
+                    zone.net.stream_taken(send, bytes.len());
                     if of.is_visits {
                         self.opaque_bodies.goes_on(request, &bytes);
                     }
@@ -241,7 +241,7 @@ impl Visited {
                     self.tells(&of, piece, took);
                 }
                 if !of.is_visits {
-                    zone.fetch.stream_taken(zone.net, send, bytes.len());
+                    zone.net.stream_taken(send, bytes.len());
                 }
                 self.streams.all.insert(send, of);
                 return;

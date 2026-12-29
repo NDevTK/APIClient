@@ -7,7 +7,7 @@ use apiclient_messages::picture::{Frame, Ground, TILES, UNSHOWN};
 use apiclient_messages::records::{Composed, Content, Long, Record, Step, Words};
 use apiclient_messages::streams::Comes;
 use apiclient_messages::visit::{Did, Input};
-use apiclient_messages::windows::ROOM;
+use apiclient_messages::windows::{Post, ROOM};
 use apiclient_messages::{
     Destination, Document, End, Mode, Paths, Reader, Request, ToHost, ToRenderer, Way, Wrong, frame,
 };
@@ -221,7 +221,6 @@ impl Conversation {
             ToRenderer::AnswerHeader { request, .. }
             | ToRenderer::AnswerBytes { request, .. }
             | ToRenderer::Loaded { request, .. }
-            | ToRenderer::Served { request, .. }
             | ToRenderer::Violates { request, .. } => {
                 assert!(self.open.contains_key(request), "it has its answer");
                 return;
@@ -672,7 +671,7 @@ impl Conversation {
             if self.posted >= ROOM {
                 return Err(Broken::Much);
             }
-            self.posted += post.weighs();
+            self.posted += Post::weight(post.value.len(), post.ports.len());
         }
         self.judge_texts(document, &long)?;
         Ok(Some(Heard::Long(document, Box::new(long))))
@@ -951,7 +950,6 @@ mod tests {
             destination: Destination::None,
             by: None,
             policy: Policy::Unstated,
-            referrer: None,
             is_prefetch: false,
             keepalive: false,
             frame: None,
@@ -1002,7 +1000,6 @@ mod tests {
             destination: Destination::Frame,
             by: None,
             policy: Policy::Unstated,
-            referrer: None,
             is_prefetch,
             keepalive,
             frame: Some(FrameOf {
@@ -1308,7 +1305,6 @@ mod tests {
                 destination: Destination::Socket,
                 by,
                 policy,
-                referrer: None,
                 is_prefetch,
                 keepalive,
                 frame,
@@ -1632,7 +1628,6 @@ mod tests {
                 violates: vec![2],
                 referrer: String::new(),
                 load: Box::new(apiclient_messages::timing::Load::none()),
-                served: None,
             })
         };
         let end = |messages: &[ToRenderer]| match messages.last() {

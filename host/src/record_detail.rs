@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use apiclient_view::asked::From;
 use apiclient_view::body::{Encoding, LeafKind, NodeValue};
-use apiclient_view::endpoint::{Answerer, Basis, ObservedRow, Outcome, Part};
+use apiclient_view::endpoint::{Basis, ObservedRow, Outcome, Part};
 use apiclient_view::surface::{
     ApiRow, Attacked, Body, BodyContent, Cookies, Domain, FindingRow, InputClass, LeftRequest,
     Location, Param, Provenance, Reached, RecordClass, Row, UrlAuthority,
@@ -487,18 +487,17 @@ fn encoding(b: Option<&Body>) -> Option<Encoding> {
 fn answer(l: &mut Lines, o: &Outcome) {
     l.heading("What came back");
     match o {
-        Outcome::Answered { status, by, mime } => {
+        Outcome::Answered {
+            status,
+            from_cache,
+            mime,
+        } => {
             l.field("status", &status.to_string());
             if !mime.is_empty() {
                 l.field("type", mime);
             }
-            match by {
-                Answerer::Server => {}
-                Answerer::Cache => l.field("from", "the browser's cache"),
-                Answerer::Worker => l.field(
-                    "from",
-                    "the site's own worker: the request never left this machine",
-                ),
+            if *from_cache {
+                l.field("from", "the browser's cache");
             }
         }
         Outcome::NetworkError(why) => l.field("no answer", why),

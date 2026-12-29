@@ -13,7 +13,6 @@ pub mod picture;
 pub mod ports;
 pub mod records;
 mod requests;
-pub mod service_workers;
 pub mod sockets;
 pub mod standing;
 pub mod streams;

@@ -530,11 +530,6 @@ fn done(interpreter: &Interpreter<'_>, mem: &mut Mem, graph: Ref<Graph>) -> Opti
         .filter_map(|i| Map::entry(mem, seen, i))
         .map(|entry| script(entry.key))
         .collect();
-    // Service Workers §"Update", "perform the fetch hook": a worker that is an async module is none.
-    let waits = |of: &Ref<Script>| interpreter.awaits(mem, mem.get(*of).module);
-    if worker::is_service(mem, interpreter.realm) && all.iter().any(waits) {
-        return Some(Done::Failed);
-    }
     let errors = all.iter().map(|of| mem.get(*of).error);
     if let Some(error) = errors.into_iter().find(|error| *error != Value::HOLE) {
         return Some(Done::Error(error));
@@ -776,11 +771,6 @@ pub fn inline(interpreter: &mut Interpreter<'_>, mem: &mut Mem, element: Ref<Nod
 pub fn next_import(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Option<Option<[Value; 3]>> {
     let wanted = interpreter.take_import(mem, interpreter.path)?;
     let store: &Store = interpreter.store;
-    if worker::is_service(mem, interpreter.realm) {
-        let why = "import() is disallowed on ServiceWorkerGlobalScope by the HTML specification. See https://github.com/w3c/ServiceWorker/issues/1356.";
-        let error = interpreter.type_error(mem, why);
-        return Some(Some([wanted.promise, Value::HOLE, error]));
-    }
     let attributes = wanted.attributes.as_chunks::<2>().0;
     let attributes: Vec<_> = attributes.iter().map(|pair| (pair[0], pair[1])).collect();
     let empty = Value::name(Name::EMPTY.0);

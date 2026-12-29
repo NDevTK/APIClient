@@ -179,7 +179,6 @@ SVGSVGElement.onunhandledrejection
 SVGSVGElement.onunload
 SVGScriptElement.crossOrigin
 SVGUseElementShadowRoot
-ServiceWorkerRegistration.index
 TaskAttributionTiming.duration
 TaskAttributionTiming.entryType
 TaskAttributionTiming.name
@@ -221,33 +220,6 @@ Window.pushManager
 Window.restore
 Window.setResizable
 Worker.onmessageerror
-service Client.lifecycleState
-service FetchEvent.replacesClientId
-service FontFace.features
-service FontFace.palettes
-service FontFace.variations
-service FontFaceSetLoadEvent
-service MessagePort.onclose
-service NetworkInformation.downlinkMax
-service NetworkInformation.type
-service Notification.navigate
-service Performance.measureUserAgentSpecificMemory
-service Performance.memory
-service PerformanceEntry.id
-service Permissions.request
-service Permissions.revoke
-service ReadableStream.from
-service ServiceWorkerContainer
-service ServiceWorkerGlobalScope.oncontentdelete
-service ServiceWorkerRegistration.index
-service TextMetrics.emHeightAscent
-service TextMetrics.emHeightDescent
-service WorkerGlobalScope.onoffline
-service WorkerGlobalScope.ononline
-service WorkerNavigator.hid
-service WorkerNavigator.ml
-service WorkerNavigator.serviceWorker
-service WorkerNavigator.usb
 shared FontFace.features
 shared FontFace.palettes
 shared FontFace.variations
@@ -262,9 +234,6 @@ shared PerformanceEntry.id
 shared Permissions.request
 shared Permissions.revoke
 shared ReadableStream.from
-shared ServiceWorker
-shared ServiceWorkerContainer
-shared ServiceWorkerRegistration.index
 shared TextMetrics.emHeightAscent
 shared TextMetrics.emHeightDescent
 shared Worker
@@ -288,9 +257,6 @@ worker PerformanceEntry.id
 worker Permissions.request
 worker Permissions.revoke
 worker ReadableStream.from
-worker ServiceWorker
-worker ServiceWorkerContainer
-worker ServiceWorkerRegistration.index
 worker TextMetrics.emHeightAscent
 worker TextMetrics.emHeightDescent
 worker Worker.onmessageerror
@@ -300,4 +266,3 @@ worker WorkerNavigator.clearAppBadge
 worker WorkerNavigator.ml
 worker WorkerNavigator.serviceWorker
 worker WorkerNavigator.setAppBadge
-service WindowClient.ancestorOrigins

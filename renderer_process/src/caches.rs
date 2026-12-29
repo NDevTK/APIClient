@@ -55,7 +55,7 @@ fn headers(all: &[(String, String)]) -> Option<List<zone::Header, 4096>> {
     List::new(all.iter().map(one).collect::<Option<Vec<_>>>()?)
 }
 
-pub fn head(of: &Head) -> Option<zone::Head> {
+fn head(of: &Head) -> Option<zone::Head> {
     Some(zone::Head {
         kind: match of.kind {
             Filter::Basic => zone::Kind::Basic,

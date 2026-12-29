@@ -1,5 +1,5 @@
 // The documents of a page's frames that are of another origin, against real Chrome's over HTTP/1.1. One loopback server serves a page by the name
-// localhost that holds frames of 127.0.0.1, of `data:` and `blob:` addresses and in sandboxes: some that refuse to be framed, some that fail, some with
+// localhost that holds frames of 127.0.0.1, of `data:` addresses and in sandboxes: some that refuse to be framed, some that fail, some with
 // another frame inside. Each document says itself to the server what it finds: its origin, its windows, its size, its cookies and its
 // storage, since no script of the page can see that. Chrome loads it headed from a fresh profile, then apiclient-host --seed on the same port,
 // and what is compared is what each document said, the fields of each request, and which containers heard `load`. The same then for a page
@@ -15,15 +15,13 @@ const args = hostArguments('wire_frames_native.mjs', ['chrome', 'host']);
 
 /* What a document says of itself, by the name that it was given. PORT stands for the server's. */
 const TELLS = `const said = [], own = document.currentScript.dataset.name, port = "PORT", top_ = "http://localhost:" + port;
-const plain = (v) => String(v).replaceAll(port, "P").replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, "U");
-const says = (what, f) => { try { const v = f(); said.push([what, plain(v)]); } catch (e) { said.push([what, e.name, e.message.replaceAll(port, "P")]); } };
+const says = (what, f) => { try { const v = f(); said.push([what, String(v).replaceAll(port, "P")]); } catch (e) { said.push([what, e.name, e.message.replaceAll(port, "P")]); } };
 // Of a window of its own origin it finds all properties, and those that nobody built differ.
 const sees = (() => { try { return !!top.document; } catch { return false; } })();
-says("origin", () => [origin, location.origin, plain(location.href).slice(0, 60)]);
-says("domain", () => document.domain);
+says("origin", () => [origin, location.origin, location.href.slice(0, 60)]);
 says("ancestors", () => location.ancestorOrigins.length + " " + [...location.ancestorOrigins]);
 says("referrer", () => document.referrer);
-says("base", () => plain(document.baseURI).slice(0, 60));
+says("base", () => document.baseURI.slice(0, 60));
 says("windows", () => [parent === self, top === self, parent === top, window.frameElement, parent.closed, self.length]);
 says("around it", () => parent.document);
 says("name", () => name);
@@ -68,10 +66,7 @@ const FRAMES = `<iframe name=plain src="http://127.0.0.1:PORT/frame?plain"></ifr
 <iframe src="/frame?alone&csp=sandbox allow-scripts"></iframe>
 <iframe sandbox="allow-same-origin" src="/frame?quiet"></iframe>
 <iframe src="http://127.0.0.1:PORT/frame?missing&status=404"></iframe>
-<iframe src="/frame?near&csp=sandbox allow-scripts allow-same-origin"></iframe>
-<iframe data-blob='${tells('blob')}<img src="http://localhost:PORT/image?blob"><iframe src="http://127.0.0.1:PORT/frame?deep"></iframe>'></iframe>
-<iframe sandbox="allow-scripts" data-blob='${tells('blob alone')}<img src="http://localhost:PORT/image?blob_alone">'></iframe>
-<iframe sandbox="allow-scripts allow-same-origin" data-blob='${tells('blob allowed')}'></iframe>`;
+<iframe src="/frame?near&csp=sandbox allow-scripts allow-same-origin"></iframe>`;
 
 const PAGE = `<!doctype html><title>frames</title><body style="width: 700px">
 <style>iframe { width: 310px; height: 120px; border: 3px solid } .hidden { display: none } .wide { width: 50%; height: 90px }</style>
@@ -91,7 +86,6 @@ first.onerror = () => {
   document.querySelector("div").innerHTML = FRAMES;
   const all = [...document.querySelectorAll("iframe")];
   all.forEach((f, i) => f.addEventListener("load", () => heard.push(i)));
-  for (const f of all) if (f.dataset.blob) f.src = URL.createObjectURL(new Blob([f.dataset.blob], { type: "text/html" }));
   setInterval(() => all[4].contentWindow[0]?.postMessage("from above", "*"), 200);
   setTimeout(() => {
   const seen = all.map((f) => { try { return [f.contentDocument === null, f.contentWindow.closed, f.contentWindow.length].join(); } catch (e) { return e.name; } });
@@ -134,7 +128,7 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 port = String(server.address().port);
 /* Each address with how many documents of it say something, in any order. Of the first's a frame is refused, two have no document, and one
    runs no script. */
-const SEEDS = [['/', 21], ['/frame?tab&holds&inner=http://localhost:PORT/frame?below&csp=sandbox%20allow-scripts', 3]];
+const SEEDS = [['/', 17], ['/frame?tab&holds&inner=http://localhost:PORT/frame?below&csp=sandbox%20allow-scripts', 3]];
 const all = () => [...[...said].sort(([a], [b]) => (a < b ? -1 : 1)).flatMap(([who, what]) => what.map((of) => [who, ...of])), ...asked.map(([of, field]) => [of, ...field.split(/: (.*)/)]).toSorted()];
 const key = (of) => JSON.stringify(of.slice(0, 2)), has = (list, of) => list.filter((one) => key(one) === key(of));
 const rows = [];

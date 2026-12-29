@@ -12,7 +12,6 @@ use crate::member::{Act, Built, NEW, does, steps, web};
 use crate::others::{self, Does, PortGoes};
 use crate::platform;
 use crate::remote;
-use crate::service_workers;
 use crate::target::OUTSIDE;
 use crate::tasks;
 use crate::window;
@@ -186,18 +185,14 @@ fn queue(interpreter: &Interpreter<'_>, mem: &mut Mem, target: Value, data: Valu
     tasks::queue(interpreter, mem, deliver, [target, data, ports]);
 }
 
-/// What an event has as its data, and its type: what came may say no value.
-pub fn data_of(data: Value) -> (Value, &'static str) {
-    match data {
-        Value::HOLE => (Value::NULL, "messageerror"),
-        data => (data, "message"),
-    }
-}
-
 /// The task that brings a message to the target in `A`: its data, its ports and of one to a window its source and its origin.
 pub fn deliver(s: &mut Step<'_, '_>) -> Next {
     let (target, data, ports) = (s.at(A), s.at(B), s.at(C));
-    let (data, kind) = data_of(data);
+    let (data, kind) = match data {
+        // What came says no value.
+        Value::HOLE => (Value::NULL, "messageerror"),
+        data => (data, "message"),
+    };
     let mut given = vec![("data", data), ("ports", ports)];
     if s.at(D) != Value::HOLE {
         given.extend([("source", s.at(D)), ("origin", s.at(E))]);
@@ -252,11 +247,6 @@ pub enum Kind {
     Global,
     /// To a window or a port of another renderer.
     Far,
-    /// From a ServiceWorker to its worker, and from a Client to its document.
-    Served,
-    Client,
-    /// To the channels of a name in other renderers.
-    Channel,
 }
 
 /// The cells of the `Row` that says where: a `Kind`; the context of the member; what it was called on; the target; and of a message to a
@@ -269,31 +259,16 @@ const TARGET: u32 = 3;
 const SOURCE: u32 = 4;
 const ORIGIN: u32 = 5;
 
-/// What the `Row` of a message to another renderer says of where it goes: its kind and up to three parts, as `others::To` has them.
-pub fn goes_to(mem: &Mem, cells: Ref<Row>) -> [Value; 4] {
+/// What the `Row` of a message to a window of another renderer says of it: the numbers of that and of who sends it, and the origin.
+pub fn window_of(mem: &Mem, cells: Ref<Row>) -> [Value; 3] {
     let cells = *mem.get(cells).cells;
     let get = |i| cells.get(mem, i).expect("each cell of where it goes");
-    let parts = match get(KIND) {
-        kind if kind == Value::int(Kind::Far as i32) => {
-            let [to, from] = [TARGET, SOURCE].map(|i| {
-                let number = mem.get(frames::at(get(i))).number;
-                Value::number(number.into())
-            });
-            [to, from, get(ORIGIN)]
-        }
-        _ => [TARGET, SOURCE, ORIGIN].map(get),
-    };
-    let [a, b, c] = parts;
-    [get(KIND), a, b, c]
-}
-
-/// The `Row` for the channels of this name, from the window of this number.
-pub fn to_channels(mem: &mut Mem, from: u32, name: Value) -> Value {
-    let kind = Value::int(Kind::Channel as i32);
-    let from = Value::number(from.into());
-    let cells = [kind, Value::HOLE, Value::HOLE, name, from, Value::HOLE];
-    let cells = List::default().extend(mem, cells);
-    Row::value(Row::of(mem, cells))
+    let [to, from] = [TARGET, SOURCE].map(|i| mem.get(frames::at(get(i))).number);
+    [
+        Value::number(to.into()),
+        Value::number(from.into()),
+        get(ORIGIN),
+    ]
 }
 
 /// postMessage() of a port, a window, a worker and its global object, and structuredClone(): the value's copy goes to the target, with what
@@ -378,17 +353,7 @@ pub fn post(s: &mut Step<'_, '_>, kind: Kind) -> Next {
             };
             (realm, to[0]) = worker::other_side(s.mem, worker, kind == Kind::Worker);
         }
-        Kind::Served | Kind::Client => {
-            let from = others::own_number(s.interpreter, s.mem);
-            let to = platform::state(s.mem, object.expect("one of the zone's"));
-            let to = match kind {
-                Kind::Served => service_workers::number_of(s.mem, to),
-                _ => service_workers::client::id_of(s.mem, to),
-            };
-            let to = [to, Value::number(from.into()), Value::HOLE];
-            return leaves(s, (kind, home), (transfer, to), (GOT, SENT, THREW));
-        }
-        Kind::Window | Kind::Clone | Kind::Far | Kind::Channel => {}
+        Kind::Window | Kind::Clone | Kind::Far => {}
     }
     leaves(s, (kind, realm), (transfer, to), (GOT, SENT, THREW))
 }
@@ -789,13 +754,10 @@ pub fn send(s: &mut Step<'_, '_>) -> Next {
     };
     let ports = List::default().extend(s.mem, ports);
     let ports = Row::value(Row::of(s.mem, ports));
-    if [Kind::Far, Kind::Served, Kind::Client]
-        .into_iter()
-        .any(kind)
-    {
+    if kind(Kind::Far) {
         let to = match to[TARGET as usize].as_number() {
-            Some(_) if kind(Kind::Far) => to[TARGET as usize],
-            _ => s.at(C),
+            Some(_) => to[TARGET as usize],
+            None => s.at(C),
         };
         let message = List::default().extend(s.mem, [to, s.at(COPY), ports]);
         let message = Row::value(Row::of(s.mem, message));

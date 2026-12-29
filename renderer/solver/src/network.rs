@@ -19,7 +19,6 @@ use crate::way::Way;
 use renderer_heap::Value;
 use renderer_js::store::Name;
 use renderer_page::caches::{Does, Done};
-use renderer_page::service_workers;
 use renderer_page::source::{is_attackers, is_item};
 use renderer_page::{
     Aim, Answer, Asked, Comes, Destination, Ends, Filter, Happened, Heard, Leaves, Load, Pages,
@@ -524,7 +523,6 @@ impl Explorer<'_> {
                 | Destination::Script
                 | Destination::Worker
                 | Destination::SharedWorker
-                | Destination::ServiceWorker
         );
         if let Some(kept) = &sent.kept
             && self.person.is_none()
@@ -534,16 +532,6 @@ impl Explorer<'_> {
             // What such a path does to its caches is in its own world.
             self.pages
                 .answer(&mut self.world, asked.id, 0, Answer::Kept(Done::Apart));
-            return true;
-        }
-        if let Some(serves) = &sent.serves
-            && self.person.is_none()
-            && (here.way.composing.of.is_some() || Marks::of(&here.way) != Marks::default())
-            && *serves != service_workers::Does::Finds
-        {
-            // Nor does it anything to the visit's service workers.
-            let done = Answer::Served(service_workers::Done::Apart);
-            self.pages.answer(&mut self.world, asked.id, 0, done);
             return true;
         }
         if !leaves(&sent) {
@@ -579,7 +567,6 @@ impl Explorer<'_> {
         let since = self.since();
         // A document that a frame has by itself, as `srcdoc` and `data:` say it, is nothing of a server's, nor is what a page keeps.
         let is_served = sent.kept.is_none()
-            && sent.serves.is_none()
             && (asked.purpose != Use::Frame || sent.address.starts_with("http"));
         let entry = self.network.entry(
             &mut here.way,
@@ -629,7 +616,6 @@ impl Explorer<'_> {
                 | Destination::Script
                 | Destination::Worker
                 | Destination::SharedWorker
-                | Destination::ServiceWorker
         );
         let behind = Behind::of(asked.purpose, sent.mode);
         let at = self.pages.time_of(&self.world, asked.id);
@@ -1229,8 +1215,5 @@ fn leaves(sent: &Sent) -> bool {
     sent.destination == Destination::Frame
         || sent.address.starts_with("http:")
         || sent.address.starts_with("https:")
-        || matches!(
-            sent.destination,
-            Destination::Socket | Destination::Kept | Destination::Serves
-        )
+        || matches!(sent.destination, Destination::Socket | Destination::Kept)
 }

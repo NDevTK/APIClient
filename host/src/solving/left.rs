@@ -78,16 +78,6 @@ impl Stands {
             .map(|(window, _)| *window)
     }
 
-    /// The document that the frame shows, or the one that it stands in, as which an `about:blank` speaks there.
-    pub fn document_of(&self, window: Navigable) -> Option<Document> {
-        let around = || self.inside.get(&window).copied();
-        self.shown_in(window).or_else(around)
-    }
-
-    pub fn shown_in(&self, window: Navigable) -> Option<Document> {
-        self.shown.get(&window).copied()
-    }
-
     /// The frame is there no more.
     pub fn removed(&mut self, window: Navigable, by: Document, now: Instant) {
         self.comes(window, by, None, now);
@@ -98,11 +88,6 @@ impl Stands {
     pub fn leaves(&mut self, document: Document, now: Instant) {
         self.shown.retain(|_, of| *of != document);
         self.going.push((document, None, now + HELD));
-    }
-
-    /// That of a worker, which nothing more comes of.
-    pub fn ends(&mut self, document: Document) {
-        self.gone.adds(document);
     }
 
     /// Whether it is shown, and all that it stands in.

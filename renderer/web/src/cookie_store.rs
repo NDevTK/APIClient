@@ -123,7 +123,7 @@ fn writes(s: &mut Step<'_, '_>, new: &mut Writes) -> Next {
     let (name, value) = (said(s, new.name), said(s, new.value));
     let domain = (new.domain != Value::NULL).then(|| said(s, new.domain));
     let path = said(s, new.path);
-    let host = window::host(s.interpreter, s.mem);
+    let host = window::visited(s.interpreter, s.mem, "location.hostname");
     let is_of_host = name.starts_with("__Host-");
     let is_apart = |domain: &str| {
         let domain = domain.to_ascii_lowercase();

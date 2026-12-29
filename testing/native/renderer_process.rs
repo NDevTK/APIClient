@@ -212,7 +212,6 @@ fn reply(address: &str, status: u16, body: Vec<u8>) -> Reply {
         redirected: false,
         filter: Filter::Basic,
         status,
-        served: None,
         status_text: Vec::new(),
         headers: Vec::new(),
         body,
@@ -1013,7 +1012,6 @@ fn stand_in(mode: &str) -> ! {
         frame(&ToHost::Ask {
             by: None,
             policy: Policy::Unstated,
-            referrer: None,
             document: Document(1),
             client: Client::Itself,
             request: Request(request),

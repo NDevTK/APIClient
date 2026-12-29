@@ -14,7 +14,7 @@ use crate::visit::Noted;
 use crate::{
     BUILT, canvas, collection, context_menu, custom_elements, event, file_chooser, handler,
     intersection, iterable, module, named, picker, platform, popover, reflect, rendering, resize,
-    script, search_params, service_workers, sheets, svg, tasks, toggling, url_record, window,
+    script, search_params, sheets, svg, tasks, toggling, url_record, window,
 };
 use raster::image::Pixels;
 use renderer_base::Text;
@@ -381,15 +381,6 @@ pub struct Web {
     pub worker_failed: Machine,
     pub worker_connects: Machine,
     pub worker_threw: Machine,
-    /// Those of `service_workers`.
-    pub service_changed: Machine,
-    pub service_did: Machine,
-    pub service_event: Machine,
-    pub service_ran: Machine,
-    pub service_waited: Machine,
-    pub service_done: Machine,
-    pub service_answers: Machine,
-    pub service_reads: Machine,
     pub message: Machine,
     pub clicked: Machine,
     pub fills: Machine,
@@ -1157,15 +1148,6 @@ pub fn tables(is_asked: bool) -> Tables {
         crate::shared_worker::connected,
     );
     let worker_threw = machine(&mut tables, "worker threw", 0, crate::shared_worker::threw);
-    let mut service = |name, own, run| machine(&mut tables, name, own, run);
-    let service_changed = service("service changed", 1, service_workers::is_changed);
-    let service_did = service("service did", 0, service_workers::acts::is_done);
-    let service_event = service("service event", 1, service_workers::scope::dispatches);
-    let service_ran = service("service ran", 0, service_workers::scope::ran);
-    let service_waited = service("service waited", 2, service_workers::scope::waited);
-    let service_done = service("service done", 0, service_workers::scope::done);
-    let service_answers = service("service answers", 0, service_workers::scope::answers);
-    let service_reads = service("service reads", 0, crate::streams::body::sends_on);
     let message = machine(&mut tables, "message", 2, crate::channel::from_outside);
     let calls = machine(&mut tables, "calls", 3, crate::uncalled::call);
     let calls_in_place = machine(&mut tables, "calls_in_place", 3, crate::uncalled::in_place);
@@ -1739,14 +1721,6 @@ pub fn tables(is_asked: bool) -> Tables {
         worker_failed,
         worker_connects,
         worker_threw,
-        service_changed,
-        service_did,
-        service_event,
-        service_ran,
-        service_waited,
-        service_done,
-        service_answers,
-        service_reads,
         message,
         clicked,
         fills,
@@ -1880,8 +1854,7 @@ pub fn built(home: Home) -> Option<Vec<Built>> {
         let window = match home {
             Home::WorkerGlobalScope
             | Home::DedicatedWorkerGlobalScope
-            | Home::SharedWorkerGlobalScope
-            | Home::ServiceWorkerGlobalScope => Home::Window,
+            | Home::SharedWorkerGlobalScope => Home::Window,
             Home::WorkerNavigator => Home::Navigator,
             Home::WorkerLocation => Home::Location,
             _ => return Some(own),

@@ -4,7 +4,7 @@
 mod acts;
 pub mod does;
 
-pub use acts::{Caches, Queue, answered, changed, does_done, of_request, of_response, reply_of};
+pub use acts::{Caches, Queue, answered, changed, does_done, of_request, reply_of};
 
 use crate::body::{self, Response, Whose};
 use crate::coming::{self, Whole};

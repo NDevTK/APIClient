@@ -4,7 +4,6 @@
 
 use crate::address::{self, Resolved};
 use crate::body;
-use crate::broadcast;
 use crate::channel::{self, Kind};
 use crate::event;
 use crate::exception;
@@ -15,14 +14,9 @@ use crate::module;
 use crate::platform;
 use crate::request::{self, Client, Destination, How, Request, Use};
 use crate::security_policy;
-use crate::service_workers::{
-    self,
-    scope::{self, Service},
-};
 use crate::shared_worker::{self, Shared};
 use crate::target::{self, OUTSIDE};
 use crate::tasks;
-use crate::visit::{self, Happened};
 use crate::window;
 use mime_sniff::MimeType;
 use renderer_heap::{List, Mem, Ref, Value, record};
@@ -52,8 +46,6 @@ record! {
         object: Value,
         /// What a shared one has beside this, or none.
         pub shared: Ref<Shared>,
-        /// What a service worker has beside this, or none.
-        pub service: Ref<Service>,
         /// The request for its script.
         request: Ref<Request>,
         /// The text of that, or what the graph of a module came to, from when it came until it runs.
@@ -132,11 +124,9 @@ pub fn for_whom(mem: &Mem, r: Ref<Request>) -> Ref<Worker> {
 
 /// §10.2.4 "run a worker", step 12: what its script is to a server.
 pub fn destination(mem: &Mem, r: Ref<Worker>) -> Destination {
-    let of = mem.get(r);
-    match (of.shared.is_none(), of.service.is_none()) {
-        (_, false) => Destination::ServiceWorker,
-        (false, _) => Destination::SharedWorker,
-        _ => Destination::Worker,
+    match mem.get(r).shared.is_none() {
+        true => Destination::Worker,
+        false => Destination::SharedWorker,
     }
 }
 
@@ -288,14 +278,13 @@ pub fn begins(
     let owner = interpreter.realm;
     let realm = interpreter.another_realm(mem, kind);
     let path = interpreter.another_agent(mem, realm);
-    mem.edit(path).can_suspend = u32::from(kind != global::SERVICE_WORKER) as _;
+    mem.edit(path).can_suspend = 1;
     let new = mem.edit(r);
     (new.path, new.realm, new.owner) = (path, realm, owner);
     (new.object, new.shared, new.throws) = (Value::HOLE, Ref::NONE, 0);
     let above = window::window(interpreter, mem);
     let home = match kind {
         global::SHARED_WORKER => Home::SharedWorkerGlobalScope,
-        global::SERVICE_WORKER => Home::ServiceWorkerGlobalScope,
         _ => Home::DedicatedWorkerGlobalScope,
     };
     frames::within(interpreter, mem, realm, |interpreter, mem| {
@@ -387,12 +376,6 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request
     };
 }
 
-/// Whether the realm is that of a service worker.
-pub fn is_service(mem: &Mem, realm: Ref<Realm>) -> bool {
-    let of = of_realm(mem, realm);
-    of.is_some_and(|of| !mem.get(of).service.is_none())
-}
-
 /// The same behind the graph of a module worker, whose request `r` is: its answer is what the graph came to.
 pub fn loaded(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     let (me, answer) = (for_whom(mem, r), mem.get(r).answer);
@@ -414,10 +397,6 @@ fn has_none(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Worker>) {
     let (owner, object) = (mem.get(r).owner, mem.get(r).object);
     if !mem.get(r).shared.is_none() {
         shared_worker::fails(interpreter, mem, r);
-        return ends(interpreter, mem, r);
-    }
-    if !mem.get(r).service.is_none() {
-        scope::fails(interpreter, mem, r);
         return ends(interpreter, mem, r);
     }
     ends(interpreter, mem, r);
@@ -496,11 +475,6 @@ fn stops(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Worker>) -> Op
     let of = mem.edit(r);
     of.state = State::Ended as u16;
     let (realm, request, path) = (of.realm, of.request, of.path);
-    if mem.get(r).shared.is_none() && mem.get(r).service.is_none() {
-        frames::within(interpreter, mem, realm, |interpreter, mem| {
-            visit::happened(interpreter, mem, || Happened::WorkerEnds);
-        });
-    }
     mem.edit(path).is_over = 1;
     request::cancel(interpreter, mem, request);
     Some(realm)
@@ -512,8 +486,6 @@ pub fn is_left(interpreter: &mut Interpreter<'_>, mem: &mut Mem, realm: Ref<Real
     let mut gone = vec![realm];
     while let Some(realm) = gone.pop() {
         frames::drop_requests(interpreter, mem, realm);
-        service_workers::is_left(interpreter, mem, realm);
-        broadcast::is_left(interpreter, mem, realm);
         for r in all(interpreter, mem) {
             let of = mem.get(r);
             let is_over = match of.shared.some() {
@@ -578,8 +550,6 @@ pub fn runs(s: &mut Step<'_, '_>) -> Next {
             let r = of_realm(s.mem, s.interpreter.realm).expect("a worker runs");
             let of = s.mem.edit(r);
             of.module = 2;
-            scope::is_run(s.interpreter, s.mem);
-            let of = s.mem.edit(r);
             for held in Vec::from_iter(std::mem::take(&mut of.held).iter(s.mem)) {
                 tasks::release(s.interpreter, s.mem, held);
             }
@@ -607,7 +577,6 @@ pub fn runs(s: &mut Step<'_, '_>) -> Next {
                 }
                 Err(error) if throws => Next::Throw(error),
                 Err(error) => {
-                    scope::is_thrown(s.interpreter, s.mem);
                     if let Some(r) = shared_here(s.interpreter, s.mem) {
                         shared_worker::fails(s.interpreter, s.mem, r);
                     }
@@ -620,12 +589,7 @@ pub fn runs(s: &mut Step<'_, '_>) -> Next {
             is_thrown(s.interpreter, s.mem);
             s.run(report, [thrown], GOT, RAN)
         }
-        _ => {
-            if !throws {
-                scope::is_run(s.interpreter, s.mem);
-            }
-            Next::Return(Value::UNDEFINED)
-        }
+        _ => Next::Return(Value::UNDEFINED),
     }
 }
 
@@ -639,7 +603,6 @@ pub fn is_thrown(interpreter: &Interpreter<'_>, mem: &mut Mem) {
     if let Some(r) = shared_here(interpreter, mem) {
         mem.edit(r).throws = 1;
     }
-    scope::is_thrown(interpreter, mem);
 }
 
 /// The worker whose realm runs, where who made it or connects to it hears of what is reported there now.
@@ -670,10 +633,6 @@ pub fn fails(interpreter: &mut Interpreter<'_>, mem: &mut Mem, parts: Ref<Row>, 
     let r = of_realm(mem, interpreter.realm).expect("a worker's realm runs");
     if !mem.get(r).shared.is_none() {
         return shared_worker::throws(interpreter, mem, r, parts);
-    }
-    // Nobody made a service worker who would hear of it.
-    if !mem.get(r).service.is_none() {
-        return;
     }
     let (owner, object) = (mem.get(r).owner, mem.get(r).object);
     let machine = web(interpreter.store).worker_failed;

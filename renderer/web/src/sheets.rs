@@ -475,8 +475,7 @@ pub fn answered(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, a
                     text = Value::name(Name::EMPTY.0);
                 }
                 let address = body::address(store, mem, reply);
-                let is_far = Value::boolean(body::is_opaque(mem, reply));
-                let cells = [text, address, Value::int(of.number().into()), is_far];
+                let cells = [text, address, Value::int(of.number().into())];
                 let sheet = List::default().extend(mem, cells);
                 Row::value(Row::of(mem, sheet))
             } else {
@@ -514,10 +513,7 @@ fn is_text_css(
     let address = text::whole(store, mem, mem.get(r).address).to_string();
     let origin = text::whole(store, mem, window::origin(interpreter, mem)).to_string();
     let rest = address.strip_prefix(&*origin);
-    // A service worker may have answered with one of another.
-    mem.get(document).has(flag::QUIRKS)
-        && !body::is_opaque(mem, reply)
-        && rest.is_some_and(|rest| rest.starts_with('/'))
+    mem.get(document).has(flag::QUIRKS) && rest.is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// Whether its text is a sheet.
@@ -544,14 +540,14 @@ pub fn owners(mem: &Mem, scope: Ref<Node>) -> Vec<Ref<Node>> {
 }
 
 /// The text of the sheet that the element has, what its addresses are relative to and the number of its encoding, both holes for those of
-/// the document, and whether it is of another origin that lets no script read it. None where it has none, or none yet.
-pub fn own(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<[Value; 4]> {
+/// the document. None where it has none, or none yet.
+pub fn own(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<[Value; 3]> {
     let store: &Store = interpreter.store;
     if !is_link(mem, r) {
         let is_one = is_css(word(store, mem, r, "type"));
         let is_one = is_one && node::refused(mem, r, Name::EMPTY).is_none();
         let text = is_one.then(|| script::child_text(store, mem, r).ok());
-        return Some([text.flatten()?, Value::HOLE, Value::HOLE, Value::FALSE]);
+        return Some([text.flatten()?, Value::HOLE, Value::HOLE]);
     }
     let key = thread(interpreter).request;
     let kept = interpreter.own_name(mem, r, key)?;
@@ -564,15 +560,14 @@ pub fn own(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Op
     if asked.answer == Value::NULL {
         // One that nobody gave, or that a policy blocked, is there for Chrome 159, and is empty.
         let encoding = Value::int(Encoding::UTF_8.number().into());
-        let empty = Value::name(Name::EMPTY.0);
-        return Some([empty, asked.address, encoding, Value::FALSE]);
+        return Some([Value::name(Name::EMPTY.0), asked.address, encoding]);
     }
     let sheet = asked.answer.as_handle::<{ tag::STATE }, Row>()?;
     let cells = *mem.get(sheet).cells;
-    Some([0, 1, 2, 3].map(|i| cells.get(mem, i).expect("what `answered` put there")))
+    Some([0, 1, 2].map(|i| cells.get(mem, i).expect("what `answered` put there")))
 }
 
-/// The encoding of a sheet that came, by its `Row`.
+/// The encoding of a sheet that came: the last cell of the `Row`.
 pub fn encoding(mem: &Mem, sheet: Ref<Row>) -> Encoding {
     let number = mem.get(sheet).cells.get(mem, 2);
     of_number(number.expect("what `answered` put there"))
@@ -686,7 +681,7 @@ fn sheets(
             given.push((*r, own.clone()));
             continue;
         }
-        let Some([text, address, encoding, _]) =
+        let Some([text, address, encoding]) =
             own(interpreter, mem, *r).filter(|_| applies(interpreter, mem, *r))
         else {
             continue;

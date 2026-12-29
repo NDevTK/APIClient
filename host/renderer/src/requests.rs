@@ -3,7 +3,6 @@
 
 use crate::Broken;
 use apiclient_messages::caches::Does;
-use apiclient_messages::service_workers::{Does as Serves, Registration};
 use apiclient_messages::streams::{Comes as Said, Ends, Wants};
 use apiclient_messages::timing::Load;
 use apiclient_messages::{
@@ -36,25 +35,18 @@ pub struct Asked {
     /// Of a request for a frame's document alone, which has the mode "navigate".
     pub frame: Option<FrameOf>,
     pub integrity: String,
-    /// See `ToHost::Ask`. Not checked here.
-    pub referrer: Option<String>,
     /// Each with whether it is enforced, its origin and its words.
     pub guards: Vec<(bool, String, String)>,
     pub headers: Vec<(String, Vec<u8>)>,
     pub body: Option<Vec<u8>>,
     /// What its document does to its caches, of one that asks for that and for nothing of a server.
     pub kept: Option<Does>,
-    /// The same of its service workers.
-    pub serves: Option<Serves>,
     pub wants: Wants,
 }
 
 /// Whether a request is for the script that a worker begins with, and not for one that a module among these imports.
 pub fn is_first_of_worker(destination: &Destination, mode: &Mode) -> bool {
-    let is_workers = matches!(
-        destination,
-        Destination::Worker | Destination::SharedWorker | Destination::ServiceWorker
-    );
+    let is_workers = matches!(destination, Destination::Worker | Destination::SharedWorker);
     is_workers && *mode == Mode::SameOrigin
 }
 
@@ -87,7 +79,6 @@ impl Asking {
             destination,
             by,
             policy,
-            referrer,
             is_prefetch,
             keepalive,
             frame,
@@ -103,18 +94,11 @@ impl Asking {
         let count = bytes.unwrap_or(0) as usize;
         let is_frames = destination == Destination::Frame;
         let is_one = is_frames == frame.is_some()
-            && match mode {
-                // A service worker has the request of a navigation, and asks for that, or has it sent beside the event.
-                Mode::Navigate => {
-                    let is_workers = matches!(destination, Destination::None | Destination::Serves);
-                    is_frames || is_workers
-                }
-                _ => !is_frames,
-            }
-            && (!is_frames || matches!(client, Client::Itself | Client::Frame))
+            && is_frames == (mode == Mode::Navigate)
+            && (!is_frames || client == Client::Itself)
             && (destination == Destination::Socket) == (mode == Mode::WebSocket)
             && match destination {
-                Destination::None | Destination::Serves => true,
+                Destination::None => true,
                 Destination::Events => wants == Wants::Pieces,
                 _ => wants == Wants::Whole,
             };
@@ -140,7 +124,6 @@ impl Asking {
                 destination,
                 by,
                 policy,
-                referrer: referrer.map(|of| of.to_string()),
                 is_prefetch,
                 keepalive,
                 frame,
@@ -149,7 +132,6 @@ impl Asking {
                 headers: Vec::new(),
                 body: bytes.map(|_| Vec::new()),
                 kept: None,
-                serves: None,
                 wants,
             },
             guards,
@@ -212,11 +194,6 @@ impl Asking {
             let does = does.map_err(|_| Broken::Request(self.asked.request))?;
             self.asked.kept = Some(does);
         }
-        if self.asked.destination == Destination::Serves {
-            let does = Serves::of(&self.asked.body.take().unwrap_or_default());
-            let does = does.map_err(|_| Broken::Request(self.asked.request))?;
-            self.asked.serves = Some(does);
-        }
         Ok(self.asked)
     }
 }
@@ -234,7 +211,7 @@ pub enum Answer {
 }
 
 impl Answer {
-    /// What a page hears of its caches or its service workers: these bytes.
+    /// What a page hears of its caches: these bytes.
     pub fn of_kept(body: Vec<u8>) -> Answer {
         Answer::Reply(Reply {
             address: String::new(),
@@ -247,7 +224,6 @@ impl Answer {
             violates: Vec::new(),
             referrer: String::new(),
             load: Box::new(Load::none()),
-            served: None,
         })
     }
 }
@@ -267,8 +243,6 @@ pub struct Reply {
     /// The `document.referrer` of a document that it brings.
     pub referrer: String,
     pub load: Box<Load>,
-    /// The registration whose service worker serves a document or a worker that it brings.
-    pub served: Option<Box<Registration>>,
 }
 
 impl Reply {
@@ -375,19 +349,6 @@ fn ended(request: Request, end: End, took: u32) -> ToRenderer {
 
 fn told(request: Request, reply: Reply) -> Option<Vec<ToRenderer>> {
     let mut messages: Vec<ToRenderer> = violates(request, reply.violates).collect();
-    if let Some(served) = reply.served {
-        let bytes = served.bytes();
-        let mut pieces = bytes.chunks(ToRenderer::BODY).peekable();
-        while let Some(piece) = pieces.next() {
-            let bytes = Bytes::new(piece).expect("a chunk is no longer");
-            let last = pieces.peek().is_none();
-            messages.push(ToRenderer::Served {
-                request,
-                bytes,
-                last,
-            });
-        }
-    }
     messages.push(ToRenderer::Answered {
         request,
         address: Str::new(reply.address)?,

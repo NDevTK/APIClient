@@ -1018,7 +1018,6 @@ pub fn content_loaded(s: &mut Step<'_, '_>) -> Next {
         if frames::is_top(s.interpreter, s.mem) {
             visit::happened(s.interpreter, s.mem, || Happened::ContentLoaded);
         }
-        crate::service_workers::is_loaded(s.interpreter, s.mem);
         let given = [
             Value::HOLE,
             Value::int(crate::target::OUTSIDE),

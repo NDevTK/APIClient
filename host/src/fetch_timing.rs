@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use apiclient_messages::Str;
-use apiclient_messages::timing::{Delivery, Span, Timing};
+use apiclient_messages::timing::{Span, Timing};
 use apiclient_net::load_timing::LoadTiming;
 use apiclient_net::{Header, Protocol};
 use url::Url;
@@ -20,10 +20,6 @@ pub struct FetchTiming {
     load: Option<(LoadTiming, Protocol)>,
     /// Fetch §2.2.5 "timing allow failed", which one answer of another origin on its way is enough for.
     is_kept: bool,
-    /// Fetch §2 "final service worker start time", and whether what came is of that worker.
-    worker: Option<Instant>,
-    answered: Option<(Instant, Delivery)>,
-    is_far: bool,
 }
 
 impl FetchTiming {
@@ -34,15 +30,15 @@ impl FetchTiming {
             sent: None,
             load: None,
             is_kept: false,
-            worker: None,
-            answered: None,
-            is_far: false,
         })
     }
 
     /// Fetch §4.12 TAO check, of each answer. `is_basic`: its response tainting is "basic". `origin`: that of who asked, serialized.
     pub fn judges(&mut self, is_basic: bool, origin: &str, headers: &[Header]) {
-        self.is_kept |= !is_basic && !is_allowed(origin, headers);
+        let allowed = get(headers, "Timing-Allow-Origin").unwrap_or_default();
+        let allowed = isomorphic(&allowed);
+        let is_one = |value: &str| matches!(value.trim(), of if of == "*" || of == origin);
+        self.is_kept |= !is_basic && !allowed.split(',').any(is_one);
     }
 
     /// Whether a page may not know the times and the sizes of what came.
@@ -50,46 +46,9 @@ impl FetchTiming {
         self.is_kept
     }
 
-    /// Whether it may not know how long that was.
-    pub fn is_far(&self) -> bool {
-        self.is_kept || self.is_far
-    }
-
-    /// `Timing::worker`.
-    pub fn worker(&self) -> u32 {
-        // What is 0 there is none.
-        let since = |at: Instant| tenths(at.saturating_duration_since(self.began)).max(1);
-        self.worker.map_or(0, since)
-    }
-
-    pub fn delivery(&self) -> Delivery {
-        match (&self.answered, &self.load) {
-            (Some((_, delivery)), _) => *delivery,
-            (None, None) => Delivery::Cache,
-            (None, Some(_)) => Delivery::Server,
-        }
-    }
-
-    /// Whether no server was asked for the last of it.
-    pub fn is_cached(&self) -> bool {
-        self.load.is_none()
-    }
-
     pub fn redirects(&mut self) {
         self.redirects.push(Instant::now());
         (self.sent, self.load) = (None, None);
-    }
-
-    /// A service worker is asked for it.
-    pub fn asks_worker(&mut self) {
-        self.worker = Some(Instant::now());
-    }
-
-    /// And that answered it. `is_far`: with what a page may not know the times and the sizes of, though it has those of its own worker.
-    /// `delivery`: from where the worker had it.
-    pub fn is_workers(&mut self, is_far: bool, delivery: Delivery) {
-        self.answered = Some((Instant::now(), delivery));
-        self.is_far = is_far;
     }
 
     pub fn leaves(&mut self) {
@@ -115,9 +74,7 @@ impl FetchTiming {
         let origin = |url: &String| Url::parse(url, None).map(|url| origin_of_url(&url));
         let last = list.last().and_then(origin);
         let is_its = !is_navigation || list.iter().all(|url| origin(url) == last);
-        let led = self.redirects.last().map_or(0, |at| since(*at));
-        let worker = self.worker();
-        let fetch = led.max(worker);
+        let fetch = self.redirects.last().map_or(0, |at| since(*at));
         let (load, protocol) = self.load.unzip();
         let base = self.sent.map_or(Duration::ZERO, |at| {
             at.saturating_duration_since(self.began)
@@ -139,11 +96,9 @@ impl FetchTiming {
         };
         let lookup = span(lookup, none);
         let connect = connection.map(|of| of.connect);
-        let answered = self.answered.map_or(fetch, |(at, _)| since(at).max(fetch));
-        let part = |of: fn(&LoadTiming) -> u64| load.as_ref().map_or(answered, |load| at(of(load)));
+        let part = |of: fn(&LoadTiming) -> u64| load.as_ref().map_or(fetch, |load| at(of(load)));
         let (response, head) = (part(|of| of.response_start), part(|of| of.head_start));
         let text = |name| isomorphic(&get(headers, name).unwrap_or_default());
-        let server = text("Server-Timing");
         Timing {
             redirects: if is_its {
                 self.redirects.len() as u32
@@ -152,8 +107,8 @@ impl FetchTiming {
             },
             redirect: match is_its && !self.redirects.is_empty() {
                 true => Span {
-                    start: if worker <= led { worker } else { 0 },
-                    end: led,
+                    start: 0,
+                    end: fetch,
                 },
                 false => Span { start: 0, end: 0 },
             },
@@ -167,35 +122,16 @@ impl FetchTiming {
             ),
             lookup,
             secure: connection.and_then(|of| of.secure).map_or(0, at),
-            request: match self.answered {
-                Some(_) => fetch,
-                None => part(|of| of.request_start),
-            },
+            request: part(|of| of.request_start),
             response,
             interim: if response < head { response } else { 0 },
             head: if load.is_some() { head } else { 0 },
             protocol: Str::cut(protocol.map_or("", Protocol::name)),
-            // Chrome 159 says so of whatever a worker answers a script or an element with, but not of what it has from its caches.
-            delivery: match (self.delivery(), &self.answered) {
-                (Delivery::Server, Some(_)) if !is_navigation => Delivery::Cache,
-                (delivery, _) => delivery,
-            },
-            worker,
+            is_cached: load.is_none(),
             encoding: Str::cut(&text("Content-Encoding")),
-            server: Str::cut(match self.is_far {
-                true => "",
-                false => &server,
-            }),
+            server: Str::cut(&text("Server-Timing")),
         }
     }
-}
-
-/// Whether the headers of an answer let the pages of this origin know of it.
-pub fn is_allowed(origin: &str, headers: &[Header]) -> bool {
-    let allowed = get(headers, "Timing-Allow-Origin").unwrap_or_default();
-    let allowed = isomorphic(&allowed);
-    let is_one = |value: &str| matches!(value.trim(), of if of == "*" || of == origin);
-    allowed.split(',').any(is_one)
 }
 
 fn tenths(of: Duration) -> u32 {

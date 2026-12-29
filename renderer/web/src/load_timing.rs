@@ -45,7 +45,6 @@ const PARTS: [&str; 48] = [
     "contentEncoding",
     "redirectStart",
     "redirectEnd",
-    "workerStart",
     "fetchStart",
     "domainLookupStart",
     "domainLookupEnd",
@@ -62,6 +61,7 @@ const PARTS: [&str; 48] = [
     "decodedBodySize",
     "responseStatus",
     "serverTiming",
+    "workerStart",
     "workerRouterEvaluationStart",
     "workerCacheLookupStart",
     "workerMatchedRouterSource",
@@ -212,7 +212,7 @@ pub fn begins(
     set("responseEnd", lead);
     set(
         "transferSize",
-        Value::number(if of.delivery.is_empty() { HEADERS } else { 0.0 }),
+        Value::number(if of.is_cached { 0.0 } else { HEADERS }),
     );
     set("redirectCount", Value::int(of.redirects as i32));
     has_confidence(interpreter, mem);
@@ -259,7 +259,6 @@ fn says(store: &Store, mem: &mut Mem, row: Cells<Value>, of: &Timing, start: f64
         set("redirectEnd", Value::number(start + of.redirect[1]));
     }
     let maybe = [
-        ("workerStart", of.worker),
         ("secureConnectionStart", of.secure),
         ("firstInterimResponseStart", of.interim),
         ("finalResponseHeadersStart", of.head),
@@ -267,7 +266,7 @@ fn says(store: &Store, mem: &mut Mem, row: Cells<Value>, of: &Timing, start: f64
     for (name, time) in maybe.into_iter().filter(|(_, time)| *time != 0.0) {
         set(name, Value::number(start + time));
     }
-    if of.delivery == "cache" {
+    if of.is_cached {
         // As Chrome 159 has it.
         set(
             "firstInterimResponseStart",
@@ -278,7 +277,10 @@ fn says(store: &Store, mem: &mut Mem, row: Cells<Value>, of: &Timing, start: f64
     set("nextHopProtocol", text(&of.protocol));
     set("contentEncoding", text(&of.encoding));
     set("serverTiming", text(&of.server));
-    set("deliveryType", text(of.delivery));
+    set(
+        "deliveryType",
+        text(if of.is_cached { "cache" } else { "" }),
+    );
 }
 
 /// The answer to the request of this number came, or its head, with this said of it. What a page has of that is told behind the last of it, by
@@ -329,13 +331,6 @@ pub fn answers(
     if is_blocking {
         let part = Part::of("renderBlockingStatus");
         cells.set(mem, part.0, text("blocking"));
-    }
-    if load.worker != 0.0 {
-        let time = Value::number(start + load.worker);
-        for part in ["workerStart", "fetchStart"] {
-            let part = Part::named(part).expect("one of them");
-            cells.set(mem, part.0, time);
-        }
     }
     if let Some(timing) = &load.timing {
         says(store, mem, cells, timing, start);
@@ -511,13 +506,11 @@ fn initiator(store: &Store, mem: &Mem, r: Ref<Request>) -> Option<String> {
         Use::Import | Use::Backdrop => "css",
         _ if is_links || element.as_deref() == Some("link") => "link",
         Use::Navigation | Use::FrameLoads | Use::Shown => return None,
-        Use::Says | Use::Socket | Use::Kept | Use::Serves => return None,
+        Use::Says | Use::Socket | Use::Kept => return None,
         Use::Blocks | Use::Deferred | Use::Async | Use::Ordered => "script",
         Use::Module | Use::JsonModule | Use::TextModule | Use::StyleModule => "script",
         Use::Style | Use::BlockingStyle | Use::RenderBlockingStyle | Use::Prefetch => "link",
         Use::Font => "css",
-        // Service Workers §3.6: it stands for the navigation.
-        Use::Fetch if of.ahead_of().is_some() => "navigation",
         Use::Fetch => "fetch",
         Use::Exchange | Use::Pauses => "xmlhttprequest",
         Use::Beacon => "beacon",
@@ -539,23 +532,19 @@ pub fn ends(interpreter: &Interpreter<'_>, mem: &mut Mem, sizes: Sizes) {
 }
 
 fn has_sizes(interpreter: &Interpreter<'_>, mem: &mut Mem, times: Cells<Value>, sizes: Sizes) {
-    let of_server = Value::name(interpreter.store.name("").0);
-    let transfer = match times.get(mem, Part::of("deliveryType").0) == Some(of_server) {
-        true => sizes.encoded as f64 + HEADERS,
-        false => 0.0,
+    let is_cached = {
+        let cache = Value::name(interpreter.store.name("cache").0);
+        times.get(mem, Part::of("deliveryType").0) == Some(cache)
+    };
+    let transfer = if is_cached {
+        0.0
+    } else {
+        sizes.encoded as f64 + HEADERS
     };
     for (name, size) in [
         ("transferSize", transfer),
         ("encodedBodySize", sizes.encoded as f64),
-        // Who may not know the one is not told the other.
-        (
-            "decodedBodySize",
-            if sizes.encoded == 0 {
-                0.0
-            } else {
-                sizes.decoded as f64
-            },
-        ),
+        ("decodedBodySize", sizes.decoded as f64),
     ] {
         let part = Part::named(name).expect("one of them");
         times.set(mem, part.0, Value::number(size));

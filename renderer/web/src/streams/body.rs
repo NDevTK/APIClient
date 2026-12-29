@@ -7,12 +7,11 @@ use crate::body;
 use crate::coming::{self, Part};
 use crate::platform;
 use crate::request;
-use crate::service_workers::{fetch_event, scope};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 
 use renderer_js::bytes::{Element, Window};
-use renderer_js::machine::{A, Next, Step};
+use renderer_js::machine::{Next, Step};
 use renderer_js::object::{Class, ObjectValue, Row};
 use renderer_js::store::Store;
 use renderer_js::text;
@@ -135,8 +134,6 @@ enum Then {
     Settles = 0,
     /// A request is sent with them.
     Asks,
-    /// They answer a request of a document as they come: see `service_workers`. The bytes so far are those that wait for others to be taken.
-    Sends,
 }
 
 /// Reads the stream, and settles the promise as `body::reads` does with the bytes.
@@ -161,31 +158,13 @@ pub fn asks(s: &mut Step<'_, '_>, stream: Value, r: Ref<request::Request>, promi
     read(s, stream, ctx, promise)
 }
 
-/// Has what the stream brings answer the event of this `Extended`.
-pub fn sends(s: &mut Step<'_, '_>, stream: Value, to: Value) -> Next {
-    let ctx = [Value::int(Then::Sends as i32), Value::HOLE, to, Value::HOLE];
-    read(s, stream, ctx, Value::UNDEFINED)
-}
-
-/// The task that goes on with that, whose `Row` is in `A`, once bytes were taken.
-pub fn sends_on(s: &mut Step<'_, '_>) -> Next {
-    let ctx = s.at(A);
-    readable::goes_on(s, vec![task(Do::BodySends, [ctx])], Value::UNDEFINED)
-}
-
 fn read(s: &mut Step<'_, '_>, stream: Value, ctx: [Value; 4], gives: Value) -> Next {
     let r = of(s.mem, stream);
     let reader = readable::at_once(s, |cx| cx.acquire(r, false)).0;
     let empty = Value::name(renderer_js::store::Name::EMPTY.0);
     let cells = List::default().extend(s.mem, [handle(reader), empty]);
     let cells = cells.extend(s.mem, ctx);
-    let to = cells
-        .get(s.mem, 4)
-        .filter(|_| ctx[0] == Value::int(Then::Sends as i32));
     let ctx = Row::value(Row::of(s.mem, cells));
-    if let Some(to) = to {
-        s.mem.edit(scope::extended_at(to)).reads = ctx;
-    }
     readable::goes_on(s, vec![task(Do::BodyRead, [ctx])], gives)
 }
 
@@ -306,9 +285,6 @@ impl Cx<'_, '_, '_> {
     }
 
     pub fn body_chunk(&mut self, ctx: Value, chunk: Value) {
-        if is_over(self.s.mem, ctx) {
-            return;
-        }
         let is_one = chunk.as_object().is_some_and(|r| {
             self.s.mem.get(r).is(Class::TypedArray)
                 && Window::of(self.s.mem, r).element == Element::Uint8
@@ -320,10 +296,6 @@ impl Cx<'_, '_, '_> {
         let new = crate::encoding::units_of(self.s.interpreter.store, self.s.mem, chunk);
         let count = text::len(self.s.interpreter.store, self.s.mem, new);
         self.s.work.charge(count.into());
-        if cells.get(self.s.mem, 2) == Some(Value::int(Then::Sends as i32)) {
-            cells.set(self.s.mem, 1, new);
-            return self.body_sends(ctx);
-        }
         let before = cells.get(self.s.mem, 1).expect("the bytes so far");
         match text::join(self.s.interpreter.store, self.s.mem, before, new) {
             Ok(all) => {
@@ -334,41 +306,10 @@ impl Cx<'_, '_, '_> {
         }
     }
 
-    /// Says the bytes that wait, as far as they may go, and asks for the next once none does.
-    pub fn body_sends(&mut self, ctx: Value) {
-        let store: &Store = self.s.interpreter.store;
-        let cells = *self.s.mem.get(Row::at(ctx)).cells;
-        let cell = |mem: &Mem, i| cells.get(mem, i).expect("each of its cells");
-        let (bytes, to) = (cell(self.s.mem, 1), cell(self.s.mem, 4));
-        if is_over(self.s.mem, ctx) {
-            return;
-        }
-        let to = scope::extended_at(to);
-        if fetch_event::is_unwanted(self.s.mem, to) {
-            // What comes of the read that waits says nothing more.
-            cells.set(self.s.mem, 2, Value::HOLE);
-            let reader = readable::reader(cell(self.s.mem, 0));
-            let stream = handle(self.s.mem.get(reader).stream);
-            fetch_event::is_whole(self.s.interpreter, self.s.mem, to, false);
-            return self.then(Do::Cancel, [stream, Value::UNDEFINED]);
-        }
-        let count = text::len(store, self.s.mem, bytes);
-        let went = fetch_event::sends(self.s.interpreter, self.s.mem, to, bytes);
-        let rest = text::cut(store, self.s.mem, bytes, went, count - went);
-        cells.set(self.s.mem, 1, rest);
-        match went == count {
-            true => self.then(Do::BodyRead, [ctx]),
-            false => self.s.mem.edit(to).waits = ctx,
-        }
-    }
-
     pub fn body_done(&mut self, ctx: Value) {
         let cells = *self.s.mem.get(Row::at(ctx)).cells;
         let cell = |i| cells.get(self.s.mem, i).expect("each of its cells");
         let (bytes, then, promise, with, kind) = (cell(1), cell(2), cell(3), cell(4), cell(5));
-        if then == Value::HOLE {
-            return;
-        }
         if then == Value::int(Then::Asks as i32) {
             let r = request::request(with);
             if self.s.mem.get(r).answer != Value::HOLE {
@@ -378,33 +319,16 @@ impl Cx<'_, '_, '_> {
             self.s.mem.edit(r).body = bytes;
             return request::ask(self.s.interpreter, self.s.mem, r);
         }
-        if then == Value::int(Then::Sends as i32) {
-            let to = scope::extended_at(with);
-            return fetch_event::is_whole(self.s.interpreter, self.s.mem, to, true);
-        }
         let how = with.as_int().expect("how the bytes are read");
         body::settles(self.s.interpreter, self.s.mem, promise, bytes, how, kind);
     }
 
     /// Whatever the error of the stream, Chrome 159 says this of its body.
     pub fn body_failed(&mut self, ctx: Value) {
-        if is_over(self.s.mem, ctx) {
-            return;
-        }
-        let cells = *self.s.mem.get(Row::at(ctx)).cells;
-        if cells.get(self.s.mem, 2) == Some(Value::int(Then::Sends as i32)) {
-            let to = scope::extended_at(cells.get(self.s.mem, 4).expect("what it answers"));
-            return fetch_event::is_whole(self.s.interpreter, self.s.mem, to, false);
-        }
         let error = self.type_error("Failed to fetch");
         let promise = self.s.mem.get(Row::at(ctx)).cells.get(self.s.mem, 3);
         self.reject(promise.expect("its promise"), error);
     }
-}
-
-/// Whether nobody has a use for what that reads any more.
-fn is_over(mem: &Mem, ctx: Value) -> bool {
-    mem.get(Row::at(ctx)).cells.get(mem, 2) == Some(Value::HOLE)
 }
 
 /// The two branches of a stream that is not locked.

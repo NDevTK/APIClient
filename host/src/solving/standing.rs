@@ -23,7 +23,6 @@ use super::worker_replay::Past;
 use super::{PageId, Root, Solving, State, WindowId, json_object};
 use crate::fetch::{DocumentRecord, origin_of_url};
 use crate::page_view;
-use crate::service_workers::At;
 use crate::site::Site;
 
 /// How long one with `extendedLifetime` is there behind its last client: kSharedWorkerDestructionDelay (shared_worker_host.cc, 159.0.8154.112).
@@ -275,7 +274,7 @@ impl Solving {
 
     /// Whether the page is there for a worker.
     pub fn is_workers(&self, page: PageId) -> bool {
-        self.standing.there.iter().any(|of| of.page == page) || self.service_at(page).is_some()
+        self.standing.there.iter().any(|of| of.page == page)
     }
 
     /// The renderer of a worker says this of it. That of any other page says nothing by it.
@@ -312,19 +311,6 @@ impl Solving {
         if let Some(tab) = tab {
             self.windows.closes(tab);
         }
-    }
-
-    /// Ends the shared workers of the site. Its service workers, which are to end too.
-    pub fn ends_workers_of(&mut self, site: &Site) -> Vec<At> {
-        let is_its = |of: &Solving, page| of.own_site(page).as_ref() == Some(site);
-        let next = |of: &Solving| {
-            let mut all = of.standing.there.iter();
-            all.position(|there| is_its(of, there.page))
-        };
-        while let Some(place) = next(self) {
-            self.ends_worker(place);
-        }
-        self.services_of(|page| is_its(self, page))
     }
 
     /// Whether it is a client yet: one that went with the page of its tab is for a while.
@@ -373,7 +359,7 @@ impl Solving {
     }
 
     /// Whether the document is shown, and has not heard that it goes.
-    pub fn is_there(&self, (page, document): Root) -> bool {
+    fn is_there(&self, (page, document): Root) -> bool {
         let Some(page) = self.pages.get(&page) else {
             return false;
         };

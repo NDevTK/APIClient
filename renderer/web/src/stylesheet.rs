@@ -55,9 +55,7 @@ mod sheet {
     pub const CONSTRUCTOR: u32 = 9;
     /// It is one of its document in quirks mode.
     pub const IS_QUIRKY: u32 = 10;
-    /// cssom-1 §6.1: its "origin-clean flag" is unset.
-    pub const IS_FAR: u32 = 11;
-    pub const COUNT: usize = 12;
+    pub const COUNT: usize = 11;
 }
 
 /// The cells of the state of a rule.
@@ -715,19 +713,6 @@ fn css_rules(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     Ok(list(call.interpreter, call.mem, this))
 }
 
-/// cssom-1 §6.1.2: the rules of a sheet are for the scripts that may read it, with the words of Chrome 159.
-fn is_near(call: &mut Call<'_, '_>, why: &str) -> Result<(), Stop> {
-    match cell(call.mem, call.this_node(), sheet::IS_FAR) == Value::TRUE {
-        true => Err(exception::throw(call, "SecurityError", why)),
-        false => Ok(()),
-    }
-}
-
-fn read_rules(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
-    is_near(call, "Cannot access rules")?;
-    css_rules(call)
-}
-
 pub const GROUP: &[Built] = &[
     does("cssRules", css_rules),
     does("insertRule", insert_nested),
@@ -1068,7 +1053,6 @@ fn insert_rule(call: &mut Call<'_, '_>, given: &Text, at: u32) -> Result<Value, 
 }
 
 fn delete_rule(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
-    is_near(call, "Cannot access StyleSheet to deleteRule")?;
     let (this, at) = (call.this_node(), call.number(0) as u32);
     let count = count(call.interpreter, call.mem, this);
     if at >= count {
@@ -1160,7 +1144,7 @@ pub fn of_module(
         (sheet::TITLE, Value::NULL),
     ];
     let empty = Value::name(Name::EMPTY.0);
-    let r = make(interpreter, mem, empty, &with);
+    let r = make(interpreter, mem, empty, with);
     replaced(interpreter, mem, r, text);
     r
 }
@@ -1170,7 +1154,7 @@ fn make(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     text: Value,
-    with: &[(u32, Value)],
+    with: [(u32, Value); 4],
 ) -> Ref<Object> {
     let mut cells = [Value::HOLE; sheet::COUNT];
     let empty = Value::name(Name::EMPTY.0);
@@ -1182,12 +1166,11 @@ fn make(
         (sheet::IS_DISABLED, Value::FALSE),
         (sheet::CONSTRUCTOR, Value::NULL),
         (sheet::IS_QUIRKY, Value::FALSE),
-        (sheet::IS_FAR, Value::FALSE),
     ]
-    .iter()
+    .into_iter()
     .chain(with)
     {
-        cells[*at as usize] = *v;
+        cells[at as usize] = v;
     }
     let state = row(mem, cells);
     platform::make(interpreter, mem, Home::CSSStyleSheet, state)
@@ -1238,14 +1221,13 @@ pub const CSS_STYLE_SHEET: &[Built] = &[
             (sheet::TITLE, Value::NULL),
         ];
         let empty = Value::name(Name::EMPTY.0);
-        let r = make(call.interpreter, call.mem, empty, &with);
+        let r = make(call.interpreter, call.mem, empty, with);
         platform::made(call, r)
     }),
     does("ownerRule", |_| Ok(Value::NULL)),
-    does("cssRules", read_rules),
-    does("rules", read_rules),
+    does("cssRules", css_rules),
+    does("rules", css_rules),
     does("insertRule", |call| {
-        is_near(call, "Cannot access StyleSheet to insertRule")?;
         let given = text::whole(call.store(), call.mem, call.given(0));
         let at = call.number(1) as u32;
         insert_rule(call, &given, at)
@@ -1253,7 +1235,6 @@ pub const CSS_STYLE_SHEET: &[Built] = &[
     does("deleteRule", delete_rule),
     does("removeRule", delete_rule),
     does("addRule", |call| {
-        is_near(call, "Cannot access StyleSheet to insertRule")?;
         let [selector, block] = [0, 1].map(|i| text::whole(call.store(), call.mem, call.given(i)));
         let this = call.this_node();
         let at = match call.given(2) {
@@ -1296,7 +1277,7 @@ pub const KEYFRAMES: &[Built] = &[does("cssRules", css_rules)];
 
 /// The object of the sheet that an element has now, or null.
 pub fn of(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Value {
-    let Some([text, address, _, is_far]) = sheets::own(interpreter, mem, r) else {
+    let Some([text, address, _]) = sheets::own(interpreter, mem, r) else {
         return Value::NULL;
     };
     if let Some(kept) = kept(interpreter.store, mem, r, text) {
@@ -1312,12 +1293,8 @@ pub fn of(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Val
         (sheet::ADDRESS, address),
         (sheet::TITLE, title.unwrap_or(Value::NULL)),
         (sheet::IS_QUIRKY, Value::boolean(quirks)),
-        (sheet::IS_FAR, is_far),
     ];
-    let document = mem.get(r).owner();
-    let made = crate::frames::within_that_of(interpreter, mem, document, |interpreter, mem| {
-        make(interpreter, mem, text, &with)
-    });
+    let made = make(interpreter, mem, text, with);
     let made = Value::object(made);
     forget(interpreter.store, mem, r);
     let key = platform::own_name(interpreter.store, KEPT);

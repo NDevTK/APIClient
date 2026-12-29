@@ -30,7 +30,7 @@ pub struct Went {
 
 pub enum Shows {
     /// One at an entry of its own, or in place of the one that was.
-    New { place: Box<Place>, replaces: bool },
+    New { place: Place, replaces: bool },
     /// That of an entry that it was led back to, which came from this address by this way.
     Back {
         place: Arc<Place>,
@@ -107,14 +107,14 @@ impl Visited {
                 way: of.way,
             },
             None => Shows::New {
-                place: Box::new(Place {
+                place: Place {
                     address,
                     by: Some(of.by),
                     way: of.way,
                     form: of.form,
                     text: of.text,
                     ..Place::default()
-                }),
+                },
                 replaces: of.replaces,
             },
         };
@@ -134,13 +134,13 @@ impl Visited {
             return Err("a frame at an address that the renderer makes nothing for".to_owned());
         }
         let visit = self.visit.as_ref().expect("it speaks");
-        let place = Box::new(Place {
+        let place = Place {
             address,
             by: Some(visit.record(document, &self.document).clone()),
             text: text.into(),
             is_made: true,
             ..Place::default()
-        });
+        };
         self.went.push((window, Shows::New { place, replaces }));
         self.stands.comes(window, document, None, Instant::now());
         Ok(())

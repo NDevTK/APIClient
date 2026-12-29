@@ -5,10 +5,8 @@
 
 use crate::frames::{self, Frame};
 use crate::member::{thread, web};
-use crate::service_workers::does::{Client, Worker};
-use crate::service_workers::{self, scope};
 use crate::visit::{self, Bounds, Happened};
-use crate::{boxes, broadcast, channel, kept, tasks, window, worker};
+use crate::{boxes, channel, kept, tasks, window};
 use renderer_dom::Tree;
 use renderer_dom::shadow;
 use renderer_heap::{List, Mem, Ref, Value, record};
@@ -79,12 +77,6 @@ pub enum To {
     Window { from: u32, to: u32, target: String },
     /// To the other end of the port of this number.
     Port(u32),
-    /// From a window, or a service worker, to the service worker of this number.
-    Worker { from: u32, worker: u32 },
-    /// From a service worker to the document of this name: `Client.id`.
-    Client(String),
-    /// From a window to the channels of its storage partition with this name.
-    Channel { from: u32, name: String },
 }
 
 /// A message to another renderer.
@@ -374,11 +366,7 @@ const ROOM: u32 = 1 << 20;
 
 /// What a message counts for, by its bytes and its ports: apiclient_messages has the same.
 fn weight(post: &Post) -> u32 {
-    let name = match &post.to {
-        To::Channel { name, .. } => name.len(),
-        _ => 0,
-    };
-    (name + post.value.len() + post.ports.len() * 512 + 256) as u32
+    (post.value.len() + post.ports.len() * 512 + 256) as u32
 }
 
 /// How many ports a message to another renderer takes along.
@@ -406,8 +394,8 @@ pub fn posts(
         return boxes::missed(interpreter, "a message with more than 1000 ports");
     }
     let to = match to.as_number() {
-        Some(_) => [Value::HOLE, to, Value::HOLE, Value::HOLE],
-        None => channel::goes_to(mem, Row::at(to)),
+        Some(_) => [to, Value::HOLE, Value::HOLE],
+        None => channel::window_of(mem, Row::at(to)),
     };
     let came = Value::number(mem.get(posting(interpreter, mem)).came.into());
     waits(
@@ -443,16 +431,6 @@ pub fn port_does(interpreter: &mut Interpreter<'_>, mem: &mut Mem, does: Does) {
         Value::number(count.into()),
     ];
     waits(interpreter, mem, parts);
-}
-
-/// The number of the window whose document runs, or made the worker that runs.
-pub fn own_number(interpreter: &Interpreter<'_>, mem: &Mem) -> u32 {
-    let mut realm = interpreter.realm;
-    while let Some(r) = worker::of_realm(mem, realm) {
-        realm = worker::owner(mem, r);
-    }
-    let own = window::of_realm(mem, realm);
-    mem.get(mem.get(own).frame).number
 }
 
 pub fn posting(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Posting> {
@@ -505,24 +483,13 @@ fn goes_on(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
             visit::happened(interpreter, mem, || Happened::Port(does));
             continue;
         }
-        let [kind, to, from, target, kept, ports, came] = cells(mem, Row::at(post));
-        let text = |of| text::whole(interpreter.store, mem, of).to_string();
-        let is = |of: channel::Kind| kind == Value::int(of as i32);
-        let to = match kind {
+        let [to, from, target, kept, ports, came] = cells(mem, Row::at(post));
+        let to = match from {
             Value::HOLE => To::Port(number(to)),
-            _ if is(channel::Kind::Served) => To::Worker {
-                from: number(from),
-                worker: number(to),
-            },
-            _ if is(channel::Kind::Client) => To::Client(text(to)),
-            _ if is(channel::Kind::Channel) => To::Channel {
-                from: number(from),
-                name: text(to),
-            },
-            _ => To::Window {
+            from => To::Window {
                 from: number(from),
                 to: number(to),
-                target: text(target),
+                target: text::whole(interpreter.store, mem, target).to_string(),
             },
         };
         let ports = Vec::from_iter(mem.get(Row::at(ports)).cells.iter(mem));
@@ -555,13 +522,6 @@ pub enum From<'a> {
     Window([u32; 2], &'a str),
     /// To the port of this number.
     Port(u32),
-    /// To the service worker that the page is there for, as its event of this number.
-    Client(u32, &'a Client),
-    Fellow(u32, &'a Worker),
-    /// To the ServiceWorkerContainer of the document in this window.
-    Worker(u32, &'a Worker),
-    /// To the channels of this name in the storage partition of the document in this window.
-    Channel(u32, &'a str),
 }
 
 /// The message of this number comes, with ports that have these: §9.3.3 step 8, the task, or §9.4.4 step 7.
@@ -576,27 +536,6 @@ pub fn posted(
     let ([from, to], origin) = match from {
         From::Port(number) => return channel::hears(interpreter, mem, number, (value, ports)),
         From::Window(windows, origin) => (windows, origin),
-        From::Client(number, from) => {
-            let source = scope::Source::Client(from);
-            return scope::has_message(interpreter, mem, (number, source), (value, ports));
-        }
-        From::Fellow(number, from) => {
-            let source = scope::Source::Worker(from);
-            return scope::has_message(interpreter, mem, (number, source), (value, ports));
-        }
-        From::Worker(to, _) | From::Channel(to, _) => {
-            let to = find(interpreter, mem, to);
-            let Some(realm) = to.and_then(|to| frames::realm_here(mem, to)) else {
-                return;
-            };
-            return frames::within(interpreter, mem, realm, |interpreter, mem| match from {
-                From::Worker(_, by) => {
-                    service_workers::has_message(interpreter, mem, by, (value, ports));
-                }
-                From::Channel(_, name) => broadcast::has_message(interpreter, mem, name, value),
-                _ => unreachable!("just seen"),
-            });
-        }
     };
     let Some(to) = find(interpreter, mem, to) else {
         return;

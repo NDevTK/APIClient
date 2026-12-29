@@ -227,7 +227,7 @@ pub fn of_element(
     asks: bool,
 ) -> Option<Whole> {
     let store = interpreter.store;
-    let [text, address, encoding, _] = sheets::own(interpreter, mem, r)?;
+    let [text, address, encoding] = sheets::own(interpreter, mem, r)?;
     let object = stylesheet::kept(store, mem, r, text);
     let pieces = object.and_then(|object| stylesheet::pieces(store, mem, object));
     let texts = pieces.unwrap_or_else(|| vec![text::whole(store, mem, text)]);
