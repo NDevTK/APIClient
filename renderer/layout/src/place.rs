@@ -569,9 +569,6 @@ impl<'a> Laid<'a> {
         advances: Advances<'_>,
     ) -> Vec<Rect> {
         let (mut full, mut touched) = (Vec::new(), Vec::new());
-        // Behind the letter a range does not touch it.
-        let own = self.floating_letter(r);
-        let own = own.filter(|(.., places)| from < to && (from as usize) + 1 < places.len());
         let finds = self.finds(r, Asks::Own).map_while(|found| {
             let Found::Inline(areas, stages, texts) = found else {
                 return None;
@@ -579,6 +576,15 @@ impl<'a> Laid<'a> {
             let places = text_places(self, r, texts.of, self.boxes.items(r)?)?;
             Some((areas, stages, texts, places))
         });
+        let finds: Vec<Placed<'a>> = finds.collect();
+        // Its item stands where the text begins. A text that has no other is in no line.
+        let first = self.boxes.items(r).map_or(0, |items| items.start as usize);
+        let is_aside = |of: &Placed<'a>| matches!(of.2.of.items.get(first), Some(Item::Aside(_)));
+        let may_float = finds.first().is_none_or(is_aside);
+        // Behind the letter a range does not touch it.
+        let own = (may_float && from < to).then(|| self.floating_letter(r));
+        let own = own.flatten();
+        let own = own.filter(|(.., places)| (from as usize) + 1 < places.len());
         for (areas, stages, texts, places) in own.into_iter().chain(finds) {
             let place = |at: u32| places[(at as usize).min(places.len() - 1)];
             let (from, to) = (place(from), place(to));
