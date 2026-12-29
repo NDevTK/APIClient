@@ -734,7 +734,7 @@ mod tests {
         v & 0x0f0f == 0x0a0a && v >> 8 == v & 0xff
     }
 
-    /// The extension set of Chrome 155's ClientHello (testing/wire_capture.mjs's capture on the host-matrix
+    /// The extension set of Chrome 155's ClientHello (testing/wire_capture.mjs's capture on a
     /// Linux runner, at default features): GREASE first and last around a permutation of these.
     #[test]
     fn chrome_extension_set() {

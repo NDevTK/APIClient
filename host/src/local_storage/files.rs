@@ -46,8 +46,8 @@ pub enum Job {
 }
 
 pub enum Said {
-    /// The files that stand there by their storage keys, and whether there are others that did not open.
-    Found(BTreeMap<String, Found>, bool),
+    /// The files that stand there by their storage keys, the greatest number of all files, and whether there are some that did not open.
+    Found(BTreeMap<String, Found>, u32, bool),
     /// What a page wrote to that key, and whether the file is to be written anew, or none where the disk does not give it.
     Read(String, Option<(Items, bool)>),
     /// The file was not written.
@@ -133,14 +133,16 @@ impl Files {
     /// The storage key of each file. One that does not open stays where it is.
     pub fn finds(&mut self) -> Said {
         let mut all = BTreeMap::new();
-        let mut has_others = false;
+        let (mut last, mut has_others) = (0, false);
         for number in numbers(&self.dir).collect::<Vec<_>>() {
+            // One that does not open has its number all the same: another file by that would take its place.
+            last = last.max(number);
             match self.found(number) {
                 Some((key, found)) => _ = all.insert(key, found),
                 None => has_others = true,
             }
         }
-        Said::Found(all, has_others)
+        Said::Found(all, last, has_others)
     }
 
     fn found(&mut self, number: u32) -> Option<(String, Found)> {

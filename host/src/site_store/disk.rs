@@ -953,14 +953,24 @@ mod tests {
             let mut disk = dir.disk_by(other);
             assert!(disk.has_unopened());
             assert_eq!(found(&mut disk, KEY), []);
-            let name = Str::cut("v2");
-            let opens = does(&mut disk, KEY, Does::Opens { name });
-            assert!(matches!(opens, Kept::Done(Done::Apart)));
+            for site in [KEY, "https://b.test"] {
+                let name = Str::cut("v2");
+                let opens = does(&mut disk, site, Does::Opens { name });
+                assert!(matches!(opens, Kept::Done(Done::Apart)), "{site}");
+            }
             disk.removes(|_| true);
             disk.settles();
             assert_eq!(std::fs::read(dir.0.join(SITES)).unwrap(), sites);
             assert!(dir.0.join("1").join(CACHES).exists());
         }
+        let mut disk = dir.disk();
+        let entry = found(&mut disk, KEY).remove(0).1.remove(0);
+        assert_eq!(
+            body(&mut disk, KEY, entry.number).unwrap(),
+            b"1",
+            "all is there again"
+        );
+        drop(disk);
         // That of before opens it, and it is by that of now from then on.
         let mut disk = dir.disk_by(Some(key(3)));
         assert_eq!(found(&mut disk, KEY).len(), 1);

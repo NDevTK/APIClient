@@ -160,9 +160,9 @@ impl LocalStorage {
 
     fn takes(&mut self, said: Said) {
         match said {
-            Said::Found(all, has_others) => {
+            Said::Found(all, last, has_others) => {
                 self.is_found = true;
-                self.has_unopened = has_others;
+                (self.last, self.has_unopened) = (last, has_others);
                 let kept = |found: Found| Kept {
                     number: found.number,
                     bytes: found.bytes,
@@ -175,8 +175,6 @@ impl LocalStorage {
                     is_broken: found.is_old,
                 };
                 self.kept = all.into_iter().map(|(key, of)| (key, kept(of))).collect();
-                let last = self.kept.values().map(|of| of.number).max();
-                self.last = last.unwrap_or_default();
                 for is_its in std::mem::take(&mut self.gone) {
                     self.removes(is_its);
                 }
@@ -576,6 +574,16 @@ mod tests {
             storage.ends();
             assert_eq!(std::fs::read(&file).expect("it stays"), bytes, "{is_kept}");
         }
+        // What another site keeps meanwhile takes the place of nothing, and with the key of before all is there again.
+        let mut storage = dir.storage(Ok(key(9)));
+        storage.puts("https://b.test", (Some("k"), Some("4")));
+        storage.ends();
+        assert_eq!(dir.finds(A), pairs(&[("k", "1")]));
+        let mut storage = dir.storage(Ok(key(9)));
+        let found = storage.found("https://b.test").len();
+        assert_eq!((found, storage.has_unopened()), (1, true));
+        drop(storage);
+        std::fs::remove_file(dir.0.join("2")).expect("it is ours");
         // By the key of before it opens, and is by that of now from then on.
         let mut storage = dir.storage(Ok(key(3)));
         assert_eq!(storage.found(A).len(), 1);
