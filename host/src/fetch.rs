@@ -912,6 +912,12 @@ struct Fetch {
 }
 
 impl Fetch {
+    fn is_of_site(&self, host: &str) -> bool {
+        let is_its = |site: &Site| site.host() == Some(host);
+        self.top_level.as_ref().is_some_and(is_its)
+            || self.url_list.last().and_then(site::host) == Some(host)
+    }
+
     /// Whether an exchange of it may start under `leaves`.
     fn leaves(&self, leaves: Leaves) -> bool {
         match leaves {
@@ -1685,6 +1691,22 @@ impl ZoneFetch {
     /// The refused request the zone numbered `seq`.
     pub fn refused(&self, seq: u64) -> &RefusedRequest {
         &self.refused[usize::try_from(seq).expect("a refusal's number indexes the zone's list")]
+    }
+
+    /// Whether this fetch goes on and asks the site of this host, or is of a page there.
+    pub fn is_of_site(&self, id: FetchId, host: &str) -> bool {
+        self.fetches.get(&id).is_some_and(|f| f.is_of_site(host))
+    }
+
+    /// Ends every such fetch, and answers which they were. One that waited for another of them does not leave behind that.
+    pub fn ends_fetches_of(&mut self, net: &mut NetProcess, host: &str) -> BTreeSet<FetchId> {
+        let its = self.fetches.iter().filter(|(_, f)| f.is_of_site(host));
+        let gone: BTreeSet<FetchId> = its.map(|(id, _)| *id).collect();
+        self.drops(net, &gone);
+        for id in &gone {
+            self.cancel(net, *id);
+        }
+        gone
     }
 
     /// Nothing stays here of what the site of this host was asked and answered, by its own pages or by others.

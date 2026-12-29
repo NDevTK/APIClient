@@ -25,9 +25,9 @@ const TELLS = 'const tells = (what) => fetch("/told?" + encodeURIComponent(what)
 /* Another site draws all that it can, and asks the locked one for what it can. */
 const PAGES = {
   '/account': `<title>account 4711</title><body><script>${TELLS} (async () => {
-    localStorage.left ??= "secret-1"; fetch("/balance"); const workers = navigator.serviceWorker, had = await workers.getRegistration();
+    localStorage.left ??= "secret-1"; fetch("/balance"); onpagehide = () => navigator.sendBeacon("/leaves"); const workers = navigator.serviceWorker, had = await workers.getRegistration();
     if (!had) await workers.register("/worker"); const { active } = await workers.ready; active.postMessage("stays");
-    tells(["bank", localStorage.left, document.cookie, await (await caches.match("/kept")).text(), had ? "had" : "new"].join(" ")); })()</script>`,
+    tells(["bank", localStorage.left, /kept=[^;]*/.exec(document.cookie)[0], await (await caches.match("/kept")).text(), had ? "had" : "new"].join(" ")); })()</script>`,
   '/other': `<title>other</title><body style="margin:0;background:#ff0000"><script>${TELLS}
     tells("other");
     const bank = "http://bank.localhost:" + location.port + "/account";
@@ -40,11 +40,13 @@ const WORKER = 'oninstall = (e) => e.waitUntil(caches.open("c").then((c) => c.pu
 const server = createServer((req, res) => {
   const { pathname, search } = new URL(req.url, 'http://a.test');
   if (pathname === '/told') { told.push(decodeURIComponent(search.slice(1))); return res.writeHead(204).end(); }
-  if (req.headers.host.startsWith('bank.localhost') && !['/favicon.ico', '/worker'].includes(pathname)) asked.push(`${pathname} ${req.headers.cookie ?? ''}`);
+  if (req.headers.host.startsWith('bank.localhost') && !['/favicon.ico', '/worker'].includes(pathname)) asked.push(`${pathname} ${/kept=[^;]*/.exec(req.headers.cookie)?.[0] ?? ''}`);
   if (pathname === '/never') return undefined;
+  /* What the page sends as it goes: its answer comes late, and sets a cookie. */
+  if (pathname === '/leaves') return setTimeout(() => res.writeHead(204, { 'set-cookie': 'late=secret-4; Max-Age=9999' }).end(), 700);
   if (pathname === '/leads') return res.writeHead(302, { location: at('bank', '/account') }).end();
   if (pathname === '/worker') return res.writeHead(200, { 'content-type': 'text/javascript' }).end(WORKER);
-  const set = pathname === '/account' && !req.headers.cookie ? { 'set-cookie': 'kept=secret-2; Max-Age=9999' } : {};
+  const set = pathname === '/account' && !req.headers.cookie?.includes('kept') ? { 'set-cookie': 'kept=secret-2; Max-Age=9999' } : {};
   return res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store', ...set }).end(`<!doctype html>${PAGES[pathname] ?? ''}`);
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -100,7 +102,7 @@ function read() {
   return stdout.trim().split('\n').map((line) => JSON.parse(line));
 }
 /** Which files say something of the site: `kept` of what it has and was asked, `named` its name. */
-const WORDS = ['secret-1', 'secret-2', 'secret-3', 'account 4711', '/account'];
+const WORDS = ['secret-1', 'secret-2', 'secret-3', 'secret-4', 'account 4711', '/account'];
 const kept = (all) => WORDS.map((word) => `${word}: ${all.filter(({ text }) => text?.includes(word)).map(({ name }) => name).join(', ') || 'none'}`).join('; ');
 const named = (all) => all.filter(({ text }) => text?.includes('bank.localhost')).map(({ name }) => name).sort().join(', ');
 /** The processes that the pages of a site have had, for the person and for the solver. */
@@ -123,7 +125,7 @@ async function reads(names) {
 const NEW = ALL.replace('had', 'new');
 holds('the site before it has a password', NEW, await comes(told, NEW));
 /* The stores write some time behind what happens, and the cookies so late that they are looked for at the end alone. */
-const MISSES = 'secret-2: none', misses = () => kept(read()).split('; ').filter((of) => of.endsWith(': none')).join('; ');
+const MISSES = 'secret-2: none; secret-4: none', misses = () => kept(read()).split('; ').filter((of) => of.endsWith(': none')).join('; ');
 for (const end = Date.now() + 20000; misses() !== MISSES && Date.now() < end;) await nap(500);
 holds("the system's key opens what it kept", MISSES, misses());
 first.acts(box(2), type('one'), TAB, type('two'), ENTER);
@@ -148,8 +150,12 @@ holds('and nothing is sent there', '', asked.join('; '));
 /* Its only tab closes, and the other one stays. */
 first.acts(command('key 1 Digit1 49'), STANDS, command('key w KeyW 87'));
 holds('it locks as its last tab closes', true, await first.says('@LOCKS'));
+const since = asked.splice(0).join('; ');
+holds('behind the answer to what its page sent as it went', '/leaves kept=secret-2', since);
 for (const end = Date.now() + 10000; before.some(isAlive) && Date.now() < end;) await nap(100);
-holds('and the processes of its pages are gone', 'some, and 0 now', `${before.length ? 'some' : 'none'}, and ${before.filter(isAlive).length} now`);
+await nap(1000);
+holds('it is asked for nothing any more', '', asked.join('; '));
+holds('the processes of its pages are gone', 'some, and 0 now', `${before.length ? 'some' : 'none'}, and ${before.filter(isAlive).length} now`);
 
 const shut = await reads(NAMED);
 holds("then the system's key opens nothing of what it kept", NONE, kept(shut));

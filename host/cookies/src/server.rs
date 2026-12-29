@@ -129,6 +129,10 @@ impl Server {
                 let jar = &mut self.jar;
                 // One that §5.6 or §5.7 ignores is the standard's own answer, not a failure.
                 let _ignored = at(&place, |of| jar.receive(of, &cookie, source, seconds(now)));
+                // It would stand in the open: nobody has the key of a site that the person locked.
+                for site in self.locked.iter().filter_map(Locked::site) {
+                    self.jar.takes(site);
+                }
                 None
             }
             Question::Lists { now } => Some(self.lists(seconds(now))),

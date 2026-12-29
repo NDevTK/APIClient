@@ -269,6 +269,8 @@ fn the_password() {
         }
         assert_eq!(header(&mut store, "bank.test"), own);
         assert_eq!(store.closes("bank.test", false), Ok(()));
+        // What a late reply sets of a site that is locked is kept nowhere.
+        sets(&mut store, "bank.test", b"late=1; Max-Age=9999");
         assert_eq!(header(&mut store, "bank.test"), "");
         let sites = store.lists().expect("an answer");
         let of = |site: &str| sites.iter().find(|of| &*of.site == site);

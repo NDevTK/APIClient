@@ -548,6 +548,8 @@ pub struct Session {
     waiting: BTreeMap<FetchId, Then>,
     /// Of these, what documents asked for that are over, each with when it is given up at the latest: see `gives_up_written`.
     orphans: BTreeMap<FetchId, Instant>,
+    /// The sites behind the password that are open for no page any more, but for what those sent as they went, and until when at most.
+    lingers: BTreeMap<String, Instant>,
     /// The navigations that wait for the first bytes of a body, by its send.
     heads: BTreeMap<u64, Head>,
     /// The documents that a record was seen in, which the person's send may speak as.
@@ -960,6 +962,7 @@ impl Session {
             local,
             waiting: BTreeMap::new(),
             orphans: BTreeMap::new(),
+            lingers: BTreeMap::new(),
             heads: BTreeMap::new(),
             speakers: Vec::new(),
             refused_seen: 0,
@@ -5193,7 +5196,7 @@ impl Session {
                 }
             }
             self.walls_go_on();
-            self.locks_go_on();
+            let next_lock = self.locks_go_on(Instant::now());
             // Before the requests, which leave with the cookies that were set before them.
             let next_act = self.take_acts();
             self.zone.start_due(&mut self.net, Instant::now());
@@ -5266,6 +5269,7 @@ impl Session {
                 next_drag,
                 next_leave,
                 next_orphan,
+                next_lock,
                 next_kept,
                 next_key,
                 next_silent,

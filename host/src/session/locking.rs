@@ -30,6 +30,10 @@ pub(super) struct Tried {
 
 const WRONG: &str = "That is not the password.";
 
+/// How long a site waits for the answers to what its pages sent as they went, before it locks: kDefaultDisconnectedKeepAliveURLLoaderTimeout of
+/// Chromium's keep_alive_url_loader.cc (159.0.8154.112).
+const LINGERS: Duration = Duration::from_secs(30);
+
 /// The key of a store, of which nothing else stays here.
 fn secret(words: &[u32; 8]) -> Secret {
     let mut key = [0; 32];
@@ -141,8 +145,8 @@ impl Session {
         }
     }
 
-    /// Takes the answer for the password that is tried, and locks what no tab has any more.
-    pub(super) fn locks_go_on(&mut self) {
+    /// Takes the answer for the password that is tried, and locks what no tab has any more. When the next of these is due.
+    pub(super) fn locks_go_on(&mut self, now: Instant) -> Option<Instant> {
         let answer = match self.trying.as_ref().map(|of| of.answers.try_recv()) {
             None | Some(Err(TryRecvError::Empty)) => None,
             Some(Ok(answer)) => Some(answer),
@@ -154,10 +158,24 @@ impl Session {
         }
         let open: Vec<String> = self.zone.protected.open().map(str::to_owned).collect();
         for site in open {
-            if !self.is_in_use(&site) {
+            if self.is_in_use(&site) {
+                self.lingers.remove(&site);
+                continue;
+            }
+            let until = *self.lingers.entry(site.clone()).or_insert(now + LINGERS);
+            if until <= now || !self.is_asked_yet(&site) {
                 self.locks(&site);
             }
         }
+        self.lingers.values().min().copied()
+    }
+
+    /// Whether a page of the site asked for something as it went that is on its way.
+    fn is_asked_yet(&self, host: &str) -> bool {
+        self.waiting.iter().any(|(fetch, then)| {
+            let goes_on = matches!(then, Then::Solving(owed) if owed.is_keepalive() && owed.visits().is_some());
+            (goes_on || self.orphans.contains_key(fetch)) && self.zone.is_of_site(*fetch, host)
+        })
     }
 
     fn was_tried(&mut self, tried: Tried, answer: Result<Answers, String>) {
@@ -317,6 +335,16 @@ impl Session {
     /// Nothing of the site stays here but sealed.
     fn locks(&mut self, host: &str) {
         let is_its = |key: &str| site_data_page::is_of(key, Some(host));
+        self.lingers.remove(host);
+        // Before the cookies go: what waits here yet would leave without them, and an answer would bring others.
+        let mut files = Vec::new();
+        for fetch in self.zone.ends_fetches_of(&mut self.net, host) {
+            match self.waiting.remove(&fetch) {
+                Some(Then::Solving(owed)) => self.solving.cancelled(owed),
+                Some(Then::File { address, sites, .. }) => files.push((address, sites)),
+                _ => {}
+            }
+        }
         // Its workers go before the renderers that they are in.
         self.serving.forgets(is_its);
         self.acts_of_workers();
@@ -334,6 +362,10 @@ impl Session {
         };
         self.store.forgets(is_its, is_document);
         self.downloads.forgets(host);
+        for (address, sites) in files {
+            let why = "the site was locked before its server answered";
+            self.downloads.fails((&address, sites), why);
+        }
         for view in self.views.values_mut() {
             view.panel_page.forgets();
         }
