@@ -339,10 +339,10 @@ fn main() {
             let file = files.get(address).map(PathBuf::from);
             let in_directory = |of: &PathBuf| served(of, &origin, address);
             let file = file.or_else(|| directory.as_ref().and_then(in_directory));
-            let reply = |status, kind: &str, body| {
+            let reply = |status, kind: &str, body: Vec<u8>| {
                 Answer::Reply(Reply {
                     status,
-                    body,
+                    body: body.into(),
                     url: address.clone(),
                     headers: vec![("content-type".to_owned(), kind.to_owned())],
                     ..Reply::default()

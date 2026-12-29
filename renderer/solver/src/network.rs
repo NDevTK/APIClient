@@ -733,7 +733,7 @@ impl Explorer<'_> {
                 header("Access-Control-Allow-Origin", &origin),
                 header("Access-Control-Allow-Credentials", "true"),
             ],
-            body: body.into_bytes(),
+            body: body.into_bytes().into(),
             ..Reply::default()
         };
         let answer = Answer::Reply(reply);
@@ -1115,7 +1115,7 @@ impl Explorer<'_> {
             status: 200,
             kind: if is_own { Filter::Basic } else { Filter::Cors },
             headers: vec![("Content-Type".to_owned(), kind.to_owned())],
-            body: body.as_bytes().to_vec(),
+            body: body.as_bytes().into(),
             is_made: true,
             ..Reply::default()
         }

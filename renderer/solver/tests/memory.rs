@@ -221,7 +221,7 @@ fn a_reply_that_came_while_a_worker_computed_comes_so_again() {
                 let ask = late.take().expect("the page asks for it");
                 let answer = Answer::Reply(Reply {
                     status: 200,
-                    body: b"late".to_vec(),
+                    body: b"late"[..].into(),
                     ..Reply::default()
                 });
                 explorer.came(ask.number, Came::Answer { answer, took: 1.0 });

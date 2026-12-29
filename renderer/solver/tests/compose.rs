@@ -39,7 +39,7 @@ fn turns(explorer: &mut Explorer<'_>, count: u32) {
             let is_visits = ask.marks == Default::default();
             let answer = Answer::Reply(Reply {
                 status: 200,
-                body: br#"{"admin":false,"key":"k1"}"#.to_vec(),
+                body: br#"{"admin":false,"key":"k1"}"#[..].into(),
                 ..Reply::default()
             });
             let came = match is_visits {
@@ -274,7 +274,7 @@ fn a_reply_is_renewed() {
         url: format!("{ADDRESS}token"),
         status: 200,
         headers: vec![("X-Again".to_owned(), "h2".to_owned())],
-        body: br#"{"key":"k2"}"#.to_vec(),
+        body: br#"{"key":"k2"}"#[..].into(),
         ..Reply::default()
     };
     let renewed = Renewed {

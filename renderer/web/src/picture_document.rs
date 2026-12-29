@@ -90,7 +90,7 @@ pub fn reply(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> O
     let of: Ref<Response> = body::of(of);
     let bytes = body::bytes_of(store, mem, of);
     Some(Reply {
-        body: body::bytes(store, mem, bytes),
+        body: body::bytes(store, mem, bytes).into(),
         ..Reply::default()
     })
 }

@@ -8,6 +8,7 @@ use crate::code::{Code, Op};
 use crate::source::{Entry, Plan, Source};
 use crate::tree::{Node, Tree};
 use renderer_base::hash::Seeded;
+use renderer_base::text::hash_units;
 use renderer_base::{Shelf, Text};
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
@@ -511,16 +512,8 @@ impl Units<'_> {
     fn hashed(self, by: Seeded) -> u64 {
         let mut state = by.build_hasher();
         match self {
-            Units::Bytes(bytes) => state.write(bytes),
-            Units::Wide(units) => {
-                let (words, rest) = units.as_chunks::<4>();
-                let word = |four: &[u16]| {
-                    let all = four.iter().rev();
-                    all.fold(0, |word, unit| word << 16 | u64::from(*unit))
-                };
-                words.iter().for_each(|four| state.write_u64(word(four)));
-                state.write_u64(word(rest) ^ (units.len() as u64) << 48);
-            }
+            Units::Bytes(units) => hash_units(units, &mut state),
+            Units::Wide(units) => hash_units(units, &mut state),
         }
         state.finish()
     }
@@ -534,7 +527,13 @@ impl Hash for dyn Sought + '_ {
 
 impl PartialEq for dyn Sought + '_ {
     fn eq(&self, other: &Self) -> bool {
-        self.sought() == other.sought()
+        let ((hash, one), (other_hash, other)) = (self.sought(), other.sought());
+        // The bytes of a reply are the store's own from the second path on that has it.
+        let is_it = match (one, other) {
+            (Units::Bytes(one), Units::Bytes(other)) => std::ptr::eq(one, other),
+            _ => false,
+        };
+        hash == other_hash && (is_it || one == other)
     }
 }
 

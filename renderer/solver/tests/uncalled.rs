@@ -197,7 +197,7 @@ fn asked_behind(markup: &str, far: &str) -> Vec<(u32, String)> {
             let url = ask.sent.address.clone();
             let reply = || Reply {
                 status: 200,
-                body: far.into(),
+                body: far.as_bytes().into(),
                 url: url.clone(),
                 headers: vec![("content-type".to_owned(), "text/javascript".to_owned())],
                 ..Reply::default()

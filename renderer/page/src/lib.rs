@@ -503,7 +503,7 @@ impl<'s> Pages<'s> {
     fn feed_all(&mut self, world: &mut World, number: u32, visit: &Visit<'_>, markup: &str) {
         let whole = if loading::Comes::of(visit.kind) == Some(loading::Comes::Picture) {
             let reply = Reply {
-                body: visit.file.to_vec(),
+                body: visit.file[..].into(),
                 ..Reply::default()
             };
             body::reply(&self.interpreter, &mut world.mem, &reply)
