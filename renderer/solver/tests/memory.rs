@@ -247,3 +247,33 @@ fn a_reply_that_came_while_a_worker_computed_comes_so_again() {
     assert!(again > 0);
     assert_eq!(short, free);
 }
+
+/// What a page does to its history is told to who shows it, which is work of the visit's path. One that parted from that behind it and is made again did
+/// as much.
+#[test]
+fn what_the_visit_says_is_work_of_those_that_parted_from_it() {
+    let store = renderer_page::asked_store();
+    let markup = "<script>history.replaceState({ page: 1, of: { a: [1, 2, 3] } }, '', '/x');
+        setTimeout(() => { if (unknown('h', '') === 'a') print('a'); else if (unknown('k', '') === 'b') print('b'); else print('c'); });
+        onclick = () => { if (unknown('l', '') === 'd') print('d'); };</script><button>Go</button>";
+    let mut explorer = Explorer::new(
+        &store,
+        markup,
+        &Visit::of(&[("location.href", "https://a.test/")]),
+    );
+    let mut turns = 0;
+    while !matches!(explorer.turn(1000), Waits::Nothing | Waits::Again(4..)) {
+        turns += 1;
+        if turns % 2 == 0 {
+            explorer.limit(1);
+            explorer.limit(1 << 33);
+        }
+        assert!(turns < 20_000, "it ends");
+    }
+    let ends = explorer.ended.iter().map(|end| end.printed.join(" "));
+    let ends: std::collections::BTreeSet<_> = ends.collect();
+    assert!(explorer.counts.again > 0);
+    // One that is to click later is the visit's until then.
+    let expected = ["a", "b", "c", "c d"];
+    assert!(expected.iter().all(|of| ends.contains(*of)), "{ends:?}");
+}
