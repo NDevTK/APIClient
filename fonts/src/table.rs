@@ -49,60 +49,17 @@ impl<'a> Bytes<'a> {
     }
 }
 
-/// A font's bytes: those that stand as long as the process, as the product's own and the machine's do, or a page's.
-#[derive(Clone, Debug)]
-pub enum Data {
-    Kept(&'static [u8]),
-    Own(Arc<[u8]>),
-}
-
-impl std::ops::Deref for Data {
-    type Target = [u8];
-
-    fn deref(&self) -> &[u8] {
-        match self {
-            Data::Kept(bytes) => bytes,
-            Data::Own(bytes) => bytes,
-        }
-    }
-}
-
-impl PartialEq for Data {
-    /// Two of one font are at one place, which says so without a look at them.
-    fn eq(&self, other: &Data) -> bool {
-        std::ptr::eq::<[u8]>(&**self, &**other) || **self == **other
-    }
-}
-
-impl From<&'static [u8]> for Data {
-    fn from(bytes: &'static [u8]) -> Data {
-        Data::Kept(bytes)
-    }
-}
-
-impl<const N: usize> From<&'static [u8; N]> for Data {
-    fn from(bytes: &'static [u8; N]) -> Data {
-        Data::Kept(bytes)
-    }
-}
-
-impl From<Vec<u8>> for Data {
-    fn from(bytes: Vec<u8>) -> Data {
-        Data::Own(bytes.into())
-    }
-}
-
 /// A font's bytes with the places of its tables.
 #[derive(Clone, Debug)]
 pub struct Tables {
-    bytes: Data,
+    bytes: Arc<[u8]>,
     /// Tag, offset and length.
     rows: Vec<([u8; 4], usize, usize)>,
 }
 
 impl Tables {
     /// The tables of the font at a place of a collection, or of the only one.
-    pub fn read(bytes: Data, place: u16) -> Option<Tables> {
+    pub fn read(bytes: Arc<[u8]>, place: u16) -> Option<Tables> {
         let all = Bytes(&bytes);
         let at = match bytes.get(..4)? {
             b"ttcf" => {
@@ -127,7 +84,7 @@ impl Tables {
     }
 
     /// All of the file.
-    pub fn bytes(&self) -> &Data {
+    pub fn bytes(&self) -> &Arc<[u8]> {
         &self.bytes
     }
 

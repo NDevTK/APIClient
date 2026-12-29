@@ -49,7 +49,9 @@ use crate::document_place::DocumentPlace;
 use crate::embedder_policy;
 use crate::fetch_timing::FetchTiming;
 use crate::grant_store::GrantStore;
-use crate::site::Site;
+use crate::isolation::{Isolation, Stopped, Travels, Way};
+use crate::opener_policy::{self, SentOn};
+use crate::site::{self, Site};
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_origin_header, request_referrer};
 use cookie_jar::{Host, Jar, Partition, Place, Retrieval, Source, Uri};
 use csp::permissions::Policy as Permissions;
@@ -162,6 +164,14 @@ pub struct FetchRequest {
     /// Whether its page did something before it that the session has not done yet, as setting a cookie is: it leaves behind that.
     pub is_behind: bool,
     pub client: Option<DocumentRecord>,
+    /// The way by which it came to its first address before: of a history entry. Empty where that is the client's alone.
+    pub way: Way,
+    /// Of a navigation of a tab.
+    pub travels: Option<Travels>,
+    /// Of the document of a frame: the origins of those around it.
+    pub around: Arc<[Origin]>,
+    /// It shows the person an attack, and goes where the attacker's page has it go: `isolation` does not stop it.
+    pub is_attack: bool,
     /// Fetch §2.2.5's "user-activation" of a navigation.
     pub user_activation: bool,
     /// Who asks: the person, whose visit a page's own act and a typed navigation are, the tool, or the person's send.
@@ -183,7 +193,7 @@ pub struct Response {
     pub status: u16,
     pub status_text: Vec<u8>,
     pub headers: Vec<Header>,
-    pub url_list: Vec<String>,
+    pub url_list: Box<[String]>,
     pub body: Vec<u8>,
     /// The send whose reply it is, where the request says that it `streams`: the body comes as NetProcess::take_stream_events tells it, and
     /// `body` is empty.
@@ -194,6 +204,10 @@ pub struct Response {
     pub referrer: Option<String>,
     /// Those of the request's guards that an address behind a redirect did not match.
     pub violates: Box<[u32]>,
+    /// Those of the URL list before the last, each with what its response stated for a navigation.
+    pub sent_on: Box<[SentOn]>,
+    /// Which of the URL list brought its tab back into a site that is isolated: `Isolation::comes_back`.
+    pub came_back: Option<u8>,
     /// The request that it answers had a body, which a redirect may have taken from it.
     pub is_posted: bool,
     /// Whether the request had what one of another site's page has not and the server may have answered by: a cookie of SameSite=Strict, or
@@ -217,6 +231,8 @@ pub enum Outcome {
     Lost {
         why: String,
     },
+    /// A navigation that another site begins, to one that the person isolated: nothing was sent there.
+    Walled(Box<Stopped>),
     /// A network error, since an address behind a redirect did not match these of the request's guards, of which one is enforced.
     Forbidden(Vec<u32>),
     Response(Response),
@@ -246,6 +262,7 @@ pub enum Stop {
     Declined(String),
     NetworkError { why: String },
     Lost { why: String },
+    Walled(Box<Stopped>),
 }
 
 impl Stop {
@@ -254,6 +271,7 @@ impl Stop {
             Stop::Declined(t) => Outcome::Declined(t),
             Stop::NetworkError { why } => Outcome::NetworkError { why },
             Stop::Lost { why } => Outcome::Lost { why },
+            Stop::Walled(of) => Outcome::Walled(of),
         }
     }
 }
@@ -808,6 +826,10 @@ struct Fetch {
     stream: Option<u64>,
     /// See `Response::violates`.
     violates: Vec<u32>,
+    /// See `Response::sent_on`.
+    sent_on: Vec<SentOn>,
+    /// See `Response::came_back`.
+    came_back: Option<u8>,
     /// A request of it had a cookie that one of another site's page has not.
     has_strict_cookies: bool,
     timing: Box<FetchTiming>,
@@ -876,6 +898,8 @@ impl Fetch {
             hop: None,
             stream: None,
             violates: Vec::new(),
+            sent_on: Vec::new(),
+            came_back: None,
             has_strict_cookies: false,
             timing: FetchTiming::now(),
             r,
@@ -1060,6 +1084,7 @@ pub struct ZoneFetch {
     /// Where the policy's table persists in the profile.
     grants: GrantStore,
     pub jar: Jar,
+    pub isolation: Isolation,
     cache: HttpCache,
     /// Fetch §4.9 CORS-preflight cache, the observed world's.
     preflights: PreflightCache,
@@ -1112,6 +1137,7 @@ impl ZoneFetch {
             policy,
             grants,
             jar: Jar::new(),
+            isolation: Isolation::default(),
             opaque: 0,
             cache: HttpCache::new(platform::machine_memory()),
             preflights: PreflightCache::new(),
@@ -1275,6 +1301,7 @@ impl ZoneFetch {
         let (hop, preflight) = self.hop_facts(&mut f).map_err(|s| match s {
             Stop::Declined(t) => t,
             Stop::NetworkError { why } | Stop::Lost { why } => why,
+            Stop::Walled(_) => unreachable!("the person's send is no navigation"),
         })?;
         debug_assert!(preflight.is_none(), "the person's send asks a preflight");
         if let Some(refusal) = &hop.refusal {
@@ -2340,19 +2367,78 @@ impl ZoneFetch {
         self.start(net, id, Leg::Actual, x);
     }
 
+    /// What `isolation` says of the hop of `f` to `current`, where that is not to be. Who began it is the client, and behind a redirect the server that
+    /// sent it on, whoever began it before; a frame has those around it answer for it too, and what the person begins has neither. One that comes back
+    /// there from where the site itself led may be.
+    fn walls(&mut self, f: &mut Fetch, current: &Url) -> Option<Stopped> {
+        let r = &f.r;
+        if let Some(of) = r.travels.as_ref().filter(|_| f.url_list.len() > 1) {
+            self.isolation.is_sent_on(of, &f.url_list);
+        }
+        let is_isolated =
+            site::host(current).is_some() && self.isolation.has(&Site::of_url(current));
+        if r.is_attack || !is_isolated {
+            return None;
+        }
+        let client = || {
+            r.client
+                .iter()
+                .map(|of| Site::of_origin(of.origin()))
+                .collect()
+        };
+        let way = match f.url_list.len() {
+            0 | 1 if r.asker == Asker::PersonSend => Way::default(),
+            0 | 1 if r.way.is_empty() => client(),
+            0 | 1 => r.way.clone(),
+            count => [Site::of_url(&f.url_list[count - 2])].into(),
+        };
+        let stopped = self.isolation.stops(&way, current);
+        let around = r.around.iter().map(Site::of_origin);
+        let stopped =
+            stopped.or_else(|| { around }.find_map(|by| self.isolation.stops(&[by], current)))?;
+        let index = f.url_list.len() - 1;
+        let place = Some(u8::try_from(index).expect("no request is sent on so often"));
+        if f.came_back == place {
+            return None;
+        }
+        let travels = r.travels.as_ref().filter(|of| of.is_its || index > 0);
+        if let Some(of) = travels
+            && self.isolation.comes_back(of, &Site::of_url(current))
+        {
+            f.came_back = place;
+            return None;
+        }
+        Some(stopped)
+    }
+
     /// One hop's facts (Fetch §4.1 Main fetch, asked again on every hop as §4.5's recursive main fetch asks
     /// it): the response tainting, the egress decision, the request's `Origin`, `Referer`, Fetch Metadata and
     /// whether it includes credentials, and §4.4 HTTP fetch's CORS-preflight fetch where the CORS-preflight cache does not already
     /// permit the request, judged by the egress decision as every act is. Err is the network error that ends
     /// the fetch before anything is asked.
     fn hop_facts(&mut self, f: &mut Fetch) -> Result<(Hop, Option<Exchange>), Stop> {
-        let r = &f.r;
         let index = f.url_list.len() - 1;
         let current = f
             .url_list
             .last()
             .expect("a request's URL list is never empty")
             .clone();
+        if let Some(of) = self.walls(f, &current) {
+            let (by, to) = (of.by.key(), of.to.as_str());
+            let destination = f.r.destination;
+            let kind = destination.name();
+            eprintln!(
+                "[host] @ISOLATED {}",
+                json_object!("by": by, "to": to, "for": kind)
+            );
+            return Err(match destination {
+                Destination::Document => Stop::Walled(Box::new(of)),
+                _ => Stop::NetworkError {
+                    why: "another site asks, and the person isolated this one".to_owned(),
+                },
+            });
+        }
+        let r = &f.r;
         let classes: Vec<Bytes> = f.page.iter().map(|h| h.2).collect();
         let current_origin = origin_of_url(&current);
         let pairs: Vec<(Vec<u8>, Vec<u8>)> =
@@ -2751,6 +2837,8 @@ impl ZoneFetch {
                     computed_type: String::new(),
                     referrer: None,
                     violates: Box::default(),
+                    sent_on: Box::default(),
+                    came_back: None,
                     timing: f.timing.clone(),
                     length: 0,
                 });
@@ -2801,6 +2889,14 @@ impl ZoneFetch {
                 if let Some(policy) = stated_policy(&reply.headers) {
                     f.policy = policy;
                 }
+                let origin = origin_of_url(current);
+                f.sent_on.push(SentOn {
+                    policy: match f.r.destination {
+                        Destination::Document => opener_policy::stated(&reply.headers, &origin),
+                        _ => opener_policy::Policy::UnsafeNone,
+                    },
+                    origin,
+                });
                 let target = next.to_string();
                 f.url_list.push(next);
                 f.timing.redirects();
@@ -2915,6 +3011,8 @@ impl ZoneFetch {
             computed_type,
             referrer: h.referer,
             violates: std::mem::take(&mut f.violates).into(),
+            sent_on: std::mem::take(&mut f.sent_on).into(),
+            came_back: f.came_back,
             timing: f.timing.clone(),
             length,
         }))
@@ -3000,6 +3098,9 @@ pub(crate) mod tests {
             address,
             cache_mode: CacheMode::Default,
             by: None,
+            way: Way::default(),
+            travels: None,
+            is_attack: false,
             whose: crate::page_leave::Whose::Person,
             form: None,
         })
@@ -3063,6 +3164,8 @@ pub(crate) mod tests {
             has_strict_cookies: false,
             stream: None,
             violates: Vec::new(),
+            sent_on: Vec::new(),
+            came_back: None,
             timing: FetchTiming::now(),
             r,
         };
@@ -3076,13 +3179,15 @@ pub(crate) mod tests {
                 headers: Vec::new(),
                 is_posted: false,
                 is_for_own_site: false,
-                url_list: vec!["https://a.test/".to_owned()],
+                url_list: ["https://a.test/".to_owned()].into(),
                 body: Vec::new(),
                 stream: None,
                 tainting: "basic",
                 computed_type: String::new(),
                 referrer: None,
                 violates: Box::default(),
+                sent_on: Box::default(),
+                came_back: None,
                 timing: FetchTiming::now(),
                 length: 0,
             },
@@ -3183,6 +3288,9 @@ pub(crate) mod tests {
                 address: at.as_str(),
                 cache_mode: CacheMode::Default,
                 by,
+                way: Way::default(),
+                travels: None,
+                is_attack: false,
                 whose: crate::page_leave::Whose::Person,
                 form: None,
             });

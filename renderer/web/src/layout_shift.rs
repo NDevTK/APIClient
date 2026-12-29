@@ -31,7 +31,7 @@ use renderer_js::map::Map;
 use renderer_js::need;
 use renderer_js::object::{ObjectValue, Row, tag};
 use renderer_js::store::Store;
-use renderer_layout::fresh::{self, Carrier, Carries, Fresh, Sees};
+use renderer_layout::fresh::{self, Carrier, Carries, Fresh};
 use renderer_layout::place::{Advances, Own};
 use renderer_layout::style::{Position, word};
 use std::collections::HashSet;
@@ -348,7 +348,7 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
             let name = s.mem.get(r).names[1];
             let mut before = thread(s.interpreter).looks.take(name);
             let found = need!(view::asked(s, document, |view| {
-                before.fresh(view.laid(), Sees::Places)
+                before.fresh(view.laid(), false)
             }));
             let looks = &mut thread(s.interpreter).looks;
             let (found, carriers) = found.unwrap_or_default();

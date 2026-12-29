@@ -14,7 +14,7 @@ mod emoji;
 mod runs;
 
 use fonts::shape::{Feature, Placed, Run};
-use fonts::{Data, Face, Made};
+use fonts::{Face, Made};
 use renderer_base::dfail;
 use renderer_base::hash::Seeded;
 use renderer_layout::lines::{Drawn, Faces, Metrics, Others, There, Units, is_nothing};
@@ -116,8 +116,9 @@ pub enum Ask {
 }
 
 enum File {
-    Asked,
-    Here(Data),
+    /// So many bytes came.
+    Comes(Vec<u8>),
+    Here(Arc<[u8]>),
 }
 
 #[derive(Default)]
@@ -230,12 +231,16 @@ impl FaceTable {
         *answer = Some(font);
     }
 
-    /// The bytes of a file, or none of one that is there no more.
-    pub fn came(&mut self, file: u32, bytes: Option<Data>) {
-        let bytes = bytes.unwrap_or(Data::Kept(&[]));
-        let was = self.files.insert(file, File::Here(bytes));
-        let is_asked = matches!(was, Some(File::Asked));
-        assert!(is_asked, "file {file} was not asked for, or has come");
+    /// The next bytes of a file. One that ends without any is there no more.
+    pub fn came(&mut self, file: u32, bytes: &[u8], last: bool) {
+        let Some(File::Comes(all)) = self.files.get_mut(&file) else {
+            panic!("file {file} was not asked for, or has come");
+        };
+        all.extend_from_slice(bytes);
+        if last {
+            let all = std::mem::take(all);
+            self.files.insert(file, File::Here(all.into()));
+        }
     }
 
     fn ask(&mut self, question: Question) -> Result<Option<Font>, Waits> {
@@ -260,10 +265,10 @@ impl FaceTable {
                 self.faces.insert(font, face.clone());
                 Ok(face)
             }
-            Some(File::Asked) => Err(Waits),
+            Some(File::Comes(_)) => Err(Waits),
             None => {
                 self.asks.push(Ask::File(font.file));
-                self.files.insert(font.file, File::Asked);
+                self.files.insert(font.file, File::Comes(Vec::new()));
                 Err(Waits)
             }
         }
@@ -478,7 +483,7 @@ impl FaceTable {
 
     /// Whether something was drawn since this was asked last with a face that is on its way: it is to be drawn again once that came.
     pub fn takes_late(&mut self) -> bool {
-        let is_open = |file: &File| matches!(file, File::Asked);
+        let is_open = |file: &File| matches!(file, File::Comes(_));
         std::mem::take(&mut self.is_late)
             && (self.answers.values().any(Option::is_none) || self.files.values().any(is_open))
     }

@@ -153,21 +153,10 @@ fn renderer_filter() -> Filter {
     f
 }
 
-/// The renderer of a page, which is handed the fonts of the machine as memory that nobody can write (read_only.rs) beside what the zone says.
-fn page_filter() -> Filter {
-    let mut f = renderer_filter();
-    f.allow_if(
-        libc::SYS_recvmsg,
-        &[ArgMask::eq(0, super::CHANNEL_FD as u64)],
-    );
-    f
-}
-
 pub(super) fn filter(role: Role) -> Filter {
     match role {
         Role::Network => network_filter(),
-        Role::Renderer => page_filter(),
-        Role::Fonts => renderer_filter(),
+        Role::Renderer | Role::Fonts => renderer_filter(),
     }
 }
 

@@ -9,7 +9,6 @@ mod pump;
 pub mod seccomp;
 mod spawn;
 pub(crate) use crate::unix_local_socket as local_socket;
-pub(crate) use crate::unix_read_only::{ReadOnly, map_read_only};
 pub(crate) use crate::unix_region::{Shared, take as take_region};
 pub(crate) use crate::unix_socket as socket;
 
@@ -62,29 +61,6 @@ pub(crate) fn nameless_memory(len: usize) -> OwnedFd {
         );
     }
     object
-}
-
-/// A file without a name that has these bytes, sealed: no descriptor of it writes, cuts or grows it, and none is mapped to be written. The seals are the
-/// file's, so one that is opened anew by /proc/self/fd writes no more than this, and F_SEAL_SEAL has none of them changed (mm/memfd.c).
-pub(crate) fn frozen_memory(bytes: &[u8]) -> std::io::Result<OwnedFd> {
-    let flags = libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING;
-    // SAFETY: a NUL-terminated name.
-    let fd = unsafe { libc::memfd_create(c"read-only".as_ptr(), flags) };
-    if fd < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    // SAFETY: a new descriptor, whose one owner this is.
-    let mut file = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(fd) });
-    std::io::Write::write_all(&mut file, bytes)?;
-    let seals = libc::F_SEAL_WRITE | libc::F_SEAL_SHRINK | libc::F_SEAL_GROW | libc::F_SEAL_SEAL;
-    // SAFETY: integer arguments on a live descriptor.
-    let r = unsafe { libc::fcntl(fd, libc::F_ADD_SEALS, seals) };
-    let error = std::io::Error::last_os_error();
-    assert!(
-        r == 0,
-        "sealing a file of this process's own failed: {error}"
-    );
-    Ok(file.into())
 }
 
 /// PR_SET_NO_NEW_PRIVS for the calling thread and its descendants; Landlock and seccomp both require it.

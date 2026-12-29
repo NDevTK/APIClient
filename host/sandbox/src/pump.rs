@@ -184,17 +184,7 @@ impl Peer {
         crate::socket::HandOff::new(socket, program)
     }
 
-    /// Prepares memory that nobody can change for this peer's program (read_only.rs), as `hand_off` does a socket.
-    pub fn hand_memory(
-        &self,
-        of: &crate::read_only::ReadOnlyMemory,
-    ) -> std::io::Result<crate::socket::HandOff> {
-        let program = self.pids().last().copied();
-        let program = program.ok_or_else(|| std::io::Error::other("its sandbox has ended"))?;
-        crate::socket::HandOff::memory(of, program)
-    }
-
-    /// Queues `frame`, which carries `h`'s bytes, with what `h` moves beside them (`send` otherwise).
+    /// Queues `frame`, which carries `h`'s bytes, with the socket `h` moves beside them (`send` otherwise).
     pub fn send_handing(&self, frame: Vec<u8>, h: crate::socket::HandOff) {
         self.pump.0.borrow_mut().send(self.id, frame, h.os);
     }

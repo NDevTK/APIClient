@@ -51,7 +51,7 @@ impl Answered {
                         Some(one) => one.clone(),
                         None => std::fs::read(&self.files[file as usize]).expect("a font"),
                     };
-                    self.faces.came(file, Some(bytes.into()));
+                    self.faces.came(file, &bytes, true);
                 }
             }
         }

@@ -61,7 +61,8 @@ fn answer(table: &mut FaceTable, by: impl Fn(&Question) -> Option<Font>) -> Vec<
         match ask {
             Ask::Question(number, question) => table.answered(*number, by(question)),
             Ask::File(file) => {
-                table.came(*file, Some(AHEM.into()));
+                table.came(*file, &AHEM[..100], false);
+                table.came(*file, &AHEM[100..], true);
             }
         }
     }
@@ -155,7 +156,7 @@ fn a_machine_may_have_no_font() {
         for ask in table.asks() {
             match ask {
                 Ask::Question(number, _) => table.answered(number, Some(OWN)),
-                Ask::File(file) => table.came(file, Some(b"no font".into())),
+                Ask::File(file) => table.came(file, b"no font", true),
             }
         }
     }

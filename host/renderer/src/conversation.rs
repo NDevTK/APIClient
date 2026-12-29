@@ -291,8 +291,9 @@ impl Conversation {
                 }
                 return;
             }
-            ToRenderer::FontBytes { file, .. } => {
-                let was = self.files.insert(*file, Asks::Has);
+            ToRenderer::FontBytes { file, last, .. } => {
+                let to = if *last { Asks::Has } else { Asks::Asked };
+                let was = self.files.insert(*file, to);
                 assert_eq!(was, Some(Asks::Asked), "{file:?} was not asked for");
                 return;
             }
@@ -1476,7 +1477,8 @@ mod tests {
         assert_eq!(hear(&mut conversation, file(4)), Err(Broken::Font(4)));
         conversation.say(&ToRenderer::FontBytes {
             file: File(4),
-            bytes: None,
+            bytes: Bytes::new([]).unwrap(),
+            last: true,
         });
         assert_eq!(hear(&mut conversation, ask(2)), Err(Broken::Font(2)));
     }

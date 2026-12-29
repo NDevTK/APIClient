@@ -114,7 +114,7 @@ pub struct FieldValues {
     pub values: Vec<Value>,
     whole: Whole,
     /// Whether a request has several of it at once, as the items of a list are.
-    pub is_list: bool,
+    is_list: bool,
 }
 
 /// What it takes for the values to be all that there are.

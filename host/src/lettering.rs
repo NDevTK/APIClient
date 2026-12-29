@@ -38,7 +38,7 @@ fn faces() -> &'static [Face; 2] {
             include_bytes!("lettering/liberation_sans.ttf"),
             include_bytes!("lettering/dejavu_sans_mono.ttf"),
         ];
-        own.map(|own| Face::read(own.into(), 0).expect("the product's own font"))
+        own.map(|own| Face::read(Arc::from(own), 0).expect("the product's own font"))
     })
 }
 

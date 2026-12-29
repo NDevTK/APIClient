@@ -13,7 +13,7 @@ use crate::fragment::{
     Away, Extent, Fragment, FragmentId, Grown, Line, Loose, Parts, Piece, Point, Shows, Stand,
     Strut,
 };
-use crate::grid::{self, Drawn, Given, GivenId};
+use crate::grid::{self, Drawn};
 use crate::lines::{
     Boxed, Breaker, Breaking, Faces, Measured, Measuring, aligned, intrinsic, line_height,
 };
@@ -80,8 +80,6 @@ pub struct Space {
     pub page: Option<Page>,
     /// How many lines are left for it and what is behind it: see `Clamp`.
     pub clamp: Option<i32>,
-    /// Of a subgrid: what it has of the grid around it, across and down.
-    pub given: [GivenId; 2],
 }
 
 impl Space {
@@ -108,7 +106,6 @@ impl Space {
             more: [LayoutUnit::ZERO; 2],
             page: None,
             clamp: None,
-            given: [GivenId::default(); 2],
         }
     }
 }
@@ -127,8 +124,6 @@ pub struct Layouter {
     /// What spaces name.
     beside: Vec<Arc<Beside>>,
     beside_numbers: HashMap<Arc<Beside>, BesideId, Seeded>,
-    pub(crate) given: Vec<Arc<Given>>,
-    pub(crate) given_numbers: HashMap<Arc<Given>, GivenId, Seeded>,
     /// What was made of the containers for each of their sizes.
     grown: HashMap<(BoxId, InnerSize), BoxId, Seeded>,
 }
@@ -566,7 +561,6 @@ impl Run {
             more: [LayoutUnit::ZERO; 2],
             page: None,
             clamp: None,
-            given: [GivenId::default(); 2],
         }
     }
 }
@@ -1430,9 +1424,8 @@ impl Layouter {
         let ends = [&style.least[0], &style.most[0]].map(of);
         let width = form::within(width, ends, further).max(across);
         let width = match space.sets[0] {
-            // A cell is no wider for its paddings, nor as in Chrome 159 a subgrid.
+            // A cell is no wider for its paddings.
             Set::To(width) if style.part() == Some(Part::Cell) => width,
-            Set::To(width) if space.given[0] != GivenId::default() => width,
             _ if is_table => width.max(content[0]),
             _ => width,
         };
@@ -1480,7 +1473,6 @@ impl Layouter {
                 more: [LayoutUnit::ZERO; 2],
                 page: None,
                 clamp: None,
-                given: [GivenId::default(); 2],
             },
             at: 0,
             down: edges[TOP],
@@ -2676,10 +2668,7 @@ impl State {
         if cut.is_some() {
             self.end = self.end.or(Some(filled));
         }
-        // As in Chrome 159 a subgrid is as high as its content all the same.
-        let is_part = space.given != [GivenId::default(); 2];
-        let contained = style.contained[1].filter(|_| !is_part);
-        let mut end = match (cut.or(contained), &lines) {
+        let mut end = match (cut.or(style.contained[1]), &lines) {
             // What stands behind the last line that is seen is nothing to the height.
             _ if cut.is_some() => {
                 self.open = Strut::default();
@@ -2701,7 +2690,7 @@ impl State {
         }
         if is_context {
             // CSS 2 §10.6.7 "Auto" heights for block formatting context roots.
-            let is_open = contained.is_none() && cut.is_none() && style.clamp.is_none();
+            let is_open = style.contained[1].is_none() && cut.is_none() && style.clamp.is_none();
             let floats = self.floats.end().filter(|_| is_open);
             end = floats.map_or(end, |floats| floats.max(end));
         }

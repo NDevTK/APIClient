@@ -56,9 +56,8 @@ record! {
         pub carriers: Ref<Map>,
         /// How far the window was scrolled then.
         pub scrolled: [f64; 2],
-        /// By what `Looks` knows the last look of `largest_paint`, that of `layout_shift` and that of `intersection`, which a scroll has begin
-        /// anew: another number is none of theirs.
-        pub names: [f64; 3],
+        /// By what `Looks` knows the last look of `largest_paint` and that of `layout_shift`: another number is none of theirs.
+        pub names: [f64; 2],
         /// The elements with a picture on its way as `largest_paint` came to them.
         pub awaits: List<Value>,
     }
@@ -96,14 +95,13 @@ pub fn of(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Vitals> {
 pub struct Looks {
     all: VecDeque<(f64, Before)>,
     last: u64,
-    /// How many elements they came to, for a test of what a frame costs, and how many targets of IntersectionObservers.
+    /// How many elements they came to, for a test of what a frame costs.
     pub came_to: usize,
-    pub targets: usize,
 }
 
 impl Looks {
-    /// So many windows of a page change at once, for three looks each.
-    const MOST: usize = 24;
+    /// So many windows of a page change at once, for two looks each.
+    const MOST: usize = 16;
 
     pub fn take(&mut self, name: f64) -> Before {
         let at = self.all.iter().position(|(of, _)| *of == name);

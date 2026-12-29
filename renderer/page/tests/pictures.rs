@@ -41,10 +41,9 @@ fn answer(faces: &Shared) {
                 let is_other = matches!(question, Question::Character(..));
                 table.answered(number, (!is_other).then_some(font));
             }
-            Ask::File(file) => table.came(
-                file,
-                Some(include_bytes!("../../layout/tests/Ahem.ttf").into()),
-            ),
+            Ask::File(file) => {
+                table.came(file, include_bytes!("../../layout/tests/Ahem.ttf"), true)
+            }
         }
     }
 }

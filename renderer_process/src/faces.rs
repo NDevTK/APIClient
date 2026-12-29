@@ -69,6 +69,10 @@ pub fn hear(table: &mut FaceTable, message: ToRenderer) -> Option<ToRenderer> {
             table.answered(ask, font.map(own));
             None
         }
+        ToRenderer::FontBytes { file, bytes, last } => {
+            table.came(file.0, &bytes, last);
+            None
+        }
         message => Some(message),
     }
 }
