@@ -152,18 +152,23 @@ pub(crate) fn read_receiving(
     Ok(n)
 }
 
+impl Inbox {
+    /// What a frame named.
+    pub(crate) fn take(&mut self, bytes: &[u8]) -> OwnedFd {
+        assert!(
+            bytes.is_empty(),
+            "what is handed over a Unix channel carries no bytes in its frame, and this carries {}",
+            bytes.len()
+        );
+        let fd = self.0.pop_front();
+        fd.expect("what the zone's frame names arrives with the frame's first byte")
+    }
+}
+
 /// The socket a frame named, non-blocking (O_NONBLOCK through fcntl(2), which the network role's policy allows,
 /// where std's set_nonblocking would ask ioctl(2)).
 pub(crate) fn take(inbox: &mut Inbox, bytes: &[u8]) -> OwnedFd {
-    assert!(
-        bytes.is_empty(),
-        "a socket handed over a Unix channel carries no bytes in its frame, and this one carries {}",
-        bytes.len()
-    );
-    let fd = inbox
-        .0
-        .pop_front()
-        .expect("the zone's frame names a socket, which arrives with the frame's first byte");
+    let fd = inbox.take(bytes);
     // SAFETY: fcntl on a descriptor this process owns; F_GETFL takes no argument.
     let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFL) };
     assert!(

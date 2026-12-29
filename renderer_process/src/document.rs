@@ -460,8 +460,7 @@ impl<'s> Document<'s> {
             let bytes = std::mem::take(&mut self.content);
             let stores = Stores::of(&bytes).expect("the zone says what they have");
             let window = self.beside.get(&document).map_or(0, |of| of.window);
-            let input = stored(window, stores, &mut self.files);
-            self.does(at, input);
+            self.does(at, stored(window, stores));
         }
     }
 

@@ -107,7 +107,7 @@ pub enum Why {
     Elsewhere(String),
     /// The page compares the value with it, or takes it for one.
     Asked,
-    /// The page's code has it there by default, or in an object that has all members of this one: where.
+    /// The page's code has it there by default: the function whose parameter that is.
     Page(String),
     /// It stands for an identifier that the server gives, which nobody has who asked it for none: it is named by its thing. The request that lists
     /// those, where the run knows one: a person sends that first and takes one from the reply.

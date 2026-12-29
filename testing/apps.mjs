@@ -212,10 +212,10 @@ function written(record) {
 
 /* The fields of a request's query and body, each with how the page names a value of it: `sent` where its code has it there, as a default or in another
  * request of `endpoint`, `compared` where it asked whether it is that, `offered` where a control has a list, and null where it names none, as of what
- * a person types: what another endpoint or an object of the page has under the name says nothing of this one. The items of a list are one field, and what an object of a caller's has
+ * a person types: what another endpoint has under the name says nothing of this one. The items of a list are one field, and what an object of a caller's has
  * for no more than that something asked for it is none. Beside them whether the body is whole, and whether a person typed a part of it. */
 function valued(record, endpoint) {
-  const isSent = ({ why, said }) => (why === 'elsewhere' && said === endpoint) || (why === 'page' && !said.startsWith("the page's code at "));
+  const isSent = ({ why, said }) => why === 'page' || (why === 'elsewhere' && said === endpoint);
   const whys = new Map(record.holes.map((of) => [of.run, isSent(of) ? 'sent' : of.why === 'asked' ? 'compared' : undefined]));
   const hows = (runs) => runs.map(({ text, from, at }) => {
     if (from.some(([source]) => record.offers.includes(source))) return 'offered';

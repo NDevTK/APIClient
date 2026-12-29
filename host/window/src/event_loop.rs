@@ -20,10 +20,8 @@ use winit::platform::macos::ActiveEventLoopExtMacOS;
 use winit::platform::wayland::WindowAttributesExtWayland;
 use winit::window::{CustomCursor, Fullscreen, Window, WindowId};
 
-use crate::files_over::{Does, FilesOver};
 use crate::input_method::{InputMethod, Makes, Said};
 use crate::keys::Keys;
-use crate::pointer_place;
 use crate::{
     Button, Cursor, CursorIcon, Display, Frame, Frames, Input, Key, Number, Part, Rect, Shell,
     Spec, Told, Wake, Windows, Writes, way_of,
@@ -105,7 +103,6 @@ struct Open<S> {
     /// Where the method was told that the person writes, while it has the window's keys.
     writes: Option<Writes>,
     has_keys: bool,
-    files: FilesOver,
     /// X11 has the window, whose keys are said before a method sees them.
     is_x11: bool,
 }
@@ -167,7 +164,6 @@ impl<S: Shell> Open<S> {
             method: InputMethod::default(),
             writes: None,
             has_keys: false,
-            files: FilesOver::default(),
             is_x11: is_x11(el),
         }
     }
@@ -364,21 +360,6 @@ impl<S: Shell> Open<S> {
             .unwrap_or_else(|e| panic!("the window's buffer was not presented: {e}"));
     }
 
-    /// What the person has over the window out of another program goes on.
-    fn carries(&mut self, el: &ActiveEventLoop, now: Instant) {
-        let (window, modifiers) = (&self.window, self.keys.modifiers());
-        let inputs = (self.files).goes_on(now, modifiers, || pointer_place::of(window));
-        if inputs.is_empty() {
-            return;
-        }
-        for input in inputs {
-            if self.shell.input(input) {
-                self.window.request_redraw();
-            }
-        }
-        self.dress(el);
-    }
-
     fn hears(&mut self, el: &ActiveEventLoop, event: WindowEvent) {
         let input = match event {
             WindowEvent::CloseRequested => {
@@ -480,9 +461,6 @@ impl<S: Shell> Open<S> {
                 self.settles();
                 return;
             }
-            WindowEvent::HoveredFile(path) => return self.files.hears(Does::Comes(vec![path])),
-            WindowEvent::HoveredFileCancelled => return self.files.hears(Does::Leaves),
-            WindowEvent::DroppedFile(_) => return self.files.hears(Does::Falls),
             _ => return,
         };
         if self.shell.input(input) {
@@ -528,18 +506,6 @@ impl<S: Shell + 'static> ApplicationHandler<Wake<S>> for App<S> {
                     open.told(el, told);
                 }
             }
-            #[cfg(target_os = "linux")]
-            Wake::Over(said) => {
-                let is_its =
-                    |of: &&mut Open<S>| crate::wayland::surface(&of.window) == Some(said.surface);
-                if let Some(open) = self.windows.values_mut().find(is_its) {
-                    let scale = open.window.scale_factor();
-                    open.files.hears(match said.does {
-                        Does::Moves(x, y) => Does::Moves(x * scale, y * scale),
-                        does => does,
-                    });
-                }
-            }
         }
     }
 
@@ -569,11 +535,8 @@ impl<S: Shell + 'static> ApplicationHandler<Wake<S>> for App<S> {
                 open.keyed(keys);
                 open.settles();
             }
-            open.carries(el, now);
         }
-        let all = self.windows.values();
-        let due = all.flat_map(|of| [of.method.due(), of.files.due()]);
-        let due = due.flatten().min();
+        let due = self.windows.values().filter_map(|of| of.method.due()).min();
         el.set_control_flow(due.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
@@ -591,15 +554,7 @@ pub fn run<S: Shell + Send + 'static>(begin: impl FnOnce(Windows<S>)) {
         .build()
         .unwrap_or_else(|e| panic!("the platform refused the host an event loop: {e}"));
     #[cfg(target_os = "linux")]
-    {
-        let proxy = Mutex::new(el.create_proxy());
-        let tells = move |said| {
-            let proxy = proxy.lock().unwrap_or_else(PoisonError::into_inner);
-            // Where the loop is over nobody has files over it.
-            let _ = proxy.send_event(Wake::Over(said));
-        };
-        crate::wayland::follow(el.owned_display_handle(), Box::new(tells));
-    }
+    crate::wayland::follow(el.owned_display_handle());
     // Not each system's may be asked by two threads at once.
     let proxy: Mutex<EventLoopProxy<Wake<S>>> = Mutex::new(el.create_proxy());
     begin(Windows::new(move |wake| {

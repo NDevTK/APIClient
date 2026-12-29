@@ -17,6 +17,7 @@ pub(crate) mod os_crypt;
 pub(crate) mod platform;
 mod policy;
 mod pump;
+mod read_only;
 mod region;
 pub(crate) mod socket;
 mod spawn;
@@ -48,6 +49,7 @@ use crate::{Exit, Role};
 #[cfg(feature = "probe")]
 pub(crate) use handle_closer::open_objects;
 pub(crate) use pump::{Pump, Waker};
+pub(crate) use read_only::{ReadOnly, map_read_only};
 pub(crate) use region::{Shared, take as take_region};
 #[cfg(feature = "probe")]
 pub(crate) use spawn::spawn_without_win32k_lockdown;

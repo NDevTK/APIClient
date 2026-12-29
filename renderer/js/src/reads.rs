@@ -469,7 +469,7 @@ pub(crate) fn is_one_of(step: &mut Step<'_, '_>, v: Value, all: &[Value]) -> Ear
 }
 
 fn name(store: &Store, mem: &Mem, v: Value) -> Name {
-    let whole = || store.intern(text::whole(store, mem, v));
+    let whole = || text::name(store, mem, v);
     v.as_name().map_or_else(whole, Name)
 }
 

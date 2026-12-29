@@ -22,10 +22,13 @@ pub mod local_socket;
 pub mod os_crypt;
 pub mod platform;
 pub mod pump;
+pub mod read_only;
 pub mod region;
 pub mod socket;
 #[cfg(unix)]
 mod unix_local_socket;
+#[cfg(unix)]
+mod unix_read_only;
 #[cfg(unix)]
 mod unix_region;
 #[cfg(unix)]

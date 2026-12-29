@@ -3,7 +3,8 @@
 //!
 //! A drag scrolls what it began in while the pointer is near its edge or beyond.
 //!
-//! What is selected is dragged by a press on it that goes on: see `drag`.
+//! Residual. Not covered: what is selected as something to drag. The next diff builds: drags. Absence shows as: a selected text that stays
+//! where it is while the pointer goes.
 
 use crate::activation;
 use crate::boxes::Port;
@@ -359,14 +360,9 @@ fn is_selected(s: &Step<'_, '_>, state: State, place: Place) -> bool {
     }
 }
 
-/// Whether the press that is on went down on what is selected.
-pub fn may_drag(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
-    let state = frame_selection::found(interpreter, mem);
-    state.is_some_and(|state| frame_selection::press(mem, state) == WAITS)
-}
-
-/// What the pointer is on where that is over an element, and the place in it.
-fn found_at(s: &mut Step<'_, '_>, at: Ref<Node>, point: [f64; 2]) -> Early<Option<Hit>> {
+/// Whether a point over an element is on what is selected.
+pub fn is_on_selected(s: &mut Step<'_, '_>, at: Ref<Node>, point: [f64; 2]) -> Early<bool> {
+    let state = frame_selection::of_page(s.interpreter, s.mem);
     let act = Act {
         kind: Kind::Press,
         at,
@@ -374,26 +370,7 @@ fn found_at(s: &mut Step<'_, '_>, at: Ref<Node>, point: [f64; 2]) -> Early<Optio
         clicks: 1,
         shift: false,
     };
-    hit(s, &act, None)
-}
-
-/// The text that it is on there, or the field.
-pub fn text_at(s: &mut Step<'_, '_>, at: Ref<Node>, point: [f64; 2]) -> Early<Option<Ref<Node>>> {
-    let found = found_at(s, at, point)?;
-    Ok(found.map(|of| match of.place {
-        Place::Field(field, _) => field,
-        Place::Tree(_) => of.on,
-    }))
-}
-
-pub fn place_at(s: &mut Step<'_, '_>, at: Ref<Node>, point: [f64; 2]) -> Early<Option<Place>> {
-    Ok(found_at(s, at, point)?.map(|of| of.place))
-}
-
-/// Whether a point over an element is on what is selected.
-pub fn is_on_selected(s: &mut Step<'_, '_>, at: Ref<Node>, point: [f64; 2]) -> Early<bool> {
-    let state = frame_selection::of_page(s.interpreter, s.mem);
-    let found = found_at(s, at, point)?;
+    let found = hit(s, &act, None)?;
     Ok(found.is_some_and(|hit| is_selected(s, state, hit.place)))
 }
 
@@ -536,7 +513,7 @@ pub fn selects(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// The time of a frame in milliseconds, and how far within the edge of what it scrolls a drag begins to: Blink's AutoscrollController.
-pub const FRAME: f64 = 1000.0 / 60.0;
+const FRAME: f64 = 1000.0 / 60.0;
 const BELT: f64 = 20.0;
 
 fn turns_later(s: &mut Step<'_, '_>) {
@@ -545,7 +522,7 @@ fn turns_later(s: &mut Step<'_, '_>) {
 }
 
 /// The nearest box around an element that a person can scroll, or the document for the window.
-pub fn scrolls(s: &mut Step<'_, '_>, from: Ref<Node>) -> Early<Ref<Node>> {
+fn scrolls(s: &mut Step<'_, '_>, from: Ref<Node>) -> Early<Ref<Node>> {
     let document = window::document(s.interpreter, s.mem);
     let found = asked(s, document, |view| {
         let (store, mem) = (view.laid().store, view.mem());
@@ -564,10 +541,18 @@ pub fn scrolls(s: &mut Step<'_, '_>, from: Ref<Node>) -> Early<Ref<Node>> {
     Ok(found.flatten().unwrap_or(document))
 }
 
-/// How far a point is behind the edge of what this scrolls, or within the belt before it.
-pub fn beyond(s: &mut Step<'_, '_>, of: Ref<Node>, point: [f64; 2]) -> Early<[f64; 2]> {
+/// The task of each frame while a drag selects: it scrolls by as far as the pointer is behind the edge or near to it, and selects on.
+pub fn autoscrolls(s: &mut Step<'_, '_>) -> Next {
+    let state = frame_selection::of_page(s.interpreter, s.mem);
+    let done = Next::Return(Value::UNDEFINED);
+    let goes_on = frame_selection::press(s.mem, state) == SELECTS;
+    let dragged = frame_selection::dragged(s.mem, state).filter(|_| goes_on);
+    let Some((of, point)) = dragged else {
+        frame_selection::turns(s.mem, state, false);
+        return done;
+    };
     let document = window::document(s.interpreter, s.mem);
-    let by = asked(s, document, |view| {
+    let by = need!(asked(s, document, |view| {
         let [at, size] = match of == document {
             true => {
                 let port = view.window();
@@ -586,30 +571,11 @@ pub fn beyond(s: &mut Step<'_, '_>, of: Ref<Node>, point: [f64; 2]) -> Early<[f6
                 _ => 0.0,
             }
         }))
-    })?;
-    Ok(by.flatten().unwrap_or_default())
-}
-
-/// Scrolls it by as far, and whether it went.
-pub fn scrolls_beyond(s: &mut Step<'_, '_>, of: Ref<Node>, point: [f64; 2]) -> Early<bool> {
-    let by = beyond(s, of, point)?;
+    }));
+    let by = by.flatten().unwrap_or_default();
     let goal =
         |port: &Port| [0, 1].map(|axis: usize| Some(port.at[axis].pixels() + by[axis] * port.zoom));
-    Ok(by != [0.0; 2] && view::scroll_on(s, of, goal)?)
-}
-
-/// The task of each frame while a drag selects: it scrolls by as far as the pointer is behind the edge or near to it, and selects on.
-pub fn autoscrolls(s: &mut Step<'_, '_>) -> Next {
-    let state = frame_selection::of_page(s.interpreter, s.mem);
-    let done = Next::Return(Value::UNDEFINED);
-    let goes_on = frame_selection::press(s.mem, state) == SELECTS;
-    let dragged = frame_selection::dragged(s.mem, state).filter(|_| goes_on);
-    let Some((of, point)) = dragged else {
-        frame_selection::turns(s.mem, state, false);
-        return done;
-    };
-    let document = window::document(s.interpreter, s.mem);
-    let goes = need!(scrolls_beyond(s, of, point));
+    let goes = by != [0.0; 2] && need!(view::scroll_on(s, of, goal));
     let root = crate::node::document_element(s.mem, document).some();
     let Some(root) = root.filter(|_| goes) else {
         frame_selection::turns(s.mem, state, false);

@@ -74,6 +74,16 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
 - The send leaves from the network process, whose stack is a port of the followed Chrome's (`host/net_stack`),
   its wire measured against that Chrome's (`testing/wire_native.mjs`).
 
+## A site that the person isolated
+
+- What another site begins does not reach it (`host/src/isolation.rs`): asked for each address of each request, also behind a redirect
+  (`ZoneFetch::walls` in `host/src/fetch.rs`), of a tab's window and those beside it as a document comes to stand there (`Session::stands`), and of each
+  message and each act of one window on another (`Solving::is_walled`). Who begins it is the zone's record of the document that asks and the address that
+  redirected; an origin that is no one's, a document of another scheme and another program are other sites.
+- It is no store of its own: what comes there by the person or by the site itself has the cookies that it would have.
+- The one way through is that a window keeps the isolated site which led it away, until it is back or the person goes elsewhere. A renderer has one word in
+  that, whether the person followed a link: of its own site's documents, so one that lies opens the way to its own site alone.
+
 ## Verdicts
 
 - Only firing proves a PoC, and the PoC is derived from the run (the real sink parse context, byte provenance

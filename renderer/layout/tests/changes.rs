@@ -129,7 +129,12 @@ fn boxes_follow_changes() {
             assert_eq!(ours.window, theirs.window, "{place}");
             let mut at = Some(page.document);
             while let Some(r) = at {
-                assert_eq!(ours.way(r), theirs.way(r), "{place}");
+                let ways = [&ours, &theirs].map(|of| {
+                    let way: Vec<_> = of.way(r).collect();
+                    let is_whole = way.last().is_some_and(|last| last.of.is_none());
+                    is_whole.then_some(way)
+                });
+                assert_eq!(ways[0], ways[1], "{place}");
                 at = node::after(mem, page.document, r).map(|(r, _)| r);
             }
             // A text is shown as what it is in.

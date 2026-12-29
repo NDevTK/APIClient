@@ -84,7 +84,7 @@ pub fn resolved(s: &mut Step<'_, '_>, href: Value) -> Option<Value> {
 }
 
 /// The address of the image that an element shows.
-pub fn image_of(s: &mut Step<'_, '_>, at: Ref<Node>) -> Option<Value> {
+fn image_of(s: &mut Step<'_, '_>, at: Ref<Node>) -> Option<Value> {
     let states = States {
         store: s.interpreter.store,
         mem: s.mem,
@@ -109,16 +109,14 @@ fn pixels_of(s: &mut Step<'_, '_>, at: Ref<Node>) -> Early<Option<Pixels>> {
     Ok(Some(picture::ready(s, of)?.as_ref().clone()))
 }
 
-/// A text as it stands in markup.
-pub fn quoted(of: &str) -> String {
-    let of = of.replace('&', "&amp;").replace('"', "&quot;");
-    of.replace('<', "&lt;").replace('>', "&gt;")
-}
-
 /// URLToImageMarkup, for hosts of markup that are to show the image from where it is.
-pub fn markup_of(s: &Step<'_, '_>, at: Ref<Node>, address: Value) -> String {
+fn markup_of(s: &Step<'_, '_>, at: Ref<Node>, address: Value) -> String {
     let store = s.interpreter.store;
-    let quoted = |of: Value| quoted(&text::whole(store, s.mem, of).to_string());
+    let quoted = |of: Value| {
+        let of = text::whole(store, s.mem, of).to_string();
+        let of = of.replace('&', "&amp;").replace('"', "&quot;");
+        of.replace('<', "&lt;").replace('>', "&gt;")
+    };
     let alt = attributes::get(s.mem, at, QName::plain(store.name("alt"))).map(quoted);
     let alt = alt.filter(|alt| !alt.is_empty());
     let alt = alt.map_or_else(String::new, |alt| format!(" alt=\"{alt}\""));
@@ -295,6 +293,7 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
                     Choice::OpensLinkApart => Disposition::Window,
                     _ => Disposition::Behind,
                 },
+                is_of_link: true,
                 ..Aim::default()
             };
             history::follow(s, to, aim, (Value::object(at), true))

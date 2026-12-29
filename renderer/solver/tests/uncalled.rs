@@ -3,6 +3,7 @@
 #[path = "../../layout/tests/common/ahem.rs"]
 mod ahem;
 
+use renderer_solver::record::{Record, Run, Runs};
 use renderer_solver::{Answer, Came, Explorer, Visit, Waits};
 
 const ADDRESS: &str = "https://a.test/p/";
@@ -14,6 +15,27 @@ fn records(script: &str) -> Vec<String> {
 }
 
 fn within(ceiling: usize, script: &str) -> Vec<String> {
+    let all = run(ceiling, script);
+    let mut all: Vec<String> = all.iter().map(spelled).collect();
+    all.sort();
+    all.dedup();
+    all
+}
+
+fn spelled(record: &Record) -> String {
+    let text = |runs: &Runs| -> String {
+        let known = |run: &Run| run.text.clone().filter(|_| run.from.is_empty());
+        let runs = runs.iter();
+        let runs = runs.map(|run| known(run).unwrap_or("{}".to_owned()));
+        runs.collect()
+    };
+    let called = record.uncalled.as_deref().unwrap_or("nobody");
+    let called = called.split(" at ").next().expect("its name");
+    let address = text(&record.address).replace(ADDRESS, "");
+    format!("{called}: {} {address}", text(&record.method))
+}
+
+fn run(ceiling: usize, script: &str) -> Vec<Record> {
     let store = renderer_page::asked_store();
     let markup = format!("<!doctype html><script>{script}</script>");
     let visit = [("location.href", ADDRESS), ("window.name", "")];
@@ -29,25 +51,7 @@ fn within(ceiling: usize, script: &str) -> Vec<String> {
         }
     }
     assert!(explorer.findings.is_empty(), "{:?}", explorer.findings);
-    let mut all: Vec<String> = explorer
-        .records
-        .iter()
-        .map(|record| {
-            let text = |runs: &renderer_solver::record::Runs| -> String {
-                let known = |run: &renderer_solver::record::Run| run.text.clone();
-                let runs = runs.iter();
-                let runs = runs.map(|run| known(run).filter(|_| run.from.is_empty()));
-                runs.map(|text| text.unwrap_or("{}".to_owned())).collect()
-            };
-            let called = record.uncalled.as_deref().unwrap_or("nobody");
-            let called = called.split(" at ").next().expect("its name");
-            let address = text(&record.address).replace(ADDRESS, "");
-            format!("{called}: {} {address}", text(&record.method))
-        })
-        .collect();
-    all.sort();
-    all.dedup();
-    all
+    explorer.records
 }
 
 /// Each is called with arguments that may be anything, and what it asks of them leads on as with a reply.
@@ -71,6 +75,22 @@ fn a_function_that_nothing_calls_says_what_it_asks_for() {
             "search: GET search?q={}&kind=team",
         ]
     );
+}
+
+/// One request, which is said again for each further value that the function compares its argument with.
+#[test]
+fn each_value_that_a_function_takes_is_an_example() {
+    let script = "window.app = { set(role) { switch (role) {
+        case 'admin': case 'guest': case 'owner': fetch('role/' + role); } } };";
+    let all = run(1 << 33, script);
+    let role = |of: &Record| of.address[1].text.clone();
+    let mut said: Vec<_> = all.iter().map(role).collect();
+    said.sort_unstable();
+    let roles = ["admin", "guest", "owner"].map(|text| Some(text.to_owned()));
+    assert_eq!(said, roles, "{all:?}");
+    let first = all[0].number;
+    let of: Vec<_> = all.iter().map(|of| of.example_of).collect();
+    assert_eq!(of, [None, Some(first), Some(first)]);
 }
 
 /// What it is given is nobody's, so that nothing it does with that is an attack.
@@ -382,13 +402,11 @@ fn a_hole_has_what_may_stand_there() {
             save: (folderId, name, parent_id) => send(`folders/${folderId}/update`, { name, parent_id }),
             make: () => send('folders/new', { name: 'My folder' }),
             invite: (email, role) => { if (role === 'admin') fetch('log'); return send('users/invite', { email, role }); },
-            tag: (label, color) => send('tags/new', { label, color }),
             open: id => fetch('table/' + id),
             tables: () => fetch('tables'),
             find: (q, limit) => fetch('rows?q=' + q + (limit === undefined ? '' : '&limit=' + limit)),
             sorts: (page, { order = 'desc' }) => fetch(`rows?order=${order}`),
-        };
-        window.tags = [{ label: 'Work', color: 'red' }];";
+        };";
     let store = renderer_page::store();
     let markup = format!("<!doctype html><script>{script}</script>");
     let mut explorer = Explorer::new(&store, &markup, &Visit::of(&[("location.href", ADDRESS)]));
@@ -444,8 +462,6 @@ fn a_hole_has_what_may_stand_there() {
         "rows?q={}&limit={}: 1 (made up, or left out)",
         "rows?q={}&limit={}: text (made up)",
         "table/{}: table-id (listed by GET tables)",
-        "tags/new: Work (the page's code)",
-        "tags/new: red (the page's code)",
         "users/invite: admin (as in POST users/invite)",
         "users/invite: name@example.com (made up)",
     ];
@@ -528,6 +544,21 @@ fn who_calls_one_that_sends_what_it_is_given_says_its_fields() {
     );
     let mut rows = all.iter().filter(|[_, to, _]| to.contains("rows"));
     assert!(rows.all(|[.., body]| !body.contains("kind")), "{all:#?}");
+}
+
+/// A function that was called before anybody made it, and asked for nothing without what its scope holds, is called once more where somebody did.
+#[test]
+fn who_was_called_before_it_was_made_is_called_again() {
+    let script = "const client = { add: (body) => fetch('cards', { method: 'POST', body: JSON.stringify(body) }) };
+        class Kind { #name = 'card'; static of(kind) { return kind.#name; } }
+        window.start = () => {
+            for (let i = 0; i < 4000; i++) {}
+            const kind = new Kind;
+            window.save = (size) => client.add({ kind: Kind.of(kind), size });
+        };";
+    let all = all_parts(script);
+    let bodies: Vec<&str> = all.iter().map(|[.., body]| &body[..]).collect();
+    assert!(bodies.contains(&r#"{"kind":"card","size":{}}"#), "{all:#?}");
 }
 
 /// A client asks every body for the members that some have, whatever this one is: none of them is a field of it. One is that the page puts

@@ -19,8 +19,8 @@ use apiclient_window::Key;
 
 use crate::download_name::kind_of;
 use crate::downloads::size;
-use crate::page_dialog::{CANCEL, Field, Row, Rows, Shown};
-use crate::solving::{self, Root};
+use crate::page_dialog::{CANCEL, Field, Row, Rows, Shown, Sign};
+use crate::solving::Root;
 use crate::text_edit::{Points, TextEdit};
 
 /// How many rows a page of the list is, for the keys.
@@ -181,7 +181,7 @@ impl FileChooser {
         let above = self.has_above().then(|| Row {
             name: "..".to_owned(),
             note: String::new(),
-            is_dir: true,
+            sign: Some(Sign::Dir),
             mark: None,
         });
         let own = self.rows().into_iter().map(|at| {
@@ -192,7 +192,7 @@ impl FileChooser {
                     true => String::new(),
                     false => size(entry.bytes),
                 },
-                is_dir: entry.is_dir,
+                sign: Some(if entry.is_dir { Sign::Dir } else { Sign::File }),
                 mark: (self.is_several && !entry.is_dir).then_some(entry.is_on),
             }
         });
@@ -205,8 +205,8 @@ impl FileChooser {
         Shown {
             title: self.title.clone(),
             said: self.fault.clone().unwrap_or(place),
-            ok: "Open",
-            cancel: Some(CANCEL),
+            ok: "Open".into(),
+            cancel: Some(CANCEL.into()),
             is_question: false,
             on: None,
             fields: vec![Field {
@@ -220,6 +220,7 @@ impl FileChooser {
                 first: self.first,
                 other,
             }),
+            covers: false,
         }
     }
 
@@ -410,22 +411,15 @@ pub enum Piece {
     Bytes(Vec<u8>),
 }
 
-/// What files are for: the page asked for them under this number, or the person let them go over it.
-pub enum For {
-    Asked(u32),
-    Falls(Box<solving::Given>),
-}
-
-/// Files that are on their way to a page.
+/// Files that are on their way to the page that asked for them under this number.
 pub struct Giving {
     pub root: Root,
-    /// Until the page has them.
-    pub of: Option<For>,
+    pub number: u32,
     pub pieces: Receiver<Piece>,
 }
 
 /// Has a thread read the files. One that cannot be read any more is left out, as Chrome has it once a page reads it.
-pub fn gives((root, of): (Root, For), files: Vec<PathBuf>, session: Waker) -> Giving {
+pub fn gives((root, number): (Root, u32), files: Vec<PathBuf>, session: Waker) -> Giving {
     let (says, pieces) = sync_channel(WAITING);
     let thread = std::thread::Builder::new().name("files".to_owned());
     let thread = thread.spawn(move || {
@@ -441,7 +435,7 @@ pub fn gives((root, of): (Root, For), files: Vec<PathBuf>, session: Waker) -> Gi
     thread.expect("the OS refused a thread for files");
     Giving {
         root,
-        of: Some(of),
+        number,
         pieces,
     }
 }

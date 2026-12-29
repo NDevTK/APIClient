@@ -6,7 +6,6 @@ use crate::browser;
 use crate::convert::given_back;
 use crate::cookie;
 use crate::custom_elements;
-use crate::drag::Drag;
 use crate::editing::clipboard_promise::Leave;
 use crate::fonts::FaceSet;
 use crate::frames::{self, Frame};
@@ -163,7 +162,6 @@ record! {
         pub chooses: Ref<Node>,
         /// See `clipboard_promise`.
         pub leave: Ref<Leave>,
-        pub drag: Ref<Drag>,
         /// The picker that is open.
         pub picker: Ref<Picker>,
         /// What the menu of the browser was asked for last: see `context_menu`.

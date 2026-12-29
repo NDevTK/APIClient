@@ -20,7 +20,6 @@ mod document_place;
 mod download_box;
 mod download_name;
 mod downloads;
-mod drag_picture;
 mod edit_line;
 mod egress_list;
 mod embedder_policy;
@@ -37,6 +36,7 @@ mod grant_store;
 mod history_page;
 mod history_store;
 mod hover;
+mod isolation;
 mod lettering;
 mod local_storage;
 mod marker;
@@ -461,7 +461,8 @@ fn host_main(
     let grants = grant_store::GrantStore::open(&profile.egress_grants());
     let says = link.as_ref().map(|((link, _), _)| &link.say);
     let cookies = saved_cookies(&profile, says);
-    let zone = fetch::ZoneFetch::new(grants, cookies);
+    let mut zone = fetch::ZoneFetch::new(grants, cookies);
+    zone.isolation = isolation::Isolation::at(&profile.isolated_sites());
     let fonts = font_service::FontService::start(profile.font_list(), pump.waker());
     // `--download-dir`, a test switch, names where files go in place of the person's own directory for them.
     let downloads = option("--download-dir").map(PathBuf::from);

@@ -40,10 +40,35 @@ impl Decimal {
         self.behind_point = true;
     }
 
+    /// `value` where the digits and the power are doubles themselves, whose product or quotient is rounded once.
+    fn small(&self, exponent: i64) -> Option<f64> {
+        const POWERS: [f64; 23] = [
+            1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+            1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+        ];
+        if self.more || self.digits.len() > 15 {
+            return None;
+        }
+        let whole = self
+            .digits
+            .iter()
+            .fold(0_u64, |whole, digit| whole * 10 + u64::from(digit - b'0'));
+        let scale = self.scale.checked_add(exponent)?;
+        let power = *POWERS.get(usize::try_from(scale.unsigned_abs()).ok()?)?;
+        Some(if scale < 0 {
+            whole as f64 / power
+        } else {
+            whole as f64 * power
+        })
+    }
+
     /// The double nearest to the numeral times ten to the power `exponent`, the even one of two.
     pub fn value(&self, exponent: i64) -> f64 {
         if self.digits.is_empty() {
             return 0.0;
+        }
+        if let Some(near) = self.small(exponent) {
+            return near;
         }
         let mut text = String::with_capacity(DECISIVE + 24);
         text.push_str(std::str::from_utf8(&self.digits).expect("decimal digits"));
@@ -175,6 +200,13 @@ mod tests {
         ] {
             let expected: f64 = text.parse().expect("a numeral");
             assert_eq!(decimal(text).to_bits(), expected.to_bits(), "{text}");
+        }
+        for digits in 1..18 {
+            for scale in -24..25 {
+                let text = format!("{}e{scale}", &"987654321234567893"[..digits]);
+                let expected: f64 = text.parse().expect("a numeral");
+                assert_eq!(decimal(&text).to_bits(), expected.to_bits(), "{text}");
+            }
         }
     }
 

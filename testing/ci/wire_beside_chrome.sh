@@ -12,7 +12,6 @@ names=(
   frame_pictures
   pickers
   window_composing
-  window_drags
   window_history
   window_keys
   window_lines

@@ -12,7 +12,7 @@ const args = hostArguments('window_browsers_native.mjs', ['host']);
 
 const page = (name, colour, more = '') => `<!doctype html><title>${name}</title><body style="background:${colour}">${more}<script>let count = 0;
   const says = (...of) => fetch('/told?' + encodeURIComponent(['${name}', ...of].join(' ')));
-  onkeydown = (e) => { if (!e.ctrlKey && !e.metaKey && !['Control', 'Shift', 'Meta'].includes(e.key)) says('key', e.key, ++count); };
+  onkeydown = (e) => { if (!e.ctrlKey && !e.metaKey && !['Control', 'Meta', 'Shift'].includes(e.key)) says('key', e.key, ++count); };
   document.onvisibilitychange = () => says(document.visibilityState);
   onresize = () => says('resized', outerWidth, outerHeight, screenX, screenY);
   says('loads', document.visibilityState, Boolean(opener), toolbar.visible);</script>`;

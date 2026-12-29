@@ -37,6 +37,7 @@ step "sandbox probe" cargo run --locked -p apiclient-sandbox --features probe --
 [ "$part" = all ] || step "crypto" cargo test --locked -p crypto --no-fail-fast
 # A program in an engine's place that tries what native code could.
 step "hostile engine" cargo run --locked -p apiclient-sandbox --example hostile_engine
+step "read-only memory" cargo run --locked -p apiclient-sandbox --example read_only_memory
 # The Rust renderer in its sandbox on the pages of testing/findings, and stand-ins that break the conversation.
 [ "$part" = all ] || step "renderer process" bash -c 'cargo build --locked -p apiclient-host -p apiclient-net-process \
   && cargo test --locked -p apiclient-renderer-process'

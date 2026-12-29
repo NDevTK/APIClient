@@ -41,6 +41,7 @@ pub mod text;
 pub mod trace;
 pub mod unknown;
 pub mod wasm;
+mod ways;
 
 use crate::object::Row;
 use renderer_base::{Text, Work};

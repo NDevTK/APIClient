@@ -14,14 +14,15 @@ use crate::operate;
 use crate::property::{self, Got, Key, array_elements};
 use crate::reads;
 use crate::realm::Intrinsic::{
-    ArrayConstructor as OF, ArrayFrom, ArrayPrototype as PROTOTYPE, ArrayValues, Global,
+    ArrayConstructor as OF, ArrayFrom, ArrayPrototype as PROTOTYPE, ArraySpecies, ArrayValues,
+    Global,
 };
 use crate::spot::{self, Sort};
 use crate::store::{HIDDEN, Name};
 use crate::text;
 use crate::unknown::{self, Question, as_unknown};
 use renderer_content::code::Compare;
-use renderer_heap::{List, Mem, Ref, Value};
+use renderer_heap::{Cells, List, Mem, Ref, Value};
 use std::cmp::Ordering;
 
 pub const NATIVES: &[Native] = &[
@@ -34,18 +35,38 @@ pub const NATIVES: &[Native] = &[
         array_async::CELLS,
         array_async::from_async,
     ),
-    steps(OF, "isArray", 1, 1, |s| match s.stage() {
-        0 => s.run(Machine::IsArray, [s.at(A)], OWN, 1),
-        _ => Next::Return(s.at(OWN)),
-    }),
+    quick(
+        OF,
+        "isArray",
+        1,
+        |call| {
+            let v = call.argument(0);
+            let class = v.as_object().map(|r| call.mem.get(r).class());
+            let is_simple = as_unknown(v).is_none() && class != Some(Class::Proxy);
+            (is_simple && call.interpreter.spend(0))
+                .then(|| Value::boolean(class == Some(Class::Array)))
+        },
+        1,
+        |s| match s.stage() {
+            0 => s.run(Machine::IsArray, [s.at(A)], OWN, 1),
+            _ => Next::Return(s.at(OWN)),
+        },
+    ),
     steps(OF, "of", 0, 3, of),
-    now(OF, "@@species", 0, |call| Ok(call.this)).getter(),
+    now(OF, "@@species", 0, |call| Ok(call.this))
+        .getter()
+        .is(ArraySpecies),
     steps(PROTOTYPE, "at", 1, 2, at),
-    steps(PROTOTYPE, "concat", 1, 7, concat),
+    quick(PROTOTYPE, "concat", 1, concat_quickly, 7, concat),
     steps(PROTOTYPE, "copyWithin", 2, 6, copy_within),
-    steps(PROTOTYPE, "entries", 0, 0, |s| {
-        iterate(s, iterator::ENTRIES)
-    }),
+    quick(
+        PROTOTYPE,
+        "entries",
+        0,
+        |call| iterate_quickly(call, iterator::ENTRIES),
+        0,
+        |s| iterate(s, iterator::ENTRIES),
+    ),
     steps(PROTOTYPE, "every", 1, 6, |s| visit(s, Visit::Every)),
     steps(PROTOTYPE, "fill", 1, 4, fill),
     steps(PROTOTYPE, "filter", 1, 6, |s| visit(s, Visit::Filter)),
@@ -63,7 +84,14 @@ pub const NATIVES: &[Native] = &[
     }),
     steps(PROTOTYPE, "indexOf", 1, 3, |s| index_of(s, Search::First)),
     steps(PROTOTYPE, "join", 1, 5, join),
-    steps(PROTOTYPE, "keys", 0, 0, |s| iterate(s, iterator::KEYS)),
+    quick(
+        PROTOTYPE,
+        "keys",
+        0,
+        |call| iterate_quickly(call, iterator::KEYS),
+        0,
+        |s| iterate(s, iterator::KEYS),
+    ),
     steps(PROTOTYPE, "lastIndexOf", 1, 3, |s| {
         index_of(s, Search::Last)
     }),
@@ -74,7 +102,7 @@ pub const NATIVES: &[Native] = &[
     steps(PROTOTYPE, "reduceRight", 1, 5, |s| reduce(s, true)),
     steps(PROTOTYPE, "reverse", 0, 5, reverse),
     quick(PROTOTYPE, "shift", 0, shift_quickly, 4, shift),
-    steps(PROTOTYPE, "slice", 2, 6, slice),
+    quick(PROTOTYPE, "slice", 2, slice_quickly, 6, slice),
     steps(PROTOTYPE, "some", 1, 6, |s| visit(s, Visit::Some)),
     steps(PROTOTYPE, "sort", 1, 5, sort),
     steps(PROTOTYPE, "splice", 2, 8, splice),
@@ -84,7 +112,15 @@ pub const NATIVES: &[Native] = &[
     steps(PROTOTYPE, "toSpliced", 2, 6, to_spliced),
     steps(PROTOTYPE, "toString", 0, 1, to_text),
     steps(PROTOTYPE, "unshift", 1, 4, unshift),
-    steps(PROTOTYPE, "values", 0, 0, |s| iterate(s, iterator::VALUES)).is(ArrayValues),
+    quick(
+        PROTOTYPE,
+        "values",
+        0,
+        |call| iterate_quickly(call, iterator::VALUES),
+        0,
+        |s| iterate(s, iterator::VALUES),
+    )
+    .is(ArrayValues),
     steps(PROTOTYPE, "with", 2, 5, with),
 ];
 
@@ -666,7 +702,13 @@ fn copy_within(s: &mut Step<'_, '_>) -> Next {
 /// §23.1.3.5 Array.prototype.entries ( ), §23.1.3.19 keys and §23.1.3.38 values.
 fn iterate(s: &mut Step<'_, '_>, how: i32) -> Next {
     let r = need!(s.to_object(s.frame[THIS]));
-    iterator::of_array(s, Value::object(r), how)
+    Next::Return(iterator::of_array(s.interpreter, s.mem, r, how))
+}
+
+fn iterate_quickly(call: &mut super::Call<'_, '_>, how: i32) -> Option<Value> {
+    let r = call.this.as_object()?;
+    let fits = call.interpreter.spend(0);
+    fits.then(|| iterator::of_array(call.interpreter, call.mem, r, how))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1211,6 +1253,83 @@ fn above_has_indices(mem: &Mem, r: Ref<Object>) -> bool {
         at = object.prototype;
     }
     false
+}
+
+/// How many elements a method moves in one step of an array that a page may make as long as it likes.
+const FEW: u32 = 64;
+
+/// The elements of an array of few, each a value and none a hole.
+fn few(mem: &Mem, v: Value) -> Option<Cells> {
+    let of = mem.get(array_elements(mem.get(plain_array(mem, v)?)));
+    let list = *of.list;
+    let is_whole = |i| list.get(mem, i) != Some(Value::HOLE);
+    (list.len() <= FEW && (0..list.len()).all(is_whole)).then_some(list)
+}
+
+/// Whether what a method makes of the array is an array of this realm, by `array_species`.
+fn makes_arrays(call: &mut super::Call<'_, '_>, r: Ref<Object>) -> bool {
+    let (interpreter, mem) = (&mut *call.interpreter, &mut *call.mem);
+    let constructor = interpreter.get(mem, r, Key::Name(Name::CONSTRUCTOR));
+    if !interpreter.is_intrinsic(mem, constructor, OF) {
+        return false;
+    }
+    let of = interpreter.intrinsic(mem, OF);
+    let species = interpreter.get(mem, of, Key::Name(Name::SPECIES));
+    matches!(species, Got::Getter(v) if v == Value::object(interpreter.intrinsic(mem, ArraySpecies)))
+}
+
+fn slice_quickly(call: &mut super::Call<'_, '_>) -> Option<Value> {
+    let list = few(call.mem, call.this)?;
+    let length = list.len() as i32;
+    let place = |v: Value, otherwise| match v {
+        Value::UNDEFINED => Some(otherwise),
+        v => v.as_int().map(|v| match v < 0 {
+            true => v.saturating_add(length).max(0),
+            false => v.min(length),
+        }),
+    };
+    let from = place(call.argument(0), 0)?;
+    let to = place(call.argument(1), length)?.max(from);
+    let r = call.this.as_object()?;
+    if !makes_arrays(call, r) || !call.interpreter.spend((to - from) as u64) {
+        return None;
+    }
+    let mem = &mut *call.mem;
+    let kept: Vec<Value> = (from..to).filter_map(|i| list.get(mem, i as u32)).collect();
+    let kept = List::default().extend(mem, kept);
+    Some(call.interpreter.array(mem, kept))
+}
+
+fn concat_quickly(call: &mut super::Call<'_, '_>) -> Option<Value> {
+    let this = call.this.as_object()?;
+    let (mut all, mut spread) = (Vec::new(), 0);
+    for v in std::iter::once(call.this).chain(call.arguments.iter().copied()) {
+        let Some(r) = v.as_object() else {
+            if as_unknown(v).is_some() {
+                return None;
+            }
+            all.push(v);
+            continue;
+        };
+        let key = Key::Name(Name::IS_CONCAT_SPREADABLE);
+        let says = call.interpreter.get(call.mem, r, key);
+        if !matches!(says, Got::Absent) || call.mem.get(r).is(Class::Proxy) {
+            return None;
+        }
+        if !call.mem.get(r).is(Class::Array) {
+            all.push(v);
+            continue;
+        }
+        let list = few(call.mem, v)?;
+        spread += list.len();
+        all.extend((0..list.len()).filter_map(|i| list.get(call.mem, i)));
+    }
+    let makes_arrays = !call.mem.get(this).is(Class::Array) || makes_arrays(call, this);
+    if spread > FEW || !makes_arrays || !call.interpreter.spend(u64::from(spread)) {
+        return None;
+    }
+    let all = List::default().extend(call.mem, all);
+    Some(call.interpreter.array(call.mem, all))
 }
 
 fn push_quickly(call: &mut super::Call<'_, '_>) -> Option<Value> {

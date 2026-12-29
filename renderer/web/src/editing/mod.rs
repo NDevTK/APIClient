@@ -7,7 +7,6 @@ pub mod clipboard_promise;
 pub mod commands;
 pub mod composition;
 pub mod draft;
-pub mod drop;
 pub mod edits;
 pub mod exec;
 pub mod field_commands;

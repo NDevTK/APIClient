@@ -13,6 +13,7 @@ use crate::security_policy;
 use crate::state::States;
 use crate::target::{self, Listener, Listeners, flag, listeners};
 use crate::window;
+use renderer_base::hash::Numbered;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{Attributes, Kind, QName, Space, Tree};
 use renderer_heap::{Mem, Ref, Value};
@@ -25,7 +26,6 @@ use renderer_js::object::{Object, ObjectValue, tag};
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
-use std::collections::HashMap;
 
 /// The members of GlobalEventHandlers that a body element has for its window, beside all of WindowEventHandlers.
 const FORWARDED: [&str; 6] = [
@@ -77,16 +77,16 @@ fn kind_in<'a>(call: &Call<'_, '_>, name: &'a str) -> &'a str {
 /// The names of the content attributes.
 pub struct Names {
     /// Beside each its type, and whether a body element has it for its window.
-    attributes: HashMap<Name, (Name, bool)>,
+    attributes: Numbered<Name, (Name, bool)>,
     /// The attribute of each type.
-    of_kind: HashMap<Name, Name>,
+    of_kind: Numbered<Name, Name>,
 }
 
 impl Names {
     pub fn new(store: &Store) -> Names {
         let mut names = Names {
-            attributes: HashMap::new(),
-            of_kind: HashMap::new(),
+            attributes: Numbered::default(),
+            of_kind: Numbered::default(),
         };
         for home in [Home::HTMLElement, Home::HTMLBodyElement] {
             for member in home.interface().members.iter().filter(|of| is_one(of)) {
