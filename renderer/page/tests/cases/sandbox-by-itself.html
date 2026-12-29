@@ -1,0 +1,38 @@
+<!doctype html><meta charset=utf-8>
+<body>
+<script>/*print*/</script>
+<script>
+// What a document does without a script: a refresh by an element, one by a header, and an autofocus.
+const loads = {};
+const says = of => `${of.contentDocument.location.pathname.replace(/^.*\//, '')} ${of.contentDocument.activeElement?.localName}`;
+const add = (id, sandbox, how) => {
+  const of = document.createElement('iframe');
+  of.id = id; loads[id] = [];
+  if (sandbox !== null) of.setAttribute('sandbox', sandbox);
+  Object.assign(of, how);
+  of.onload = () => loads[id].push(says(of));
+  return document.body.appendChild(of);
+};
+const refresh = '<!doctype html><meta http-equiv=refresh content="0;url=plain.html">', focus = '<!doctype html><input autofocus>';
+for (const [name, sandbox] of [['free', null], ['held', 'allow-same-origin'], ['runs', 'allow-same-origin allow-scripts']]) {
+  add(`${name}, by an element`, sandbox, { srcdoc: refresh });
+  add(`${name}, by a header`, sandbox, { src: 'refreshes.html' });
+  const of = add(`${name}, the focus`, sandbox, { srcdoc: focus });
+  loads[of.id].of = of;
+}
+// An element that goes to another document once its own had it: the document where it is as it comes decides.
+const from = add('from a sandbox', 'allow-same-origin', { srcdoc: refresh }), to = add('to a free one', null, { srcdoc: '<!doctype html><p>x' });
+const back = add('from a free one', null, { srcdoc: '<!doctype html><p>x' }), held = add('to a sandbox', 'allow-same-origin', { srcdoc: '<!doctype html><p>x' });
+let moved = false;
+addEventListener('load', () => {
+  if (moved) return;
+  moved = true;
+  to.contentDocument.body.append(from.contentDocument.querySelector('meta'));
+  const one = back.contentDocument.createElement('meta');
+  [one.httpEquiv, one.content] = ['refresh', '0;url=plain.html'];
+  held.contentDocument.body.append(one);
+  setTimeout(() => {
+    for (const [id, all] of Object.entries(loads)) print(`${id}: ${all.join(', ')}${all.of ? `; then ${says(all.of)}` : ''}`);
+  }, 700);
+});
+</script>
