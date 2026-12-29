@@ -1,5 +1,10 @@
 //! The frame of a window that the system draws none for (`apiclient_window::Frame::Shell`), as Chrome 159 has it on such a system: its buttons stand
-//! at the right end of the tab strip, or of a popup's address, and the rest of that is what the person takes the window by.
+//! at the right end of the tab strip, or of a popup's address, and the rest of that is what the person takes the window by. On Windows the system does
+//! what the person asks of these parts, by where they are (`Shell::frame_laid`); on the others the shell tells it.
+//!
+//! Residual. Not covered: a contrast theme of Windows, whose colours neither these buttons nor the strip and the toolbar have. The next diff builds: the
+//! toolbar's colours from the system's for such a theme (GetSysColor), told anew with WM_SYSCOLORCHANGE. Absence shows as: a light toolbar in a black
+//! theme.
 //!
 //! Residual. Not covered: which buttons the person's desktop has, and at which side (GNOME's `button-layout`, which is the closing one alone until
 //! they chose others). The next diff builds: the settings portal of the desktop, asked over D-Bus. Absence shows as: three buttons beside Chrome's

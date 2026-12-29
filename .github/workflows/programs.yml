@@ -42,6 +42,7 @@ jobs:
             target
           key: look-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
       - name: Its frame
+        timeout-minutes: 8
         run: cargo test --locked -p apiclient-window --test system
       - name: Build
         if: "!cancelled()"

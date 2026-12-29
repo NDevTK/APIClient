@@ -262,13 +262,16 @@ fn main() -> ExitCode {
     }
     let mut driver = None;
     run(|windows| {
-        driver = Some(std::thread::spawn(move || drives(&windows)));
+        driver = Some(std::thread::spawn(move || {
+            // The loop has the first thread and would go on.
+            let ends = std::panic::AssertUnwindSafe(|| drives(&windows));
+            if std::panic::catch_unwind(ends).is_err() {
+                std::process::exit(1);
+            }
+        }));
     });
-    match driver.expect("the loop began").join() {
-        Ok(()) => {
-            println!("two windows in the system's loop: ok");
-            ExitCode::SUCCESS
-        }
-        Err(_) => ExitCode::FAILURE,
-    }
+    let driver = driver.expect("the loop began").join();
+    driver.expect("a failure ends the program");
+    println!("two windows in the system's loop: ok");
+    ExitCode::SUCCESS
 }

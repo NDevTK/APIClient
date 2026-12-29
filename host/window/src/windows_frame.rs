@@ -34,7 +34,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetMenuDefaultItem, SetWindowLongPtrW,
     SetWindowPos, TPM_RETURNCMD, TrackPopupMenu, WM_DPICHANGED, WM_NCCALCSIZE, WM_NCDESTROY,
     WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE,
-    WM_NCMOUSEMOVE, WM_NCRBUTTONUP, WM_SYSCHAR, WM_SYSCOMMAND, WM_SYSKEYDOWN, WNDPROC, WS_CAPTION,
+    WM_NCMOUSEMOVE, WM_NCRBUTTONUP, WM_SYSCHAR, WM_SYSCOMMAND, WM_SYSKEYDOWN, WNDPROC,
+    WS_THICKFRAME,
 };
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
@@ -152,11 +153,12 @@ fn side(hwnd: HWND) -> i32 {
     }
 }
 
-/// Whether it has a frame, which one that fills the screen has not.
+/// Whether it has a frame, which one that fills the screen has not. Its style has a caption all the same, as Windows gives each window of the top level
+/// that is no popup, so it is known by the edges to size it by.
 fn is_framed(hwnd: HWND) -> bool {
     // SAFETY: a window.
     let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32;
-    style & WS_CAPTION == WS_CAPTION
+    style & WS_THICKFRAME != 0
 }
 
 fn is_large(hwnd: HWND) -> bool {
