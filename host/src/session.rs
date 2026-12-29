@@ -5003,6 +5003,7 @@ impl Session {
             return;
         }
         (self.solving).end_full(shown, room.saturating_sub(RESERVE));
+        (self.solving).give_back(shown, room.saturating_sub(RESERVE));
         while self.solving.has_slot() {
             let next = (self.solving).ready(Instant::now(), shown, room.saturating_sub(RESERVE));
             let Some((page, _)) = next.min_by_key(|(page, had)| (Some(*page) != shown, *had))
