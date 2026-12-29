@@ -11,7 +11,7 @@ use crate::zoom::Copy;
 use renderer_base::hash::Seeded;
 use renderer_content::store::Name;
 use std::collections::HashSet;
-use std::hash::{BuildHasher, Hash, Hasher};
+use std::hash::{Hash, Hasher};
 use std::ops::Deref;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -193,37 +193,15 @@ pub fn is_inherited(row: usize) -> bool {
     row < INHERITED
 }
 
-/// The values of some longhands, which another in one place makes another row at the cost of that one.
 #[derive(Clone, Default, Debug)]
 pub struct Row {
     values: Vec<Computed>,
-    /// What it is found by: the numbers of its values, each with its place, together.
-    sum: u64,
     pub(crate) copy: Copy<Row>,
-}
-
-impl Row {
-    fn number(place: usize, value: &Computed) -> u64 {
-        static SEED: OnceLock<Seeded> = OnceLock::new();
-        SEED.get_or_init(Seeded::default).hash_one((place, value))
-    }
-
-    pub(crate) fn set(&mut self, place: usize, value: Computed) {
-        let was = std::mem::replace(&mut self.values[place], value);
-        let now = Row::number(place, &self.values[place]);
-        self.sum = (self.sum)
-            .wrapping_sub(Row::number(place, &was))
-            .wrapping_add(now);
-        self.copy = Copy::default();
-    }
 }
 
 impl From<Vec<Computed>> for Row {
     fn from(values: Vec<Computed>) -> Row {
-        let numbers = values.iter().enumerate();
-        let numbers = numbers.map(|(place, value)| Row::number(place, value));
         Row {
-            sum: numbers.fold(0, u64::wrapping_add),
             values,
             copy: Copy::default(),
         }
@@ -240,7 +218,7 @@ impl Deref for Row {
 
 impl PartialEq for Row {
     fn eq(&self, other: &Row) -> bool {
-        self.sum == other.sum && self.values == other.values
+        self.values == other.values
     }
 }
 
@@ -248,7 +226,7 @@ impl Eq for Row {}
 
 impl Hash for Row {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        state.write_u64(self.sum);
+        self.values.hash(state);
     }
 }
 
@@ -343,13 +321,6 @@ impl Style {
         let names = &Grammar::get().keywords;
         let mut items = self.named(name).items().iter();
         items.any(|item| matches!(item, Item::Keyword(own) if names.name(*own) == word))
-    }
-
-    /// Whether it has another value of a longhand than that style.
-    pub fn has_other(&self, style: &Style, longhand: u16) -> bool {
-        let (row, place) = places()[usize::from(longhand)];
-        let (own, other) = (&self.rows[usize::from(row)], &style.rows[usize::from(row)]);
-        !Arc::ptr_eq(own, other) && own[usize::from(place)] != other[usize::from(place)]
     }
 
     #[inline(always)]
@@ -459,17 +430,12 @@ pub struct Rows {
 }
 
 impl Rows {
-    pub fn put(&mut self, row: usize, made: Row) -> Arc<Row> {
-        debug_assert_eq!(
-            made.sum,
-            Row::from(made.values.clone()).sum,
-            "a row says the number of what it holds",
-        );
-        if let Some(found) = self.found[row].get(&made) {
+    pub fn put(&mut self, row: usize, values: Vec<Computed>) -> Arc<Row> {
+        let values = Arc::new(Row::from(values));
+        if let Some(found) = self.found[row].get(&values) {
             return found.clone();
         }
-        let made = Arc::new(made);
-        self.found[row].insert(made.clone());
-        made
+        self.found[row].insert(values.clone());
+        values
     }
 }

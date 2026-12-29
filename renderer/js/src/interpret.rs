@@ -680,7 +680,7 @@ impl<'s> Interpreter<'s> {
             return Key::Name(self.store.name(&crate::number::text(v)));
         }
         if text::is_text(v) {
-            return self.named.key(self.store, mem, v);
+            return Key::of(self.store, self.named.of(self.store, mem, v));
         }
         Key::Name(match operate::kind(v) {
             Kind::Undefined => Name::UNDEFINED,

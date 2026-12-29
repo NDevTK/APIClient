@@ -49,7 +49,13 @@ pub fn ask(s: &mut Step<'_, '_>, styled: &Styled) -> Result<(), Next> {
     let mut waits = false;
     if let Some(mut faces) = thread(s.interpreter).faces.take() {
         for (style, characters) in &wants.texts {
-            waits |= !faces.wants(style, characters, &mut asked);
+            for c in characters {
+                match faces.wants(style, *c) {
+                    None => waits = true,
+                    Some(Some(face)) if !asked.contains(&face) => asked.push(face),
+                    Some(_) => {}
+                }
+            }
         }
         thread(s.interpreter).faces = Some(faces);
     }

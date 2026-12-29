@@ -11,7 +11,7 @@ use crate::fragment::{Extent, Fragment, FragmentId, Parts, Point, Shows};
 use crate::place::{Laid, Own};
 use crate::store::BoxId;
 use crate::style::{BoxStyle, Overflow, Position, word};
-use crate::tree::{Content, Item, Made, ShownId};
+use crate::tree::{Content, Item, ShownId};
 use crate::unit::LayoutUnit;
 use renderer_base::hash::Seeded;
 use renderer_css::style::Style;
@@ -35,9 +35,6 @@ pub struct Fresh {
     /// It is in a box that sticks, or is one, and it goes with the window.
     pub sticks: bool,
     pub is_fixed: bool,
-    /// Something in it is another, and neither its own box nor what has its place there. A build with asserts alone finds these, for who asks
-    /// where boxes stand to see that it is so.
-    pub is_alike: bool,
 }
 
 /// How a box carries what is in it to another place than the one that the layout gave it: it is turned, scrolls or sticks, or cuts it off.
@@ -67,7 +64,6 @@ struct Known {
     fragment: Arc<Fragment>,
     at: Point,
     by: u64,
-    made: Made,
 }
 
 /// What is looked for.
@@ -103,22 +99,6 @@ struct Open {
     carrier: Option<Ref<Node>>,
     sticks: bool,
     is_fixed: bool,
-}
-
-impl Known {
-    /// Whether the box stands where it did with all that has its place in it, whatever is in the boxes in it, which are of other elements each:
-    /// nothing reaches out of it, and there are no lines, which have a text or an inline box of its own.
-    fn stands_as(&self, was: &Known) -> bool {
-        let is_closed = |fragment: &Fragment| {
-            let own = Extent::of(fragment.size);
-            let has_blocks = matches!(fragment.parts, Parts::Blocks(_) | Parts::Some(_));
-            has_blocks && own.with(Point::default(), Some(fragment.whole())) == own
-        };
-        self.made.is(&was.made)
-            && (self.at, self.by) == (was.at, was.by)
-            && self.fragment.size == was.fragment.size
-            && [self, was].iter().all(|of| is_closed(&of.fragment))
-    }
 }
 
 /// What is around with one thing more.
@@ -159,7 +139,6 @@ impl Before {
                 fragment: fragment.clone(),
                 at: next.at,
                 by: next.by,
-                made: laid.boxes.made(shown.of),
             };
             let key = (next.shown, next.column);
             let is_as_before = |was: &Known| {
@@ -167,28 +146,16 @@ impl Before {
                     && Arc::ptr_eq(&was.fragment, &known.fragment)
                     && (was.at, was.by) == (known.at, known.by)
             };
-            let was = self.all.get(&key);
-            if was.is_some_and(is_as_before) {
+            if self.all.get(&key).is_some_and(is_as_before) {
                 continue;
             }
-            let style = &laid.contents.get(next.of).style;
-            let cuts = style.overflow != [Overflow::Visible; 2];
-            let is_plain = !cuts && style.position == Position::Static;
-            let is_alike = !is_seen
-                && is_plain
-                && next.column == 0
-                && shown
-                    .kids
-                    .iter()
-                    .all(|kid| kid.is_some_and(|kid| kid.of != shown.of))
-                && was.is_some_and(|was| known.stands_as(was))
-                && laid.turned(shown.of, style, fragment).is_none();
             self.all.insert(key, known);
+            let style = &laid.contents.get(next.of).style;
             let is_stuck = style.position == Position::Sticky;
             let sticks = next.sticks || is_stuck;
             let is_own = shown.style.is_some() && next.shown.part == 0;
             let is_first_of = is_own && !numbers.contains_key(&shown.of);
-            let around = match is_own && (!is_alike || cfg!(debug_assertions)) {
+            let around = match is_own {
                 true => Some(*numbers.entry(shown.of).or_insert_with(|| {
                     found.push(Fresh {
                         of: shown.of,
@@ -197,15 +164,13 @@ impl Before {
                         at: next.at,
                         sticks,
                         is_fixed: next.is_fixed,
-                        is_alike,
                     });
                     found.len() as u32 - 1
                 })),
-                // What stands as it did moves nothing in it.
-                false if is_own => None,
                 false => next.around,
             };
             let map = laid.turned(shown.of, style, fragment);
+            let cuts = style.overflow != [Overflow::Visible; 2];
             let carries = is_own && (map.is_some() || is_stuck || cuts);
             if carries && is_first_of {
                 carriers.push(Carrier {

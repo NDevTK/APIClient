@@ -508,7 +508,7 @@ impl Styles {
         style.is_clamped = making.is_clamped;
         for (row, made) in making.rows.into_iter().enumerate() {
             style.rows[row] = match made {
-                Ok(made) => self.rows.put(row, made),
+                Ok(values) => self.rows.put(row, values),
                 Err(as_it_was) => as_it_was.clone(),
             };
         }
@@ -796,7 +796,7 @@ struct Making<'a> {
     parent: &'a Style,
     initial: &'a Style,
     environment: &'a Environment,
-    rows: [Result<Row, &'a Arc<Row>>; COUNT],
+    rows: [Result<Vec<Computed>, &'a Arc<Row>>; COUNT],
     size_keyword: u8,
     is_sized: bool,
     blockifies: bool,
@@ -965,10 +965,10 @@ impl Making<'_> {
         let (row, place) = places()[usize::from(longhand)];
         let row = &mut self.rows[usize::from(row)];
         if let Err(other) = row {
-            *row = Ok(Row::clone(other));
+            *row = Ok(other.to_vec());
         }
         if let Ok(own) = row {
-            own.set(usize::from(place), value);
+            own[usize::from(place)] = value;
         }
     }
 
@@ -1430,7 +1430,7 @@ fn initial(store: &Store, environment: &Environment, rows: &mut Rows) -> Style {
     Style {
         rows: all.map(|values| {
             row += 1;
-            rows.put(row - 1, values.into())
+            rows.put(row - 1, values)
         }),
         variables: Arc::default(),
         alone: Arc::default(),

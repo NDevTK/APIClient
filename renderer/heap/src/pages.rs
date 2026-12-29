@@ -145,10 +145,10 @@ const fn bytes(of: usize) -> usize {
 /// The bytes that this thread took and did not give back.
 pub fn taken() -> usize {
     let own = OWN.get();
+    // SAFETY: what a thread has is never let go.
     let taken = if own.is_null() {
         0
     } else {
-        // SAFETY: what a thread has is never let go.
         unsafe { (*own).taken.get() }
     };
     taken.max(0) as usize
@@ -709,20 +709,17 @@ mod tests {
     use std::sync::MutexGuard;
 
     /// The tests are one after the other, since some count the regions.
-    #[expect(dead_code, reason = "they are held")]
-    struct Alone(Ends, MutexGuard<'static, ()>);
+    struct Alone(#[expect(dead_code, reason = "it is held")] MutexGuard<'static, ()>);
 
     /// With how many regions there are, of threads that ended with blocks.
     fn alone() -> (Alone, usize) {
         static ONE: Mutex<()> = Mutex::new(());
         let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
-        (Alone(Ends, one), regions())
+        (Alone(one), regions())
     }
 
     /// The thread of a test ends, and nothing of it stays unless a block does.
-    struct Ends;
-
-    impl Drop for Ends {
+    impl Drop for Alone {
         fn drop(&mut self) {
             rests();
             let own = OWN.get();
@@ -867,12 +864,7 @@ mod tests {
             most = if turn == 0 { regions() } else { most };
             assert!(regions() <= most, "it is taken before more is asked for");
             let other = all.split_off(many / 2);
-            let both = [all, other].map(|part| {
-                std::thread::spawn(move || {
-                    let _ends = Ends;
-                    drop(part);
-                })
-            });
+            let both = [all, other].map(|part| std::thread::spawn(move || drop(part)));
             both.into_iter()
                 .for_each(|one| one.join().expect("it ends"));
         }

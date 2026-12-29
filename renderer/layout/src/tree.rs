@@ -336,16 +336,6 @@ pub struct ShownId {
     pub part: u32,
 }
 
-/// What the box of an element shows and has its place in it, as it was made.
-pub struct Made(Arc<Vec<Shown>>, Arc<Vec<Ref<Node>>>);
-
-impl Made {
-    /// Whether it was made no other time.
-    pub fn is(&self, other: &Made) -> bool {
-        Arc::ptr_eq(&self.0, &other.0) && Arc::ptr_eq(&self.1, &other.1)
-    }
-}
-
 /// What was made with the box of an element.
 #[derive(Clone, Default)]
 struct Row {
@@ -546,12 +536,6 @@ impl Boxes {
     /// The places of an element or a text and of what it is in. Where it has a box the last is that of the root's, which is of none.
     pub fn way(&self, r: Ref<Node>) -> impl Iterator<Item = &Place> {
         std::iter::successors(self.place_of(r), |place| self.place_of(place.of))
-    }
-
-    /// What was made with the box of an element.
-    pub fn made(&self, r: Ref<Node>) -> Made {
-        let row = self.rows.get(r).expect("it was made");
-        Made(row.shown.clone(), row.placed.clone())
     }
 
     /// The elements and the texts whose place is in the box of an element, in no order of theirs.

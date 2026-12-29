@@ -976,7 +976,7 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
                 None => None,
             };
             if depth > 0 {
-                let mut before = Vec::with_capacity(units.len() + 32);
+                let mut before = Vec::new();
                 if s.at(ANY) == Value::TRUE {
                     before.push(u16::from(b','));
                 }
@@ -1203,36 +1203,34 @@ fn write(s: &mut Step<'_, '_>, out: usize, units: &[u16]) {
 /// §25.5.2.3 QuoteJSONString ( value ).
 pub fn quote(units: &[u16], out: &mut Vec<u16>) {
     let quote = u16::from(b'"');
-    out.reserve(units.len() + 2);
     out.push(quote);
-    let ends = |unit: &u16| matches!(*unit, 0..=0x1F | 0x22 | 0x5C | 0xD800..=0xDFFF);
-    let mut at = 0;
-    while at < units.len() {
-        let rest = &units[at..];
-        let run = rest.iter().position(ends).unwrap_or(rest.len());
-        out.extend_from_slice(&rest[..run]);
-        at += run;
-        let mut say = |text: &str| out.extend(text.bytes().map(u16::from));
-        match units.get(at..) {
-            None | Some([]) => {}
-            // A surrogate pair stands as it is.
-            Some([lead @ 0xD800..=0xDBFF, trail @ 0xDC00..=0xDFFF, ..]) => {
-                out.extend([*lead, *trail]);
-                at += 2;
-            }
-            Some([unit, ..]) => {
-                match *unit {
-                    0x08 => say("\\b"),
-                    0x09 => say("\\t"),
-                    0x0A => say("\\n"),
-                    0x0C => say("\\f"),
-                    0x0D => say("\\r"),
-                    0x22 => say("\\\""),
-                    0x5C => say("\\\\"),
-                    unit => say(&format!("\\u{unit:04x}")),
+    let say = |out: &mut Vec<u16>, text: &str| out.extend(text.bytes().map(u16::from));
+    for (i, unit) in units.iter().enumerate() {
+        match *unit {
+            0x08 => say(out, "\\b"),
+            0x09 => say(out, "\\t"),
+            0x0A => say(out, "\\n"),
+            0x0C => say(out, "\\f"),
+            0x0D => say(out, "\\r"),
+            0x22 => say(out, "\\\""),
+            0x5C => say(out, "\\\\"),
+            unit @ 0..=0x1F => say(out, &format!("\\u{unit:04x}")),
+            unit @ 0xD800..=0xDFFF => {
+                let trails =
+                    |unit: Option<&u16>| unit.is_some_and(|u| (0xDC00..0xE000).contains(u));
+                let leads = |unit: Option<&u16>| unit.is_some_and(|u| (0xD800..0xDC00).contains(u));
+                let paired = if unit < 0xDC00 {
+                    trails(units.get(i + 1))
+                } else {
+                    i > 0 && leads(units.get(i - 1))
+                };
+                if paired {
+                    out.push(unit);
+                } else {
+                    say(out, &format!("\\u{unit:04x}"));
                 }
-                at += 1;
             }
+            unit => out.push(unit),
         }
     }
     out.push(quote);

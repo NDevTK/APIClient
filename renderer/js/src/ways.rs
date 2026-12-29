@@ -2,7 +2,7 @@
 //! names that a script computes and for what the engine asks itself. A thread's own, so that a path cannot tell whether it stood.
 
 use crate::object::{Class, Object};
-use crate::property::{Got, Key, Place, Property, got};
+use crate::property::{Got, Place, Property, got};
 use crate::store::{ACCESSOR, DICTIONARY, Name, ShapeId, Store};
 use crate::text;
 use renderer_base::hash::NumberHasher;
@@ -58,34 +58,17 @@ impl Named {
 
     /// The name of a text, whose units no one ever changes.
     pub fn of(&self, store: &Store, mem: &Mem, v: Value) -> Name {
-        self.known(mem, v).unwrap_or_else(|| {
-            let name = text::name(store, mem, v);
-            self.place(v).set((v, mem.era(), name));
-            name
-        })
-    }
-
-    /// The key that a text is. The text of an index gets no name by that.
-    pub fn key(&self, store: &Store, mem: &Mem, v: Value) -> Key {
-        if let Some(name) = self.known(mem, v) {
-            return Key::of(store, name);
-        }
-        match text::index(store, mem, v) {
-            Some(index) => Key::Index(index),
-            None => Key::of(store, self.of(store, mem, v)),
-        }
-    }
-
-    fn known(&self, mem: &Mem, v: Value) -> Option<Name> {
         if let Some(name) = v.as_name() {
-            return Some(Name(name));
+            return Name(name);
         }
-        let (of, era, name) = self.place(v).get();
-        (of == v && era == mem.era()).then_some(name)
-    }
-
-    fn place(&self, v: Value) -> &Cell<(Value, Era, Name)> {
-        &self.0[self.1.hash_one(v) as usize % COUNT]
+        let at = &self.0[self.1.hash_one(v) as usize % COUNT];
+        let (of, era, name) = at.get();
+        if of == v && era == mem.era() {
+            return name;
+        }
+        let name = text::name(store, mem, v);
+        at.set((v, mem.era(), name));
+        name
     }
 }
 

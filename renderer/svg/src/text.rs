@@ -293,8 +293,7 @@ fn heights(faces: &mut dyn Faces, text: &TextStyle, scale: f32) -> [f32; 3] {
         1.0
     };
     let mut text = text.clone();
-    let size = f64::from(text.font.size.get() * scale);
-    Arc::make_mut(&mut text.font).size = Float::of(size);
+    text.font.size = Float::of(f64::from(text.font.size.get() * scale));
     let of = faces.metrics(&text);
     [of.ascent.float(), of.descent.float(), of.x_height].map(|v| v / scale)
 }
