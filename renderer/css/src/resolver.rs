@@ -246,7 +246,7 @@ impl Resolver {
             };
             self.now = None;
             let (own, pseudo) = split(rules, found);
-            let asked = Cell::new(pseudo.as_ref().is_some_and(|all| may_ask(rules, all)));
+            let asked = Cell::new(false);
             let subject = Subject {
                 rules,
                 of,
@@ -261,6 +261,7 @@ impl Resolver {
             };
             let made = maker.each(&subject, passed.as_ref());
             self.round.began(next, &made.plain);
+            let asks = asked.get() || may_ask(rules, &pseudo, &made.style);
             let entry = Entry {
                 style: made.style,
                 plain: made.plain,
@@ -272,7 +273,7 @@ impl Resolver {
                 depth,
                 states: self.states(rules, of, next),
                 placed: made.placed,
-                asks: asked.get(),
+                asks,
             };
             self.entries.entry(next, || entry);
         }
@@ -389,7 +390,7 @@ impl Resolver {
             _ => ElementKind::Plain,
         };
         let root = self.root_style(of.mem, element);
-        let key = Key {
+        let mut key = Key {
             around: Around::of(Some(around)),
             root: root.as_ref().map_or(0, |root| root.font()),
             rules: places(rules, &own),
@@ -401,10 +402,9 @@ impl Resolver {
             kind,
             pseudo: Some(name),
         };
-        let key = match maker.found(key, Some(around)) {
-            Ok((style, _)) => return style,
-            Err(key) => key,
-        };
+        if let Some((style, _)) = maker.found(&mut key, Some(around)) {
+            return style;
+        }
         let mut declared = declared(rules, &own);
         let base = maker.styles.environment().base.clone();
         if let Some(block) = &block {
@@ -619,19 +619,15 @@ impl Maker {
         }
     }
 
-    /// The style that was kept by the key, with whether it was made in this very style around, or else the key with all of that style.
-    fn found(&self, mut key: Key, around: Option<&Arc<Style>>) -> Result<(Arc<Style>, bool), Key> {
-        let shared = self.shared.get(&key).or_else(|| {
+    /// The style that was kept by the key, with whether it was made in this very style around. Where there is none the key has all of that style
+    /// from now on.
+    fn found(&self, key: &mut Key, around: Option<&Arc<Style>>) -> Option<(Arc<Style>, bool)> {
+        let shared = self.shared.get(key).or_else(|| {
             key.around = Around::Whole(around.map_or(0, |style| Arc::as_ptr(style) as usize));
-            self.shared.get(&key)
-        });
-        match shared {
-            Some(shared) => {
-                let is_same = shared.around.as_ref().map(Arc::as_ptr) == around.map(Arc::as_ptr);
-                Ok((shared.style.clone(), is_same))
-            }
-            None => Err(key),
-        }
+            self.shared.get(key)
+        })?;
+        let is_same = shared.around.as_ref().map(Arc::as_ptr) == around.map(Arc::as_ptr);
+        Some((shared.style.clone(), is_same))
     }
 
     /// Keeps a style that says nothing which its key does not. The key is one of `found`.
@@ -819,7 +815,7 @@ impl Maker {
         };
         let place =
             |block: &Option<Arc<Block>>| block.as_ref().map_or(0, |b| Arc::as_ptr(b) as usize);
-        let key = Key {
+        let mut key = Key {
             around: Around::of(around),
             root: root.map_or(0, |root| root.font()),
             rules: places(rules, found),
@@ -832,15 +828,12 @@ impl Maker {
             kind,
             pseudo: None,
         };
-        let was = (how != How::Past).then(|| self.found(key, around));
-        let (kept, key) = match was {
-            Some(Ok((style, true))) => return (style, false),
-            Some(Ok((style, false))) => (Some(style), None),
-            Some(Err(key)) => (None, Some(key)),
-            None => (None, None),
-        };
-        if let Some(kept) = kept.clone().filter(|_| cfg!(not(debug_assertions))) {
-            return (kept, false);
+        let is_kept = how != How::Past;
+        let kept = is_kept.then(|| self.found(&mut key, around)).flatten();
+        if let Some((kept, is_same)) = &kept
+            && (*is_same || cfg!(not(debug_assertions)))
+        {
+            return (kept.clone(), false);
         }
         let base = self.styles.environment().base.clone();
         let base = base.as_deref();
@@ -878,7 +871,7 @@ impl Maker {
             is_past: how == How::Past,
         };
         let style = Arc::new(self.styles.make(store, &on, &declared));
-        if let Some(kept) = kept {
+        if let Some((kept, _)) = kept {
             debug_assert!(
                 kept.is(&style),
                 "a style that another element's stands for says the same: its Heritage lacks something of the style around",
@@ -886,8 +879,7 @@ impl Maker {
             return (kept, false);
         }
         self.made += 1;
-        let key = key.filter(|_| how == How::Kept && !asked.get() && !placed.get());
-        if let Some(key) = key {
+        if how == How::Kept && !asked.get() && !placed.get() {
             let blocks = over.iter().map(|(block, _)| block.clone());
             let blocks = blocks.chain([hints, own].into_iter().flatten());
             let from = (around, root);
@@ -897,13 +889,14 @@ impl Maker {
     }
 }
 
-/// Whether one of the rules of pseudo-elements, which are made each time that they are asked for, may ask for something of a container.
-pub(crate) fn may_ask(rules: &Scopes, found: &[Found]) -> bool {
-    let is_one = |found: &Found| {
-        let rules = rules.get(found.set);
-        rules.has_container_units || rules.asks_containers()
-    };
-    found.iter().any(is_one)
+/// Whether one of the rules for the pseudo-elements of an element with this style, which are made each time that they are asked for, may ask for
+/// something of a container.
+pub(crate) fn may_ask(rules: &Scopes, found: &Option<Arc<[Found]>>, style: &Style) -> bool {
+    let mut found = found.iter().flat_map(|all| all.iter());
+    found.any(|found| {
+        let rule = rules.get(found.set).get(found.rule);
+        rule.expect("it was found").may.asks(style)
+    })
 }
 
 /// What tells the rules from all others as long as `held` has theirs.

@@ -337,6 +337,21 @@ fn parts_of_a_picture_are_those_of_the_next() {
         "cut.style.cssText = 'background: linear-gradient(red, blue); background-clip: text; color: transparent'",
         "cut.firstChild.data = 'xx '",
         "faded.firstElementChild.style.background = 'text blue'",
+        "deep.style.color = 'blue'",
+        "deep.style.left = '12px'",
+        "held.style.top = '80px'",
+        "document.body.style.paddingTop = '4px'",
+        "turned.firstChild.firstChild.data = 'xxx'",
+        "inner.style.overflow = 'visible'",
+        "inner.style.mixBlendMode = 'multiply'",
+        "inner.style.mixBlendMode = ''",
+        "held.parentNode.style.position = 'relative'",
+        "turned.style.transform = 'none'",
+        "turned.style.zIndex = 'auto'",
+        "deep.style.position = 'fixed'",
+        "scroller.scrollTop = 9",
+        "scroller.style.isolation = 'isolate'",
+        "scroller.scrollTop = 5",
         "h.focus()",
         "getSelection().collapse(h.firstChild, 1)",
         "getSelection().collapse(e, 0)",
@@ -362,6 +377,11 @@ fn parts_of_a_picture_are_those_of_the_next() {
         <div class=q id=wide><i>x x x</i></div><canvas id=canvas width=9 height=9></canvas>
         <div id=h contenteditable>xx<br><div id=e style='height: 9px'></div></div>
         <div id=over style='position: relative; z-index: 1'><p>x</p><b>x</b></div>
+        <div id=turned style='position: relative; z-index: 0; transform: translate(3px, 2px) scale(1.5)'><p>x</p>
+            <div id=inner style='opacity: .5; overflow: hidden; width: 30px'><b>xx</b>
+                <i id=deep style='position: absolute; left: 9px; clip: rect(0 5px 5px 0)'>x</i></div>
+            <div style='position: relative; z-index: -1; clip-path: inset(1px)'>x <s>x</s></div></div>
+        <div style='opacity: .9'><b id=held style='position: absolute; top: 90px; left: 5px'>x</b> xx</div>
         <script>[{}].forEach((change, at) => setTimeout(change, at * 100 + 50))</script>",
         changes.map(|change| format!("() => {{ {change}; document.body.offsetWidth }}")).join(","),
     );

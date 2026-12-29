@@ -1,27 +1,30 @@
 //! What was painted of the parts of a page, each found again by all that it was painted from: a box itself, its lines between two boxes in
-//! them, a drawing, and all boxes or all lines of a span of blocks. `Key` and `Beside` say what makes a part stale, and nothing else does.
+//! them, a drawing, all boxes or all lines of a span of blocks, and a stacking context with all that is in it, as Blink keeps a subsequence of
+//! paint chunks: a picture goes from the root to what changed. `Key` and `Beside` say what makes a part stale, and nothing else does.
 //! A build with asserts paints each part anew all the same and compares the two, so a cause that is forgotten there ends a test.
 //!
-//! Residual. Not covered: a drawing with a pattern or with a `foreignObject`, a box with a scroll bar or with a background that is fixed, and
+//! Residual. Not covered: a context with something in it that scrolls or sticks, is moved by an animation, shows another document, has the caret
+//! or a backdrop, or is out of the flow and held by a box further out; a drawing with a pattern or with a `foreignObject`, a box with a scroll bar or with a background that is fixed, and
 //! a part that is as before in another place of the page, each of which is painted anew; and a span with something in it that floats, is
 //! positioned, is cut or stands in a line, whose boxes are gone over one by one. The next diff builds: spans with groups of their own.
 //! Absence shows as: a page of very many such boxes whose frames cost more the more it has, though little of it changes.
 
-use crate::paint::{Drawing, Has, Held, In, OWN, Page};
+use crate::paint::{Drawing, Has, Held, In, OWN, Page, clip_of, transform_of};
 use crate::selected::{Compared, InLines, Marks, Selected};
 use raster::filter::{Backdrop, Filters};
 use raster::list::{Clip, Group, Node as At, Place, Run, Transform};
-use renderer_base::hash::Seeded;
+use renderer_base::hash::{Numbered, Seeded};
 use renderer_css::style::Style;
 use renderer_dom::Node;
 use renderer_heap::Ref;
 use renderer_layout::fields::{Drawn, Look};
 use renderer_layout::fragment::{Fragment, Point};
-use renderer_layout::order::{Found, Lines, Span, Spans, Unit};
-use renderer_layout::place::Laid;
+use renderer_layout::order::{Began, Found, Lines, Span, Spans, Unit};
+use renderer_layout::place::{Area, Laid};
 use renderer_layout::store::BoxId;
 use renderer_layout::tree::ShownId;
 use renderer_svg::uses::Uses;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -96,6 +99,15 @@ enum By {
         is_contents: bool,
         decorated: Vec<Same<Style>>,
         /// The element whose background is the page's.
+        canvas: Option<Ref<Node>>,
+    },
+    /// The stacking context of a box, or of the inline box of this number in its lines.
+    Context {
+        own: Boxed,
+        shown: ShownId,
+        stamp: u64,
+        part: Option<u32>,
+        decorated: Vec<Same<Style>>,
         canvas: Option<Ref<Node>>,
     },
 }
@@ -202,6 +214,21 @@ impl Key {
     }
 }
 
+impl Key {
+    /// `Boxes::stamp` tells of all that is in it.
+    pub fn context(laid: Laid<'_>, found: &Found, unit: Unit, canvas: Option<Ref<Node>>) -> Key {
+        let by = By::Context {
+            own: Key::boxed(laid, unit),
+            shown: unit.shown,
+            stamp: laid.boxes.stamp(unit.shown(laid).of),
+            part: unit.part.map(|part| part.number()),
+            decorated: decorated(laid, found, unit.decoration),
+            canvas,
+        };
+        Key::new(by, (unit.space, unit.clip))
+    }
+}
+
 /// What a part has beside its key that it was painted from.
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Beside {
@@ -213,6 +240,8 @@ pub(crate) struct Beside {
     pub uses: Uses,
     /// Which lines and elements it has, any of which may be selected otherwise than they were with this.
     pub marks: Marks,
+    /// The window, where something is not in it for being far from that: see `NEAR`.
+    pub window: Option<Area>,
     pub under: Under,
 }
 
@@ -236,16 +265,18 @@ impl Beside {
                 .iter()
                 .all(|(of, part, was)| (page.look)(*of, *part) == *was)
             && self.uses.stand(page.laid)
+            && self.window.is_none_or(|was| was == window(page.laid))
             && !compared.since(&self.under.0).meets(self.marks)
     }
 
     /// Which of it is the same, for who finds that not all is.
-    fn is_same(&self, other: &Beside) -> [bool; 4] {
+    fn is_same(&self, other: &Beside) -> [bool; 5] {
         [
             self.looks == other.looks,
             self.pictured == other.pictured,
             self.uses == other.uses,
             self.marks == other.marks,
+            self.window == other.window,
         ]
     }
 
@@ -255,7 +286,13 @@ impl Beside {
         self.pictured = self.pictured.or(more.pictured);
         self.uses.add(&more.uses);
         self.marks.add(more.marks);
+        self.window = self.window.or(more.window);
     }
+}
+
+/// The window of the page, from the corner of the page.
+pub(crate) fn window(laid: Laid<'_>) -> Area {
+    laid.outside(laid.document()).port
 }
 
 /// What was painted. A node of the list stands for that of its place, or is one of its own, by the number among these.
@@ -277,6 +314,15 @@ const PLACE: u32 = u32::MAX;
 struct Kept {
     beside: Beside,
     made: Made,
+    /// The number of a context, by which what is in it goes on to be kept as long as it is.
+    number: u32,
+}
+
+/// When a part or a context was taken over or painted last, and the number of the context that it was in then, or 0.
+#[derive(Clone, Copy)]
+struct Had {
+    picture: u32,
+    within: u32,
 }
 
 /// Those of a page and its frames, from one picture to the next.
@@ -284,36 +330,71 @@ struct Kept {
 pub struct Parts {
     /// Those of the walks over the boxes.
     pub(crate) spans: Option<Spans>,
-    /// Each with the last picture that had it.
-    all: HashMap<Key, (Arc<Kept>, u32), Seeded>,
+    all: HashMap<Key, (Arc<Kept>, Had), Seeded>,
+    contexts: Numbered<u32, Had>,
+    /// How many contexts had a number.
+    numbered: u32,
     picture: u32,
 }
 
 impl Parts {
-    /// The picture is whole: what it has not is let go.
+    /// The picture is whole: what neither it has nor a context that it has is let go.
     pub fn turn(&mut self) {
-        let own = self.picture;
-        self.all.retain(|_, (_, last)| *last == own);
-        self.picture = own.wrapping_add(1);
-        self.spans.iter_mut().for_each(Spans::turn);
+        let Parts {
+            spans,
+            all,
+            contexts,
+            picture,
+            ..
+        } = self;
+        let own = *picture;
+        let is_had = |number: u32| {
+            let had = |number: &u32| contexts.get(number).copied();
+            let mut around = std::iter::successors(had(&number), |of| had(&of.within));
+            around.any(|of| of.picture == own)
+        };
+        all.retain(|_, (_, had)| had.picture == own || is_had(had.within));
+        spans.iter_mut().for_each(|spans| spans.turn(is_had));
+        let gone: Vec<u32> = contexts.keys().copied().filter(|of| !is_had(*of)).collect();
+        gone.iter().for_each(|of| _ = contexts.remove(of));
+        *picture = own.wrapping_add(1);
     }
 
-    fn get(&mut self, key: &Key, mut is_same: impl FnMut(&Beside) -> bool) -> Option<Arc<Kept>> {
-        let (own, last) = self.all.get_mut(key)?;
+    fn get(
+        &mut self,
+        (key, within): (&Key, u32),
+        mut is_same: impl FnMut(&Beside) -> bool,
+    ) -> Option<Arc<Kept>> {
+        let (own, had) = self.all.get_mut(key)?;
         is_same(&own.beside).then(|| {
-            *last = self.picture;
+            let picture = self.picture;
+            *had = Had { picture, within };
+            if own.number != 0 {
+                self.contexts.insert(own.number, *had);
+            }
             own.clone()
         })
     }
 
-    fn put(&mut self, key: Key, own: Kept) {
-        self.all.insert(key, (Arc::new(own), self.picture));
+    fn put(&mut self, (key, within): (Key, u32), own: Kept) -> Arc<Kept> {
+        let picture = self.picture;
+        let had = Had { picture, within };
+        if own.number != 0 {
+            self.contexts.insert(own.number, had);
+        }
+        let own = Arc::new(own);
+        self.all.insert(key, (own.clone(), had));
+        own
     }
 }
 
 /// A part that is being painted.
 pub(crate) struct Recording {
     key: Key,
+    /// Of a context.
+    began: Option<Began>,
+    /// Its number, or that of the context that it is in.
+    within: u32,
     /// How it was painted before, where that should be the same.
     expected: Option<Arc<Kept>>,
     place: In,
@@ -417,28 +498,73 @@ impl Drawing {
     /// Puts a part there as it was painted before, if it was, and else begins to note what is painted from now on in this place, up to
     /// `ends_part`. Whether it is there.
     pub(crate) fn has_part(&mut self, page: Page<'_>, place: In, key: Key) -> bool {
+        self.has_part_or_begins(page, place, key, None).is_none()
+    }
+
+    /// The same of a stacking context, with how much its walk had found: the number that what is in it is kept by, or none where it is there.
+    pub(crate) fn has_context(
+        &mut self,
+        (page, found): (Page<'_>, &mut Found),
+        unit: Unit,
+    ) -> Option<u32> {
+        // The root has the ground of all the page below it, and what stands in a drawing has a space that this has not.
+        if self.canvas.is_none() || !self.waits.is_empty() {
+            self.recordings.push(None);
+            return Some(0);
+        }
+        let key = Key::context(page.laid, found, unit, self.canvas.flatten());
+        let place = (unit.space, unit.clip);
+        let began = found.begins();
+        let number = self.has_part_or_begins(page, place, key, Some(began));
+        if number.is_none() || number == Some(0) {
+            _ = found.ends(&began);
+        }
+        number
+    }
+
+    fn has_part_or_begins(
+        &mut self,
+        page: Page<'_>,
+        place: In,
+        key: Key,
+        began: Option<Began>,
+    ) -> Option<u32> {
         let is_drawn = self.drawn(place.0.group).is_some();
         let key = Key { is_drawn, ..key };
         // The pieces of a text say one by one how far a filter around them reaches, and so do blocks.
-        if matches!(key.by, By::Text { .. } | By::Span { .. }) && self.is_reached() {
+        if matches!(
+            key.by,
+            By::Text { .. } | By::Span { .. } | By::Context { .. }
+        ) && self.is_reached()
+        {
             self.recordings.push(None);
-            return false;
+            return Some(0);
         }
+        let around = self.recordings.iter().rev().flatten().next();
+        let within = around.map_or(0, |own| own.within);
         let Drawing {
             parts, compared, ..
         } = self;
-        let known = parts.get(&key, |beside| beside.stands(page, compared));
+        let known = parts.get((&key, within), |beside| beside.stands(page, compared));
         let is_checked = cfg!(debug_assertions);
         if let Some(kept) = known.as_ref().filter(|_| !is_checked) {
-            self.put_part(&kept.made, place);
-            self.part_goes_by(|around| around.has(&kept.beside));
-            return true;
+            self.put_part(kept, place);
+            return None;
         }
+        let within = match began {
+            Some(_) => {
+                self.parts.numbered += 1;
+                self.parts.numbered
+            }
+            None => within,
+        };
         self.seal();
         let group = self.drawn(place.0.group);
         let has = group.map(|at| std::mem::replace(&mut self.held[at as usize].has, Has::Nothing));
         self.recordings.push(Some(Recording {
             key,
+            began,
+            within,
             expected: known,
             place,
             starts: self.counts(),
@@ -451,13 +577,20 @@ impl Drawing {
             has_text: std::mem::take(&mut self.has_text),
             gaps: std::mem::take(&mut self.painted.gaps),
         }));
-        false
+        Some(within)
     }
 
-    /// What is painted now goes by this as well, which may be another in the next picture.
-    pub(crate) fn part_goes_by(&mut self, mut more: impl FnMut(&mut Beside)) {
-        let all = self.recordings.iter_mut().flatten();
-        all.for_each(|own| more(&mut own.beside));
+    /// What is painted now goes by this as well, which may be another in the next picture. The parts around have it as this one ends.
+    pub(crate) fn part_goes_by(&mut self, more: impl FnOnce(&mut Beside)) {
+        if let Some(own) = self.recordings.iter_mut().rev().flatten().next() {
+            more(&mut own.beside);
+        }
+    }
+
+    /// Whether nothing but stacking contexts is being painted.
+    pub(crate) fn is_in_contexts(&self) -> bool {
+        let mut all = self.recordings.iter().flatten();
+        all.all(|own| own.began.is_some())
     }
 
     /// It goes by something that no part says.
@@ -468,38 +601,73 @@ impl Drawing {
 
     /// All of the part was painted.
     pub(crate) fn ends_part(&mut self) {
+        self.ends(None);
+    }
+
+    /// The same of a context, of which nothing of what the walk found is left there but as the part has it.
+    pub(crate) fn ends_context(&mut self, laid: Laid<'_>, found: &mut Found) {
+        self.ends(Some((laid, found)));
+    }
+
+    fn ends(&mut self, mut walked: Option<(Laid<'_>, &mut Found)>) {
         let own = self.recordings.pop().expect("a part began");
         let Some(own) = own else {
             return;
         };
         let Recording {
             key,
+            began,
+            within,
             expected,
             place,
             starts,
             beside,
-            is_whole,
+            mut is_whole,
             has,
             has_text,
             gaps,
         } = own;
         self.seal();
         let [transforms, clips, groups, runs] = starts;
+        // What the walk found in a context stands before what no box has.
+        let (mut inner, mut cuts) = (Vec::new(), Vec::new());
+        let mut first = [u32::MAX; 2];
+        if let Some((began, (laid, found))) = began.zip(walked.as_mut()) {
+            is_whole &= found.ends(&began);
+            first = [began.transforms, began.clips].map(|of| of as u32);
+            if is_whole {
+                let gaps = &mut self.painted.gaps;
+                let own = found.transforms[began.transforms..].iter();
+                inner.extend(own.map(|of| transform_of(of, gaps)));
+                cuts.extend(
+                    found.clips[began.clips..]
+                        .iter()
+                        .map(|of| clip_of(*laid, of)),
+                );
+            }
+        }
+        let is_lost = Cell::new(false);
         let around = self.drawn(place.0.group).map(|at| at as usize);
         let made = is_whole.then(|| {
             let base = nodes(place);
+            let counts = [inner.len() as u32, cuts.len() as u32];
             let to = |of: At, kind: usize| {
-                let own = match (of, kind) {
-                    (None, _) => return None,
+                let own = match (of?, kind) {
                     _ if of == base[kind] => return Some(PLACE),
-                    (Some(at), 2) => at,
-                    (Some(at), _) => {
-                        debug_assert!(at & OWN != 0, "it is of the part or of its place");
-                        at & !OWN
+                    (at, 2) => at.checked_sub(groups as u32),
+                    (at, _) if at & OWN != 0 => {
+                        let own = (at & !OWN).checked_sub(starts[kind] as u32);
+                        own.map(|own| own + counts[kind])
                     }
+                    (at, _) => at.checked_sub(first[kind]),
                 };
-                let own = (own as usize).checked_sub(starts[kind]);
-                Some(own.expect("a node of the part begins with it") as u32)
+                debug_assert!(
+                    own.is_some() || began.is_some(),
+                    "a node of a part is of its own or of its place"
+                );
+                // What is in a context may be cut or moved by a box further out, which its key does not say.
+                is_lost.set(is_lost.get() || own.is_none());
+                own
             };
             let list = &self.painted.list;
             let less = |held: &Held| Held {
@@ -510,8 +678,8 @@ impl Drawing {
             let has = around.map_or(Has::Nothing, |at| self.held[at].has);
             Made {
                 runs: list.runs[runs..].to_vec(),
-                transforms: self.transforms[transforms..].to_vec(),
-                clips: self.clips[clips..].to_vec(),
+                transforms: [&inner[..], &self.transforms[transforms..]].concat(),
+                clips: [&cuts[..], &self.clips[clips..]].concat(),
                 groups: all.map(|(of, held)| (of.clone(), less(held))).collect(),
                 has: has.moved(|run| run - runs),
                 has_text: self.has_text,
@@ -519,15 +687,16 @@ impl Drawing {
             }
             .with(&to)
         });
+        let made = made.filter(|_| !is_lost.get());
         let own = around.map(|at| self.held[at].has);
         if let Some((at, has)) = around.zip(has) {
             self.held[at].has = has;
         }
         let has_own_text = std::mem::replace(&mut self.has_text, has_text);
         let own_gaps = std::mem::replace(&mut self.painted.gaps, gaps);
-        if let Some(was) = expected {
+        if let Some(was) = &expected {
             debug_assert!(
-                is_whole && was.beside == beside,
+                made.is_some() && was.beside == beside,
                 "it goes by the same as before: {is_whole}, {:?}",
                 was.beside.is_same(&beside)
             );
@@ -535,27 +704,43 @@ impl Drawing {
                 made.as_ref() == Some(&was.made),
                 "a kept part differs from one painted now: `Key` or `Beside` lacks something that it is painted from"
             );
-            // Such a build has it from there, too.
+        }
+        let outer = self.recordings.iter().rev().flatten().next();
+        let outer = outer.map_or(0, |own| own.within);
+        let kept = expected.or_else(|| {
+            let own = Kept {
+                beside: beside.clone(),
+                made: made?,
+                number: began.map_or(0, |_| within),
+            };
+            Some(self.parts.put((key, outer), own))
+        });
+        // From now on it is there as in the next picture, whose list is the same one then.
+        if let Some(kept) = kept {
             self.transforms.truncate(transforms);
             self.clips.truncate(clips);
             self.held.truncate(groups);
             self.painted.list.groups.truncate(groups);
             self.painted.list.runs.truncate(runs);
-            self.put_part(&was.made, place);
+            if let Some((began, (_, found))) = began.zip(walked) {
+                found.transforms.truncate(began.transforms);
+                found.clips.truncate(began.clips);
+            }
+            self.put_part(&kept, place);
             return;
         }
+        self.part_goes_by(|around| around.has(&beside));
         if let Some((at, own)) = around.zip(own) {
             let held = &mut self.held[at];
             held.has = held.has.and(own);
         }
         self.has_text |= has_own_text;
         self.painted.gaps.extend(own_gaps);
-        if let Some(made) = made {
-            self.parts.put(key, Kept { beside, made });
-        }
     }
 
-    fn put_part(&mut self, made: &Made, place: In) {
+    fn put_part(&mut self, Kept { beside, made, .. }: &Kept, place: In) {
+        self.painted.is_part |= beside.window.is_some();
+        self.part_goes_by(|around| around.has(beside));
         let starts = self.counts();
         let base = nodes(place);
         let to = |of: At, kind: usize| {
