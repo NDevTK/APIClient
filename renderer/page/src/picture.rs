@@ -540,6 +540,14 @@ impl Pages<'_> {
         self.at_root(world, number, shows)?
     }
 
+    /// Whether a document has a frame to come that `asks_frame` would not have come sooner.
+    pub fn has_frame(&mut self, world: &mut World, number: u32) -> bool {
+        self.at_root(world, number, |interpreter, mem| {
+            pace::has_next(interpreter, mem)
+        })
+        .unwrap_or_default()
+    }
+
     /// Has a document have a frame at the next beat. Whether it had none to come.
     pub fn asks_frame(&mut self, world: &mut World, number: u32) -> bool {
         let asks = |interpreter: &mut Interpreter<'_>, mem: &mut Mem| {
