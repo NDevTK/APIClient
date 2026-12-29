@@ -6,7 +6,8 @@
 //   node renderer/idl/idl.mjs --check            # compares, and writes nothing
 //   node renderer/idl/idl.mjs --ask <chrome>     # writes lacks.txt, and names what Chrome has beside the files
 //
-// What a window lacks stands in lacks.txt by its name, what a dedicated worker does behind `worker `, and a shared one behind `shared `.
+// What a window lacks stands in lacks.txt by its name, what a dedicated worker does behind `worker `, a shared one behind `shared `, and a service worker
+// behind `service `.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -66,6 +67,8 @@ const INTERFACES = `
   ChannelSplitterNode
   ChapterInformation
   CharacterData
+  Client
+  Clients
   Clipboard
   ClipboardEvent
   ClipboardItem
@@ -150,7 +153,10 @@ const INTERFACES = `
   EventCounts
   EventSource
   EventTarget
+  ExtendableEvent
+  ExtendableMessageEvent
   External
+  FetchEvent
   File
   FileList
   FileReader
@@ -178,6 +184,7 @@ const INTERFACES = `
   ImageBitmapRenderingContext
   ImageData
   InputEvent
+  InstallEvent
   IntersectionObserver
   IntersectionObserverEntry
   Keyboard
@@ -214,6 +221,7 @@ const INTERFACES = `
   NavigationDestination
   NavigationHistoryEntry
   NavigationPrecommitController
+  NavigationPreloadManager
   NavigationTransition
   Navigator
   NavigatorUAData
@@ -277,6 +285,10 @@ const INTERFACES = `
   ScriptProcessorNode
   SecurityPolicyViolationEvent
   Selection
+  ServiceWorker
+  ServiceWorkerContainer
+  ServiceWorkerGlobalScope
+  ServiceWorkerRegistration
   SharedWorker
   SharedWorkerGlobalScope
   ShadowRoot
@@ -333,6 +345,7 @@ const INTERFACES = `
   WebSocket
   WheelEvent
   Window
+  WindowClient
   Worker
   WorkerGlobalScope
   WorkerLocation
@@ -466,9 +479,9 @@ function exposure(node) {
   if (exposed.rhs.type === "*") return 15;
   return [exposed.rhs.value].flat().reduce((bits, value) => bits | (GLOBALS[value.value ?? value] ?? 0), 0);
 }
-// Without what Chrome lacks. What a dedicated worker lacks a service worker is taken to lack too, as nobody asked one.
-const less = (bits, name) => bits & ~(lacks.has(name) ? 1 : 0) & ~(bits & 2 && lacks.has(`worker ${name}`) ? 10 : 0)
-  & ~(lacks.has(`shared ${name}`) ? 4 : 0);
+// Without what Chrome lacks: what stands before a name in lacks.txt, by the place of the bit.
+const LACKS = ["", "worker ", "shared ", "service "];
+const less = (bits, name) => LACKS.reduce((left, before, i) => lacks.has(before + name) ? left & ~(1 << i) : left, bits);
 const declared = (type, name) => all.filter(node => node.type === type && node.name === name).map(({ node }) => node);
 
 // Interfaces, a parent before what has it.
@@ -795,7 +808,7 @@ if (asked >= 0) {
     const names = of => Reflect.ownKeys(of).filter(name => typeof name === "string");
     const answer = ${JSON.stringify(homes.map(home => home.name))}.map(name => {
       if (!(name in self)) return null;
-      const instance = { Window: self, DedicatedWorkerGlobalScope: self, SharedWorkerGlobalScope: self, Location: self.location, Document: self.document }[name];
+      const instance = { Window: self, DedicatedWorkerGlobalScope: self, SharedWorkerGlobalScope: self, ServiceWorkerGlobalScope: self, Location: self.location, Document: self.document }[name];
       const event = self[name].prototype instanceof Event || name === "Event";
       return [self[name].prototype, instance, event && new Event("x")].filter(Boolean).flatMap(names)
         .concat(names(self[name]).filter(name => !["length", "name", "prototype", "arguments", "caller"].includes(name)));
@@ -805,8 +818,13 @@ if (asked >= 0) {
     ${says}
     const at = says => URL.createObjectURL(new Blob([\`{${says}; \${says} }\`]));
     const worker = new Worker(at("postMessage(answer);")), { port } = new SharedWorker(at("onconnect = event => event.source.postMessage(answer);"));
-    return [answer, ...await Promise.all([worker, port].map(of => new Promise(resolve => { of.onmessage = event => resolve(event.data); })))];`);
-  for (const [i, before] of ["", "worker ", "shared "].entries()) homes.forEach((home, at) => {
+    const hears = of => new Promise(resolve => { of.onmessage = event => resolve(event.data); });
+    const { serviceWorker: container } = navigator, heard = [worker, port, container].map(hears);
+    await container.register("/worker.js");
+    (await container.ready).active.postMessage(0);
+    return [answer, ...await Promise.all(heard)];`,
+    undefined, { "/worker.js": `{${says}; onmessage = event => event.source.postMessage(answer); }` });
+  for (const [i, before] of LACKS.entries()) homes.forEach((home, at) => {
     const bit = 1 << i, all = exposure(home), answer = answers[i][at];
     if (!(all & bit)) return answer && console.log(`${before}${home.name} is there`);
     if (!answer) return attribute(home, "LegacyNoInterfaceObject") || missing.push(before + home.name);

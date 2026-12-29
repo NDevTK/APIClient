@@ -38,6 +38,8 @@ struct Window {
     key: Key,
     /// Where it stands in the entry that its page was loaded again for, until its first document is asked for.
     place: Option<Arc<Place>>,
+    /// Which focus of all it had last, or 0: Blink's `last_focus_time`.
+    looked: u64,
 }
 
 /// What a renderer was told of a window: its name, the origin of the document that it shows, and its opener.
@@ -72,24 +74,39 @@ struct Channel {
     apart: BTreeSet<Id>,
 }
 
-/// A message that goes to a renderer once that reads what it was sent before.
-struct Delivery {
+/// A message that a page posted, whose ports have no owner.
+pub struct Letter {
     /// See `Post::weight`.
     weight: u32,
-    from: (PageId, Id),
-    to: Id,
+    by: PageId,
     stamp: Stamp,
     value: Bytes<LONGEST>,
     ports: Vec<End>,
 }
 
+/// One that goes to a renderer once that reads what it was sent before. What goes to several is done with once the last has it.
+struct Delivery {
+    to: Whither,
+    letter: Arc<Letter>,
+}
+
+enum Whither {
+    /// From one window to another.
+    Window([Id; 2]),
+    /// As the zone found it: `Solving::brings_letter`.
+    Is(From),
+}
+
 impl Channel {
-    /// One of what this window posted waits no more.
-    fn spoke(&mut self, id: Id) {
-        let count = self.speaks.get_mut(&id).expect("it posted one");
+    /// One of what a window posted waits no more.
+    fn spoke(&mut self, to: &Whither) {
+        let Whither::Window([id, _]) = to else {
+            return;
+        };
+        let count = self.speaks.get_mut(id).expect("it posted one");
         *count -= 1;
         if *count == 0 {
-            self.speaks.remove(&id);
+            self.speaks.remove(id);
         }
     }
 }
@@ -115,6 +132,7 @@ pub struct Windows {
     last: u64,
     /// HTML §6.6.2: the window that has the focus among those in an outermost one, which has it itself where nothing is said.
     focused: BTreeMap<Id, Id>,
+    looks: u64,
     /// The roots of pages whose windows are gone, each by its number there.
     gone: Vec<(PageId, Navigable)>,
     pub ports: Ports,
@@ -173,6 +191,7 @@ impl Windows {
             opener: None,
             key: Key::default(),
             place: None,
+            looked: 0,
         };
         self.all.insert(id, window);
         self.is_shown(id, shown);
@@ -440,16 +459,8 @@ impl Windows {
     /// The renderer of the page is told nothing any more. Who posted to it learns that this went on, and what the page posted waits yet.
     pub fn forgets(&mut self, page: PageId) {
         let posts = self.channels.remove(&page).map(|of| of.posts);
-        for Delivery {
-            from,
-            weight,
-            ports,
-            ..
-        } in posts.unwrap_or_default()
-        {
-            self.waits.is_done(from.0, weight);
-            self.ports.owed.push((from.0, weight));
-            self.ports.drops(ports);
+        for Delivery { letter, .. } in posts.unwrap_or_default() {
+            self.lets_go(letter);
         }
         self.ports.closes(page);
         self.waits.leaves(page);
@@ -751,10 +762,10 @@ impl Windows {
     /// Has the windows that have the most of what pages posted that are gone have none of that, until it is no more than there may be. All of it is
     /// weighed once, and as much goes as has to come before it is weighed again.
     fn drops_gone(&mut self) {
-        let is_gone = |waits: &Waits, of: &Delivery| waits.is_gone(of.from.0);
+        let is_gone = |waits: &Waits, of: &Delivery| waits.is_gone(of.letter.by);
         let of = |channel: &Channel| -> u64 {
             let gone = channel.posts.iter().filter(|of| is_gone(&self.waits, of));
-            gone.map(|of| u64::from(of.weight)).sum()
+            gone.map(|of| u64::from(of.letter.weight)).sum()
         };
         let mut all = Vec::from_iter(self.channels.iter().map(|(id, channel)| (of(channel), *id)));
         all.sort_unstable();
@@ -768,9 +779,11 @@ impl Windows {
                     channel.posts.push_back(post);
                     continue;
                 }
-                self.waits.is_done(post.from.0, post.weight);
-                channel.spoke(post.from.1);
-                self.ports.drops(post.ports);
+                channel.spoke(&post.to);
+                if let Some(letter) = Arc::into_inner(post.letter) {
+                    self.waits.is_done(letter.by, letter.weight);
+                    self.ports.drops(letter.ports);
+                }
             }
         }
     }
@@ -778,20 +791,68 @@ impl Windows {
     /// Nobody is to have this message of the page, nor the ports that it took along.
     pub fn refuses(&mut self, page: PageId, post: &Post) {
         let ports = self.ports.go(page, &post.ports);
-        let weight = Post::weight(post.value.len(), post.ports.len());
-        self.ports.owed.push((page, weight));
+        self.ports.owed.push((page, post.weighs()));
         self.ports.drops(ports);
+    }
+
+    /// Takes a message of this page that goes to no window and to no port. `hears`: the page that is to have it, where it is for one.
+    pub fn letter(
+        &mut self,
+        page: PageId,
+        post: Post,
+        (hears, is_acted): (Option<PageId>, bool),
+    ) -> Letter {
+        let weight = post.weighs();
+        let ports = self.ports.go(page, &post.ports);
+        let own = self.channels.get(&page).map(|of| of.origin.clone());
+        let own = (own.unwrap_or(Str::cut("null")), is_acted);
+        let stamp = self.exchange.posts((page, hears), post.came, own);
+        self.waits.adds(page, weight);
+        Letter {
+            weight,
+            by: page,
+            stamp,
+            value: post.value,
+            ports,
+        }
+    }
+
+    /// These pages are to have it, each as from here. One that goes to none is gone.
+    pub fn delivers(&mut self, letter: Letter, to: Vec<(PageId, From)>) {
+        debug_assert!(
+            to.len() < 2 || letter.ports.is_empty(),
+            "a port goes to one who owns it"
+        );
+        let letter = Arc::new(letter);
+        for (page, from) in to {
+            if let Some(channel) = self.channels.get_mut(&page) {
+                channel.posts.push_back(Delivery {
+                    to: Whither::Is(from),
+                    letter: letter.clone(),
+                });
+            }
+        }
+        self.lets_go(letter);
+    }
+
+    /// One of those who were to have it has none of it, or is not the last.
+    fn lets_go(&mut self, letter: Arc<Letter>) {
+        if let Some(letter) = Arc::into_inner(letter) {
+            self.waits.is_done(letter.by, letter.weight);
+            self.ports.owed.push((letter.by, letter.weight));
+            self.ports.drops(letter.ports);
+        }
     }
 
     /// Takes a message of a document of this page. One that is for no window, or for no such origin, nobody is to have.
     pub fn posts(&mut self, page: PageId, post: Post, is_acted: bool) {
+        let weight = post.weighs();
         let Post {
             to,
             ports,
             value,
             came,
         } = post;
-        let weight = Post::weight(value.len(), ports.len());
         let ports = self.ports.go(page, &ports);
         let own = self.channels.get(&page).map(|of| of.origin.clone());
         let own = (own.unwrap_or(Str::cut("null")), is_acted);
@@ -804,6 +865,9 @@ impl Windows {
                     .posts((page, port), (weight, stamp), value, ports);
             }
             To::Window { from, to, target } => (from, to, target),
+            To::Worker { .. } | To::Client { .. } | To::Channel { .. } => {
+                unreachable!("`letter` takes these")
+            }
         };
         let is_its = |id: &Id| self.all.get(id).is_some_and(|of| of.shown == Some(page));
         let from = self.of(page, from).filter(is_its);
@@ -824,12 +888,14 @@ impl Windows {
         *channel.speaks.entry(from).or_default() += 1;
         self.waits.adds(page, weight);
         channel.posts.push_back(Delivery {
-            weight,
-            from: (page, from),
-            to,
-            stamp,
-            value,
-            ports,
+            to: Whither::Window([from, to]),
+            letter: Arc::new(Letter {
+                weight,
+                by: page,
+                stamp,
+                value,
+                ports,
+            }),
         });
     }
 
@@ -863,18 +929,25 @@ impl Windows {
         let Some(delivery) = channel.posts.pop_front() else {
             return self.next_of_port(page);
         };
-        self.waits.is_done(delivery.from.0, delivery.weight);
-        channel.spoke(delivery.from.1);
-        let number = |id| channel.numbers.get(&id).copied();
-        // One that is gone by now is no window there.
-        let none = Navigable(u32::MAX);
-        let from = From::Window {
-            from: number(delivery.from.1).unwrap_or(none),
-            to: number(delivery.to).unwrap_or(none),
+        channel.spoke(&delivery.to);
+        let from = match delivery.to {
+            // One that is gone by now is no window there.
+            Whither::Window(all) => {
+                let number = |id| channel.numbers.get(&id).copied();
+                let [from, to] = all.map(|id| number(id).unwrap_or(Navigable(u32::MAX)));
+                From::Window { from, to }
+            }
+            Whither::Is(from) => from,
         };
-        let (value, stamp) = (delivery.value, delivery.stamp);
-        self.ports.owed.push((delivery.from.0, delivery.weight));
-        let ports = self.ports.gives(page, delivery.ports);
+        let (value, stamp, ends) = match Arc::try_unwrap(delivery.letter) {
+            Ok(letter) => {
+                self.waits.is_done(letter.by, letter.weight);
+                self.ports.owed.push((letter.by, letter.weight));
+                (letter.value, letter.stamp, letter.ports)
+            }
+            Err(letter) => (letter.value.clone(), letter.stamp.clone(), Vec::new()),
+        };
+        let ports = self.ports.gives(page, ends);
         Some(self.brings(page, from, (value, ports), stamp))
     }
 
@@ -1011,12 +1084,25 @@ impl Windows {
             return;
         };
         self.focused.insert(self.outermost(id), id);
+        self.is_looked_at(id);
         for of in self.pages(id) {
             let channel = self.channels.get_mut(&of).expect("a page that shows one");
             // Who says it hears of none that was before. What another lost by one that nobody told it of yet it lost all the same.
             let is_left = is_left || channel.focus.is_some_and(|(_, is_left)| is_left);
             channel.focus = (of != page).then_some((id, is_left));
         }
+    }
+
+    fn is_looked_at(&mut self, id: Id) {
+        self.looks += 1;
+        if let Some(of) = self.all.get_mut(&id) {
+            of.looked = self.looks;
+        }
+    }
+
+    /// Which focus of all this window had last: the greater the later, and 0 for none.
+    pub fn looked(&self, id: Id) -> u64 {
+        self.all.get(&id).map_or(0, |of| of.looked)
     }
 
     fn focus_of(&self, tab: Id) -> Id {
@@ -1027,10 +1113,21 @@ impl Windows {
     /// This tab stands before the person now, and the window in it that has the focus has it among those of all tabs in its group.
     pub fn comes_to_front(&mut self, tab: Id) {
         let focus = self.focus_of(tab);
+        self.is_looked_at(focus);
         for page in self.pages(tab) {
             let channel = self.channels.get_mut(&page).expect("a page that shows one");
             channel.focus = Some((focus, false));
         }
+    }
+
+    pub fn is_tab(&self, id: Id) -> bool {
+        self.all[&id].around.is_none()
+    }
+
+    /// Whether this window has the focus of its tab, or one in it.
+    pub fn has_focus(&self, id: Id) -> bool {
+        let focus = self.focus_of(self.outermost(id));
+        self.way(focus).any(|of| of == id)
     }
 
     /// The page whose renderer has the document that has the focus in this tab, and the number of its window there.
@@ -1524,5 +1621,52 @@ mod tests {
         assert!(from(posted.from));
         assert_eq!(windows.news(pages[1]), [Change::Leaves { window }]);
         assert!(windows.is_alone(top));
+    }
+
+    /// What goes to several is one letter: its room is given back to who posted it once the last has it, or is gone.
+    #[test]
+    fn a_letter_to_several_is_done_with_once() {
+        let (mut windows, pages) = tab();
+        let name = Str::cut("one");
+        let from = Navigable::OWN;
+        let letter = |windows: &mut Windows, to: &[PageId]| {
+            let to_channel = Post {
+                to: To::Channel {
+                    from,
+                    name: name.clone(),
+                },
+                ..post(from, from, "*")
+            };
+            let weight = to_channel.weighs();
+            assert_eq!(weight, Post::weight(3 + 3, 0));
+            let letter = windows.letter(pages[0], to_channel, (None, false));
+            let as_from = |page: &PageId| {
+                let name = name.clone();
+                (*page, From::Channel { to: from, name })
+            };
+            windows.delivers(letter, to.iter().map(as_from).collect());
+            weight
+        };
+        let owed = |windows: &mut Windows| std::mem::take(&mut windows.ports.owed);
+        let hears = |windows: &mut Windows, page| {
+            let next = windows.next(page);
+            let Some(Goes::Message(posted)) = next else {
+                panic!("a message comes");
+            };
+            assert_eq!((posted.origin, &posted.value[..]), (origin(A), &b"abc"[..]));
+            assert!(matches!(posted.from, From::Channel { .. }));
+        };
+        let weight = letter(&mut windows, &pages[1..]);
+        assert_eq!(windows.waiting(), pages[1..]);
+        hears(&mut windows, pages[2]);
+        assert_eq!(owed(&mut windows), []);
+        hears(&mut windows, pages[1]);
+        assert_eq!(owed(&mut windows), [(pages[0], weight)]);
+        letter(&mut windows, &[]);
+        assert_eq!(owed(&mut windows), [(pages[0], weight)]);
+        letter(&mut windows, &pages[1..]);
+        hears(&mut windows, pages[1]);
+        windows.forgets(pages[2]);
+        assert_eq!(owed(&mut windows), [(pages[0], weight)]);
     }
 }
