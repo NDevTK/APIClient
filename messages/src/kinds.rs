@@ -67,7 +67,7 @@ choice! {
             /// With the last: how long all of them were before their codings.
             length: u64,
         } = 2,
-        /// A document that rests goes on for as much work.
+        /// A document that rests goes on for as much work. With none it rests again as soon as it has given back what is beyond `memory`.
         Solve {
             document: Document,
             work: u32,
