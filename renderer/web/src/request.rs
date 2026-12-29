@@ -531,6 +531,8 @@ pub struct Aim {
     pub is_of_form: bool,
     /// The person followed a link by it.
     pub is_of_link: bool,
+    /// What the container that sent its frame there forbade the document then, where one did.
+    pub sandbox: Option<Flags>,
 }
 
 impl Aim {
@@ -546,6 +548,8 @@ impl Aim {
             Value::int(self.stands as i32),
             Value::boolean(self.is_of_form),
             Value::boolean(self.is_of_link),
+            self.sandbox
+                .map_or(Value::NULL, |of| Value::number(u32::from(of).into())),
         ];
         let bounds = self.popup.into_iter().flat_map(|of| {
             let size = of.size.map(f64::from);
@@ -575,11 +579,11 @@ impl Aim {
                 1 => Disposition::Behind,
                 _ => Disposition::Window,
             },
-            popup: cells.get(mem, 9).map(|_| {
+            popup: cells.get(mem, 10).map(|_| {
                 let side = |i| at(i).as_number().expect("a side of a window");
                 Bounds {
-                    at: [9, 10].map(|i| side(i) as i32),
-                    size: [11, 12].map(|i| side(i) as u32),
+                    at: [10, 11].map(|i| side(i) as i32),
+                    size: [12, 13].map(|i| side(i) as u32),
                 }
             }),
             policy: text(at(3)),
@@ -587,6 +591,7 @@ impl Aim {
             other: at(5).as_number().expect("the number of a window") as u32,
             is_of_form: at(7) == Value::TRUE,
             is_of_link: at(8) == Value::TRUE,
+            sandbox: at(9).as_number().map(|of| Flags::held(of as u32)),
         };
         referrer::of_aim(mem, r, aim)
     }
@@ -1001,19 +1006,20 @@ pub fn is_told(mem: &Mem, r: Ref<Request>) -> bool {
 /// network error, or none for another scheme.
 fn here(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Option<Value> {
     let of = mem.get(r);
-    let (purpose, method) = (of.purpose(), of.method);
+    let (purpose, has_body) = (of.purpose(), of.body != Value::NULL);
+    let is_get = text::whole(interpreter.store, mem, of.method).to_string() == "GET";
     let address = text::whole(interpreter.store, mem, of.address).to_string();
     let (is_blob, is_data) = (address.starts_with("blob:"), address.starts_with("data:"));
-    // The document of a `data:` address has an origin of its own, and so is none for a frame here.
+    // The document of a `data:` address has an origin of its own, and so is none for a frame here. Nor is one that goes with its bytes.
+    let is_far = is_data || has_body && is_get;
     let is_away =
-        matches!(purpose, Use::Navigation | Use::FrameLoads) || purpose == Use::Frame && is_data;
+        matches!(purpose, Use::Navigation | Use::FrameLoads) || purpose == Use::Frame && is_far;
     let is_image = matches!(purpose, Use::Image | Use::LazyImage);
     let own = is_image.then(|| picture_document::reply(interpreter, mem, r));
     let own = own.flatten();
     if own.is_none() && !(is_blob || is_data) || is_away {
         return None;
     }
-    let is_get = text::whole(interpreter.store, mem, method).to_string() == "GET";
     let reply = match is_blob {
         _ if own.is_some() => own,
         true => blob::reply(interpreter, mem, &address).filter(|_| is_get),
@@ -1593,6 +1599,8 @@ pub enum Client {
     Blob,
     /// A worker whose origin is no one else's.
     Data,
+    /// The document of a frame at such an address as that of `Blob`.
+    Frame,
 }
 
 /// The words of a directive that judges an address behind a redirect: see `csp::Guard`.
@@ -1674,11 +1682,10 @@ impl FrameOf {
         };
         let aim = Aim::of(store, mem, r);
         let frame = frames::of_element(interpreter, mem, element);
-        let given = |frame| frames::given(interpreter, mem, frame);
         FrameOf {
             window: frame.map_or(0, |frame| mem.get(frame).number),
             name: aim.window,
-            sandbox: frame.map_or(Flags::NONE, given),
+            sandbox: frame.map_or(Flags::NONE, |frame| frames::next_flags(mem, frame)),
             allow: attribute("allow").unwrap_or_default(),
             allows_full_screen: attribute("allowfullscreen").is_some(),
             declared: match frame.map_or(Value::HOLE, |frame| mem.get(frame).declared) {
@@ -1764,8 +1771,11 @@ impl Sent {
             integrity: text(of.integrity),
             keepalive: of.keepalive != 0,
             document: of.document,
-            client: worker::of_realm(mem, asker)
-                .map_or(Client::Itself, |r| worker::client(store, mem, r)),
+            client: match worker::of_realm(mem, asker) {
+                Some(r) => worker::client(store, mem, r),
+                None if window::is_of_blob(interpreter, mem, asker) => Client::Frame,
+                None => Client::Itself,
+            },
             frame: (of.purpose() == Use::Frame).then(|| FrameOf::of(interpreter, mem, r)),
             loads: match of.purpose() {
                 Use::FrameLoads => of.number,
