@@ -1,13 +1,9 @@
 //! HTML §7.1.5 Sandboxing: the "sandboxing flag set" of a document, by the words of all sandboxes around it. The renderer keeps the document
 //! from what they forbid, and the zone judges by the same rule what leaves the renderer.
 //!
-//! Residual. Not covered: a window with the sandbox of a page that opens it, so a document in one without `allow-popups-to-escape-sandbox` opens
-//! none. The next diff builds: the flags of such a window, which a tab's documents have then. Absence shows as: a pop-up of a sandboxed page that
-//! does not come.
-//!
-//! Residual. Not covered: the flags of pointer lock, of the Presentation API, of storage access and of custom protocols, since none of these is
-//! built. The next diff builds: each with the first of them, asked where the request comes in. Absence shows as: a word of `sandbox` in
-//! `renderer/web/src/tokens.rs` that `Flags::of` does not know.
+//! Residual. Not covered: the flags that are none of `Flags`, and a window with the sandbox of a page that opens it, so a document in one without
+//! `allow-popups-to-escape-sandbox` opens none. The next diff builds: the flags of such a window, which a tab's documents have then. Absence shows
+//! as: a pop-up of a sandboxed page that does not come.
 
 use crate::Policy;
 
@@ -36,7 +32,6 @@ impl Flags {
     const PROPAGATES: u32 = 1 << 9;
     const MODALS: u32 = 1 << 7;
     const DOWNLOADS: u32 = 1 << 8;
-    const ORIENTATION: u32 = 1 << 10;
 
     /// "Parse a sandboxing directive": those that these words leave set, or none where there is no sandbox.
     pub fn of(words: Option<&str>) -> Flags {
@@ -56,7 +51,6 @@ impl Flags {
             ("allow-popups-to-escape-sandbox", Flags::PROPAGATES),
             ("allow-modals", Flags::MODALS),
             ("allow-downloads", Flags::DOWNLOADS),
-            ("allow-orientation-lock", Flags::ORIENTATION),
         ];
         let kept = kept.into_iter().filter(|(word, _)| !allows(words, word));
         let kept = kept.map(|(_, flag)| flag);
@@ -129,17 +123,13 @@ impl Flags {
         !self.has(Flags::POPUPS)
     }
 
-    /// Whether its `alert()` is shown, and whether the person is asked as it is left.
+    /// Whether its `alert()` is shown.
     pub fn may_show_dialogs(self) -> bool {
         !self.has(Flags::MODALS)
     }
 
     pub fn may_download(self) -> bool {
         !self.has(Flags::DOWNLOADS)
-    }
-
-    pub fn may_lock_orientation(self) -> bool {
-        !self.has(Flags::ORIENTATION)
     }
 }
 
@@ -167,7 +157,6 @@ mod tests {
         assert!(!all.may_submit() && !all.may_open() && !all.may_show_dialogs());
         assert!(of("allow-forms").may_submit() && of("allow-popups").may_open());
         assert!(of("allow-modals").may_show_dialogs() && of("allow-downloads").may_download());
-        assert!(of("allow-orientation-lock").may_lock_orientation() && !all.may_lock_orientation());
         let opens = of("allow-popups");
         assert!(!opens.may_open_free() && opens.may_go_beside(true) && !opens.may_go_beside(false));
         assert!(of("allow-popups allow-popups-to-escape-sandbox").may_open_free());

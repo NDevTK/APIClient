@@ -2,7 +2,7 @@
 <body>
 <script>/*print*/</script>
 <script>
-// What a document does without a script: a refresh by an element, one by a header, an autofocus and an autoplay.
+// What a document does without a script: a refresh by an element, one by a header, and an autofocus.
 const loads = {};
 const says = of => `${of.contentDocument.location.pathname.replace(/^.*\//, '')} ${of.contentDocument.activeElement?.localName}`;
 const add = (id, sandbox, how) => {
@@ -19,8 +19,6 @@ for (const [name, sandbox] of [['free', null], ['held', 'allow-same-origin'], ['
   add(`${name}, by a header`, sandbox, { src: 'refreshes.html' });
   const of = add(`${name}, the focus`, sandbox, { srcdoc: focus });
   loads[of.id].of = of;
-  // It plays once it is in view.
-  add(`${name}, a video`, sandbox, { srcdoc: '<!doctype html><video autoplay muted src=green.webm></video>', style: 'position: fixed; left: 0; top: 0' });
 }
 // An element that goes to another document once its own had it: the document where it is as it comes decides.
 const from = add('from a sandbox', 'allow-same-origin', { srcdoc: refresh }), to = add('to a free one', null, { srcdoc: '<!doctype html><p>x' });
@@ -35,7 +33,6 @@ addEventListener('load', () => {
   held.contentDocument.body.append(one);
   setTimeout(() => {
     for (const [id, all] of Object.entries(loads)) print(`${id}: ${all.join(', ')}${all.of ? `; then ${says(all.of)}` : ''}`);
-    for (const of of document.querySelectorAll('iframe')) for (const v of of.contentDocument.querySelectorAll('video')) print(`${of.id}: ${v.currentTime > 0 ? 'played' : 'held'}, ready ${v.readyState}`);
   }, 700);
 });
 </script>

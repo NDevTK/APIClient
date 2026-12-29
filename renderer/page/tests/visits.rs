@@ -609,14 +609,6 @@ fn a_page_is_asked_before_it_goes() {
             "document.documentElement.append(document.createElement('iframe')); frames[0].onbeforeunload = function () { return 'x'; }",
             true,
         ),
-        (
-            "var f = document.createElement('iframe'); f.sandbox = 'allow-same-origin allow-scripts'; document.documentElement.append(f); frames[0].onbeforeunload = function () { return 'x'; }",
-            false,
-        ),
-        (
-            "var f = document.createElement('iframe'); f.sandbox = 'allow-same-origin allow-modals'; document.documentElement.append(f); frames[0].addEventListener('beforeunload', function (e) { e.preventDefault(); })",
-            true,
-        ),
         // Nothing is said by a dialog then.
         (
             "onbeforeunload = function () { return confirm('?') ? 'x' : undefined; }",

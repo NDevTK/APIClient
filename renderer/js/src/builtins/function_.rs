@@ -1,9 +1,10 @@
 //! ECMAScript §20.2 Function Objects.
 
-use crate::builtins::{Home, Native, Role, now, steps, tail};
-use crate::call::Args;
+use crate::builtins::{Home, Native, Role, now, passing, steps, tail};
+use crate::call::{Args, Invoke};
 use crate::convert::{Unary, integer};
 use crate::environment;
+use crate::interpret::Interpreter;
 use crate::machine::native::{self, A, B, NEW_TARGET, OWN, THIS};
 use crate::machine::{Early, Machine, Next, Step};
 use crate::need;
@@ -14,12 +15,12 @@ use crate::realm::Intrinsic::{self, FunctionPrototype as PROTOTYPE, *};
 use crate::store::{CONFIGURABLE, Name};
 use crate::text;
 use crate::trace::{self, Of};
-use crate::unknown::as_unknown;
+use crate::unknown::{self, as_unknown};
 use renderer_compile::compiler;
 use renderer_content::code::Form;
 use renderer_content::source::{Around, Entry, Site};
 use renderer_content::tree::FunctionKind;
-use renderer_heap::{List, Ref, Value};
+use renderer_heap::{List, Mem, Ref, Value};
 use std::sync::Arc;
 
 /// What Chrome says of the two properties, and of `callee`, where they are not to be read.
@@ -92,9 +93,9 @@ pub const NATIVES: &[Native] = &[
         }
     })
     .is(Intrinsic::Eval),
-    steps(PROTOTYPE, "apply", 2, 1, apply),
+    passing(PROTOTYPE, "apply", 2, apply_passes, 1, apply),
     steps(PROTOTYPE, "bind", 1, 3, bind),
-    steps(PROTOTYPE, "call", 1, 0, call),
+    passing(PROTOTYPE, "call", 1, call_passes, 0, call),
     now(PROTOTYPE, "toString", 0, to_text),
     steps(PROTOTYPE, "arguments", 0, 1, |s| {
         activation(s, Of::Arguments)
@@ -116,7 +117,8 @@ pub const NATIVES: &[Native] = &[
         0 => s.run(Machine::HasInstance, [s.at(THIS), s.at(A)], OWN, 1),
         _ => Next::Return(s.at(OWN)),
     })
-    .role(Role::Fixed(0)),
+    .role(Role::Fixed(0))
+    .is(HasInstance),
 ];
 
 /// What asks `Tables::may_compile`: §19.2.1.2 HostEnsureCanCompileStrings has the "compilationType" of the first two.
@@ -433,6 +435,55 @@ fn called(s: &mut Step<'_, '_>) -> Early<Value> {
     Err(s.type_error(&format!(
         "{name} was called on {v}, which is {kind} and not a function"
     )))
+}
+
+/// What `call` and `apply` call, where that is no unknown, and an argument of theirs as the function gets it.
+fn passed(mem: &Mem, of: &Invoke) -> Option<Value> {
+    operate::is_callable(mem, of.this).then_some(of.this)
+}
+
+fn as_known(mem: &Mem, v: Value) -> Value {
+    unknown::known(mem, v).unwrap_or(v)
+}
+
+/// `call` where it is told what to call.
+fn call_passes(_: &mut Interpreter<'_>, mem: &mut Mem, of: &Invoke) -> Option<Invoke> {
+    let callee = passed(mem, of)?;
+    let mut buffer = Vec::new();
+    let mut given = of.arguments.slice(mem, &mut buffer).iter();
+    let this = as_known(mem, given.next().copied().unwrap_or(Value::UNDEFINED));
+    let given: Vec<Value> = given.map(|v| as_known(mem, *v)).collect();
+    Some(Invoke {
+        callee,
+        this,
+        new_target: Value::UNDEFINED,
+        arguments: Args::of_slice(mem, &given),
+    })
+}
+
+/// `apply` of few arguments, whose object gives them without code of the page.
+fn apply_passes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, of: &Invoke) -> Option<Invoke> {
+    const MOST: i32 = 64;
+    let callee = passed(mem, of)?;
+    let mut buffer = Vec::new();
+    let given = of.arguments.slice(mem, &mut buffer);
+    let [this, from] = [0, 1].map(|i| given.get(i).copied().unwrap_or(Value::UNDEFINED));
+    let mut given = Vec::new();
+    if !matches!(from, Value::UNDEFINED | Value::NULL) {
+        let r = from.as_object()?;
+        let length = interpreter
+            .read_now(mem, r, Key::Name(Name::LENGTH))?
+            .as_int()?;
+        for i in 0..Some(length).filter(|length| *length <= MOST)? {
+            given.push(interpreter.read_now(mem, r, Key::Index(i as u32))?);
+        }
+    }
+    Some(Invoke {
+        callee,
+        this: as_known(mem, this),
+        new_target: Value::UNDEFINED,
+        arguments: Args::of_slice(mem, &given),
+    })
 }
 
 /// §20.2.3.1 Function.prototype.apply ( thisArg, argArray ).

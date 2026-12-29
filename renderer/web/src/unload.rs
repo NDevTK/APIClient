@@ -41,8 +41,7 @@ pub fn ask(s: &mut Step<'_, '_>) -> Next {
         1 => {
             let said = event::return_value(s.mem, s.object(EVENT));
             let is_asked = text::len(store, s.mem, said) > 0 || s.at(GOT) != Value::TRUE;
-            let may = frames::flags(s.interpreter, s.mem).may_show_dialogs();
-            let is_asked = is_asked && may && window::is_touched(s.interpreter, s.mem);
+            let is_asked = is_asked && window::is_touched(s.interpreter, s.mem);
             s.set(IS_ASKED, Value::boolean(is_asked));
             let rest = inner(s);
             s.set(REST, rest);

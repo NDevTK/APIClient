@@ -1,0 +1,99 @@
+isArray: [true,false,true,false,false,true,false]
+isArray of a proxy that was revoked: TypeError: Cannot perform 'IsArray' on a proxy that has been revoked
+instanceof: [true,false,false,false,false,true,true,true,false,true,true]
+instanceof an object: TypeError: Right-hand side of 'instanceof' is not callable
+instanceof undefined: TypeError: Right-hand side of 'instanceof' is not an object
+instanceof an arrow: TypeError: Function has non-object prototype 'undefined' in instanceof check
+a value instanceof an arrow: false
+instanceof what has no prototype: TypeError: Function has non-object prototype '1' in instanceof check
+instanceof of a getter: false
+
+instanceof what a proxy is of: true
+getPrototypeOf
+instanceof by a method of its own: true
+own
+call: [[undefined],[1],[1,2,3,4,5,6,7],[1,2],[8,9,2]]
+call of a call: [1,2]
+call of nothing: TypeError: Function.prototype.call was called on 1, which is a number and not a function
+call of a class: TypeError: Class constructor A cannot be invoked without 'new'
+call in new: TypeError: f.call is not a constructor
+apply: [[1],[1],[1],[1,1,2,3],[1,1,undefined,3],[1,undefined,b]]
+apply of a text: TypeError: CreateListFromArrayLike called on non-object
+apply of arguments: [{},6,7]
+apply of arguments that are parameters: [7,9,7]
+apply of a length that is none: [0,2,1,0,0]
+apply of many: [63,64,65,1000]
+apply of a getter: [1,a,b]
+length 0
+apply of a proxy: [1,1,2,3]
+get length get 0 get 1 get 2
+apply that throws: RangeError: no
+bound, called: [3,4,[1,2],[object Number]]
+String: [,1,a,null,undefined,0,12345678901234567890,Symbol(s),1,2,x,object,true,1e+21]
+toString
+String of a value that says none: TypeError: Cannot convert object to primitive value
+Number: [0,12,31,NaN,3,0,NaN,1,0,5,7,object,-0]
+valueOf
+Number of a symbol: TypeError: Cannot convert a Symbol value to a number
+Object: [true,true,object,true,true,true,true,true,5]
+toString: [[object Undefined],[object Null],[object Number],[object String],[object Boolean],[object BigInt],[object Symbol],[object Object],[object Array],[object Function],[object Error],[object Date],[object RegExp],[object T],[object Object],[object G],[object Array],[object Function],[object Map],[object Number],[object String],[object Boolean],[object BigInt],[object Arguments],[object Object],[object Math],[object JSON],[object GeneratorFunction],[object Uint8Array]]
+tag get Symbol(Symbol.toStringTag)
+iterators: [[1,2,3,true,true],[[0,1],[1,undefined],[2,3],true,true],[0,1,2,true,true],[true,true],[a,undefined,true,true],[[0,a],[1,b],true,true],[[0,0],[1,0],true,true]]
+an iterator whose array grows: [{value:1,done:false},{value:2,done:false},{value:undefined,done:true},{value:undefined,done:true}]
+an iterator of a getter: [a,undefined,true,true]
+length 0 length length
+an iterator's next of another: TypeError: Method Array Iterator.prototype.next called on incompatible receiver #<Object>
+an iterator of nothing: TypeError: Cannot convert undefined or null to object
+slice: [[1,2,3],[2,3],[2],[],[2,3],[1,2,3],[1,2,3],[1,2,3],[1,2,3]]
+slice of holes: [3,false,[1,undefined,3]]
+slice of others: [[b,c],[1,2],2,[3]]
+get slice get length get constructor get 2
+slice of a class of its own: [true,[2,3]]
+slice of a constructor of its own: {0:2,length:1}
+made 1
+slice with an argument that does something: [1,undefined,undefined]
+concat: [[1,2,3],[1,2,3,4,5,[6],ab],4,false,[2],1,2,[undefined,null,undefined]]
+concat of a proxy: [0,1,2,3]
+get Symbol(Symbol.isConcatSpreadable) get length get 0 get 1 get 2
+concat of many: [65,400]
+concat of a class of its own: true
+with an element above: [[1,above,3],[1,above,3],[0,1,above,3],[1,above,3,true,true]]
+Map and Set: [0,0,1,2,0,true,[object Set]]
+Map without new: TypeError: Constructor Map requires 'new'
+Set of no iterable: TypeError: number 1 is not iterable (cannot read property Symbol(Symbol.iterator))
+a Map with a set of its own: [1,0]
+set
+startsWith: [true,true,true,true,false,true,true,true,true]
+endsWith: [true,true,true,false,true,false]
+includes: [true,false,true,false,true]
+startsWith a pattern: TypeError: First argument to String.prototype.startsWith must not be a regular expression
+startsWith what is no pattern: true
+startsWith of a number: true
+startsWith of nothing: TypeError: String.prototype.startsWith called on null or undefined
+replace: [xba,xbx,aaba,aba,acbc,aX1bX3,-a-a-a-,-😀-,ab,ab]
+split: [[a,b,c],[a,b],[a,b,],[a,b,c],[abc],[a,,,b],[ab,3]]
+match and search: [[b,b],1,null,1,-1,a!]
+replace of nothing: TypeError: String.prototype.replace called on null or undefined
+replace by what is no function: TypeError: number 1 is not a function
+flags: [dgimsuy,v,,gy,]
+flags of a getter of its own: [,ba]
+test and exec: [true,2,true,4,false,0,true,2,1,2,null,0,[b,undefined,b],b,b]
+test of what is no text: [true,true,true,true]
+test beyond the end: [false,0,true,1,true,1]
+test of a frozen one: TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]'
+test of a frozen one that finds nothing: TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]'
+test of a frozen one without a place: true
+test by an exec of its own: [false,a]
+exec exec
+test of a long text: [false,true]
+a method of another class: [true,1]
+exec of none: TypeError: Method RegExp.prototype.exec called on incompatible receiver #<Object>
+names: 1,,,f,, 2,1,,f,, ,,,f,, ,,1,f,, ,,0,f,, 5,,,f,, ,,,,, ,,,f,, ,,,f,, ,,,f,0,
+names again: 1,,,f,, 2,1,,f,, ,,,f,, ,,1,f,, ,,0,f,, 5,,,f,, ,,,,, ,,,f,, ,,,f,, ,,,f,0,
+one more above: 1,,,f,,7 2,1,,f,,7 ,,,f,,7 ,,1,f,,7 ,,0,f,,7 5,,,f,,7 ,,,,, ,,,f,,7 ,,,f,,7 ,,,f,0,7
+one less above: 1,,,f,, 2,1,,f,, ,,,f,, ,,1,f,, ,,0,f,, 5,,,f,, ,,,,, ,,,f,, ,,,f,, ,,,f,0,
+one above one: 1,,,f,, 2,1,,f,, ,,,f,, ,,1,f,, ,,0,f,, 5,,,f,, ,,,,, 8,,,f,, ,,,f,, ,,,f,0,
+a getter above one: 1,,,f,, 2,1,,f,, ,,,f,, ,,1,f,, ,,0,f,, 5,,,f,, ,,,,, true,,,f,, ,,,f,, ,,,f,0,
+another above: 1,,,f,, 2,1,,f,, new,,,f,,1 ,,1,f,, ,,0,f,, 5,,,f,, ,,,,, true,,,f,, ,,,f,, ,,,f,0,
+an array of nothing: 1,,,f,, 2,1,,f,, new,,,f,,1 ,,1,,, ,,0,f,, 5,,,f,, ,,,,, true,,,f,, ,,,f,, ,,,f,0,
+one more and one less: 1,,,f,,0 ,1,,f,, new,,,f,,1 ,,1,,, ,,0,f,, 5,,,f,, ,,,,, true,,,f,, ,,,f,, ,,,f,0,

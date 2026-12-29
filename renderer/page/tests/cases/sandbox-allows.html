@@ -17,7 +17,6 @@
   says(() => { f.submit(); return d.open; }); d.open = true; says(() => { b.click(); return d.open; });
   says(() => { c.click(); n.click(); g.requestSubmit(n); if (origin === "null") g.submit(); return events; });
   says(() => { new Worker("worker.js"); });
-  screen.orientation.lock("any").catch(e => says(() => { throw e; }));
   if (origin === "null") {
     const a = document.body.appendChild(document.createElement("a"));
     [a.href, a.target] = ["echo", "_blank"]; a.click();

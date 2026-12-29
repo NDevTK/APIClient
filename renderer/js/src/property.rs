@@ -12,7 +12,7 @@ use crate::object::{
 };
 use crate::operate::{self, Kind};
 use crate::realm::{Intrinsic, Realm};
-use crate::spot::Spot;
+use crate::spot::{self, Spot};
 use crate::store::{
     ACCESSOR, CONFIGURABLE, DICTIONARY, ENUMERABLE, Name, PLAIN, ShapeId, Store, WRITABLE,
 };
@@ -640,6 +640,18 @@ impl Interpreter<'_> {
                 Some(above) => at = above,
                 None => return Got::Absent,
             }
+        }
+    }
+
+    /// ECMAScript §7.3.2 Get ( O, P ), or none where code of the page would run, the path would be asked or a text from outside may say another.
+    pub fn read_now(&mut self, mem: &mut Mem, r: Ref<Object>, key: Key) -> Option<Value> {
+        if key == Key::Name(Name::LENGTH) && spot::is_open(mem, r) {
+            return None;
+        }
+        match self.get(mem, r, key) {
+            Got::Value(v) => Some(v),
+            Got::Absent => (!Spot::may_have(mem, r, key)).then_some(Value::UNDEFINED),
+            Got::Getter(_) | Got::Proxy(_) | Got::Ask(_) => None,
         }
     }
 
