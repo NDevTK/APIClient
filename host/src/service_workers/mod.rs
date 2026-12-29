@@ -24,7 +24,6 @@ use apiclient_messages::service_workers::{Registration as Told, Runs as Opens};
 use apiclient_messages::timing;
 use apiclient_messages::{Bytes, List, Mode, Str};
 use apiclient_net::Header;
-use crypto::digest::EvpMd;
 
 use crate::embedder_policy::{self, Policy};
 use crate::fetch::{DocumentRecord, FetchId};
@@ -813,16 +812,6 @@ impl ServiceWorkers {
         });
         // None that is there is of an insecure context.
         embedder_policy::stated(&Vec::from_iter(headers), true)
-    }
-
-    /// What a solver that had this worker's script knows it by: its address and its bytes. What it imports for the first time comes as it runs.
-    pub fn digest(&mut self, at: &At) -> Option<[u8; 32]> {
-        let version = self.version(at)?;
-        let mut scripts = version.scripts.iter().map(|(script, _)| script);
-        let own = scripts.find(|script| script.address == version.address)?;
-        let parts = [at.key.as_bytes(), own.address.as_bytes(), &own.body];
-        let digest = EvpMd::Sha256.digest(&parts.join(&0));
-        Some(digest.try_into().expect("it has 32 bytes"))
     }
 
     /// What the worker's renderer opens with.

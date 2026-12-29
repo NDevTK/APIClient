@@ -5,7 +5,7 @@
 // each step that differs, as PPM files. A `wait` lets the page's own timers come. The suggestions of a `datalist` are a window of Chrome's own, with looks of its own: of these the events
 // are compared alone, and Chrome gets the keys from the X server, since those of the DevTools protocol pass by that window.
 //
-//   node testing/pickers_native.mjs --chrome <binary> --host <apiclient-host> [--pictures <dir>] [--of page|dates|colours|changes|suggestions]
+//   node testing/pickers_native.mjs --chrome <binary> --host <apiclient-host> [--pictures <dir>] [--of page|dates|colours|choices|changes|suggestions]
 "use strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -15,7 +15,7 @@ import { chromeWindow } from './chrome_window.mjs';
 import { hostArguments, hostSession, report } from './host_session.mjs';
 import { TOP } from './window_places.mjs';
 
-const args = hostArguments('pickers_native.mjs', ['chrome', 'host'], ' [--pictures <dir>] [--of page|dates|colours|changes|suggestions]');
+const args = hostArguments('pickers_native.mjs', ['chrome', 'host'], ' [--pictures <dir>] [--of page|dates|colours|choices|changes|suggestions]');
 const rows = [];
 const SIZE = [800, 620];
 const KEYS = { ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, Enter: 13, Escape: 27, Tab: 9, End: 35, Space: 32, F4: 115, t: 84, 1: 49, 3: 51, a: 65, b: 66, Backspace: 8, PageDown: 34, PageUp: 33 };
@@ -56,12 +56,17 @@ const PAGES = {
 <input id=a list=l style="left:40px;top:40px"><input id=b list=l value=b style="left:260px;top:40px;width:80px;font:20px serif"><input id=c type=number list=n style="left:380px;top:40px"><input id=e type=email multiple list=m style="left:40px;top:440px"><input id=f list=l readonly style="left:300px;top:440px">
 <datalist id=l><option value=Apple><option value=Banana label="A yellow one"><option value=apricot>stone fruit<option disabled value=Avocado><option value="Black currant"><option value=Cherry label=Cherry><option value=><option value=Blueberry></datalist>
 <datalist id=n><option value=1><option value=10 label=ten><option value=25><option value=100></datalist><datalist id=m><option value="a@b.example"><option value="c@d.example"></datalist>`,
+  choices: `<!doctype html><title>choices</title><style>body { margin: 0; font: 16px Arial; background: #eef } input { position: absolute }</style><body>${NOTES}
+<input id=a type=date value=2024-02-29 list=l style="left:20px;top:20px"><input id=b type=time value=13:05 list=t step=1 style="left:200px;top:20px"><input id=c type=week value=2024-W09 list=w style="left:400px;top:20px;color-scheme:dark">
+<input id=d type=date value=2024-02-10 min=2024-02-05 list=l disabled style="left:20px;top:300px"><input id=e type=datetime-local value=2024-02-29T13:05 list=x style="left:560px;top:20px"><input id=f type=month value=2024-02 list=m style="left:400px;top:300px">
+<datalist id=l><option value=2024-03-01 label="a day"><option value=2024-05-05><option value=2024-02-30><option value=x><option value=2024-12-24 disabled></datalist><datalist id=t><option value=09:05><option value=11:30:15 label=late><option value=11:30:15.5></datalist>
+<datalist id=w><option value=2020-W53 label="a label that is longer"><option value=2024-W03></datalist><datalist id=x></datalist><datalist id=m><option value=2024-03><option value=0999-12></datalist><script>x.innerHTML = Array.from({ length: 30 }, (_, i) => "<option value=2024-03-" + String(i + 1).padStart(2, "0") + "T10:00>").join("");</script>`,
   // What scripts do to an open list, with a font of the page's: each does it a while behind the press that opens it, so that a step has the list as it was before.
   changes: `<!doctype html><title>changes</title><style>@font-face { font-family: own; src: url(/font) } body { margin: 0; font: 16px Arial; background: #eef } select, input { position: absolute }</style><body>${NOTES}
 <select id=a style="left:40px;top:40px;width:200px"><option>one<option selected>two<option>three</select><select id=b style="left:300px;top:40px;width:200px"><option>one<option>two<option>three</select>
 <select id=c style="left:40px;top:300px;font-family:own;width:240px"><option>in a font<option>of the page</select><select id=d style="left:540px;top:40px"></select><input id=e list=l style="left:400px;top:300px"><datalist id=l></datalist>
 <script>d.innerHTML = Array.from({ length: 40 }, (_, i) => "<option>number " + i).join("");
-const later = (of, does) => of.addEventListener("pointerdown", () => setTimeout(does, 4500), { once: true });
+const later = (of, does) => of.addEventListener("pointerdown", () => setTimeout(does, 6500), { once: true });
 later(a, () => { a.options[2].text = "three, and more"; a.options[2].style.color = "red"; a.add(new Option("four")); a.add(new Option("five")); });
 later(b, () => { b.options[0].remove(); b.style.backgroundColor = "#fed"; });
 later(d, () => { d.options[30].text = "another"; d.value = "number 3"; });
@@ -153,19 +158,42 @@ const SUITES = { page: [
   ['a swatch', ['move 160 52', 'press', 'release', 'opens', 'move 198 104', 'press', 'release']],
   ['a dark one', ['move 360 52', 'press', 'release', 'opens']],
   ['a last press', ['move 200 500', 'press', 'release']],
+], choices: [
+  ['before any', []],
+  ['the days', ['move 133 30', 'press', 'release', 'opens']],
+  ['over one', ['move 60 60']],
+  ['by a key', ['key ArrowDown']],
+  ['and past the last', ['key ArrowDown', 'key ArrowDown']],
+  ['the calendar', ['key Enter']],
+  ['a day of it', ['key ArrowRight', 'key Enter']],
+  ['the times', ['move 322 32', 'press', 'release', 'opens']],
+  ['taken', ['move 230 98', 'press', 'release']],
+  ['dark weeks', ['move 533 30', 'press', 'release', 'opens']],
+  ['the first', ['key ArrowDown']],
+  // Chrome shows what the sign is for beside a pointer that rests on it.
+  ['taken by a key', ['key Enter', 'move 300 450']],
+  ['one that is off', ['move 133 310', 'press', 'release']],
+  ['months', ['move 541 310', 'press', 'release', 'opens']],
+  ['the last by a key', ['key ArrowUp']],
+  ['left', ['key Escape', 'move 300 450']],
+  ['many', ['move 757 30', 'press', 'release', 'opens']],
+  ['the next page', ['key PageDown']],
+  ['and back', ['key PageUp']],
+  ['turned', ['move 600 200', 'wheel 0 120']],
+  ['beside it', ['move 300 500', 'press', 'release']],
 ], changes: [
   ['before any', []],
   ['a list in a font of the page', ['move 60 310', 'press', 'release', 'opens']],
   ['a field whose list has its options late', ['key Escape', 'move 450 310']],
   ['a list', ['move 60 50', 'press', 'release', 'opens', 'move 80 95']],
-  ['with more options', ['wait 4000']],
+  ['with more options', ['wait 6000']],
   ['one of those', ['move 80 170', 'press', 'release']],
   ['another', ['move 320 50', 'press', 'release', 'opens']],
   ['the third by keys', ['key ArrowDown', 'key ArrowDown']],
-  ['without the first', ['wait 4000']],
+  ['without the first', ['wait 6000']],
   ['what is chosen then', ['key ArrowUp', 'key Enter']],
   ['a long one', ['move 560 50', 'press', 'release', 'opens', 'key End']],
-  ['one of it changes', ['wait 4000']],
+  ['one of it changes', ['wait 6000']],
   ['left', ['key Escape']],
 ], suggestions: [
   ['suggestions', []],
@@ -210,9 +238,11 @@ for (const [page, steps] of Object.entries(SUITES).filter(([page]) => !args.of |
 const seed = `http://a.test:${port}/${page}`;
 const documents = page === 'page' ? ['/page', '/inner'] : [`/${page}`];
 const ended = () => said.size === documents.length;
+const opener = (acts) => Math.max(0, acts.lastIndexOf('press', acts.indexOf('opens')), acts.indexOf('key Space'));
+const isApart = APART.includes(page);
+const asksChrome = async () => {
 said = new Map();
 const { send, pointer, corner, stop } = await chromeWindow(args.chrome, SIZE, FLAGS);
-const isApart = APART.includes(page);
 const key = async (name) => {
   if (isApart) { for (const isDown of [true, false]) { await pointer.key(CODES[name], isDown); await nap(40); } return; }
   const typed = { key: name === 'Space' ? ' ' : name, code: codeOf(name), windowsVirtualKeyCode: KEYS[name] ?? 81 };
@@ -225,7 +255,7 @@ await send('Page.navigate', { url: seed });
 await nap(3000);
 const chrome = new Map();
 // Of each step that opens a picker, a place that only the picker covers: the one farthest from the pointer.
-const covered = new Map(), opener = (acts) => Math.max(0, acts.lastIndexOf('press', acts.indexOf('opens')), acts.indexOf('key Space'));
+const covered = new Map();
 let since = 0;
 const opens = async (before, [x, y]) => {
   for (const end = Date.now() + 10000; Date.now() < end; await nap(100)) {
@@ -261,8 +291,15 @@ for (const [name, acts] of steps) {
 }
 await key('q');
 for (let i = 0; i < 50 && !ended(); i++) await nap(100);
-const chromes = said;
 await stop();
+return { chromes: said, chrome, covered };
+};
+let asked = await asksChrome(), odd = 0;
+// Chrome's page hears of the Tab that takes a suggestion behind the text of that or, in 3 of 26 runs of version 159, before it.
+const isOdd = () => (asked.chromes.get(documents[0]) ?? []).some((of) => /^keydown,a,B,[^,]*,Tab,/.test(of));
+while (page === 'suggestions' && isOdd() && odd < 5) { odd++; asked = await asksChrome(); }
+if (page === 'suggestions') rows.push(['suggestions: Tab comes behind what it takes', !isOdd(), `Chrome had it the other way in ${odd} runs before`]);
+const { chromes, chrome, covered } = asked;
 
 said = new Map();
 const dir = mkdtempSync(join(tmpdir(), 'pickers-')), script = join(dir, 'script'), file = (i) => join(dir, `${i}.ppm`);
@@ -279,7 +316,7 @@ const lines = steps.flatMap(([name, acts], i) => {
   return [...own.filter((act) => x !== undefined || !/^(look|changed)/.test(act)), 'wait 1000', `picture ${file(i)}`];
 });
 writeFileSync(script, ['wait 500', 'key F12 F12 123', 'wait 8000', ...lines, 'key q KeyQ 81 q', 'wait 60000'].join('\n') + '\n');
-last = await hostSession(args, seed, { done: ended, ms: 90000, extra: ['--scripted-window', script, `--window-size=${SIZE[0]},${SIZE[1] + TOP}`] });
+last = await hostSession(args, seed, { done: ended, ms: 150000, extra: ['--scripted-window', script, `--window-size=${SIZE[0]},${SIZE[1] + TOP}`] });
 
 // How long the host's took behind the act that opened each.
 const came = [...last.text.matchAll(/@CAME (\d+)/g)].map((of) => Number(of[1])), waited = new Map();

@@ -1,21 +1,24 @@
 //! Who has a window's whole screen, as chrome/browser/ui/exclusive_access of Chromium has it: the person by F11, or a page for an element. What
 //! stands over the page then says whose it is and how to leave it, since a page can draw all that a browser shows.
 
+use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
+use apiclient_messages::windows::Navigable;
 use fetch_metadata::Origin;
 use raster::path::{Area, Rect};
 
 use crate::lettering::{Sheet, plain};
 use crate::page_dialog;
 use crate::page_view::Place;
-use crate::solving::Root;
+use crate::solving::{PageId, Root};
 use crate::tab_strip_model::TabId;
 
-/// How long the words stand there, and how long an answer waits at the most for the window to have its other size, by which a page draws as it
-/// hears of it.
+/// How much waits for one document at the most, whose renderer may ask as often as it likes. The first is told then, whatever is around it.
+const WAIT: usize = 64;
+
+/// How long the words stand there.
 const SAID: Duration = Duration::from_secs(5);
-const RESIZES: Duration = Duration::from_millis(500);
 
 /// What the window has the screen for.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -31,24 +34,45 @@ pub enum For {
     },
 }
 
-/// Who is told once it has its size: of the first two the window, and of the others the document.
+/// What documents are told once the window is as large as it is to be.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Owed {
-    /// The document has the screen, whose containers hear of it first.
-    Has(Root),
-    /// None of the tab has. This one had it.
-    Left(TabId, Root),
-    /// One in a frame has it, or has it no more.
-    Frame(Root, bool),
+pub enum Then {
+    /// The document has the screen that it asked for by this number, and so has each container around it.
+    Has(Root, u32),
+    /// None of the tab has, as this one asked by its number, or nobody did.
+    Left(TabId, Option<(Root, u32)>),
 }
 
+/// What a document is told: that it has the screen or has it no more, as the answer to its asking of this number or by 0 to none, or that so does
+/// what this window of its frames shows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tells {
+    Own(bool, u32),
+    Frame(Navigable, bool),
+}
+
+/// One of these to a document. `frames`: those that others wait for, each by its window and the number that `has_settled` is to say.
+pub struct Tell {
+    pub root: Root,
+    pub tells: Tells,
+    pub frames: Vec<(Navigable, u32)>,
+}
+
+/// Fullscreen §3 has the window resized before the documents hear of it, and a document in a frame gets its size from the one around it. So each
+/// is told once the window has its size, and once the document around it is laid out by what that was told.
 #[derive(Default)]
 pub struct FullScreen {
     of: Option<For>,
     /// Until when the words stand there.
     said: Option<Instant>,
-    /// Each with the size before, and until when it waits.
-    owed: Vec<(Owed, [u32; 2], Instant)>,
+    /// How often the window was asked for its other size, and how many of these it was done with.
+    asked: u32,
+    had: u32,
+    then: VecDeque<(u32, Then)>,
+    owed: Vec<(Root, Tells)>,
+    /// The documents that wait until the one around them is laid out: that one, and the number of the asking.
+    waits: BTreeMap<Root, (Root, u32)>,
+    last: u32,
     /// The act of the person's that a page had it for last. Each is good for one.
     act: Option<Instant>,
 }
@@ -61,6 +85,11 @@ impl FullScreen {
         self.of.is_some()
     }
 
+    /// How often the window was asked for its other size.
+    pub fn asked(&self) -> u32 {
+        self.asked
+    }
+
     /// The document that has it, and its tab.
     pub fn page(&self) -> Option<(TabId, Root)> {
         match &self.of {
@@ -70,20 +99,25 @@ impl FullScreen {
     }
 
     /// F11, which leaves a page's as well.
-    pub fn is_pressed(&mut self, size: [u32; 2], now: Instant) -> Becomes {
+    pub fn is_pressed(&mut self, now: Instant) -> Becomes {
         match &self.of {
-            Some(For::Page { .. }) => self.leaves(size, now),
+            Some(For::Page { .. }) => self.leaves(None),
             Some(For::Person) => self.ends(),
             None => {
                 (self.of, self.said) = (Some(For::Person), Some(now + SAID));
-                Some(true)
+                self.asks(true)
             }
         }
     }
 
     fn ends(&mut self) -> Becomes {
         (self.of, self.said) = (None, None);
-        Some(false)
+        self.asks(false)
+    }
+
+    fn asks(&mut self, is_full: bool) -> Becomes {
+        self.asked += 1;
+        Some(is_full)
     }
 
     /// Whether a page may have it for this act.
@@ -91,12 +125,11 @@ impl FullScreen {
         self.act.replace(act) != Some(act)
     }
 
-    /// An element of this document gets it.
+    /// An element of this document gets it, for which that asked by this number.
     pub fn enters(
         &mut self,
-        (tab, root): (TabId, Root),
+        (tab, root, number): (TabId, Root, u32),
         origin: &Origin,
-        size: [u32; 2],
         now: Instant,
     ) -> Becomes {
         let was_full = match &self.of {
@@ -111,42 +144,82 @@ impl FullScreen {
             was_full,
         });
         self.said = Some(now + SAID);
-        let until = if is_on { now } else { now + RESIZES };
-        self.owed.push((Owed::Has(root), size, until));
-        (!is_on).then_some(true)
+        let becomes = if is_on { None } else { self.asks(true) };
+        self.then.push_back((self.asked, Then::Has(root, number)));
+        becomes
     }
 
-    /// The page's is over, whoever ended it.
-    pub fn leaves(&mut self, size: [u32; 2], now: Instant) -> Becomes {
-        let Some(For::Page {
-            tab,
-            root,
-            was_full,
-            ..
-        }) = self.of
-        else {
+    /// The page's is over. `by`: the document that ended it, and the number of its asking.
+    pub fn leaves(&mut self, by: Option<(Root, u32)>) -> Becomes {
+        let Some(For::Page { tab, was_full, .. }) = self.of else {
             return None;
         };
-        self.owed.push((Owed::Left(tab, root), size, now + RESIZES));
+        let becomes = if was_full { None } else { self.asks(false) };
+        self.then.push_back((self.asked, Then::Left(tab, by)));
         self.said = None;
         self.of = was_full.then_some(For::Person);
-        (!was_full).then_some(false)
+        becomes
     }
 
-    /// The document in a frame, which is of this size, is to hear that it has the screen, or has it no more.
-    pub fn frame(&mut self, root: Root, is_on: bool, size: [u32; 2], now: Instant) {
-        let owed = Owed::Frame(root, is_on);
-        // However often its renderer says so.
-        if !self.owed.iter().any(|of| of.0 == owed) {
-            self.owed.push((owed, size, now + RESIZES));
+    /// The window is done with so many of the changes that it was asked for, and the page before the person has the size that it has by that.
+    pub fn follows(&mut self, had: u32) {
+        debug_assert!(had <= self.asked, "{had} of {}", self.asked);
+        self.had = had;
+    }
+
+    /// The next that is due by the size of the window.
+    pub fn then(&mut self) -> Option<Then> {
+        let had = self.had;
+        self.then.pop_front_if(|(at, _)| *at <= had).map(|of| of.1)
+    }
+
+    /// The document is to be told this, once.
+    pub fn owes(&mut self, root: Root, tells: Tells) {
+        if !self.owed.contains(&(root, tells)) {
+            self.owed.push((root, tells));
         }
     }
 
-    /// The first who is to be told now, by how large each is.
-    pub fn owes(&mut self, size: impl Fn(Owed) -> [u32; 2], now: Instant) -> Option<Owed> {
-        let is_due = |of: &(Owed, [u32; 2], Instant)| of.1 != size(of.0) || of.2 <= now;
-        let at = self.owed.iter().position(is_due)?;
-        Some(self.owed.remove(at).0)
+    /// What is to be told now. That one has the screen no more waits as well for a window that is to have another size. `around`: the document around
+    /// one, where another renderer has that, and the window there. `is_seen`: whether the person sees it, without which it has no layout.
+    pub fn next(
+        &mut self,
+        around: impl Fn(Root) -> Option<(Root, Navigable)>,
+        is_seen: impl Fn(Root) -> bool,
+    ) -> Option<Tell> {
+        self.waits.retain(|_, (of, _)| is_seen(*of));
+        let is_owed = |of: Root| self.owed.iter().any(|(root, _)| *root == of);
+        let mut all = self.owed.iter();
+        let at = all.position(|(root, tells)| {
+            let (Tells::Own(is_on, _) | Tells::Frame(_, is_on)) = tells;
+            let its = self.owed.iter().filter(|(of, _)| of == root);
+            if its.count() > WAIT {
+                return true;
+            }
+            (*is_on || self.then.is_empty())
+                && !self.waits.contains_key(root)
+                && !around(*root).is_some_and(|(of, _)| is_owed(of))
+        })?;
+        let (root, tells) = self.owed.remove(at);
+        let mut frames = Vec::new();
+        for (of, _) in &self.owed {
+            if let Some((_, window)) = around(*of).filter(|(around, _)| *around == root) {
+                self.last += 1;
+                self.waits.insert(*of, (root, self.last));
+                frames.push((window, self.last));
+            }
+        }
+        Some(Tell {
+            root,
+            tells,
+            frames,
+        })
+    }
+
+    /// A document of this page is laid out as it was to be at the asking of this number.
+    pub fn has_settled(&mut self, page: PageId, number: u32) {
+        self.waits
+            .retain(|_, ((of, _), last)| *of != page || *last != number);
     }
 
     /// Whether the words stood there long enough.
@@ -154,10 +227,9 @@ impl FullScreen {
         self.said.is_some_and(|until| until <= now)
     }
 
-    /// When something of it is due.
+    /// When they stood there long enough.
     pub fn due(&self) -> Option<Instant> {
-        let owed = self.owed.iter().map(|of| of.2);
-        self.said.into_iter().chain(owed).min()
+        self.said
     }
 
     /// What stands over the page now: the site, or nothing for the person's own, and how to leave it.

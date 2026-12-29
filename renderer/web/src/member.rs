@@ -393,7 +393,6 @@ pub struct Web {
     pub service_ran: Machine,
     pub service_waited: Machine,
     pub service_done: Machine,
-    pub service_makes: Machine,
     pub url_pattern: Machine,
     pub service_answers: Machine,
     pub service_reads: Machine,
@@ -420,6 +419,8 @@ pub struct Web {
     pub drop_writes: Machine,
     /// `fullscreen::answers`.
     pub screen_answers: Machine,
+    /// `fullscreen::settles`.
+    pub screen_settles: Machine,
     /// `keys::had_ping`.
     pub had_ping: Machine,
     /// `observer::notify` and `timeline::notify`.
@@ -1199,7 +1200,6 @@ pub fn tables(is_asked: bool) -> Tables {
     let service_ran = service("service ran", 0, service_workers::scope::ran);
     let service_waited = service("service waited", 2, service_workers::scope::waited);
     let service_done = service("service done", 0, service_workers::scope::done);
-    let service_makes = service("service makes", 2, service_workers::made::made);
     let url_pattern = service("URL pattern", 6, crate::url_pattern::makes);
     let service_answers = service("service answers", 0, service_workers::scope::answers);
     let service_reads = service("service reads", 0, crate::streams::body::sends_on);
@@ -1221,6 +1221,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let drag_scrolls = machine(&mut tables, "drag_scrolls", 0, crate::drag::scrolls_on);
     let drop_writes = machine(&mut tables, "drop_writes", 3, crate::editing::drop::writes);
     let screen_answers = machine(&mut tables, "screen_answers", 1, crate::fullscreen::answers);
+    let screen_settles = machine(&mut tables, "screen_settles", 2, crate::fullscreen::settles);
     let had_ping = machine(&mut tables, "had_ping", 1, crate::keys::had_ping);
     let notify = machine(&mut tables, "notify", 5, crate::observer::notify);
     let arrived = machine(&mut tables, "arrived", 1, module::arrived);
@@ -1816,7 +1817,6 @@ pub fn tables(is_asked: bool) -> Tables {
         service_ran,
         service_waited,
         service_done,
-        service_makes,
         url_pattern,
         service_answers,
         service_reads,
@@ -1838,6 +1838,7 @@ pub fn tables(is_asked: bool) -> Tables {
         drag_scrolls,
         drop_writes,
         screen_answers,
+        screen_settles,
         had_ping,
         notify,
         observe,
