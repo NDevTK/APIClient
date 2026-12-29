@@ -173,8 +173,11 @@ impl Step<'_, '_> {
 
     /// The element at an index into the cell, or a hole if the object has none.
     pub fn element(&mut self, of: Value, index: f64, into: usize, then: i32) -> Next {
-        let key = self.key_at(index);
         self.work.charge(1);
+        if let Some(v) = in_row(self.mem, of, index) {
+            return self.give(into, v, then);
+        }
+        let key = self.key_at(index);
         let r = of.as_object().expect("an object with elements");
         match self.interpreter.get(self.mem, r, key) {
             Got::Value(v) => self.give(into, v, then),
@@ -629,6 +632,12 @@ fn concat(s: &mut Step<'_, '_>) -> Next {
                 s.set_number(COUNT, count);
                 return s.to(1);
             }
+            let to = s.number(COUNT) + at;
+            let most = s.number(LENGTH) - at;
+            if let Some(moved) = moves(s, (s.at(ITEM), at), (s.at(OUT), to), most) {
+                s.set_number(AT, at + f64::from(moved));
+                return s.to(7);
+            }
             s.element(s.frame[ITEM], at, NOW, 10)
         }
         10 => {
@@ -1007,6 +1016,36 @@ fn is_one_of(s: &mut Step<'_, '_>, v: Value) -> Early<Option<bool>> {
 }
 
 /// §23.1.3.16 Array.prototype.includes ( searchElement [ , fromIndex ] ), §23.1.3.17 indexOf and §23.1.3.20 lastIndexOf.
+enum Looked {
+    Found(f64),
+    /// It is none of those before this one.
+    Until(f64),
+}
+
+/// Looks for a known value among the next elements of an array, as many as a step looks at, up to one that its list has not or that is unknown.
+fn looks(s: &mut Step<'_, '_>, v: Value, from: f64, how: Search) -> Looked {
+    let (store, by) = (
+        s.interpreter.store,
+        if how == Search::Last { -1.0 } else { 1.0 },
+    );
+    let (list, mut at) = (s.at(O), from);
+    for _ in 0..FEW {
+        let Some(found) = in_row(s.mem, list, at).filter(|v| as_unknown(*v).is_none()) else {
+            break;
+        };
+        s.work.charge(1);
+        let is_it = match how {
+            Search::Includes => operate::same_value_zero(store, s.mem, v, found),
+            _ => operate::strictly_equal(store, s.mem, v, found),
+        };
+        if is_it {
+            return Looked::Found(at);
+        }
+        at += by;
+    }
+    Looked::Until(at)
+}
+
 pub fn index_of(s: &mut Step<'_, '_>, how: Search) -> Next {
     let v = s.at(A);
     match s.stage() {
@@ -1045,6 +1084,19 @@ pub fn index_of(s: &mut Step<'_, '_>, how: Search) -> Next {
             let at = s.number(AT);
             if at < 0.0 || at >= s.number(LENGTH) {
                 return s.to(6);
+            }
+            if as_unknown(v).is_none() {
+                match looks(s, v, at, how) {
+                    Looked::Found(_) if how == Search::Includes => {
+                        return Next::Return(Value::TRUE);
+                    }
+                    Looked::Found(at) => return Next::Return(Value::number(at)),
+                    Looked::Until(next) if next != at => {
+                        s.set_number(AT, next);
+                        return s.to(4);
+                    }
+                    Looked::Until(_) => {}
+                }
             }
             if how == Search::Includes {
                 let key = s.key_at(at);
@@ -1240,6 +1292,17 @@ fn plain_array(mem: &Mem, v: Value) -> Option<Ref<Object>> {
     plain.then_some(r)
 }
 
+/// The element at an index of an array that has it in its list.
+#[inline]
+fn in_row(mem: &Mem, of: Value, index: f64) -> Option<Value> {
+    let object = mem.get(of.as_object()?);
+    if !object.is(Class::Array) || !(0.0..f64::from(u32::MAX)).contains(&index) {
+        return None;
+    }
+    let list = *mem.get(array_elements(object)).list;
+    list.get(mem, index as u32).filter(|v| *v != Value::HOLE)
+}
+
 /// Whether the prototypes of an array say something of indices.
 fn above_has_indices(mem: &Mem, r: Ref<Object>) -> bool {
     let mut at = mem.get(r).prototype;
@@ -1264,6 +1327,44 @@ fn few(mem: &Mem, v: Value) -> Option<Cells> {
     let list = *of.list;
     let is_whole = |i| list.get(mem, i) != Some(Value::HOLE);
     (list.len() <= FEW && (0..list.len()).all(is_whole)).then_some(list)
+}
+
+/// Appends at most so many elements of a list from a place on to another one that a method makes, as many as it moves in one step and up to a
+/// hole, where both are nothing but their lists and the next one goes behind the last. How many, or none where they are to be moved one by one.
+fn moves(
+    s: &mut Step<'_, '_>,
+    (from, at): (Value, f64),
+    (to, next): (Value, f64),
+    most: f64,
+) -> Option<u32> {
+    let from = *s
+        .mem
+        .get(array_elements(s.mem.get(plain_array(s.mem, from)?)))
+        .list;
+    let to = to.as_object()?;
+    let object = s.mem.get(to);
+    if !object.is(Class::Array) || object.has(flag::FIXED) {
+        return None;
+    }
+    let to = array_elements(object);
+    let of = s.mem.get(to);
+    // Its length may be said already, as `ArraySpeciesCreate` does.
+    let is_plain = of.sparse.is_none() && of.spot.is_none() && of.lost == 0 && of.fixed_length == 0;
+    if !is_plain || f64::from(of.list.len()) != next {
+        return None;
+    }
+    let row = (at as u32..from.len()).take(FEW.min(most as u32) as usize);
+    let row = row.map_while(|i| from.get(s.mem, i).filter(|v| *v != Value::HOLE));
+    let row: Vec<Value> = row.collect();
+    let count = u32::try_from(row.len()).expect("a few");
+    if count == 0 {
+        return None;
+    }
+    s.work.charge(u64::from(count));
+    let list = std::mem::take(&mut s.mem.edit(to).list).extend(s.mem, row);
+    let of = s.mem.edit(to);
+    (of.length, of.list) = (of.length.max(list.len()), list);
+    Some(count)
 }
 
 /// Whether what a method makes of the array is an array of this realm, by `array_species`.
@@ -1614,6 +1715,12 @@ fn slice(s: &mut Step<'_, '_>) -> Next {
             if at >= s.number(END) {
                 let count = s.number(COUNT);
                 return s.set_length(s.object(OUT), count, 7);
+            }
+            let (to, most) = (s.number(COUNT), s.number(END) - at);
+            if let Some(moved) = moves(s, (s.at(O), at), (s.at(OUT), to), most) {
+                s.set_number(AT, at + f64::from(moved));
+                s.set_number(COUNT, to + f64::from(moved));
+                return s.to(5);
             }
             s.element(s.frame[O], at, NOW, 6)
         }
