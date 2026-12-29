@@ -29,7 +29,7 @@ pub fn run(name: &str) {
         let mut explorer = Explorer::new(&store, page, &Visit::of(&[("location.href", "https://a.test/")]));
         explorer.measures_with(Box::new(ahem::Ahem::read()));
         let mut work = 0;
-        while explorer.turn(1000) == Waits::New {
+        while work < 40_000_000 && explorer.turn(1000) == Waits::New {
             work += explorer.spent();
         }
         all.push((begun.elapsed().as_millis(), work));
