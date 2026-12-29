@@ -15,7 +15,6 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
-use wayland_client::backend::Backend;
 use wayland_client::globals::{Global, GlobalList, GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{
     wl_callback, wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source,
@@ -30,8 +29,6 @@ use wayland_protocols::wp::primary_selection::zv1::client::{
     zwp_primary_selection_offer_v1 as primary_offer,
     zwp_primary_selection_source_v1 as primary_source,
 };
-use winit::event_loop::OwnedDisplayHandle;
-use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 
 use super::{
     Contents, Done, MOST, MOST_CUSTOM, MOST_MARKUP, MOST_PICTURE, Markup, Picture, Selection, Stamp,
@@ -146,8 +143,6 @@ pub struct Link {
     clipboards: wl_data_device_manager::WlDataDeviceManager,
     primaries: Option<primary_manager::ZwpPrimarySelectionDeviceManagerV1>,
     state: Arc<Mutex<State>>,
-    /// The connection is there as long as this is.
-    _display: OwnedDisplayHandle,
 }
 
 struct Listener {
@@ -167,16 +162,9 @@ pub fn link() -> Option<&'static Link> {
     LINK.get()
 }
 
-/// Listens on the connection of this display, if a Wayland compositor has it.
-pub fn follow(display: OwnedDisplayHandle) {
-    let raw = display.display_handle().map(|handle| handle.as_raw());
-    let Ok(RawDisplayHandle::Wayland(raw)) = raw else {
-        return;
-    };
-    // SAFETY: the display is winit's, and lives as long as the handle to it that the link keeps, which nobody drops.
-    let backend = unsafe { Backend::from_foreign_display(raw.display.as_ptr().cast()) };
-    let opened = open(Connection::from_backend(backend), display);
-    match opened {
+/// Listens on the connection of winit's windows.
+pub fn follow(connection: Connection) {
+    match open(connection) {
         Ok((link, listener, queue)) => {
             if LINK.set(link).is_ok() {
                 listens(listener, queue);
@@ -189,10 +177,7 @@ pub fn follow(display: OwnedDisplayHandle) {
 
 type Opened = (Link, Listener, EventQueue<Listener>);
 
-fn open(
-    connection: Connection,
-    display: OwnedDisplayHandle,
-) -> Result<Opened, Box<dyn std::error::Error>> {
+fn open(connection: Connection) -> Result<Opened, Box<dyn std::error::Error>> {
     let (globals, queue) = registry_queue_init::<Listener>(&connection)?;
     let handle = queue.handle();
     let state = Arc::new(Mutex::new(State::default()));
@@ -202,7 +187,6 @@ fn open(
         connection,
         queue: handle,
         state: Arc::clone(&state),
-        _display: display,
     };
     link.seats(&globals);
     Ok((link, Listener { state }, queue))

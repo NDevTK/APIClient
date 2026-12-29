@@ -13,7 +13,7 @@ use apiclient_sandbox::platform;
 use apiclient_sandbox::pump::Waker;
 use apiclient_window::clipboard::Contents;
 use apiclient_window::{
-    Button, Cursor, CursorIcon, Display, Input, Key, Modifiers, Part, Shell, Writes,
+    Button, Cursor, CursorIcon, Display, Frame, Frames, Input, Key, Modifiers, Part, Shell, Writes,
 };
 
 use crate::confirmation::{Answer, Confirmation, Shown as Confirming};
@@ -32,6 +32,7 @@ use crate::solving::{Hearer, Root};
 use crate::tab_strip_model::TabId;
 use crate::text_edit::Points;
 use crate::toolbar;
+use crate::window_frame::{self, Hold};
 
 /// What the person did in the window.
 pub enum PersonAct {
@@ -184,6 +185,10 @@ pub struct Ui {
     origin: (f64, f64),
     confirming: Option<Confirming>,
     menu: Option<context_menu::Open>,
+    frame: Frame,
+    /// The pointer on the window's own frame.
+    hold: Hold,
+    window: apiclient_window::Waker,
     /// Something of the window is another than the pictures in it.
     is_other: bool,
     /// The last number of `PersonAct::Draws`, and what it was asked of while somebody waits for that: each document with the frame that has it.
@@ -244,6 +249,9 @@ pub fn ends(
         origin: (0.0, 0.0),
         confirming: None,
         menu: None,
+        frame: Frame::default(),
+        hold: Hold::default(),
+        window: window.clone(),
         is_other: true,
         asks: 0,
         asked: BTreeMap::new(),
@@ -360,6 +368,7 @@ impl Ui {
     fn sized(&mut self, display: &Display) {
         self.scale = display.scale_factor;
         self.origin = (display.inner.x, display.inner.y);
+        self.frame = display.frame;
         self.act(PersonAct::Display(*display));
         let px = |of: f64| (of * self.scale).round() as u32;
         self.lay_out(px(display.inner.width), px(display.inner.height));
@@ -371,7 +380,8 @@ impl Ui {
     fn lay_out(&mut self, width: u32, height: u32) {
         let shown = self.shown.as_ref();
         self.above = shown.map_or(self.above, |(shown, _)| shown.above());
-        let parts = Parts::of([width, height], self.scale, self.panel_width, self.above);
+        let mut parts = Parts::of([width, height], self.scale, self.panel_width, self.above);
+        parts.frame = self.frame;
         (self.width, self.height) = (width, height);
         if parts != self.parts {
             self.parts = parts;
@@ -518,6 +528,9 @@ impl Ui {
                 self.leaves_picker();
             }
         }
+        if self.in_frame(&input) {
+            return false;
+        }
         if self.confirming.is_none() && self.edge().is_none() && self.dragged.is_none() {
             self.point(&input);
         }
@@ -556,7 +569,7 @@ impl Ui {
                 let shown = self.shown.as_ref().filter(|_| self.writes.is_none());
                 if let Some(act) = shown.and_then(|(_, screen)| screen.at(self.pointer)) {
                     if let Act::Tab(tab) = act {
-                        self.held = Some(tab);
+                        self.takes(tab);
                     }
                     self.act(PersonAct::On(act));
                 }
@@ -598,6 +611,61 @@ impl Ui {
         }
         // What an act changes comes from the zone.
         false
+    }
+
+    /// The pointer took hold of a tab. One that is alone takes the window along, where the system does not say where windows are.
+    fn takes(&mut self, tab: TabId) {
+        let shown = self.shown.as_ref();
+        let is_alone = shown.is_some_and(|(shown, _)| shown.tabs.len() == 1);
+        if is_alone && self.frame != Frame::System {
+            let at = self.logical();
+            self.hold = Hold::default();
+            self.hold
+                .presses(at, window_frame::Part::Grip, Instant::now());
+        } else {
+            self.held = Some(tab);
+        }
+    }
+
+    fn logical(&self) -> (f64, f64) {
+        (self.pointer.0 / self.scale, self.pointer.1 / self.scale)
+    }
+
+    /// An input on the frame that the window draws itself, or of a button that went down there. Whether nobody else hears of it. A question of the
+    /// browser's keeps nobody from it, as from the frame of a system.
+    fn in_frame(&mut self, input: &Input) -> bool {
+        let at = self.logical();
+        let shown = self.shown.as_ref();
+        let part = shown.and_then(|(_, screen)| screen.frame_at(self.pointer));
+        let came = match (input, part) {
+            (Input::PointerMoved { .. }, _) if self.hold.is_down() => self.hold.moves(at),
+            (
+                Input::PointerButton {
+                    button, pressed, ..
+                },
+                _,
+            ) => match (button, *pressed, part) {
+                (Button::Primary, true, Some(part)) => self.hold.presses(at, part, Instant::now()),
+                (Button::Primary, false, _) if self.hold.is_down() => self.hold.releases(part),
+                (Button::Secondary, true, Some(window_frame::Part::Grip)) => {
+                    window_frame::Came::Does(Frames::Menu(self.pointer.0, self.pointer.1))
+                }
+                _ => return false,
+            },
+            _ => return false,
+        };
+        match came {
+            window_frame::Came::Nothing => {}
+            window_frame::Came::Does(does) => {
+                if does == Frames::Moves {
+                    // The system has the pointer from now on.
+                    self.hand.dropped();
+                }
+                self.window.frames(does);
+            }
+            window_frame::Came::Closes => self.closed(),
+        }
+        true
     }
 
     /// The panel's edge follows the pointer that holds it.

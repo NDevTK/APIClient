@@ -10,7 +10,7 @@
 //!   composes <text> | writes <text> | composed   an input method has that under way | writes it | leaves what it has as it stands
 //!   look <x> <y> <width> <height>        from now on, state each change of the picture there
 //!   picture <file>                       the window as it is now, kept as a binary PPM
-//!   clipboard | copied <text>            from now on, the system's in place of its own | another program puts this there
+//!   clipboard | copied <text> | unframed   from now on, the system's in place of its own | another program puts this there | no frame is the system's
 //!   permits <origin> <name> granted | denied | prompt   what they allow that site from now on, by the permission's name
 //!   says <word> | close                  `@SAYS <word>` on stderr, once all above is done | as the window's close button asks
 
@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 
 use crate::clipboard;
 use crate::{
-    Button, Composes, Cursor, CursorIcon, Display, Input, Key, Modifiers, Number, Rect, Shell,
-    Told, Wake, Windows,
+    Button, Composes, Cursor, CursorIcon, Display, Frame, Frames, Input, Key, Modifiers, Number,
+    Rect, Shell, Told, Wake, Windows,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -35,6 +35,7 @@ enum Act {
     Look(Look),
     Picture(String),
     Clipboard,
+    Unframed,
     Copied(String),
     Says(String),
     Permits([String; 3]),
@@ -165,6 +166,7 @@ fn parse(script: &str) -> Result<Vec<Act>, String> {
                 acts.push(Act::Permits([1, 2, 3].map(|k| f[k].to_owned())));
             }
             ("clipboard", 1) => acts.push(Act::Clipboard),
+            ("unframed", 1) => acts.push(Act::Unframed),
             ("close", 1) => acts.push(Act::Close),
             _ => return Err(line.to_owned()),
         }
@@ -217,6 +219,7 @@ struct Open<S> {
     number: Number,
     /// Its place on the screen, and its size, all of which is its inside.
     bounds: Rect,
+    frame: Frame,
     pixels: Pixels,
     look: Look,
     pointer: Cursor,
@@ -225,8 +228,8 @@ struct Open<S> {
 impl<S: Shell> Open<S> {
     /// Tells who wrote the script on stderr, behind `[window]` for the first and `[window <number>]` for another: that it is there with its place
     /// and size (`@OPENED <x> <y> <width> <height>`, not of the first), where it is moved to (`@STANDS` and the same), that it is brought to the
-    /// front (`@RAISED`) and that it is gone (`@CLOSED`); each cursor that the pointer takes (`@CURSOR`); and each painting that changed the
-    /// pixels looked at (`@CHANGED <how many> of <how many>`).
+    /// front (`@RAISED`) and that it is gone (`@CLOSED`); each cursor that the pointer takes (`@CURSOR`); what its shell has the
+    /// system do that has no frame for it (`@FRAMES <what>`); and each painting that changed the pixels looked at (`@CHANGED <how many> of <how many>`).
     fn says(&self, what: &str) {
         match self.number.0 {
             1 => eprintln!("[window] {what}"),
@@ -259,6 +262,7 @@ impl<S: Shell> Open<S> {
             work_area: monitor,
             scale_factor: 1.0,
             depth: 24,
+            frame: self.frame,
         }
     }
 
@@ -334,6 +338,7 @@ impl<S: Shell> Screen<S> {
                     shell,
                     number,
                     bounds,
+                    frame: Frame::default(),
                     pixels: Pixels::default(),
                     look: Look::default(),
                     pointer: Cursor::Named(CursorIcon::Default),
@@ -368,6 +373,19 @@ impl<S: Shell> Screen<S> {
                 open.shell.resized(open.display(self.size));
                 open.paints();
             }
+            Told::Frames(does) => {
+                open.says(&match does {
+                    Frames::Moves => "@FRAMES moves".to_owned(),
+                    Frames::Minimises => "@FRAMES minimises".to_owned(),
+                    Frames::Enlarges => "@FRAMES enlarges".to_owned(),
+                    Frames::Menu(x, y) => format!("@FRAMES menu {x} {y}"),
+                });
+                if let (Frames::Enlarges, Frame::Shell { is_large }) = (does, &mut open.frame) {
+                    *is_large = !*is_large;
+                    open.shell.resized(open.display(self.size));
+                    open.paints();
+                }
+            }
             Told::Close => {
                 if number.0 != 1 {
                     open.says("@CLOSED");
@@ -401,6 +419,11 @@ impl<S: Shell> Screen<S> {
                 unreachable!("they are for no window")
             }
             Act::Drawn => false,
+            Act::Unframed => {
+                open.frame = Frame::Shell { is_large: false };
+                open.shell.resized(open.display(self.size));
+                true
+            }
             Act::Resize(width, height) => {
                 (open.bounds.width, open.bounds.height) = (width, height);
                 if self.front.0 == 1 {
