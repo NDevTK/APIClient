@@ -6,7 +6,7 @@
 //! Residual. Not covered: a text longer than the page's area, whose end is not seen. The next diff builds: the text as a document of its own that
 //! turns, as Chrome's scrolls. Absence shows as: a long alert that ends with three dots.
 
-use crate::permission_store::PermittedOrigin;
+use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
 use apiclient_messages::visit::{Dialog, Permission, Permitted};
@@ -19,10 +19,13 @@ use crate::confirmation::PROTECTION;
 use crate::edit_line::{self, EditLine};
 use crate::fetch::{FetchId, serialized_origin};
 use crate::file_chooser::PAGE;
+use crate::isolation::Stopped;
 use crate::lettering::{self, Sheet, Type, plain};
 use crate::own_text::{Found, OwnTexts, Writer};
 use crate::page_view::Place;
+use crate::permission_store::PermittedOrigin;
 use crate::screen::{BLUE, CHOSEN, FAINT, INK, MUTED, PAPER};
+use crate::site::Site;
 use crate::solving::{PageId, Root};
 use crate::text_edit::TextEdit;
 
@@ -32,8 +35,8 @@ pub struct Shown {
     pub title: String,
     pub said: String,
     /// What stands on the button that the page or the person waits for, and on another that says no, where there is one.
-    pub ok: &'static str,
-    pub cancel: Option<&'static str>,
+    pub ok: Cow<'static, str>,
+    pub cancel: Option<Cow<'static, str>>,
     /// It has a cross that says neither, and the button that Tab has chosen, or the cross. Enter alone does nothing then.
     pub is_question: bool,
     pub on: Option<Part>,
@@ -41,6 +44,8 @@ pub struct Shown {
     pub fields: Vec<Field>,
     pub at: usize,
     pub rows: Option<Rows>,
+    /// Nothing is seen of the page behind it.
+    pub covers: bool,
 }
 
 /// A list to choose from.
@@ -59,9 +64,16 @@ pub struct Row {
     pub name: String,
     /// It stands at the right end.
     pub note: String,
-    pub is_dir: bool,
+    /// What it is one of, before its name.
+    pub sign: Option<Sign>,
     /// Whether it is marked, where several may be.
     pub mark: Option<bool>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sign {
+    File,
+    Dir,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -106,6 +118,8 @@ pub enum By {
     Files(Asker),
     /// A document, for what its page's site may not have by itself: see `permission_store`.
     Permission(Asker, Permission),
+    /// The zone, about what another site began: see `stopped`.
+    Stopped,
     /// The zone, whether the person waits for a page that does not answer: see `solving::silent`.
     Silent(PageId),
 }
@@ -128,6 +142,7 @@ impl By {
             | By::Site
             | By::SignIn(_)
             | By::Files(_)
+            | By::Stopped
             | By::Silent(_)
             | By::Permission(..) => None,
         }
@@ -148,13 +163,14 @@ pub fn asks_for(what: Permission, origin: &PermittedOrigin) -> Shown {
                 format!("{origin} wants to see the text that you copied, now and later.")
             }
         },
-        ok: "Allow",
-        cancel: Some("Block"),
+        ok: "Allow".into(),
+        cancel: Some("Block".into()),
         is_question: true,
         on: None,
         fields: Vec::new(),
         at: 0,
         rows: None,
+        covers: false,
     }
 }
 
@@ -168,45 +184,117 @@ pub fn waits(frame: Option<(&str, &str)>) -> Shown {
     Shown {
         title: "Page Unresponsive".to_owned(),
         said,
-        ok: "Wait",
-        cancel: Some("Exit page"),
+        ok: "Wait".into(),
+        cancel: Some("Exit page".into()),
         is_question: false,
         on: None,
         fields: Vec::new(),
         at: 0,
         rows: None,
+        covers: false,
     }
 }
 
-/// What a site may have by the person's word, which they can take back.
-pub fn of_site(origin: &PermittedOrigin, may_read: Permitted) -> Shown {
-    let (said, ok, cancel) = match may_read {
-        Permitted::Allowed => (
-            "It may see the text that you copied.",
-            "Ask again",
-            Some("Close"),
-        ),
-        Permitted::Blocked => (
-            "It may not see the text that you copied.",
-            "Ask again",
-            Some("Close"),
-        ),
+/// What the person turns on and off for a site, each by a row of its box.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SiteRow {
+    /// See `isolation`.
+    Isolated,
+}
+
+impl SiteRow {
+    fn name(self, site: &Site) -> String {
+        match self {
+            SiteRow::Isolated => format!("Isolate {site} and all below it"),
+        }
+    }
+
+    /// What it is for the person that it is on, or not.
+    fn says(self, is_on: bool) -> &'static str {
+        match (self, is_on) {
+            (SiteRow::Isolated, true) => {
+                "No other site can open it, show it or ask it for anything. Its open pages begin anew once you close this."
+            }
+            (SiteRow::Isolated, false) => "Other sites can open it and ask it for things as you.",
+        }
+    }
+}
+
+/// What a site may have by the person's word, which they can take back, and its rows, each with whether it is on.
+pub fn of_site(
+    origin: &PermittedOrigin,
+    may_read: Permitted,
+    (site, rows): (&Site, &[(SiteRow, bool)]),
+) -> Shown {
+    let (said, can_ask) = match may_read {
+        Permitted::Allowed => ("It may see the text that you copied.", true),
+        Permitted::Blocked => ("It may not see the text that you copied.", true),
         Permitted::Asks => (
             "It has to ask you before it sees the text that you copied.",
-            "Close",
-            None,
+            false,
         ),
     };
+    let (ok, cancel) = match can_ask {
+        true => ("Ask again", Some("Close".into())),
+        false => ("Close", None),
+    };
+    let row = |(row, is_on): &(SiteRow, bool)| Row {
+        name: row.name(site),
+        note: String::new(),
+        sign: None,
+        mark: Some(*is_on),
+    };
+    let says = rows.iter().map(|(row, is_on)| row.says(*is_on));
+    let said: Vec<&str> = [said].into_iter().chain(says).collect();
     Shown {
         title: "This site".to_owned(),
-        said: format!("{origin}\n{said}"),
-        ok,
+        said: format!("{origin}\n{}", said.join("\n")),
+        ok: ok.into(),
         cancel,
         is_question: false,
         on: None,
         fields: Vec::new(),
         at: 0,
+        rows: Some(Rows {
+            all: rows.iter().map(row).collect(),
+            at: 0,
+            first: 0,
+            other: None,
+        }),
+        covers: false,
+    }
+}
+
+/// How much of an address is said, in chars, which are ASCII.
+const ADDRESS: usize = 300;
+
+/// The page of the browser's own in place of one that another site would have opened, which the person isolated. What that one asks for is text here
+/// and cannot be opened from here: its server never hears of it.
+pub fn stopped(of: &Stopped) -> Shown {
+    let to = Site::of_url(&of.to);
+    let by = match &of.by {
+        by if *by == Site::PROGRAM => "Another program".to_owned(),
+        by if by.is_alone() => "A page without an address".to_owned(),
+        by => by.to_string(),
+    };
+    let address = of.to.as_str();
+    let cut = match address.get(..ADDRESS) {
+        Some(first) => format!("{first}\u{2026}"),
+        None => address.to_owned(),
+    };
+    Shown {
+        title: "This page was not opened".to_owned(),
+        said: format!(
+            "{by} wanted to open\n{cut}\n\nYou isolated {to}, so that no other site can open it or ask it for anything. Nothing was sent there. You can go to its first page instead."
+        ),
+        ok: format!("Go to {}", of.first_page()).into(),
+        cancel: None,
+        is_question: true,
+        on: None,
+        fields: Vec::new(),
+        at: 0,
         rows: None,
+        covers: true,
     }
 }
 
@@ -215,13 +303,14 @@ pub fn sends_again() -> Shown {
     Shown {
         title: "Confirm Form Resubmission".to_owned(),
         said: "The page that you're looking for used information that you entered. Returning to that page might cause any action you took to be repeated. Do you want to continue?".to_owned(),
-        ok: "Continue",
-        cancel: Some(CANCEL),
+        ok: "Continue".into(),
+        cancel: Some(CANCEL.into()),
         is_question: false,
         on: None,
         fields: Vec::new(),
         at: 0,
         rows: None,
+        covers: false,
     }
 }
 
@@ -243,13 +332,14 @@ pub fn sign_in(info: &AuthChallengeInfo) -> Shown {
     Shown {
         title: "Sign in".to_owned(),
         said,
-        ok: "Sign in",
-        cancel: Some(CANCEL),
+        ok: "Sign in".into(),
+        cancel: Some(CANCEL.into()),
         is_question: false,
         on: None,
         fields: vec![field("Username", false), field("Password", true)],
         at: 0,
         rows: None,
+        covers: false,
     }
 }
 
@@ -268,6 +358,8 @@ pub struct PageDialog {
     pub is_answered: bool,
     /// Writer the answer is, where it is kept.
     pub origin: Option<PermittedOrigin>,
+    /// What it is about where it is `By::Stopped`.
+    pub stopped: Option<Stopped>,
     /// Since when it stands before the person.
     since: Option<Instant>,
 }
@@ -275,7 +367,8 @@ pub struct PageDialog {
 impl Shown {
     /// Tab goes on among the buttons of a question, or back.
     pub fn turns(&mut self, is_back: bool) {
-        let all = [Part::Button(false), Part::Button(true), Part::Cross];
+        let cancel = self.cancel.iter().map(|_| Part::Button(false));
+        let all: Vec<Part> = cancel.chain([Part::Button(true), Part::Cross]).collect();
         let at = self
             .on
             .and_then(|on| all.iter().position(|part| *part == on));
@@ -298,8 +391,8 @@ impl PageDialog {
         let shown = Shown {
             title,
             said,
-            ok: "OK",
-            cancel: (*kind != Dialog::Alert).then_some(CANCEL),
+            ok: "OK".into(),
+            cancel: (*kind != Dialog::Alert).then_some(CANCEL.into()),
             is_question: false,
             on: None,
             fields: match kind {
@@ -308,6 +401,7 @@ impl PageDialog {
             },
             at: 0,
             rows: None,
+            covers: false,
         };
         PageDialog::of(shown, By::Page(asker))
     }
@@ -318,6 +412,7 @@ impl PageDialog {
             by,
             is_answered: false,
             origin: None,
+            stopped: None,
             since: None,
         }
     }
@@ -379,6 +474,8 @@ fn lines(own: Type, text: &str, room: f32) -> Vec<String> {
 pub struct Layout {
     sheet: Sheet,
     frame: Rect,
+    /// See `Shown::covers`.
+    covers: bool,
     parts: Vec<(Rect, Part)>,
     pub lines: Vec<EditLine>,
 }
@@ -456,14 +553,17 @@ fn listed(
             }
             left += 22.0 * by;
         }
-        match row.is_dir {
-            true => {
+        match row.sign {
+            Some(Sign::Dir) => {
                 sheet.fill_round(square(left, [7.0, 11.0], -1.0), [by; 2], FOLDER);
                 sheet.fill_round(square(left, [16.0, 10.0], 1.0), [2.0 * by; 2], FOLDER);
             }
-            false => sheet.frame_round(square(left + 2.0 * by, [12.0, 15.0], 0.0), by, by, MUTED),
+            Some(Sign::File) => {
+                sheet.frame_round(square(left + 2.0 * by, [12.0, 15.0], 0.0), by, by, MUTED);
+            }
+            None => {}
         }
-        left += 26.0 * by;
+        left += if row.sign.is_some() { 26.0 * by } else { 0.0 };
         let note = small.width(&row.note);
         let ends = area.right - 10.0 * by - note;
         let line = own.baseline(area.top, area.bottom);
@@ -500,7 +600,13 @@ impl Layout {
         let bottom = side(page.top + page.height);
         // As many of the rows as there is room for, beside a line of the text.
         let room_for = ((bottom - top - rest - LINE * by) / (ROW * by)).floor() - 1.0;
-        let seen = (room_for.max(1.0) as usize).min(PAGE);
+        // One of files is as high however many there are.
+        let has_files = shown.rows.is_some() && !shown.fields.is_empty();
+        let count = shown.rows.as_ref().map_or(1, |rows| match has_files {
+            true => PAGE,
+            false => rows.all.len(),
+        });
+        let seen = (room_for.max(1.0) as usize).min(count);
         if shown.rows.is_some() {
             rest += (seen as f32 * ROW + 10.0) * by;
         }
@@ -626,8 +732,10 @@ impl Layout {
             sheet.frame_round(area, (area.bottom - area.top) / 2.0, 2.0 * by, BLUE);
         };
         let mut right = frame.right - PAD * by;
-        let cancel = shown.cancel.map(|label| (label, false));
-        for (label, is_ok) in [(shown.ok, true)].into_iter().chain(cancel) {
+        let cancel = shown.cancel.iter().map(|label| (label, false));
+        let count = if shown.cancel.is_some() { 2.0 } else { 1.0 };
+        for (label, is_ok) in [(&shown.ok, true)].into_iter().chain(cancel) {
+            let label = &own.cut(label, (room - 10.0 * by) / count - 48.0 * by);
             let wide = (own.width(label) + 48.0 * by).round();
             let area = Rect {
                 left: right - wide,
@@ -671,6 +779,7 @@ impl Layout {
         }
         Layout {
             sheet,
+            covers: shown.covers,
             frame,
             parts,
             lines,
@@ -686,12 +795,15 @@ impl Layout {
         on.map(|(_, part)| *part)
     }
 
-    /// Draws it over a window so many pixels wide, whose page is darker below it.
+    /// Draws it over a window so many pixels wide, whose page is darker below it, or not seen.
     pub fn paint(&self, target: &mut [u32], width: u32, page: Place) {
         for row in page.top..page.top + page.height {
             let from = (row * width + page.left) as usize;
             for pixel in &mut target[from..from + page.width as usize] {
-                *pixel = (*pixel >> 1) & 0x007f_7f7f;
+                *pixel = match self.covers {
+                    true => PAPER,
+                    false => (*pixel >> 1) & 0x007f_7f7f,
+                };
             }
         }
         let height = target.len() as u32 / width.max(1);
@@ -715,13 +827,14 @@ mod tests {
         Shown {
             title: "a.test says".to_owned(),
             said: said.to_owned(),
-            ok: "OK",
-            cancel: field.is_some().then_some(CANCEL),
+            ok: "OK".into(),
+            cancel: field.is_some().then_some(CANCEL.into()),
             is_question: false,
             on: None,
             fields: field.map(Field::plain).into_iter().collect(),
             at: 0,
             rows: None,
+            covers: false,
         }
     }
 

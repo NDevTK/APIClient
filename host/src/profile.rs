@@ -71,6 +71,11 @@ impl Profile {
         self.dir.join("Zoom Levels")
     }
 
+    /// The sites that the person isolated, and which of them reach each other (isolation.rs).
+    pub fn isolated_sites(&self) -> PathBuf {
+        self.dir.join("Isolated Sites")
+    }
+
     /// What the person writes before the address of an origin (marker.rs).
     pub fn markers(&self) -> PathBuf {
         self.dir.join("Markers")

@@ -382,11 +382,13 @@ fn a_hole_has_what_may_stand_there() {
             save: (folderId, name, parent_id) => send(`folders/${folderId}/update`, { name, parent_id }),
             make: () => send('folders/new', { name: 'My folder' }),
             invite: (email, role) => { if (role === 'admin') fetch('log'); return send('users/invite', { email, role }); },
+            tag: (label, color) => send('tags/new', { label, color }),
             open: id => fetch('table/' + id),
             tables: () => fetch('tables'),
             find: (q, limit) => fetch('rows?q=' + q + (limit === undefined ? '' : '&limit=' + limit)),
             sorts: (page, { order = 'desc' }) => fetch(`rows?order=${order}`),
-        };";
+        };
+        window.tags = [{ label: 'Work', color: 'red' }];";
     let store = renderer_page::store();
     let markup = format!("<!doctype html><script>{script}</script>");
     let mut explorer = Explorer::new(&store, &markup, &Visit::of(&[("location.href", ADDRESS)]));
@@ -442,6 +444,8 @@ fn a_hole_has_what_may_stand_there() {
         "rows?q={}&limit={}: 1 (made up, or left out)",
         "rows?q={}&limit={}: text (made up)",
         "table/{}: table-id (listed by GET tables)",
+        "tags/new: Work (the page's code)",
+        "tags/new: red (the page's code)",
         "users/invite: admin (as in POST users/invite)",
         "users/invite: name@example.com (made up)",
     ];

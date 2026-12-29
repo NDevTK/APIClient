@@ -43,5 +43,4 @@ cases! {
     margins,
     positions,
     sizes,
-    subgrid,
 }

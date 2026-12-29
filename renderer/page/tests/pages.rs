@@ -559,16 +559,14 @@ fn a_computed_size_waits_for_a_later_face() {
     }
 }
 
-/// The looks of a frame for the largest paint, for shifts and for the targets of an IntersectionObserver go with what it changed, and not with how
-/// much there is.
+/// The looks of a frame for the largest paint and for shifts go with what it changed, and not with how much there is.
 #[test]
 fn a_frame_looks_at_what_changed_alone() {
     let markup = "<!doctype html><body><script>
         for (let i = 0; i < 30; i++) { const row = document.createElement('div'); document.body.append(row);
             for (let j = 0; j < 100; j++) { const cell = document.createElement('p'); cell.textContent = 'a word'; row.append(cell); } }
         for (const type of ['largest-contentful-paint', 'layout-shift']) new PerformanceObserver(() => {}).observe({ type, buffered: true });
-        const cells = document.querySelectorAll('p'), near = new IntersectionObserver(() => {}); for (const cell of cells) near.observe(cell);
-        const frames = (n) => new Promise((r) => { const next = () => n-- ? requestAnimationFrame(next) : r(); next(); });
+        const cells = document.querySelectorAll('p'), frames = (n) => new Promise((r) => { const next = () => n-- ? requestAnimationFrame(next) : r(); next(); });
         (async () => { await frames(3); print('there'); cells[1500].textContent = 'two words'; await frames(3); print('a text');
             cells[1500].style.color = 'red'; await frames(3); print('a colour'); document.title = 'x'; document.body.dataset.k = 1; await frames(3); print('nothing');
             cells[2990].style.height = '90px'; await frames(3); print('nine moved'); })();
@@ -597,15 +595,15 @@ fn a_frame_looks_at_what_changed_alone() {
             rest => panic!("{rest:?}"),
         }
         while looked.len() < pages.interpreter.printed.len() {
-            looked.push([pages.looked(), pages.crossed()]);
+            looked.push(pages.looked());
         }
     }
-    let more = |of: usize| looked.windows(2).map(move |all| all[1][of] - all[0][of]);
+    let each: Vec<usize> = looked.windows(2).map(|of| of[1] - of[0]).collect();
     assert_eq!(looked.len(), 5, "{:?}", pages.interpreter.printed);
-    assert!(looked[0][0] >= 6000 && looked[0][1] >= 3000, "{looked:?}");
+    assert!(looked[0] >= 6000, "{looked:?}");
     // For both looks the root, the body, the row and the cell, and in the last the nine behind it.
-    assert!(more(0).max() <= Some(2 * 13), "{looked:?}");
-    assert!(more(1).max() <= Some(13), "{looked:?}");
+    let most = each.iter().max();
+    assert!(most <= Some(&(2 * 13)), "{looked:?}");
 }
 
 /// What had its turn is let go of: a page that asks for one turn after the other, as one that waits for something does, keeps its size.

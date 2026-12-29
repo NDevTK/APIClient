@@ -12,10 +12,10 @@ const args = hostArguments('window_sends_native.mjs', ['host'], ' [--picture <fi
 // Beside the one that is looked for the panel has a thousand others, more of which come while the person acts.
 const MANY = 1000;
 const PAGE = `<!doctype html><title>Shop</title><h1>Shop</h1><script>
-addEventListener('keydown', () => { new Image().src = '/key'; });
 async function invite(email, role) { const reply = await fetch('/api/invite?notify=1', { method: 'POST', headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ email, role: role || 'viewer', team: 7 }) }); return reply.json(); }
 fetch('/api/me').then((reply) => reply.json()).then((me) => { if (me.admin) { const button = document.createElement('button'); button.onclick = () => invite(mail.value); document.body.append(button); } });
+addEventListener('keydown', () => { new Image().src = '/key'; });
 const at = location.hash;
 ${Array.from({ length: MANY }, (_, i) => `if (at === '#a${i}') fetch('/api/stock/shelf${i}/list?page=${i}', { method: 'POST', body: JSON.stringify({ id: ${i}, name: at }) });`).join('\n')}
 </script>`;
@@ -39,8 +39,6 @@ const isLowerBare = () => isBare([780, 420, 1380, 890]);
 
 const rows = [], shelves = () => new Set(text().match(/\/api\/stock\/shelf\d+/g)).size;
 const holds = (name, is, said = '') => { rows.push(!!is); console.log(`  ${is ? 'PASS' : 'FAIL'} ${name}${is ? '' : ` (${said || 'it does not'})`}`); };
-// A key pressed before the script of a page has run finds nobody that listens.
-await until(() => heard.length);
 put(...type('x'));
 holds('the page has the keys though nobody clicked in it', await until(() => keys));
 holds('the solver has the request that the page did not make', await until(() => /@RECORD [^\n]*\/api\/invite/.test(text()), 60000));

@@ -26,27 +26,22 @@ use renderer_js::property::{Got, Key, Place, Property};
 use renderer_js::realm::Realm;
 use renderer_js::store::{CONFIGURABLE, ENUMERABLE, Store, WRITABLE};
 use renderer_js::text;
-use renderer_js::unknown::as_unknown;
 
 record! {
     pub struct Collection = 21 {
         filter: u16,
-        /// The document's number of changes that count when it was counted, see `changes`, and that of its last change then.
+        /// The document's number of changes that count when it was counted: see `changes`.
         seen: u32,
         root: Ref<Node>,
-        /// The document that these are of.
-        document: Ref<Node>,
         /// What the filter compares with.
         names: [Value; 2],
         /// The nodes of a static one.
         list: List,
-        /// All of a live one if `is_counted`, by their numbers: it keeps none of them, and they stand as long as nothing in its tree changed.
-        found: List<u64>,
-        /// The one found last without them, with its index.
-        at: Ref<Node>,
+        /// How many there are if `is_counted`, and the one found last with its index.
+        count: u32,
         at_index: u32,
+        at: Ref<Node>,
         is_counted: u32,
-        noted: u32,
         gap: u32,
     }
 }
@@ -298,32 +293,15 @@ fn make_of(
     Value::object(platform::make(interpreter, mem, home, state))
 }
 
-/// The live collection over `this` that a member gives for these arguments: the same for the same ones, which DOM §4.5 and §4.9 leave open and
-/// Chrome 159 does. `list`: the names that a class list has.
-///
-/// Residual. Not covered: one that nobody holds stays as long as the node that it is of. The next diff builds: keys of a node that are held
-/// weakly. Absence shows as: a page that asks one node for names without end, which grows by them.
-pub fn live(
-    call: &mut Call<'_, '_>,
-    filter: Filter,
-    names: [Value; 2],
-    list: &[Value],
-) -> Result<Value, Stop> {
-    let mut key = format!("{filter:?}");
-    for i in 0..call.arguments.len() {
-        let given = call.given(i);
-        if as_unknown(given).is_some() {
-            let list = List::default().extend(call.mem, list.iter().copied());
-            return Ok(make(call, filter, names, list));
-        }
-        // A namespace may be null.
-        if given != Value::NULL {
-            let units = text::units(call.store(), call.mem, given);
-            key.extend(units.iter().map(|unit| format!(" {unit:x}")));
-        }
-        key.push(',');
-    }
-    kept_of(call, &key, filter, names, list)
+/// A new live collection over `this`.
+pub fn live(call: &mut Call<'_, '_>, filter: Filter, names: [Value; 2]) -> Result<Value, Stop> {
+    Ok(make(call, filter, names, List::default()))
+}
+
+pub fn of_classes(call: &mut Call<'_, '_>, classes: &[Name]) -> Result<Value, Stop> {
+    let names = classes.iter().map(|name| Value::name(name.0));
+    let list = List::default().extend(call.mem, names);
+    Ok(make(call, Filter::Classes, [Value::HOLE; 2], list))
 }
 
 /// [SameObject]: the live collection that `this` keeps under a name no script can spell.
@@ -555,32 +533,16 @@ fn changes(mem: &Mem, of: &Collection, filter: Filter) -> u32 {
     Changes::of_rows(mem, document, by_names)
 }
 
-/// Whether what the collection has is said by the tree of its root alone.
-fn is_below(filter: Filter) -> bool {
-    !matches!(
-        filter,
-        Filter::Controls | Filter::Radios | Filter::Labels | Filter::Global
-    )
-}
-
-/// The state of a collection with nothing in it that an older tree says. As in Chromium's NodeListsNodeData, only a change in the tree of its
-/// root has it forget what it found.
+/// The state of a collection with nothing in it that an older tree says.
 fn fresh(mem: &mut Mem, r: Ref<Object>) -> (Ref<Collection>, Filter) {
     let state = state_of(mem, r);
     let of = mem.get(state);
     let filter = FILTERS[usize::from(of.filter)];
     if filter != Filter::Static {
-        let (count, document) = (changes(mem, of, filter), mem.get(of.root).owner());
-        if count != of.seen || document != of.document {
-            let holds = document == of.document
-                && is_below(filter)
-                && !Changes::is_touched(mem, of.root, of.noted);
-            let noted = Changes::count(mem, document);
+        let count = changes(mem, of, filter);
+        if count != of.seen {
             let of = mem.edit(state);
-            (of.seen, of.noted, of.document) = (count, noted, document);
-            if !holds {
-                (of.found, of.is_counted, of.at) = (List::default(), 0, Ref::NONE);
-            }
+            (of.seen, of.is_counted, of.at) = (count, 0, Ref::NONE);
         }
     }
     (state, filter)
@@ -593,16 +555,15 @@ pub fn length(store: &Store, mem: &mut Mem, r: Ref<Object>) -> u32 {
         return of.list.len();
     }
     if of.is_counted != 0 {
-        return of.found.len();
+        return of.count;
     }
-    let next = |at: &Ref<Node>| step(mem, of, filter, *at).some();
-    let all = std::iter::successors(next(&Ref::NONE), next);
-    let all = all.filter(|at| matches(store, mem, of, filter, *at));
-    let all: Vec<u64> = all.map(Ref::number).collect();
-    let count = all.len() as u32;
-    let found = List::default().extend(mem, all);
+    let (mut at, mut count) = (Ref::NONE, 0);
+    while let Some(next) = step(mem, of, filter, at).some() {
+        count += u32::from(matches(store, mem, of, filter, next));
+        at = next;
+    }
     let of = mem.edit(state);
-    (of.found, of.is_counted) = (found, 1);
+    (of.count, of.is_counted) = (count, 1);
     count
 }
 
@@ -612,13 +573,8 @@ pub fn item(store: &Store, mem: &mut Mem, r: Ref<Object>, index: u32) -> Ref<Nod
     if filter == Filter::Static {
         return node::of_value(of.list.get(mem, index).unwrap_or(Value::HOLE));
     }
-    if of.is_counted != 0 {
-        let found = of.found.get(mem, index).map(Ref::of_number);
-        debug_assert!(
-            found.is_none_or(|found| mem.stands(found)),
-            "a node of a tree that did not change is there"
-        );
-        return found.unwrap_or(Ref::NONE);
+    if of.is_counted != 0 && index >= of.count {
+        return Ref::NONE;
     }
     // Behind the one found last, or before it anew from the start.
     let (mut at, mut left) = match of.at.some() {

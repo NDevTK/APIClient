@@ -91,11 +91,6 @@ impl Set {
         self.least == Kind::Auto
     }
 
-    /// Whether its least size is a length.
-    pub fn is_least_said(&self) -> bool {
-        matches!(self.least, Kind::Fixed(_))
-    }
-
     /// The size that it cannot grow over, where its style says one.
     pub fn fixed_most(&self) -> Option<LayoutUnit> {
         match self.most {
@@ -259,7 +254,9 @@ impl Tracks {
             put([first, last], &run.tracks, first, run.times == Times::Fit);
         }
         put([last, there[1]], auto, last, false);
-        tracks.gap = super::gap(grid, axis, whole);
+        if whole.is_some() || !grid.gaps[axis].asks() {
+            tracks.gap = grid.gaps[axis].get(whole.unwrap_or_default()).or_zero();
+        }
         tracks
     }
 

@@ -745,6 +745,12 @@ impl RecordList {
         poc_steps::to_open(feed.get(key)?)
     }
 
+    /// What "Open it" opens of the detail that is shown, where it has that.
+    pub fn opens(&self, feed: &Feed) -> Option<String> {
+        let key = self.shown().filter(|_| self.detail)?;
+        poc_steps::to_open(feed.get(key)?).map(|of| of.0)
+    }
+
     /// The person went on outside the panel: what they typed is the field's.
     pub fn leave_field(&mut self) {
         if let Some(f) = &mut self.form {

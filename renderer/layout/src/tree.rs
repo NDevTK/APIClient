@@ -2442,8 +2442,12 @@ impl Filled {
     fn new(styled: &Styled, gaps: &mut BTreeSet<&'static str>) -> Filled {
         let inside = styled.own.inside.as_ref().unwrap_or(&styled.own);
         let gap = match inside.inner {
-            Inner::Flow | Inner::FlowRoot | Inner::Flex | Inner::Grid => None,
-            Inner::Table | Inner::Part(_) => None,
+            Inner::Flow | Inner::FlowRoot | Inner::Flex | Inner::Table | Inner::Part(_) => None,
+            Inner::Grid => {
+                let grid = inside.grid.as_ref();
+                let is_subgrid = grid.is_some_and(|grid| grid.is_subgrid);
+                is_subgrid.then_some("css-grid-2 §9 Subgrids")
+            }
             Inner::Other => Some("MathML layout"),
         };
         gaps.extend(gap);

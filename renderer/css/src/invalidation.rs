@@ -132,17 +132,6 @@ impl Asks {
     }
 }
 
-/// Whom the place of an element among its siblings decides about, be it counted from the first of them or, the second of two, from the last.
-#[derive(Clone, Default, Debug)]
-pub(crate) struct Counted {
-    /// Itself.
-    pub is_subject: bool,
-    pub ways: Ways,
-}
-
-/// What a compound says of the element that the one that it is asked of is a child of.
-type Parent = Option<Vec<Key>>;
-
 #[derive(Default, Debug)]
 pub(crate) struct Invalidation {
     /// By a class, an id or an attribute that the element got or lost, or whose value is another.
@@ -150,9 +139,9 @@ pub(crate) struct Invalidation {
     /// By what an element is or has that is asked for this state, once that is another: as Blink's RuleFeatureSet has a set for each
     /// pseudo-class.
     pub states: HashMap<Key, Vec<(Simple, Ways)>, Seeded>,
-    /// The children of an element are others or stand in another order: by what the element has, `Key::Any` where no rule says that, and by what one
-    /// of its children has, what `:nth-child()` and the like ask of that one.
-    pub counted: HashMap<Key, HashMap<Key, [Counted; 2], Seeded>, Seeded>,
+    /// The children of the element are others or stand in another order: its children, and all that is in it, by `:nth-child()` and the like,
+    /// which count them.
+    pub children: Reach,
     /// The same for those from the first child on that is another, by `+` and `~`.
     pub behind: Reach,
     /// A subject asks whether it is the first of the children or the last one.
@@ -257,13 +246,12 @@ pub(crate) struct Ask<'a> {
 impl Invalidation {
     /// Takes in what a selector asks from its part `parts.start` on.
     pub fn put(&mut self, ask: &Ask<'_>, parts: Range<u32>) {
-        let mut open = vec![(parts, To::Itself, vec![Key::Any], Vec::new(), None)];
-        while let Some((parts, mut to, mut keys, mut outer, around)) = open.pop() {
+        let mut open = vec![(parts, To::Itself, vec![Key::Any], Vec::new())];
+        while let Some((parts, mut to, mut keys, mut outer)) = open.pop() {
             let parts = &ask.all.parts[parts.start as usize..parts.end as usize];
             let mut done = 0;
             for compound in parts.split_inclusive(|part| matches!(part, Simple::Combinator(_))) {
                 keys = own_keys(ask, compound).unwrap_or(keys);
-                let parent = parent_of(ask, &parts[done..], &around);
                 for part in compound {
                     // What stands around the element of a list stands around that of its own selectors' subjects.
                     let above = || {
@@ -275,12 +263,11 @@ impl Invalidation {
                         own: names(ask.all, compound),
                         around: rules::around(above()),
                     };
-                    if let Some(list) = self.part(ask, *part, to, (&keys, &parent, &names)) {
+                    if let Some(list) = self.part(ask, *part, to, (&keys, &names)) {
                         let (each, above) = (ask.all.of(list).iter(), above());
-                        open.extend(each.map(|one| {
-                            let (own, above) = (one.start..one.end, above.clone());
-                            (own, to, keys.clone(), above, parent.clone())
-                        }));
+                        open.extend(
+                            each.map(|one| (one.start..one.end, to, keys.clone(), above.clone())),
+                        );
                     }
                 }
                 done += compound.len();
@@ -312,25 +299,9 @@ impl Invalidation {
         }
     }
 
-    /// The place of an element among its siblings is asked, counted from the first and from the last or from one of these, where the subject is
-    /// from there on.
-    fn places(
-        &mut self,
-        ask: &Ask<'_>,
-        to: To,
-        (keys, parent): (&[Key], &Parent),
-        from: [bool; 2],
-    ) {
-        for parent in parent.as_deref().unwrap_or(&[Key::Any]) {
-            let all = self.counted.entry(*parent).or_default();
-            for key in keys {
-                let own = all.entry(*key).or_default().iter_mut().zip(from);
-                for (own, _) in own.filter(|(_, is_asked)| *is_asked) {
-                    own.is_subject |= to == To::Itself;
-                    own.ways.add(to, ask.subject);
-                }
-            }
-        }
+    /// The place of an element among its siblings is asked, where the subject is from there on.
+    fn places(&mut self, ask: &Ask<'_>, to: To) {
+        Subjects::add(self.children.at(among(to)), ask.subject);
     }
 
     /// What one part asks, or the list in it that is asked of the same element.
@@ -339,7 +310,7 @@ impl Invalidation {
         ask: &Ask<'_>,
         part: Simple,
         to: To,
-        (keys, parent, names): (&[Key], &Parent, &dyn Fn() -> Names),
+        (keys, names): (&[Key], &dyn Fn() -> Names),
     ) -> Option<ListId> {
         let inherited = |this: &mut Invalidation, name: Name| {
             let ways = this.facts.entry(Key::Attribute(name)).or_default();
@@ -368,9 +339,8 @@ impl Invalidation {
                 Looks::Around => Subjects::add(&mut self.anywhere, ask.subject),
             },
             Simple::Nth(at) => {
-                let nth = &ask.all.nths[at as usize];
-                self.places(ask, to, (keys, parent), [!nth.last, nth.last]);
-                if nth.of.is_some() {
+                self.places(ask, to);
+                if ask.all.nths[at as usize].of.is_some() {
                     Subjects::add(&mut self.anywhere, ask.subject);
                 }
             }
@@ -382,8 +352,7 @@ impl Invalidation {
                     self.state(ask, part, to, keys);
                 }
                 State::FirstOfType | State::LastOfType | State::OnlyOfType => {
-                    let from = [state != State::LastOfType, state != State::FirstOfType];
-                    self.places(ask, to, (keys, parent), from);
+                    self.places(ask, to);
                 }
                 State::Default | State::Indeterminate | State::Valid | State::Invalid => {
                     Subjects::add(&mut self.forms, ask.subject);
@@ -428,24 +397,6 @@ impl Invalidation {
             all[at].1.add(to, ask.subject);
         }
     }
-}
-
-/// What the parent has of the element that the first of these compounds is asked of, or none where they do not say it. `around`: what is known of
-/// that where they end before.
-fn parent_of(ask: &Ask<'_>, parts: &[Simple], around: &Parent) -> Parent {
-    let mut compounds = parts.split_inclusive(|part| matches!(part, Simple::Combinator(_)));
-    while let Some(compound) = compounds.next() {
-        match compound.last() {
-            Some(Simple::Combinator(Combinator::Child)) => {
-                return compounds.next().and_then(|parent| own_keys(ask, parent));
-            }
-            // A sibling has the same parent.
-            Some(Simple::Combinator(Combinator::NextSibling | Combinator::SubsequentSibling)) => {}
-            Some(Simple::Combinator(_)) => return None,
-            _ => return around.clone(),
-        }
-    }
-    None
 }
 
 /// Those that a compound names by itself.
