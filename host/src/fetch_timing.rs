@@ -96,13 +96,19 @@ impl FetchTiming {
         (self.worker, self.is_kept) = (None, of.is_kept);
     }
 
-    fn is_by(&self, source: Source) -> bool {
-        self.routes.is_some_and(|of| of.by == Some(source))
+    /// The worker has no answer to it: its server is asked.
+    pub fn passes_worker(&mut self) {
+        if let Some(routes) = &mut self.routes {
+            routes.by = routes.matched.map(|_| Source::Network);
+        }
     }
 
-    fn is_raced(&self) -> bool {
-        let matched = self.routes.and_then(|of| of.matched);
-        self.is_by(Source::Network) && matched == Some(Source::Race)
+    /// Who else than the worker had it by a route, and whether the worker was asked as well.
+    fn is_past(&self) -> Option<(Source, bool)> {
+        let of = self.routes?;
+        let (matched, by) = (of.matched?, of.by?);
+        let is_past = matched != Source::FetchEvent && by != Source::FetchEvent;
+        is_past.then_some((by, matched == Source::Race))
     }
 
     /// `Timing::routed`.
@@ -126,11 +132,10 @@ impl FetchTiming {
     /// `Timing::worker`. Where a route leads past the worker Chrome 159 has here when that was asked, but not for a navigation, nor where the server was
     /// before the worker.
     pub fn worker(&self, is_navigation: bool) -> u32 {
-        let is_past = self.is_by(Source::Network) || self.is_by(Source::Cache);
-        let at = match self.routes {
-            Some(_) if is_past && (is_navigation || self.is_raced()) => None,
-            Some(of) if is_past => Some(of.evaluated),
-            _ => self.worker,
+        let at = match self.is_past() {
+            Some((_, is_raced)) if is_navigation || is_raced => None,
+            Some(_) => self.routes.map(|of| of.evaluated),
+            None => self.worker,
         };
         at.map_or(0, |at| self.since(at))
     }
@@ -190,11 +195,12 @@ impl FetchTiming {
         let is_its = !is_navigation || list.iter().all(|url| origin(url) == last);
         let led = self.redirects.last().map_or(0, |at| since(*at));
         let worker = self.worker(is_navigation);
-        let fetch = match self.answered {
-            _ if self.is_by(Source::Network) => led,
-            Some((at, _)) if self.is_by(Source::Cache) && !is_navigation => led.max(since(at)),
-            _ => led.max(worker),
+        let fetch = match (self.is_past(), self.answered) {
+            (Some((Source::Cache, _)), Some((at, _))) if !is_navigation => led.max(since(at)),
+            (Some(_), _) => led,
+            (None, _) => led.max(worker),
         };
+        let is_raced = self.is_past().is_some_and(|(_, is_raced)| is_raced);
         let (load, protocol) = self.load.unzip();
         let base = self.sent.map_or(Duration::ZERO, |at| {
             at.saturating_duration_since(self.began)
@@ -255,7 +261,7 @@ impl FetchTiming {
             // Chrome 159 says so of whatever a worker answers a script or an element with, but not of what it has from its caches.
             delivery: match (self.delivery(), &self.answered) {
                 (Delivery::Server, Some(_)) if !is_navigation => Delivery::Cache,
-                (Delivery::Server, None) if !is_navigation && self.is_raced() => Delivery::Cache,
+                (Delivery::Server, None) if !is_navigation && is_raced => Delivery::Cache,
                 (delivery, _) => delivery,
             },
             worker,

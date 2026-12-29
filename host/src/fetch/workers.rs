@@ -347,6 +347,7 @@ impl ZoneFetch {
     pub fn goes_past_worker(&mut self, net: &mut NetProcess, id: FetchId) {
         if let Some(f) = self.fetches.get_mut(&id) {
             (f.asks_worker, f.is_led_by_worker) = (false, false);
+            f.timing.passes_worker();
             let preflight = f.behind_worker.take();
             let address = f.url_list.last().expect("a URL list is never empty");
             let is_strict = self.strict.secures(address, history_store::now()).is_some();

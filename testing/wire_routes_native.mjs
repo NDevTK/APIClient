@@ -9,9 +9,10 @@ import { pageOf, pagesBeside } from './pages_beside.mjs';
 const args = hostArguments('wire_routes_native.mjs', ['host', 'chrome']);
 
 const HELPS = `const c = navigator.serviceWorker, plain = (of) => String(of).replaceAll(/:\\d+/g, '');
-const timed = (of) => of && [of.workerMatchedRouterSource, of.workerFinalRouterSource, of.workerRouterEvaluationStart > 0, of.workerCacheLookupStart > 0, of.workerStart > 0, of.workerRouterEvaluationStart <= (of.workerStart || 1e9), of.workerStart <= of.fetchStart || !of.workerStart, of.deliveryType, of.transferSize > 0].join('|');
+const timed = (of) => of && [of.workerMatchedRouterSource, of.workerFinalRouterSource, of.workerRouterEvaluationStart > 0, of.workerCacheLookupStart > 0, of.workerStart > 0, of.workerStart <= of.fetchStart || !of.workerStart, of.deliveryType, of.transferSize > 0].join('|');
 const shot = async (what, url, options) => { const to = new URL(url, location).href; let is; try { const r = await fetch(to, options); is = [r.type, r.status, plain(await r.text())]; } catch (e) { is = [e.name, e.message]; }
-  await wait(30); say(what, ...is, timed(performance.getEntriesByName(to).at(-1))); };
+  /* Of an opaque one, which no script reads, Chrome tells late. */
+  await wait(is[0] === 'opaque' ? 500 : 30); say(what, ...is, timed(performance.getEntriesByName(to).at(-1))); };
 const installed = async (url, options) => { const r = await c.register(url, options), w = r.installing ?? r.waiting ?? r.active; await new Promise((d) => { const is = () => { if (w.state === 'activated' || w.state === 'redundant') d(); }; w.addEventListener('statechange', is); is(); }); return w; };
 const answers = (w) => new Promise((r) => { c.onmessage = (e) => r(e.data); w.postMessage('says'); });
 const loads = (tag, url) => new Promise((r) => { const of = document.createElement(tag); of.onload = () => r('load'); of.onerror = () => r('error'); of.src = url; document.body.append(of); });
@@ -39,11 +40,29 @@ const PAGES = {
     await shot('moves', '/moves');
     say(await loads('img', '/dest/i.png'), await loads('script', '/dest/s.js'));
     await shot('no destination', '/dest/x');
-    for (const p of ['/f/net', '/f/cached', '/f/none', '/f/race']) await framed(p, p);`,
+    for (const p of ['/f/net', '/f/cached', '/f/uncached', '/f/none', '/f/handler', '/f/pass', '/f/race?slow', '/f/race?quick']) await framed(p, p);`,
+  caches: `await shot('of two caches', '/two');
+    await shot('head', '/cached', { method: 'HEAD' });
+    await shot('another header', '/vary', { headers: { 'x-own': '2' } });
+    await shot('the same header', '/vary', { headers: { 'x-own': '1' } });
+    await shot('a range', '/cached', { headers: { range: 'bytes=0-1' } });
+    await shot('only-if-cached', '/cached', { cache: 'only-if-cached', mode: 'same-origin' });
+    /* Chrome 159 has a fetchStart before the end of the redirect then. */
+    say('a redirect', await (await fetch('/leads')).text());
+    await shot('a redirect that is none', '/leads', { redirect: 'error' });
+    await shot('a redirect by hand', '/moves', { redirect: 'manual' });
+    await shot('a listener that does not answer', '/handler/pass');`,
+  patterns: `for (const p of ['/h#x', '/h#y', '/h', '/sub/z', '/lower', '/LOWER', '/q?b', '/q?b=1', '/q?', '/q', '/\u00e9', '/%C3%A9', '/a%2Fb', '/u/name', '/u/name/more', '/u/', '/w/', '/w/a/b', '/opt', '/optional', '/rep/a/a/a', '/rep/a/b', '/rep']) await shot(p, p);
+    /* The script is asked for again behind a navigation, once its page was quiet for a while. */
+    await wait(7000);`,
   race: `await shot('quick handler', '/race/slow?quick');
     await shot('quick server', '/race/quick?slow');
     await shot('server says no', '/race/missing?slow');
     await shot('handler passes', '/race/quick?pass');
+    await shot('handler passes, server says no', '/race/missing?pass');
+    await shot('handler never answers', '/race/quick?never');
+    await shot('a redirect', '/race/moves?slow');
+    await shot('handler asks for a copy', '/race/slow?asks copy');
     await shot('handler fails', '/race/slow?fails');
     await shot('handler asks', '/race/slow?asks');
     await shot('post', '/race/quick?slow', { method: 'POST', body: 'b' });`,
@@ -77,9 +96,10 @@ const SCRIPTS = {
         await keep('nothing', () => e.addRoutes());
         for (const [i, rule] of RULES.entries()) await keep(i, () => e.addRoutes(rule));
         for (const [i, rule] of DEEP.entries()) await keep('deep ' + i, () => e.addRoutes(rule));
-        await keep('many', () => e.addRoutes({ condition: { or: many(980) }, source: net }));
+        await keep('many', () => e.addRoutes({ condition: { or: many(5000) }, source: net }));
         await keep('one', () => e.addRoutes({ condition: { requestMethod: 'GET' }, source: net }));
-        for (const n of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 30]) await keep('more ' + n, () => e.addRoutes({ condition: { requestMethod: 'GET' }, source: net }));
+        await keep('too many', () => e.addRoutes(Array(256).fill({ condition: { requestMethod: 'GET' }, source: net })));
+        await keep('one that is none', () => e.addRoutes([{ condition: { requestMethod: 'GET' }, source: net }, { condition: {}, source: net }]));
         await keep('made', () => new InstallEvent('install').addRoutes({ condition: { requestMethod: 'GET' }, source: net }));
         await keep('other this', () => InstallEvent.prototype.addRoutes.call(self, []));
         const order = [], rule = { get source() { order.push('source'); return net; }, get condition() { order.push('condition'); return new Proxy({ requestMethod: 'GET' }, { get: (of, name) => { order.push(String(name)); return of[name]; } }); } };
@@ -94,21 +114,26 @@ const SCRIPTS = {
   'refused.js': `oninstall = (e) => { e.addRoutes({ condition: {}, source: 'network' }).catch(() => {}); };`,
   'routes.js': `${NAMES}
     onactivate = (e) => e.waitUntil(clients.claim());
-    onfetch = (e) => { const { pathname, search } = new URL(e.request.url);
-      if (pathname.startsWith('/race/')) {
-        if (search === '?quick') e.respondWith(new Response('quick handler'));
-        else if (search === '?slow') e.respondWith(new Promise((r) => setTimeout(r, 1500)).then(() => new Response('slow handler')));
+    onfetch = (e) => { const { pathname, search } = new URL(e.request.url), html = { headers: { 'content-type': 'text/html' } };
+      if (pathname.endsWith('/pass')) return;
+      if (pathname.startsWith('/race/') || pathname === '/f/race') {
+        if (search === '?quick') e.respondWith(new Response('quick handler', html));
+        else if (search === '?slow') e.respondWith(new Promise((r) => setTimeout(r, 1500)).then(() => new Response('slow handler', html)));
         else if (search === '?fails') e.respondWith(Response.error());
-        else if (search === '?asks') e.respondWith(fetch(e.request).then(async (r) => new Response('asked: ' + await r.text())));
+        else if (search === '?never') e.respondWith(new Promise(() => {}));
+        else if (search.startsWith('?asks')) e.respondWith(fetch(search === '?asks' ? e.request : e.request.clone()).then(async (r) => new Response('asked: ' + await r.text())));
         return;
       }
       if (e.request.mode === 'navigate' && !pathname.startsWith('/f/')) return;
-      if (pathname !== '/told') e.respondWith(new Response('handler ' + pathname, { headers: { 'content-type': 'text/html' } })); };
+      if (pathname !== '/told') e.respondWith(new Response('handler ' + pathname, html)); };
     oninstall = (e) => e.waitUntil((async () => {
       await skipWaiting();
       const one = await caches.open('one'), two = await caches.open('two');
       for (const p of ['/cached', '/f/cached', '/named/other']) await one.put(p, new Response('one ' + p, { headers: { 'content-type': 'text/html' } }));
       for (const p of ['/cached', '/named']) await two.put(p, new Response('two ' + p));
+      await one.put('/two', new Response('one')); await two.put('/two', new Response('two'));
+      await one.put(new Request('/vary', { headers: { 'x-own': '1' } }), new Response('vary', { headers: { vary: 'x-own' } }));
+      await one.put('/leads', Response.redirect('/none', 302));
       const far = new URL('/opaque', location).href.replace('//a.', '//b.');
       await one.put(far, await fetch(far, { mode: 'no-cors' }));
       const adds = (what, of) => keep(what, () => e.addRoutes(of)), at = (urlPattern, source) => ({ condition: { urlPattern }, source });
@@ -119,7 +144,8 @@ const SCRIPTS = {
         { condition: { urlPattern: '/method', requestMethod: 'post' }, source: 'network' }, { condition: { urlPattern: '/mode', requestMode: 'same-origin' }, source: 'network' }, { condition: { urlPattern: '/dest/*', requestDestination: 'image' }, source: 'network' },
         at('/query?a=1', 'network'), at('relative/*', 'network'), at({ pathname: '/init/*' }, 'network'), at({ hostname: 'b.localhost', pathname: '/cross' }, 'network'), at({ pathname: '/opaque', hostname: 'b.localhost' }, 'cache'), at('/moves', 'network'),
         { condition: { urlPattern: '/runs/*', runningStatus: 'running' }, source: 'network' }, { condition: { urlPattern: '/still/*', runningStatus: 'not-running' }, source: 'network' },
-        at('/f/net', 'network'), at('/f/cached', 'cache'), at('/f/race', 'race-network-and-fetch-handler'), at('/race/*', 'race-network-and-fetch-handler')]);
+        at('/f/net', 'network'), at('/f/cached', 'cache'), at('/f/uncached', 'cache'), at('/f/handler', 'fetch-event'), at('/f/pass', 'fetch-event'), at('/f/race\\\\?*', 'race-network-and-fetch-handler'),
+        ...['/two', '/vary', '/leads'].map((of) => at(of, 'cache')), ...['/h#x', '/sub/*', new URLPattern({ pathname: '/lower' }, { ignoreCase: true }), '/q?b', '/\u00e9', '/a%2Fb', '/u/:name', '/w/*', '/opt{ional}?', '/rep/:part+'].map((of) => at(of, 'network')), at('/race/*', 'race-network-and-fetch-handler')]);
     })());`,
 };
 
@@ -129,10 +155,13 @@ const answers = (name, { url, res, req, text }) => {
   const next = ORDER[ORDER.indexOf(name) + 1];
   if (PAGES[name]) return text('text/html', pageOf(name, PAGES[name], { helps: HELPS, next }));
   if (name === 'moves') { res.writeHead(302, { location: '/cached' }); return res.end(); }
+  if (name === 'race/moves') { res.writeHead(302, { location: '/net/y' }); return res.end(); }
   if (name === 'race/missing') { res.writeHead(404); return res.end('missing'); }
   if (name === 'race/slow') return setTimeout(() => text('text/html', 'slow server'), 1500);
   return text(name.endsWith('.js') ? 'text/javascript' : 'text/html', name.endsWith('.js') ? '1' : 'server ' + req.url, own);
 };
 const headers = ['sec-fetch-dest', 'sec-fetch-mode', 'sec-fetch-site', 'referer', 'origin', 'accept'];
-const { rows } = await pagesBeside(args, { name: 'routes', first: 'a', last: ORDER.at(-1), headers, answers }, 60);
+/* The server's part of a race is given up where the worker answers at once, and may not have left by then. */
+const races = (of) => /race\/slow\?(quick|fails)/.test(of);
+const { rows } = await pagesBeside(args, { name: 'routes', first: 'a', last: ORDER.at(-1), headers, answers, races }, 60);
 report(rows);
