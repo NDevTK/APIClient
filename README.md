@@ -13,8 +13,9 @@ own copy of the page that can be paused and resumed. One run gives two views:
 
 ![The window: the sign-in page of a Directus without an account on the left, and on the right the requests of its code that have to do with "auth", with their fields](docs/screenshots/solver-panel-surface.png)
 
-By default it sends only what the page itself would send, and loads the scripts that the page's code names, without your cookies. Any other
-request it worked out by exploring is listed, not sent, until you allow it for that origin. `SECURITY.md` has the full model.
+It fetches what the page's code would fetch, also behind checks that your visit does not pass, as you and with your cookies: GET requests, slowly,
+up to a limit for each page. A site that does something at a GET does it then. A POST and its like are listed with their fields, for you to send.
+`SECURITY.md` has the full model.
 
 ## The window
 
@@ -26,7 +27,8 @@ at the address, or Ctrl+I, shows what holds for the page's site, to change it th
 label, and what it keeps on your disk. It isolates a site too, with all below its domain: no other site can open it, show it or ask it for anything from then
 on, and you reach it as ever. There you put one behind a password of yours too, which seals what it keeps here, asks for it before the site opens, and locks it
 with its last tab, and on Windows as your screen locks or the machine goes to sleep. The count at the right of the address, or
-F12, closes and opens the solver panel, which fills in while the run goes on; drag its left edge to make it wider. The page
+F12, closes and opens the solver panel, which fills in while the run goes on; drag its left edge to make it wider. The switch in its head turns the
+solver off for all sites, and the box at the address for one, such as your bank: then it runs nothing and sends nothing there. The page
 stands beside it and takes clicks, the wheel and the keys, once you have clicked in it: select, copy and paste, find words with
 Ctrl+F, zoom with Ctrl and +, - or the wheel, the menu of the second button, downloads, and the shortcuts of Chrome. You stay signed in to a site
 from one start to the next; Ctrl+Shift+Delete lists the sites that keep something, and takes it away for one or for all. Of images it draws PNG, JPEG, GIF,
@@ -35,8 +37,7 @@ WebP, AVIF, JPEG XL, BMP, ICO and SVG, the first picture of an animation alone.
 | Tab | What it lists |
 |---|---|
 | Findings | Attacks the solver ran in this browser and saw work. An empty list never means that a page is safe. |
-| API | The requests of the page's code, a line for each endpoint with the number of its forms, with those it has not sent on this visit, and the pages it leads to. One that the page does not send by itself and that an attacker's link or message has it send is marked "Attacker reachable", with what does it, and stands first: that is information, and no finding. **Attacker’s only** leaves those. |
-| Not sent | The requests that were worked out and not sent, a line for each endpoint, those first that the page has not asked for by itself, and its files last. A line opens to the reasons; **Allow…** permits more at that origin, after a confirmation the host draws itself. |
+| API | The requests of the page's code, a line for each endpoint with the number of its forms, and the pages it leads to. Each line says who sent it: the page, you, the solver, or nobody yet. The solver fetches each GET that it finds and goes on with the reply, up to a limit for each page; any other method, such as the POST of a form, waits for you to send it. One that the page does not send by itself and that an attacker's link or message has it send is marked "Attacker reachable", with what does it, and stands first: that is information, and no finding. **Attacker’s only** leaves those. |
 | Gaps | The unbuilt engine features this page ran into. Results after one may be incomplete. |
 
 A record opens to its details: what the request needs, such as a key, cookies or its origin, each field with a value to use and

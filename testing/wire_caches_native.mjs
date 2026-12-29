@@ -116,7 +116,7 @@ const bodies = (profile) => {
   // They are sealed, by 36 bytes more (host/seal).
   return all.some((of) => of.includes('opaque')) ? 'open' : all.filter((of) => of.length === 'text of ?opaque'.length + 36).length;
 };
-const [ours, ends, kept] = await told((profile, address) => spawn(args.host, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', '--seed', address], { stdio: ['ignore', 'ignore', 'pipe'], env }), bodies);
+const [ours, ends, kept] = await told((profile, address) => spawn(args.host, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', '--disable-solver', '--seed', address], { stdio: ['ignore', 'ignore', 'pipe'], env }), bodies);
 const rows = [...new Set([...chrome.keys(), ...ours.keys()])].map((what) => {
   const [want, got] = [chrome, ours].map((of) => of.get(what));
   return [what, want === got, want === got ? want : `Chrome ${want}, host ${got}`];

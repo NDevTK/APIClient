@@ -1,0 +1,38 @@
+<!doctype html>
+<!-- lasts 5000 -->
+<title>what moved while nobody saw it</title>
+<style>body { margin: 0; font: 20px/20px Ahem; } #h { height: 500px; } #o { display: flow-root; } p { margin: 0; }</style>
+<div id="h"></div>
+<script>/*print*/
+const rect = (r) => [r.x, r.y, r.width, r.height].join(" ");
+let got = [];
+new PerformanceObserver((list) => list.getEntries().forEach((of) => got.push(of.value.toFixed(5) + " " + of.sources.map((s) => `${s.node && (s.node.id || s.node.nodeName)} [${rect(s.previousRect)} > ${rect(s.currentRect)}]`).join(" ")))).observe({ type: "layout-shift" });
+const nap = (time) => new Promise((done) => setTimeout(done, time));
+const wide = "width:300px;height:300px;";
+const steps = {
+  "it goes and comes": [["opacity", "0"], ["opacity", "1"]],
+  "it goes, moves and comes": [["opacity", "0"], ["marginTop", "60px"], ["opacity", "1"]],
+  "it moves behind that": [["opacity", "0"], ["opacity", "1"], ["marginTop", "60px"]],
+  "it moves as it comes": [["opacity", "0"], ["cssText", "opacity:1;margin-top:60px"]],
+  "it moves as it goes": [["cssText", "opacity:0;margin-top:60px"], ["opacity", "1"]],
+};
+onload = async () => {
+  await nap(300);
+  for (const [name, all] of Object.entries(steps)) {
+    for (const [what, markup] of [
+      ["a box", `<div id=o style="${wide}"><div id=k><p id=l style="height:40px">bcd</p></div></div>`],
+      ["one with a text", `<div id=o style="${wide}"><p id=k>bcd</p></div>`],
+      ["one in it", `<div id=o style="${wide}"><div id=k><div><p id=l style="position:relative">bcd<p>e</div></div></div>`],
+    ]) {
+      h.innerHTML = markup;
+      await nap(60);
+      got = [];
+      for (const [property, value] of all) {
+        k.style[property] = value;
+        await nap(60);
+      }
+      print(`${name}, ${what}:`, got.join(" | ") || "-");
+    }
+  }
+};
+</script>

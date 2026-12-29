@@ -1,0 +1,14 @@
+<!DOCTYPE html><meta charset=utf-8><script>/*print*/</script><script>
+const says = (name, run) => { try { print(name, run()); } catch (error) { print(name, 'throws', error.name, error.message); } };
+says('none', () => new Request('/a').targetAddressSpace);
+for (const of of ['public', 'local', 'loopback', 'private', 'unknown', undefined, null, 'Local']) says(String(of), () => new Request('/a', { targetAddressSpace: of }).targetAddressSpace);
+const local = () => new Request('/a', { targetAddressSpace: 'local', cache: 'reload', redirect: 'manual' });
+says('of a request', () => new Request(local()).targetAddressSpace);
+says('of one with more', () => new Request(local(), { method: 'POST' }).targetAddressSpace);
+says('of a clone', () => { const of = local().clone(); return [of.targetAddressSpace, of.cache, of.redirect].join(); });
+(async () => {
+  for (const name of ['local-network', 'loopback-network', 'local-network-access']) { const of = await navigator.permissions.query({ name }); print(name, of.name, of.state); }
+  // Its server is of this machine, as the page is.
+  for (const targetAddressSpace of ['loopback', 'unknown']) print(targetAddressSpace, await fetch('echo?1', { targetAddressSpace }).then((of) => of.status, (why) => why.message));
+})();
+</script>

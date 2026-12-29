@@ -10,6 +10,7 @@ use crate::attack::{Attack, Finding, Sites};
 use crate::attacked::{Attacked, Attacks};
 use crate::compose::{Composed, Recipe};
 use crate::fact::{Fact, Held, Learned, Outside, Said, Step, Wanted, said};
+use crate::filled::Filled;
 use crate::gone::{Gone, Laned};
 use crate::kept::{Kept, Visitor};
 use crate::network::{Given, Left, MADE, Made, Marks, Network, Requests, Then};
@@ -561,10 +562,6 @@ pub struct Explorer<'s> {
     entered: HashSet<u32>,
     /// Whether it calls such ones, which who drives it may do without.
     pub calls_uncalled: bool,
-    pub trace: Vec<String>,
-    pub came_all: Vec<String>,
-    pub pieces: Vec<String>,
-    pub traced: usize,
     /// When a world is looked through for more, by `worked`.
     pub(crate) walks_at: u64,
     pub findings: Vec<Finding>,
@@ -597,6 +594,7 @@ pub struct Explorer<'s> {
     /// What may stand better in the holes of records that were said before.
     pub better: Vec<Better>,
     pub(crate) examples: Examples,
+    pub(crate) filled: Filled,
     /// What each record was made of, by its number.
     pub(crate) recipes: HashMap<u32, Rc<Recipe>>,
     /// The paths that make a request again, which a person waits for: see [`Explorer::next_composing`].
@@ -729,10 +727,6 @@ impl<'s> Explorer<'s> {
             asked_new: 0,
             entered: HashSet::new(),
             calls_uncalled: true,
-            trace: Vec::new(),
-            came_all: Vec::new(),
-            pieces: Vec::new(),
-            traced: 0,
             walks_at: 0,
             findings: Vec::new(),
             attacks: 0,
@@ -752,6 +746,7 @@ impl<'s> Explorer<'s> {
             offers: HashMap::new(),
             better: Vec::new(),
             examples: Examples::default(),
+            filled: Filled::default(),
             questions: Vec::new(),
             did: Vec::new(),
             recorder: Recorder::default(),
@@ -963,24 +958,10 @@ impl<'s> Explorer<'s> {
             }
             (None, Some(seek)) => Waits::Again(seek.aim.led),
             (None, None) => {
-                let n = self.trace.len();
-                let last = self.trace[n.saturating_sub(3)..].join("; ");
-                if n != self.traced {
-                    self.traced = n;
-                    let all = format!(
-                        "{} of {n}: {last}; pieces {} came {}; all {} calls {} stood {}",
-                        self.worked,
-                        self.pieces.join(","),
-                        self.came_all.join(", "),
-                        self.uncalled.all.len(),
-                        self.called.len(),
-                        self.has_stood
-                    );
-                    for (i, part) in all.as_bytes().chunks(170).enumerate() {
-                        self.threw
-                            .push((format!("@E {i} {}", String::from_utf8_lossy(part)), false));
-                    }
-                }
+                debug_assert!(
+                    !self.misses(),
+                    "a page that is over was looked through for the functions that nobody called"
+                );
                 Waits::Nothing
             }
         }

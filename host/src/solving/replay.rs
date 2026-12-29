@@ -66,14 +66,22 @@ pub enum Has {
     Nothing,
 }
 
+/// How many milliseconds the visit may be behind the solver on the page's clock. That one counts work, and has the document, which the visit reads as it
+/// comes, from the first moment on: it asks for a style sheet before the visit does, whose clock was past that moment as it read the line.
+///
+/// A placeholder.
+const BEHIND: u32 = 1000;
+
 #[derive(Default)]
 pub struct Replay {
     /// In the order of the visit's path.
     made: Vec<Made>,
     /// The solver's that nothing came of yet, each with its place among the visit's once that has one.
     waits: Vec<(Box<Asked>, Option<usize>)>,
-    /// The last moment that the visit spoke of, on the page's clock: what it did before is all known.
+    /// The last moment that the visit spoke of, on the page's clock.
     at: u32,
+    /// The last at which it did nothing and waited for nothing that is on its way: what it did before is all known.
+    rested: Option<u32>,
     /// Whether the visit makes no more.
     is_over: bool,
     /// How many bytes more are kept of what comes one thing after another, of a worker whose solvers have it all from the beginning, or none where the
@@ -170,6 +178,11 @@ impl Replay {
         std::mem::replace(self, handed_on)
     }
 
+    /// No solver asks any more.
+    pub fn is_for_none(&mut self) {
+        self.room = None;
+    }
+
     /// Whether what comes of its requests is kept for solvers that ask later.
     pub fn is_kept(&self) -> bool {
         self.room.is_some()
@@ -214,9 +227,16 @@ impl Replay {
         self.made[place].answer.as_ref()
     }
 
-    /// Whether the visit did something behind this moment, and so all that is before it.
+    /// The visit does nothing at this moment until something comes that nobody knows of.
+    pub fn rests(&mut self, at: u32) {
+        self.passes(at);
+        self.rested = self.rested.max(Some(at));
+    }
+
+    /// Whether the visit did all that is before this moment.
     pub fn is_past(&self, at: u32) -> bool {
-        self.is_over || self.at > at
+        let has_rested = self.rested.is_some_and(|rested| rested > at);
+        self.is_over || has_rested || self.at > at.saturating_add(BEHIND)
     }
 
     /// The visit makes no more, and what of it has no answer has none for good.
@@ -266,7 +286,7 @@ impl Replay {
             }
             let answer = place.and_then(|place| self.made[place].answer.take());
             // A visit that is past the moment without it will not make it any more.
-            let is_past = place.is_none() && self.at > asked.at;
+            let is_past = place.is_none() && self.is_past(asked.at);
             match answer {
                 Some((answer, took, namer)) => {
                     if let Some(place) = place.filter(|_| answer == Answer::Elsewhere) {
@@ -380,6 +400,23 @@ mod tests {
         }
     }
 
+    /// The solver has the whole document at once, and the visit reads it as it comes.
+    #[test]
+    fn what_the_visit_asks_for_later_is_waited_for() {
+        let mut replay = Replay::default();
+        replay.passes(40);
+        replay.asks(Box::new(at(2, "https://a.test/sheet")));
+        assert_eq!(replay.known(), []);
+        let place = replay.makes(at(45, "https://a.test/sheet"));
+        replay.answered(place, Answer::Failed, 3, None);
+        assert_eq!(numbers(&replay.known()), [(1, true)]);
+        replay.asks(Box::new(at(50, "https://a.test/other")));
+        replay.passes(50 + BEHIND);
+        assert_eq!(replay.known(), []);
+        replay.passes(51 + BEHIND);
+        assert_eq!(numbers(&replay.known()), [(1, false)]);
+    }
+
     /// One that the visit did not make is not waited for longer than it can come, and one whose answer never came is not either.
     #[test]
     fn what_the_visit_did_not_ask_is_the_solvers() {
@@ -388,6 +425,8 @@ mod tests {
         replay.passes(5);
         assert_eq!(replay.known(), []);
         replay.makes(at(6, "https://a.test/open"));
+        assert_eq!(replay.known(), []);
+        replay.rests(6);
         assert_eq!(numbers(&replay.known()), [(1, false)]);
         replay.asks(Box::new(at(6, "https://a.test/open")));
         assert_eq!(replay.known(), []);

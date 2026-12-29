@@ -195,11 +195,6 @@ fn parted(l: &mut Lines, of: &Level) {
 }
 
 impl RecordList {
-    /// What the list says of an endpoint, whether or not the filter passes it.
-    pub fn endpoint(&self, key: &GroupKey) -> Option<&Record> {
-        self.records.get(&RowKey::Group(key.clone()))
-    }
-
     pub fn new(tab: Tab) -> RecordList {
         debug_assert!(
             matches!(tab, Tab::Findings | Tab::Api),
@@ -710,6 +705,7 @@ impl RecordList {
                 let own = row.map(|r| record_detail::lines(r, self.opened, adds, &offers));
                 l.extend(own.unwrap_or_default());
                 let of = self.selected.as_ref().and_then(|k| feed.get(k));
+                l.splice(0..0, of.map(record_detail::sent).unwrap_or_default());
                 l.splice(0..0, of.map(record_detail::guesses).unwrap_or_default());
                 l
             }
@@ -732,7 +728,6 @@ impl RecordList {
             lines,
             lists,
             gone: row.is_none(),
-            grant: None,
             send,
             form: self.form.is_some(),
             copies: row
@@ -1127,9 +1122,6 @@ impl RecordList {
                     _ => return Err(format!("the line in slot {k} does nothing")),
                 }
             }
-            PanelIntent::Grant => {
-                return Err("a record's detail offers no grant".to_owned());
-            }
             PanelIntent::Row(k) => {
                 let v = seen
                     .rows
@@ -1143,14 +1135,17 @@ impl RecordList {
                         }
                     }
                     RowRef::Row(key) => self.select(key)?,
-                    RowRef::Refused(_) | RowRef::Gap(_) => {
+                    RowRef::Gap(_) => {
                         return Err(format!("slot {k} showed another list's row"));
                     }
                 }
             }
-            PanelIntent::Tab(_) | PanelIntent::Filter | PanelIntent::FilterClear => {
+            PanelIntent::Tab(_)
+            | PanelIntent::Filter
+            | PanelIntent::FilterClear
+            | PanelIntent::Switch(_) => {
                 unreachable!(
-                    "the panel's tabs and its filter are the session's PanelView's to answer"
+                    "the panel's tabs, its switch and its filter are the session's PanelView's to answer"
                 )
             }
         }
@@ -1165,7 +1160,7 @@ mod tests {
     use crate::panel_state::Mark;
     use apiclient_view::endpoint::{
         Answerer, Basis, GroupParam, GroupRow, ObservedRequest, ObservedRow, Operation, Outcome,
-        Part,
+        Part, Sender,
     };
     use apiclient_view::identity::{Identity, Kind};
     use apiclient_view::surface::{
@@ -1239,6 +1234,7 @@ mod tests {
                 grades: [1, 0, 0],
                 params: vec![],
                 observed: vec![],
+                sent: Vec::new(),
                 split: vec![],
             })));
         }
@@ -1825,6 +1821,7 @@ mod tests {
                 grades: [0; 3],
                 params: vec![],
                 observed,
+                sent: Vec::new(),
                 split: vec![],
             }
         };
@@ -1871,7 +1868,7 @@ mod tests {
         let shown = view(&l, &feed);
         assert_eq!(mains(&shown)[1..], ["/orders", "/orders", "/orders/"]);
         assert_eq!(shown.selected, Some(3), "the row that holds the request");
-        let is_sent = |row: &RowView| matches!(row.mark, Some(Mark::Sent(_)));
+        let is_sent = |row: &RowView| matches!(row.mark, Some(Mark::Sent(..)));
         let sent: Vec<bool> = shown.rows[1..].iter().map(is_sent).collect();
         assert_eq!(
             sent.iter().filter(|of| **of).count(),
@@ -1923,15 +1920,12 @@ mod tests {
             grades: [3, 0, 0],
             params: vec![],
             observed: vec![],
+            sent: Vec::new(),
             split: vec![],
         };
         all.into_iter().for_each(|a| feed.upsert(Row::Api(a)));
         feed.upsert(Row::Group(Box::new(group)));
-        let Row::Observed(mut held) = sent(RequestKind::Call, "held") else {
-            unreachable!()
-        };
-        held.requests[0].outcome = Outcome::Declined("policy".to_owned());
-        feed.upsert(Row::Observed(held));
+        feed.upsert(sent(RequestKind::Call, "held"));
         l.fold(&feed);
         let shown = view(&l, &feed);
         assert_eq!(
@@ -1944,7 +1938,6 @@ mod tests {
             ]
         );
         assert!(shown.rows[2].sub.ends_with("3 forms"));
-        assert!(shown.rows[1].mark == Some(Mark::Held) && shown.rows[2].mark != Some(Mark::Held));
     }
 
     /// The page's own site's requests stand first and each other site's under a heading of its own, by the registrable
@@ -2012,6 +2005,7 @@ mod tests {
             grades: [1, 0, 0],
             params: vec![],
             observed: vec![],
+            sent: Vec::new(),
             split: vec![],
         };
         let (cart, user) = (
@@ -2041,7 +2035,59 @@ mod tests {
         l.act(PanelIntent::List, &shown).unwrap();
         let shown = view(&l, &feed);
         assert_eq!(mains(&shown)[1..], ["/gql query 01234567\u{2026}"]);
-        assert_eq!(shown.rows[1].mark, Some(panel_state::Mark::Checked));
+        assert_eq!(shown.rows[1].mark, Some(panel_state::Mark::NotYet));
+        assert_eq!(shown.rows[1].sub, "behind a check \u{B7} with cookies");
+    }
+
+    /// A row says who had its request sent, the page before the person and the person before the solver, and what came back. The detail has the others.
+    #[test]
+    fn a_row_says_who_sent_it() {
+        use apiclient_view::endpoint::Sent;
+        let (mut feed, mut l) = (Feed::default(), api_list());
+        let row = api(1, "/cart");
+        let Row::Api(a) = &row else { unreachable!() };
+        let key = RowKey::Group(endpoint_of(a));
+        put(&mut feed, row);
+        let says = |by, status| Sent {
+            by,
+            outcome: Outcome::Answered {
+                status,
+                by: Answerer::Server,
+                mime: "application/json".to_owned(),
+            },
+            at: 1,
+        };
+        let failed = Sent {
+            outcome: Outcome::NetworkError("it was reset".to_owned()),
+            ..says(Sender::Solver, 0)
+        };
+        let kept = Sent {
+            outcome: Outcome::Unsent("it is on your network".to_owned()),
+            ..says(Sender::Solver, 0)
+        };
+        let cases = [
+            (vec![], "not sent yet"),
+            (vec![kept], "not sent yet"),
+            (vec![failed], "the solver sent it, no answer"),
+            (
+                vec![says(Sender::Person, 201), says(Sender::Solver, 200)],
+                "you sent it, 201",
+            ),
+        ];
+        for (sent, wanted) in cases {
+            feed.edit(&key, |row| {
+                let Row::Group(g) = row else { unreachable!() };
+                g.sent = sent.clone();
+            });
+            l.fold(&feed);
+            let mark = view(&l, &feed).rows[1].mark.clone().expect("a request");
+            assert_eq!(record_row::marked(&mark), wanted);
+        }
+        let shown = view(&l, &feed);
+        l.act(PanelIntent::Row(1), &shown).unwrap();
+        let lines = view(&l, &feed).detail.expect("it is open").lines;
+        let said = format!("{lines:?}");
+        assert!(said.contains("the solver sent it") && said.contains("200, application/json"));
     }
 
     /// Of the requests of an endpoint the first is the one whose path went on with what the visit held.
@@ -2066,6 +2112,7 @@ mod tests {
             grades: [2, 0, 0],
             params: vec![],
             observed: vec![],
+            sent: Vec::new(),
             split: vec![],
         };
         let leaves = { rows.iter() }
@@ -2116,6 +2163,7 @@ mod tests {
                 values: vec!["2024".to_owned(), "2025".to_owned()],
             }],
             observed: vec![],
+            sent: Vec::new(),
             split: vec![],
         };
         feed.upsert(Row::Api(a));

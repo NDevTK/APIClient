@@ -21,6 +21,7 @@ use crate::own_list::OwnList;
 use crate::own_text::OwnTexts;
 use crate::page_dialog::{self, Part};
 use crate::page_view::Place;
+use crate::panel_state::Solver;
 use crate::solving::Root;
 use crate::suggestions;
 use crate::tab_strip_model::TabId;
@@ -80,8 +81,7 @@ pub struct Shown {
     /// How many attacks and how many requests the solver has.
     pub findings: usize,
     pub requests: usize,
-    /// Whether it ended before it had run what it could reach, so that there may be more.
-    pub is_early: bool,
+    pub solver: Solver,
 }
 
 /// What the strip shows of a tab.
@@ -327,7 +327,9 @@ impl Screen {
         };
         let page = parts.page(shown.is_panel_open);
         let said = [&shown.link, &shown.tip].map(Option::as_deref);
-        screen.hover = hover::Layout::of(said, (page, pointer), parts.scale, texts);
+        let is_panel = shown.is_panel_open && pointer.0 >= f64::from(parts.panel().left);
+        let within = if is_panel { parts.panel() } else { page };
+        screen.hover = hover::Layout::of(said, (within, pointer), parts.scale, texts);
         screen.full = full_screen::Layout::of(shown.full.as_ref(), page, parts.scale);
         let dialog = shown.dialog.as_ref();
         screen.dialog = dialog.map(|of| page_dialog::Layout::of(of, page, parts.scale, texts));
@@ -610,7 +612,7 @@ mod tests {
             find: None,
             findings: 0,
             requests: 2,
-            is_early: false,
+            solver: Solver::Done,
         }
     }
 

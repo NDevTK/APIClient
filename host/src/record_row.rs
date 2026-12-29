@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use apiclient_view::attack::Step;
 use apiclient_view::body::NodeValue;
 use apiclient_view::endpoint::{
-    GroupRow, ObservedRequest, ObservedRow, Operation, Outcome, Part, RequestKind,
+    GroupRow, ObservedRequest, ObservedRow, Operation, Outcome, Part, RequestKind, Sender,
 };
 use apiclient_view::surface::{
     ApiRow, Body, BodyContent, Feed, FindingRow, Header, Provenance, Row, RowKey,
@@ -72,34 +72,45 @@ impl Record {
     pub fn says_nothing(&self) -> bool {
         let path = self.view.main.split('?').next().unwrap_or_default();
         let mut parts = path.split('/').filter(|part| !part.is_empty());
-        !matches!(self.view.mark, Some(Mark::Sent(_))) && parts.all(|part| part.starts_with('<'))
+        !matches!(self.view.mark, Some(Mark::Sent(..))) && parts.all(|part| part.starts_with('<'))
     }
 }
 
-/// How near the page's code came to sending `a`. That one was sent is the zone's word alone, of what it sent: an unforced path of the solver may
-/// rest on what no person did.
-fn mark(a: &ApiRow) -> Mark {
-    match a.provenance {
-        Provenance::Observed | Provenance::Derived => Mark::Unsent,
-        Provenance::Forced => Mark::Checked,
-    }
-}
-
-/// What a mark says, for the text filter.
+/// What a mark says. Who sent a request is the zone's word alone: an unforced path of the solver may rest on what no person did.
 pub fn marked(mark: &Mark) -> String {
-    match mark {
-        Mark::Sent(answers) => format!("sent, {}", answers.join(", ")),
-        Mark::Unsent => "not sent yet".to_owned(),
-        Mark::Checked => "behind a check".to_owned(),
-        Mark::Held => "held back".to_owned(),
+    let (by, answers) = match mark {
+        Mark::NotYet => return "not sent yet".to_owned(),
+        Mark::Sent(Sender::Page, answers) => ("sent", answers),
+        Mark::Sent(Sender::Person, answers) => ("you sent it", answers),
+        Mark::Sent(Sender::Solver, answers) => ("the solver sent it", answers),
+    };
+    format!("{by}, {}", answers.join(", "))
+}
+
+/// What came of a request, in a word, or none for one that did not leave.
+fn answer(of: &Outcome) -> Option<String> {
+    match of {
+        Outcome::Answered { status, .. } => Some(status.to_string()),
+        Outcome::NetworkError(_) => Some("no answer".to_owned()),
+        Outcome::Unsent(_) => None,
     }
+}
+
+/// Who else than the page had one sent, by the last that left.
+fn others_sent(g: &GroupRow) -> Mark {
+    let others = g.sent.iter().filter(|of| of.by != Sender::Page);
+    let first = { others }.find_map(|of| Some(Mark::Sent(of.by, vec![answer(&of.outcome)?])));
+    first.unwrap_or(Mark::NotYet)
 }
 
 pub const COOKIES: &str = "with cookies";
 
-/// Whether `a` spends the person's session, in a few words.
+/// Whether a check of the page that this visit did not pass stands before `a`, and whether it spends the person's session, in a few words.
 fn says(a: &ApiRow) -> Vec<String> {
     let mut said = Vec::new();
+    if a.provenance == Provenance::Forced {
+        said.push("behind a check".to_owned());
+    }
     if a.credentials
         .iter()
         .any(|c| c.as_deref() == Some("include"))
@@ -145,20 +156,17 @@ fn page_sent(sent: &[&ObservedRow]) -> (Vec<String>, Mark) {
     if times > 1 {
         said.push(format!("{times} times"));
     }
-    // What came back, each kind once.
-    let answer = |r: &ObservedRequest| match &r.outcome {
-        Outcome::Answered { status, .. } => Some(status.to_string()),
-        Outcome::NetworkError(_) => Some("not answered".to_owned()),
-        Outcome::Declined(_) => None,
-    };
     let requests = || sent.iter().flat_map(|o| &o.requests);
-    let answers = requests().filter_map(answer).collect::<BTreeSet<String>>();
+    // What came back, each kind once.
+    let answers = requests()
+        .filter_map(|r| answer(&r.outcome))
+        .collect::<BTreeSet<String>>();
     if requests().any(|r| !r.cookies.is_empty()) {
         said.push(COOKIES.to_owned());
     }
     let mark = match answers.is_empty() {
-        true => Mark::Held,
-        false => Mark::Sent(answers.into_iter().collect()),
+        true => Mark::NotYet,
+        false => Mark::Sent(Sender::Page, answers.into_iter().collect()),
     };
     (said, mark)
 }
@@ -229,7 +237,7 @@ pub fn has_cookies(a: &ApiRow) -> bool {
 pub fn api(a: &ApiRow) -> Record {
     let r = RequestText::new(a);
     let own = r.template.strip_prefix(&a.partition).unwrap_or(&r.template);
-    let (said, mark) = (says(a), mark(a));
+    let (said, mark) = (says(a), Mark::NotYet);
     let marked = marked(&mark);
     let spelled = spelled(&a.address);
     let mut engine: Vec<&str> = vec![&spelled, &a.partition, &a.door, &r.address];
@@ -459,10 +467,14 @@ pub fn endpoint(
     let best = rows.first().expect("a group holds a record");
 
     let (mut said, mark) = if sent.is_empty() {
-        (best.said.clone(), best.view.mark.clone())
+        (best.said.clone(), others_sent(g))
     } else {
         let (said, mark) = page_sent(&sent.iter().map(|(_, o)| *o).collect::<Vec<_>>());
-        (said, Some(mark))
+        let mark = match mark {
+            Mark::NotYet => others_sent(g),
+            mark => mark,
+        };
+        (said, mark)
     };
     let mut requests: Vec<(&ObservedRequest, bool)> = Vec::new();
     for (key, o) in &sent {
@@ -503,7 +515,7 @@ pub fn endpoint(
             key: RowRef::Row(RowKey::Group(g.key.clone())),
             lead: best.view.lead.clone(),
             main,
-            mark,
+            mark: Some(mark),
             sub: String::new(),
             fields,
             reach,

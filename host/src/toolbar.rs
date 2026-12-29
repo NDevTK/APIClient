@@ -10,6 +10,7 @@ use crate::edit_line::{EditLine, Field};
 use crate::lettering::{Sheet, Type, plain};
 use crate::marker;
 use crate::own_text::{OwnTexts, Writer};
+use crate::panel_state::Solver;
 use crate::record_row::counted;
 use crate::screen::{Above, Act, BLUE, CHOSEN, FAINT, INK, MUTED, PAPER, RED, Shown, TabShown};
 use crate::signs::{CROSS, GLOBE, PLUS};
@@ -612,8 +613,9 @@ impl Bar<'_> {
 
     /// What the solver has, beside the address on every page: the panel says the rest. Its left side.
     fn solver(&mut self, shown: &Shown, right: f32) -> f32 {
-        let word = has(shown.findings, shown.requests, shown.is_early);
+        let word = has(shown.findings, shown.requests, shown.solver);
         let (ink, ground) = match shown.findings {
+            _ if shown.solver.is_off() => (MUTED, FIELD),
             0 => (BLUE, CHOSEN),
             _ => (RED, ALARM),
         };
@@ -908,10 +910,19 @@ impl Bar<'_> {
     }
 }
 
-/// What the solver has, in words.
-fn has(findings: usize, requests: usize, is_early: bool) -> String {
+/// What the solver has, in words. Of one that is off no number, which would say that it looked.
+fn has(findings: usize, requests: usize, solver: Solver) -> String {
+    match solver {
+        Solver::Off | Solver::OffHere => return "Solver off".to_owned(),
+        Solver::Unsolved => return "Not solved".to_owned(),
+        _ => {}
+    }
     let requests = counted(requests as u64, "request");
-    let ends = if is_early { " \u{B7} ended early" } else { "" };
+    let ends = if solver.is_early() {
+        " \u{B7} ended early"
+    } else {
+        ""
+    };
     format!("{findings} proven \u{B7} {requests}{ends}")
 }
 
@@ -961,10 +972,11 @@ mod tests {
     /// Numbers of a solver that did not run all that it could reach are said to be that.
     #[test]
     fn what_the_solver_has_says_that_it_ended_early() {
-        assert_eq!(has(3, 1, false), "3 proven \u{B7} 1 request");
+        assert_eq!(has(3, 1, Solver::Done), "3 proven \u{B7} 1 request");
         assert_eq!(
-            has(3, 1, true),
+            has(3, 1, Solver::Full(1)),
             "3 proven \u{B7} 1 request \u{B7} ended early"
         );
+        assert_eq!(has(3, 1, Solver::Off), "Solver off");
     }
 }

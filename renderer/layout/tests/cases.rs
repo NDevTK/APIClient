@@ -6,6 +6,7 @@ mod common;
 mod ahem;
 
 use ahem::Ahem;
+use renderer_layout::hit::Places;
 
 fn check(name: &str, html: &str, expected: &str) {
     let css = html.split("<style>").nth(1).expect("a sheet");
@@ -45,4 +46,26 @@ cases! {
     positions,
     sizes,
     subgrid,
+}
+
+/// A list of the boxes outlives a change of the styles that `Style::is_placed_as` leaves out, so that what each path pays for it may not go by
+/// these: else a path that has another's list pays something else than one that makes its own.
+#[test]
+fn a_look_for_what_is_under_a_point_costs_the_same_by_any_colour() {
+    let html = "<!doctype html><body><p>a <b>word <i>of</i></b> it</p><div><p>x</p></div><ul><li>y</li></ul>";
+    let work = |css: &str| {
+        let mut faces = Ahem::read();
+        common::laid_out(html, css, &mut faces, u32::MAX, |page, _, _| {
+            Places::new(page.laid).work()
+        })
+    };
+    let plain = work("");
+    for css in [
+        "p, b, li { outline: 2px solid red }",
+        "div { outline: auto }",
+        "p { background: red; box-shadow: 1px 1px 2px; border: 0 solid lime }",
+        "b, ul { color: red; text-decoration: underline; visibility: hidden; cursor: text }",
+    ] {
+        assert_eq!(work(css), plain, "{css}");
+    }
 }

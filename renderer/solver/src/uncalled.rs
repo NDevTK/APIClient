@@ -122,6 +122,8 @@ pub(crate) struct Uncalled {
     last: Option<usize>,
     /// The visit stood there, and was not looked through so soon behind the last time: see [`Explorer::walks_late`].
     is_owed: bool,
+    /// The visit was over with functions that it was not looked through for, and that is not owed either.
+    is_missed: bool,
     before: Option<(usize, usize)>,
     pub all: BTreeMap<Place, Of>,
     /// Each by a number that is the less the farther it is from all with a less one: its own among the functions of its script with the bits
@@ -405,21 +407,6 @@ impl Explorer<'_> {
     pub(crate) fn finds_uncalled(&mut self, here: &mut Here, stands: Stands) {
         let is_loaded = stands == Stands::Over || self.pages.is_loaded(&self.world);
         let is_inside = here.way.called().is_some_and(|of| of.inside.is_some());
-        let sort = match stands {
-            Stands::Over => "O",
-            Stands::Between => "B",
-            _ => "P",
-        };
-        self.trace.push(format!(
-            "{sort}{} w{} at{} m{} l{} i{} o{}",
-            here.is_visits() as u8,
-            self.worked,
-            self.walks_at,
-            here.way.makes.iter().count(),
-            is_loaded as u8,
-            is_inside as u8,
-            self.uncalled.is_owed as u8
-        ));
         if !self.calls_uncalled || here.way.makes.is_empty() || !is_loaded || is_inside {
             return;
         }
@@ -464,7 +451,6 @@ impl Explorer<'_> {
         let is_wanted = |code: u32| self.is_unknown(code);
         let before = here.way.before.clone();
         let (found, looked) = closures(&self.world, from, before.borrow().as_ref(), is_wanted);
-        self.trace.push(format!("walk f{} l{looked}", found.len()));
         // As much work of others lies between two walks as twice what this one was. What one of a call made it paid for itself.
         match from {
             0 => self.walks_at = self.worked + 2 * looked as u64 / LOOKS,
@@ -492,18 +478,24 @@ impl Explorer<'_> {
         self.wait_to_be_called(found, base, moment);
     }
 
+    /// The visit is over, and was looked through or will be.
+    pub(crate) fn sees_end(&mut self, here: &Here) {
+        let is_open = self.calls_uncalled && !here.way.makes.is_empty();
+        self.uncalled.is_missed = is_open && !self.uncalled.is_owed;
+    }
+
+    /// Whether functions of a page that is over were seen by nobody.
+    pub(crate) fn misses(&self) -> bool {
+        self.uncalled.is_missed || self.uncalled.is_owed
+    }
+
     /// Looks the visit through as it stood last, where that was put off for the work of others and there is none. Whether anything is to be called now.
     ///
     /// Residual. Not covered: a visit whose world went there for want of memory. The next diff builds: the way back to it, as a path has one. Absence
     /// shows as: a page of which nothing is called, whose memory others took as it came to rest.
     pub(crate) fn walks_late(&mut self) -> bool {
         let last = self.uncalled.last;
-        if self.uncalled.is_owed {
-            self.trace.push(format!(
-                "late {last:?} root {}",
-                last.is_some_and(|l| self.uncalled.bases[l].stand.root.is_some())
-            ));
-        }
+        self.uncalled.is_missed &= !self.uncalled.is_owed;
         let Some(last) = last.filter(|_| std::mem::take(&mut self.uncalled.is_owed)) else {
             return false;
         };
@@ -515,7 +507,6 @@ impl Explorer<'_> {
         let is_wanted = |code: u32| self.is_unknown(code);
         let (found, _) = closures(&self.world, 0, None, is_wanted);
         let has_found = !found.is_empty();
-        self.trace.push(format!("late f{}", found.len()));
         if has_found {
             self.uncalled.moments += 1;
             self.wait_to_be_called(found, last, MADE + self.uncalled.moments);

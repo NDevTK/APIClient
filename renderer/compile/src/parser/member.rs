@@ -572,8 +572,8 @@ impl<U: Unit> Parser<U> {
     pub(super) fn class_heritage(&mut self) -> Step {
         self.goals.push(Goal::ClassBody);
         if self.is_word(Name::EXTENDS) {
-            let calls = true;
-            self.goals.push(Goal::LeftHandSide { calls });
+            let (calls, chain) = (true, false);
+            self.plan(&[Goal::Primary, Goal::Postfix { calls, chain }]);
             return self.advance();
         }
         self.done.push(0);

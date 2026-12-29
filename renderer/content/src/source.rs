@@ -187,7 +187,6 @@ pub struct Source {
     first: OnceLock<HashMap<u32, First>>,
     /// Where each line begins, once someone asks for one.
     lines: OnceLock<Vec<u32>>,
-    said: OnceLock<Option<String>>,
     /// The text as a value has it, once a function of it is asked for its text.
     whole: OnceLock<Name>,
 }
@@ -220,33 +219,6 @@ impl Source {
         position(self.lines.get_or_init(|| lines(&self.text)), at)
     }
 
-    /// What the text says that it is called: ECMA-426 §11 Extracting source map URLs has the comment's form, and Chrome reads
-    /// `//# sourceURL=` so.
-    pub fn said(&self) -> Option<&str> {
-        let said = self.said.get_or_init(|| {
-            let mark = "sourceURL=".encode_utf16().collect::<Vec<u16>>();
-            let units: Vec<u16> = self.text.units().collect();
-            let is_begun = |at: usize| {
-                let begin = at.checked_sub(4).map(|begin| &units[begin..at]);
-                begin.is_some_and(|begin| {
-                    begin == [0x2F, 0x2F, 0x23, 0x20] || begin == [0x2F, 0x2F, 0x40, 0x20]
-                })
-            };
-            let mut found = units
-                .windows(mark.len())
-                .enumerate()
-                .rev()
-                .filter(|(_, window)| *window == mark);
-            let (at, _) = found.find(|(at, _)| is_begun(*at))?;
-            let rest = units[at + mark.len()..].iter().copied();
-            let line = rest.take_while(|unit| !matches!(unit, 0x0A | 0x0D | 0x2028 | 0x2029));
-            let line = String::from_utf16_lossy(&line.collect::<Vec<u16>>());
-            let line = line.trim();
-            (!line.is_empty() && !line.contains([' ', '\t', '"', '\''])).then(|| line.to_owned())
-        });
-        said.as_deref()
-    }
-
     /// The whole text, by which a value names it.
     pub fn whole(&self, store: &Store) -> Name {
         *self.whole.get_or_init(|| store.intern_shared(&self.text))
@@ -264,7 +236,6 @@ impl Source {
             exported: OnceLock::new(),
             first: OnceLock::new(),
             lines: OnceLock::new(),
-            said: OnceLock::new(),
             whole: OnceLock::new(),
         }
     }

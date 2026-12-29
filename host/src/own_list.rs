@@ -122,6 +122,8 @@ pub enum Asked {
     Turns,
     /// Another list is to be shown.
     To(OwnList),
+    /// The solver goes on or off for the browser.
+    Solves(bool),
     /// They saw what stands there before the first page, which may come now.
     GoesOn,
 }
@@ -206,6 +208,8 @@ impl ListPage {
                 return Some(Asked::RemovesAll);
             }
             "on" => return Some(Asked::GoesOn),
+            "solves" => return Some(Asked::Solves(true)),
+            "rests" => return Some(Asked::Solves(false)),
             "newer" => self.turned.first = self.given.newer?,
             "older" => self.turned.first = self.given.older?,
             _ => {

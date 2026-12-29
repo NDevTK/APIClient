@@ -83,6 +83,7 @@ use url::Url;
 use crate::accelerators::Command;
 use crate::document_place::DocumentPlace;
 use crate::embedder_policy;
+use crate::fetch::pace::{Budget, Fetched};
 use crate::fetch::{
     Brought, DocumentRecord, FetchId, Navigation, Outcome, Response, ZoneFetch, address_of,
     origin_of_url, serialized_origin, stated_policy,
@@ -244,6 +245,8 @@ pub struct Page {
     /// See `visit::Document::is_unstored`.
     pub is_unstored: bool,
     pub reached: Reached,
+    /// Whether the person has it solved, which the documents of its frames and the shared workers that it makes take from it.
+    pub is_solved: bool,
 }
 
 /// What the visit of a page did, whose moment has come.
@@ -270,6 +273,8 @@ enum State {
 /// Where the solver's work on a page stands, for the person.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Standing {
+    /// The person does not have it solved.
+    Off,
     Works,
     /// Its renderer ended before its work was done.
     Gone,
@@ -518,6 +523,8 @@ struct Again {
 /// A page, from its visit's beginning until nothing of it runs: HTML §8.1.2 "agent clusters" has the documents of one origin in a tab in one,
 /// whose first is the one that it began with.
 struct Visited {
+    /// What its solver may have fetched, and what it had.
+    budget: Arc<Budget>,
     /// What it was asked for by, and what came.
     address: String,
     body: Vec<u8>,
@@ -582,6 +589,8 @@ struct Visited {
     /// See `Page::is_for_own_site`.
     is_for_own_site: bool,
     reached: Reached,
+    /// See `Page::is_solved`.
+    is_solved: bool,
     /// How much of messages its solver was told, by `Post::weight`.
     told: u64,
     /// How many cookies it set, by its visit's word, whose moment has come.
@@ -757,8 +766,6 @@ pub struct Solving {
     pages: BTreeMap<PageId, Visited>,
     /// The last page whose solver was ended for its room while the person had it before them.
     paused: Option<PageId>,
-    /// `--disable-solver`: a page has its visit alone.
-    pub is_disabled: bool,
     /// `--disable-popup-blocking`: a window needs no act of the person.
     pub opens_freely: bool,
     /// Whether a page may open a tab.
@@ -956,7 +963,11 @@ fn is_near(a: &Url, b: &Url) -> bool {
 /// What a document finds as it opens in a solver: its paths are no person's, and none is another for what the person allowed.
 fn of_no_person(opens: &Opens) -> Opens {
     let mut opens = opens.clone();
-    opens.permits.clipboard_read = Permitted::Asks;
+    opens.permits = Permits {
+        clipboard_read: Permitted::Asks,
+        local_network: Permitted::Asks,
+        loopback_network: Permitted::Asks,
+    };
     opens
 }
 
@@ -1471,8 +1482,9 @@ impl Solving {
         room: u64,
     ) -> Result<PageId, Refused> {
         let is_framed = place.1.is_some();
-        let again = self.same(&page, is_framed);
-        if self.is_disabled || again.is_some() {
+        let again = page.is_solved.then(|| self.same(&page, is_framed));
+        let again = again.flatten();
+        if !page.is_solved || again.is_some() {
             let id = self.begin(pump, page, wants, None, place)?;
             self.pages.get_mut(&id).expect("it began").solved_with = again;
             return Ok(id);
@@ -1606,6 +1618,34 @@ impl Solving {
             (is_there && place(&page.address) == place(address)).then_some(*id)
         };
         self.pages.iter().find_map(has_it)
+    }
+
+    /// The sites of the tabs whose pages the person has solved.
+    pub fn solved_sites(&self) -> impl Iterator<Item = &Site> {
+        let all = self.pages.values().filter(|page| page.is_solved);
+        all.map(|page| &page.top_level_site)
+    }
+
+    /// Whether the person has this page solved.
+    pub fn is_solved(&self, page: PageId) -> bool {
+        self.pages.get(&page).is_some_and(|page| page.is_solved)
+    }
+
+    /// The person has those pages solved no more: their solvers end, and of what their visits hear nothing is kept for one, so none begins for them later.
+    /// Which these are, whose requests are the caller's to give up.
+    pub fn ends_solvers(&mut self, is_off: impl Fn(&Site) -> bool) -> BTreeSet<PageId> {
+        let mut gone = BTreeSet::new();
+        let all = self.pages.iter_mut();
+        for (id, page) in all.filter(|(_, page)| page.is_solved && is_off(&page.top_level_site)) {
+            page.is_solved = false;
+            page.is_told |= page.solver.as_ref().is_some_and(Worker::is_done);
+            page.solved_with = None;
+            page.replay.is_for_none();
+            page.solver.iter_mut().for_each(Worker::stop);
+            gone.insert(*id);
+        }
+        self.paused.take_if(|id| gone.contains(id));
+        gone
     }
 
     fn end_solver(&mut self, of: PageId) {
@@ -1750,6 +1790,7 @@ impl Solving {
         };
         let from = page.from.and_then(|from| self.pages.get(&from));
         let new = Visited {
+            budget: Arc::default(),
             address: page.document.url().to_owned(),
             body: page.body,
             length: page.length,
@@ -1787,6 +1828,7 @@ impl Solving {
             is_anew: page.is_anew,
             is_for_own_site: page.is_for_own_site,
             reached: page.reached,
+            is_solved: page.is_solved,
             told: 0,
             written: 0,
             full: None,
@@ -2891,6 +2933,7 @@ impl Solving {
             is_for_own_site: document.is_for_own_site,
             is_unstored: document.is_unstored,
             reached: document.reached,
+            is_solved: self.is_solved(of),
         };
         let nothing = page_view::first([0; 2]);
         let place = (place, Some(around));
@@ -3404,7 +3447,7 @@ impl Solving {
                 && matches!(visit.state, State::Rests(_))
                 && !visit.has_more()
             {
-                page.replay.passes(page.at(Instant::now()));
+                page.replay.rests(page.at(Instant::now()));
             }
             let who = Who {
                 page: *id,
@@ -3703,6 +3746,12 @@ impl Solving {
         }
     }
 
+    /// The document of a visit whose WebSocket the network process has by this id.
+    pub fn root_of_socket(&self, id: u64) -> Option<Root> {
+        let mut pages = self.pages.iter();
+        pages.find_map(|(page, of)| Some((*page, of.sockets.all.get(&id)?.asked.document)))
+    }
+
     /// This came of the socket that the network process has by this id.
     pub fn hear_socket(&mut self, id: u64, event: FromSocket) {
         let mut pages = self.pages.values_mut();
@@ -3781,25 +3830,19 @@ impl Solving {
         part(all, live, has_shown.then_some(Some(page) == shown))
     }
 
-    /// Where the paths of the page that the person sees take all the memory that there is for them, one of the solvers beside it ends, the oldest first, and its
-    /// own where there is none. Whether room comes back, as with `end_one`.
-    pub fn end_full(&mut self, shown: Option<PageId>, room: u64) -> bool {
+    /// Ends the solver of the page that the person sees where its paths take all the memory that there is for it.
+    pub fn end_full(&mut self, shown: Option<PageId>, room: u64) {
         let is_full = |of: &Worker| of.state == State::Rests(Waits::Memory);
         let solver = shown.and_then(|id| self.pages.get(&id)?.solver.as_ref());
         let Some((id, solver)) = shown.zip(solver.filter(|of| is_full(of))) else {
-            return false;
+            return;
         };
-        if solver.goes_on_with(self.part_of(id, shown, room), true) {
-            return false;
+        if !solver.goes_on_with(self.part_of(id, shown, room), true) {
+            let page = self.pages.get_mut(&id).expect("just seen");
+            let solver = page.solver.as_mut().expect("just seen");
+            page.full = Some(solver.holds);
+            solver.end();
         }
-        if self.solvers().any(|(of, _)| of != id) {
-            return self.end_one(shown);
-        }
-        let page = self.pages.get_mut(&id).expect("just seen");
-        let solver = page.solver.as_mut().expect("just seen");
-        page.full = Some(solver.holds);
-        solver.end();
-        true
     }
 
     /// Has the solvers that rest and nobody sees give back what they have beyond their part, which one has that stands still, or waits for a moment
@@ -3835,10 +3878,30 @@ impl Solving {
         pages.filter_map(|(id, page)| Some((*id, page.solver.as_ref()?)))
     }
 
+    /// Says of each page what its solver's requests are behind: the person has the page `shown` before them, and a visit that works now may ask for the
+    /// same as the solver, which came there first.
+    pub fn says_place(&self, shown: Option<PageId>, now: Instant) {
+        for (id, page) in &self.pages {
+            let works = |visit: &Worker| {
+                visit.state == State::Runs || visit.due().is_some_and(|due| due <= page.at(now))
+            };
+            let is_busy = page.visit.as_ref().is_some_and(works);
+            page.budget.stands(Some(*id) == shown, is_busy);
+        }
+    }
+
+    /// What was fetched for the paths of a page that the visit does not take.
+    pub fn fetched(&self, id: PageId) -> Fetched {
+        let page = self.pages.get(&self.solves(id));
+        page.map_or(Fetched::default(), |page| page.budget.fetched())
+    }
+
     pub fn standing(&self, id: PageId) -> Standing {
         let id = self.solves(id);
         let page = self.pages.get(&id);
         match page.and_then(|page| page.solver.as_ref()) {
+            // Of one that was done nothing is missed.
+            _ if page.is_some_and(|page| !page.is_solved && !page.is_told) => Standing::Off,
             _ if self.paused == Some(id) => Standing::Paused,
             Some(solver) if solver.state != State::Ends => match solver.is_done() {
                 true => Standing::Done,
@@ -4898,7 +4961,7 @@ impl Visited {
         }
         let told = self.events.values().flat_map(|told| &told.headers);
         for (name, value) in told {
-            let is_it = |(own, of, _): &(Vec<u8>, Vec<u8>, _)| {
+            let is_it = |(own, of): &(Vec<u8>, Vec<u8>)| {
                 own.eq_ignore_ascii_case(name.as_bytes()) && of == value
             };
             request.page_headers.retain(|of| !is_it(of));
@@ -4922,6 +4985,7 @@ impl Visited {
             request.cache_mode = CacheMode::Reload;
         }
         request.is_behind = who.is_visits && !self.acts.is_empty();
+        request.budget = (!who.is_visits).then(|| self.budget.clone());
         if let Some(among) = among {
             request.around = among.origins.clone();
         }

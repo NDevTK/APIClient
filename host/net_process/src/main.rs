@@ -15,6 +15,7 @@
 //! up `<name>`, writes what each answered on its channel (`network_acts`), and ends.
 
 mod broker;
+mod connected;
 #[cfg(target_os = "linux")]
 mod dns_sockets;
 mod request_check;
@@ -281,6 +282,7 @@ impl Serve<'_> {
                     proxy,
                     supports_spdy,
                     streams,
+                    spaces,
                 })) => {
                     let send = Send {
                         partition,
@@ -289,6 +291,7 @@ impl Serve<'_> {
                         proxy,
                         supports_spdy,
                         streams,
+                        spaces,
                     };
                     match body_length {
                         None => (id, send),
@@ -337,6 +340,15 @@ impl Serve<'_> {
                 }
                 Ok(Some(ToProcess::ClosesIdle)) => {
                     self.pool.close_idle_connections();
+                    continue;
+                }
+                Ok(Some(ToProcess::GoesOn { id })) => {
+                    // One that is not here ended before the message came.
+                    if let Some(job) = self.jobs.borrow().get(&id) {
+                        job.goes_on();
+                    } else if let Some(socket) = self.sockets.borrow().get(&id) {
+                        socket.reach().goes_on();
+                    }
                     continue;
                 }
                 Ok(Some(ToProcess::Taken { id, bytes })) => {
@@ -413,6 +425,9 @@ impl Serve<'_> {
     /// Runs every WebSocket as far as it goes.
     fn run_sockets(&self) {
         self.sockets.borrow_mut().retain(|&id, socket| {
+            if let Some(space) = socket.reach().take_asked() {
+                self.answer(FromProcess::Reaches { id, space });
+            }
             let ended = socket.run(&self.clock.task_runner, &mut |message| {
                 self.answer(FromProcess::Socket { id, message });
             });

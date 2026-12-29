@@ -182,7 +182,7 @@ impl Explorer<'_> {
             Question::Match(..) | Question::Json(_) => return None,
         };
         of.into_iter().find_map(|v| {
-            let (above, keys) = Spot::covers_nothing(mem, spot::of(mem, v)?)?;
+            let above = Spot::covers_nothing(store, mem, spot::of(mem, v)?)?;
             let (whole, pointer) = Spot::place(store, mem, above);
             let source = mem.get(as_unknown(whole)?).source()?;
             if !pointer.is_empty() || !is_item(&store.text(source).to_string()) {
@@ -190,7 +190,7 @@ impl Explorer<'_> {
             }
             let held = here.way.source(source)?.held.to_string();
             let mut text = held.strip_suffix('}')?.to_owned();
-            for key in keys {
+            for key in Spot::settings(mem, above) {
                 if !text.ends_with('{') {
                     text.push(',');
                 }

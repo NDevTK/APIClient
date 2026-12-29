@@ -14,7 +14,7 @@ use crate::base::single_thread_task_runner::SingleThreadTaskRunner;
 use crate::base::time::TimeDelta;
 use crate::base::timer::OneShotTimer;
 use crate::from_here;
-use crate::http::http_network_transaction::HttpNetworkTransaction;
+use crate::http::http_network_transaction::{ConnectedCallback, HttpNetworkTransaction};
 use crate::http::http_request_info::HttpRequestInfo;
 use crate::http::http_status_code::{
     HTTP_OK, HTTP_PROXY_AUTHENTICATION_REQUIRED, HTTP_SWITCHING_PROTOCOLS, HTTP_UNAUTHORIZED,
@@ -45,6 +45,7 @@ impl WebSocketStreamRequest {
         partition: &str,
         info: HttpRequestInfo,
         proxy_chain: ProxyChain,
+        connected: ConnectedCallback,
     ) -> Self {
         let helper = info
             .websocket
@@ -80,6 +81,7 @@ impl WebSocketStreamRequest {
             supports_spdy: false,
         });
         let transaction = HttpNetworkTransaction::new(DEFAULT_PRIORITY, factory);
+        transaction.set_connected_callback(connected);
         let done = Done::default();
         let ended = Rc::downgrade(&done);
         let rv = transaction.start(Rc::new(info), Box::new(move |rv| end(&ended, rv)));

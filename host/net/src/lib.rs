@@ -3,6 +3,7 @@
 //! included but those the process's HttpNetworkTransaction and HTTP/2 stream derive, and takes the reply back; this crate is that protocol and its client. apiclient-host's zone fetch
 //! (host/src/fetch.rs) is its caller.
 
+pub mod address_space;
 mod broker;
 #[cfg(target_os = "linux")]
 pub mod dns_client_sockets;
@@ -35,6 +36,7 @@ use std::time::Duration;
 use apiclient_sandbox::pump::{Next, Peer, PeerEvent, Pump};
 use apiclient_sandbox::{END_GRACE, Exit, Priority, Refused, Role, Sandboxed, Spec};
 
+use address_space::{Space, Spaces};
 use apiclient_net_stack::base::auth::{AuthChallengeInfo, AuthCredentials};
 use apiclient_net_stack::base::host_port_pair::HostPortPair;
 use apiclient_net_stack::base::ip_address::IpAddress;
@@ -108,6 +110,8 @@ pub struct Reply {
     pub timing: LoadTiming,
     /// How long the body was before its codings, or 0 of one that streams, whose `FromStream::Ended` says it.
     pub encoded_length: u64,
+    /// What the connection reached that it came over.
+    pub space: Space,
 }
 
 /// url::kMaxURLChars (url/url_constants.h at 159.0.8154.112), the longest URL Chromium passes between processes:
@@ -254,6 +258,9 @@ pub struct NetProcess {
     /// `prompts` were not told by `take_prompts` yet.
     prompted: Option<BTreeSet<u64>>,
     prompts: Vec<(u64, u64, AuthChallengeInfo)>,
+    /// The sends and the sockets that wait (`FromProcess::Reaches`), and those that `take_asked` has yet to say.
+    waits: BTreeSet<u64>,
+    asked: Vec<(u64, Space)>,
     /// The sends out whose request the process stated written (FromProcess::Written).
     written: BTreeSet<u64>,
     /// How the zone resolves each peer it connects.
@@ -361,6 +368,8 @@ impl NetProcess {
             proxy_auth: proxy_auth::ProxyAuth::default(),
             prompted: None,
             prompts: Vec::new(),
+            waits: BTreeSet::new(),
+            asked: Vec::new(),
             written: BTreeSet::new(),
             resolver: broker::Resolver::default(),
             jobs: BTreeMap::new(),
@@ -419,7 +428,8 @@ impl NetProcess {
         request: &Request,
         credentials: CredentialState,
     ) -> Result<u64, SendError> {
-        self.send(partition, privacy_mode, request, credentials, false)
+        let how = (false, Spaces::ALL);
+        self.send(partition, privacy_mode, request, credentials, how)
     }
 
     /// `issue` of a request whose reply is answered with an empty body once its head is there, and whose body comes in pieces behind that
@@ -431,16 +441,18 @@ impl NetProcess {
         request: &Request,
         credentials: CredentialState,
     ) -> Result<u64, SendError> {
-        self.send(partition, privacy_mode, request, credentials, true)
+        let how = (true, Spaces::ALL);
+        self.send(partition, privacy_mode, request, credentials, how)
     }
 
-    fn send(
+    /// Either of the two. A request whose connection reaches none of these `spaces` waits there for `goes_on`, or for `cancel`: `take_asked`.
+    pub fn send(
         &mut self,
         partition: &str,
         privacy_mode: PrivacyMode,
         request: &Request,
         credentials: CredentialState,
-        streams: bool,
+        (streams, spaces): (bool, Spaces),
     ) -> Result<u64, SendError> {
         if request.url.len() > MAX_URL_CHARS {
             return Err(SendError::Refused(format!(
@@ -465,6 +477,7 @@ impl NetProcess {
             proxy: proxy.clone(),
             supports_spdy: self.servers.supports_spdy(&request.url, partition),
             streams,
+            spaces,
         };
         let channel = self.peer.as_ref().expect("a live process has its peer");
         channel.send(m.encode());
@@ -526,6 +539,20 @@ impl NetProcess {
         Ok(id)
     }
 
+    /// The sends and the WebSockets that wait at a connection to this space, none of those that they were let go to.
+    pub fn take_asked(&mut self) -> Vec<(u64, Space)> {
+        std::mem::take(&mut self.asked)
+    }
+
+    /// One of these goes on.
+    pub fn goes_on(&mut self, id: u64) {
+        if self.waits.remove(&id) {
+            let peer = self.peer.as_ref();
+            peer.expect("a process whose send waits has its peer")
+                .send(ToProcess::GoesOn { id }.encode());
+        }
+    }
+
     fn tell_socket(&self, id: u64, message: ToSocket) {
         self.peer
             .as_ref()
@@ -583,11 +610,21 @@ impl NetProcess {
         self.tell_socket(id, ToSocket::Taken { bytes });
     }
 
+    /// Ends WebSocket `id` before it is open, of which this is told as its failure.
+    pub fn fail_socket(&mut self, id: u64, why: &str) {
+        self.drop_socket(id);
+        let message = why.to_owned();
+        self.socket_events
+            .push((id, FromSocket::Failed { message }));
+    }
+
     /// Ends WebSocket `id` as it stands. No event of it follows, those not yet taken included.
     pub fn drop_socket(&mut self, id: u64) {
         self.socket_events.retain(|(of, _)| *of != id);
         if let Some(socket) = self.sockets.remove(&id) {
             self.dropped.insert(id, socket.route);
+            self.waits.remove(&id);
+            self.asked.retain(|(of, _)| *of != id);
             self.tell_socket(id, ToSocket::Drop);
         }
     }
@@ -797,6 +834,17 @@ impl NetProcess {
                 (id, Ok(reply))
             }
             FromProcess::Error { id, error } => (id, Err(error)),
+            FromProcess::Reaches { id, space } => {
+                let is_out = self.out.contains_key(&id) || self.sockets.contains_key(&id);
+                if !is_out || !self.waits.insert(id) {
+                    return Err(format!(
+                        "the network process has {id} wait, which is not under way or waits"
+                    ));
+                }
+                let is_wanted = self.out.get(&id).is_none_or(|out| !out.cancelled);
+                self.asked.extend(is_wanted.then_some((id, space)));
+                return Ok(None);
+            }
             FromProcess::Written { id } => {
                 if !self.out.contains_key(&id) {
                     return Err(format!(
@@ -858,6 +906,7 @@ impl NetProcess {
         };
         self.proxy_auth.end(id);
         self.written.remove(&id);
+        self.waits.remove(&id);
         self.record_once();
         if let (true, false, Ok(reply)) = (out.streams, out.cancelled, &answer) {
             if !reply.body.is_empty() {
@@ -1158,6 +1207,8 @@ impl NetProcess {
             self.proxy_auth.end_job(job);
         }
         self.written.clear();
+        self.waits.clear();
+        self.asked.clear();
         self.tls_sessions.process_ended();
         self.dropped.clear();
         for id in std::mem::take(&mut self.sockets).into_keys() {

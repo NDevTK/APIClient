@@ -22,7 +22,11 @@ const DISMISSALS: u32 = 3;
 const IGNORES: u32 = 4;
 const EMBARGO: u64 = 7 * 24 * 60 * 60;
 
-const NAMES: [(Permission, &str); 1] = [(Permission::ClipboardRead, "clipboard-read")];
+pub const NAMES: [(Permission, &str); 3] = [
+    (Permission::ClipboardRead, "clipboard-read"),
+    (Permission::LocalNetwork, "local-network"),
+    (Permission::LoopbackNetwork, "loopback-network"),
+];
 
 /// A page's origin that the person can say something about: a tuple origin of the zone's record. An opaque one has none, since no other document
 /// is of it and no name says whose it is.
@@ -79,7 +83,7 @@ pub struct PermissionStore {
     all: BTreeMap<(PermittedOrigin, &'static str), Said>,
 }
 
-fn name(of: Permission) -> &'static str {
+pub fn name(of: Permission) -> &'static str {
     let found = NAMES.iter().find(|(own, _)| *own == of);
     found.expect("each has a name").1
 }

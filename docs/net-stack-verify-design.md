@@ -132,7 +132,7 @@ The Root Store is a build constant: the tables above, generated at the followed 
 - The component updater installs the current set later (chrome/browser/component_updater/crl_set_component_installer.cc): a CRX whose signing key hashes to kCrlSetPublicKeySHA256, the component id hfnkpimlhhgieaddgfemjhofmfblmnib (derived from that hash; computed). Its `crl-set` file goes to CertVerifierServiceFactoryImpl::UpdateCRLSet, which parses it and keeps it only when its sequence is higher than the current one (OnCRLSetParsed, services/cert_verifier/cert_verifier_service_factory.cc).
 
 Here:
-- **Where it comes from.** The person installs a set: fetched as the component updater fetches it, its CRX3 signature checked against kCrlSetPublicKeySHA256 as ComponentInstaller checks it, and its `crl-set` file stored by content digest with its sequence. An engine run never fetches one: the unconfigured egress default sends only the seed's own loads, and a component update is not a page's act.
+- **Where it comes from.** The person installs a set: fetched as the component updater fetches it, its CRX3 signature checked against kCrlSetPublicKeySHA256 as ComponentInstaller checks it, and its `crl-set` file stored by content digest with its sequence. An engine run never fetches one: a component update is no page's act.
 - **How it is updated.** Installing again stores a newer set; a downgrade is refused by sequence, as OnCRLSetParsed refuses it.
 - **What a verification is given.** The zone gives a session the newest installed set, and BuiltinCRLSet until one is installed, as Chrome holds it until its component arrives. Each flow records the digest it verified with (section 4), so a replayed flow verifies with the same set.
 - The network process parses the file (CRLSet::Parse, with base::JSONReader for its header), as the bytes are a parser's input wherever they came from.
@@ -156,7 +156,7 @@ shows come from the best path that failed.
 - **The CT log list and its log_list_date**: zone state the product ships, a build constant as the Chrome Root Store is. IsLogDataTimely compares the date with the recorded verification time.
   - Where it comes from (fetched): components/certificate_transparency/data/log_list.json at the tag, version 91.11, log_list_timestamp 2026-09-20T13:35:40Z. tools/ct_known_logs_list.mjs fetches its directory pinned by tree id and writes components/certificate_transparency/data/log_list_inc.rs, as Chrome's build runs tools/make_ct_known_logs_list.py into log_list-inc.cc. The zone reads the shipped table and its timestamp.
   - How it is updated: by regenerating the table from a fetched log_list.json, checked with `--check`.
-  - Decision: no run-time fetch of the PKI Metadata component (pki_metadata_component_installer.cc, fetched), through which Chrome replaces the list. A component update is a request the browser makes, and the unconfigured egress default sends nothing but the page's own acts.
+  - Decision: no run-time fetch of the PKI Metadata component (pki_metadata_component_installer.cc, fetched), through which Chrome replaces the list. A component update is a request that the browser makes by itself, and this one makes none.
   - So a stale shipped list answers CT_POLICY_BUILD_NOT_TIMELY, which meets CT requirements, exactly as a Chrome without component updates does. The 70-day rule shows it: the tag's list is timely until 2026-11-29T13:35:40Z.
   - Chrome enables CT only in Google Chrome-branded builds (kCertificateTransparencyAskBeforeEnabling, fetched), and Chrome for Testing is not one (build/config/chrome_build.gni asserts is_chrome_for_testing excludes is_chrome_branded). A CfT oracle row for CT needs that feature enabled (inferred: CfT reads --enable-features as any build does) and a verification time within the list's 70 days.
 - **The Chrome Root Store table.** A build constant, generated at the tag (section 2).
@@ -169,10 +169,7 @@ shows come from the best path that failed.
 ### AIA fetching is a send the zone decides
 - When the path builder asks CertIssuerSourceAia for a URL, the process suspends verification. The handshake is already waiting on CertificateVerify, so this costs no new state machine.
 - It hands the zone a request: http, at most 5 per certificate, a 64 KiB reply cap.
-- An AIA fetch is the browser's own act on behalf of the request whose handshake needed it. It inherits that request's egress discriminator and gets no arm of its own in the policy:
-  - the unforced run's request is sent;
-  - a forced request is recorded and not sent, but for a script, which goes without cookies.
-  The zone site that builds it states this.
+- An AIA fetch is the browser's own act on behalf of the request whose handshake needed it. It goes wherever that request goes.
 - The reply comes back as a recorded reply by request identity. Verification resumes from it.
 - The process opens no socket for AIA.
 

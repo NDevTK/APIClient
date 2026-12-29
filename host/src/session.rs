@@ -32,17 +32,14 @@ use apiclient_sandbox::platform;
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_seal::profile_files::{ProfileFiles, Standing, StoreFile};
 use apiclient_view::attack::{Gesture, Place, Step};
-use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
-use apiclient_view::surface::{
-    ApiRow, BROWSER, BodyContent, Construct, Param, RefusedRow, RefusedWitness, Row, RowKey,
-};
+use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part, Sender};
+use apiclient_view::surface::{ApiRow, BROWSER, BodyContent, Construct, Param, Row, RowKey};
 use apiclient_view::unknown::{Unknown, spelled};
 use apiclient_window::clipboard::{self, Contents, Markup, Selection, Stamp};
 use apiclient_window::{
     Composes, Cursor, CursorIcon, Display, Key, Modifiers, Rect, Spec, Windows,
 };
 use apiclient_zone::chrome_request::{self, CacheMode};
-use apiclient_zone::egress_url::origin_serialization;
 use apiclient_zone::followed_chromium;
 use apiclient_zone::groups;
 use apiclient_zone::json_fields;
@@ -87,9 +84,9 @@ use crate::page_leave::{self, Load, PageLeave, Whose, Why};
 use crate::page_view;
 use crate::panel::{ConfirmLink, Leaving, PanelView};
 use crate::panel_page::PanelPage;
-use crate::panel_state::Solver;
+use crate::panel_state::{Solver, Switch};
 use crate::panel_width::PanelWidth;
-use crate::permission_store::{Ended, PermissionStore, PermittedOrigin};
+use crate::permission_store::{self, Ended, PermissionStore, PermittedOrigin};
 use crate::person_send::Speaker;
 use crate::picker::Picked;
 use crate::poc_page;
@@ -110,6 +107,7 @@ use crate::site_box::{self, SiteRow};
 use crate::site_data_page::{self, Keeping, SiteData};
 use crate::site_settings_page::{self, SiteSettings};
 use crate::site_store::{self, Answer, Asks, Kept, Lists, SiteStore};
+use crate::solver_switch::SolverSwitch;
 use crate::solving::{self, Framed, Hearer, Root, Solving, WindowId};
 use crate::suggestions::{Does as OfBar, Known, Omnibox};
 use crate::tab_icon::{self, TabIcon};
@@ -125,6 +123,7 @@ mod clients;
 mod databases;
 mod locks;
 mod posts;
+mod reaching;
 mod workers;
 
 /// The memory that the machine is left: a page's work is ended before the pages together take the last of it.
@@ -345,13 +344,13 @@ const BESIDE: u32 = 4;
 /// How long a reading of the machine's free memory holds.
 const READING: Duration = Duration::from_millis(100);
 
-/// The names of what a request has in its query, its headers and its body, each parameter with what stands there or was read there.
+/// The names of what a request has in its query, its headers and its body, each parameter with what was read there and what stands there.
 fn asks(row: &ApiRow) -> Vec<String> {
     let param = |of: &Param| {
         let read = of.unknown.as_ref().map(Unknown::spelled);
         let text = of.examples.first().map(|of| of.text.clone());
-        let is = read.or(text).unwrap_or_default();
-        format!("{}={is}", of.name)
+        let is: Vec<String> = read.into_iter().chain(text).collect();
+        format!("{}={}", of.name, is.join(" "))
     };
     let headers = row.headers.iter();
     let headers = headers.map(|of| format!("{}: {}", of.name, spelled(&of.value)));
@@ -494,6 +493,7 @@ struct Head {
 }
 
 pub struct Session {
+    switch: SolverSwitch,
     pump: Pump,
     net: NetProcess,
     zone: ZoneFetch,
@@ -525,6 +525,8 @@ pub struct Session {
     /// The password that is tried now.
     trying: Option<locking::Tried>,
     clipboard_reads: ClipboardReads,
+    /// The requests that wait for the person's leave to reach the machine or its network.
+    reaching: Vec<reaching::Waits>,
     copied_picture: CopiedPicture,
     kept: SessionStore,
     engine: SearchEngine,
@@ -554,8 +556,6 @@ pub struct Session {
     heads: BTreeMap<u64, Head>,
     /// The documents that a record was seen in, which the person's send may speak as.
     speakers: Vec<Speaker>,
-    /// The zone's revision of the refused requests that the store has.
-    refused_seen: u64,
     /// `ZoneFetch::cookies_taken` as the documents were told of them last.
     cookies_told: u64,
     /// What of a page had the keys of the person when that was last seen: see `sees_hearer`.
@@ -664,6 +664,15 @@ impl View {
             self.is_panel_due = false;
             self.given = Some(Instant::now());
         }
+    }
+
+    fn is_under(&mut self, link: String, title: &str) {
+        self.under = Under {
+            link,
+            title: title.trim().to_owned(),
+            due: Instant::now() + RESTS,
+        };
+        self.changed = true;
     }
 
     fn toggle_panel(&mut self) {
@@ -905,18 +914,20 @@ impl Session {
             (PathBuf, ProfileFiles, StoreFile),
         ),
         downloads: PathBuf,
-        (zooms, visited, kept, engine, permissions, markers): (
+        (zooms, visited, kept, engine, permissions, markers, switch): (
             ZoomLevels,
             HistoryStore,
             SessionStore,
             SearchEngine,
             PermissionStore,
             MarkerStore,
+            SolverSwitch,
         ),
     ) -> Session {
         let mut solving = Solving::default();
         let tabs = BrowserList::new(Tab::new(solving.tab()));
         Session {
+            switch,
             downloads: Downloads::new(downloads, pump.waker()),
             key_file,
             profile_files,
@@ -951,6 +962,7 @@ impl Session {
             walled: Vec::new(),
             trying: None,
             clipboard_reads: ClipboardReads::default(),
+            reaching: Vec::new(),
             copied_picture: CopiedPicture::default(),
             solving,
             tabs,
@@ -965,7 +977,6 @@ impl Session {
             lingers: BTreeMap::new(),
             heads: BTreeMap::new(),
             speakers: Vec::new(),
-            refused_seen: 0,
             cookies_told: 0,
             hearer: None,
             typed: VecDeque::new(),
@@ -1585,6 +1596,8 @@ impl Session {
             may: &|what| self.permissions.of(&origin, what, history_store::now()),
             is_isolated: self.zone.isolation.has(&site),
             is_protected: self.zone.protected.has(&host),
+            is_solved: !self.switch.has(&host),
+            is_solver_on: self.switch.is_on(),
             marker: self.markers.of(&origin),
             keeps: (&host, keeps.as_deref()),
             asks: self.removal.asks(tab, &host),
@@ -1621,7 +1634,9 @@ impl Session {
             return;
         };
         let is_protected = self.zone.protected.has(&Session::site_host(&origin));
-        let Some(row) = site_box::rows(is_protected).get(place).copied() else {
+        let is_said = |what| self.permits_one(&origin, what) != Permitted::Asks;
+        let rows = site_box::rows(is_protected, &is_said);
+        let Some(row) = rows.get(place).copied() else {
             return;
         };
         let dialog = self.tabs[tab].dialog.as_mut();
@@ -1648,6 +1663,12 @@ impl Session {
                 self.zone.isolation.isolates(&site, !was_on);
                 self.walled.retain(|of| *of != site);
                 self.walled.extend((!was_on).then_some(site));
+            }
+            SiteRow::Solved => {
+                let host = Session::site_host(&origin);
+                let is_on = self.switch.has(&host);
+                self.switch.turns_site(&host, is_on);
+                self.is_switched();
             }
             // It is written in its place at the address.
             SiteRow::Marker => {
@@ -2233,9 +2254,48 @@ impl Session {
         self.orphans.values().min().copied()
     }
 
-    /// Every page from now on has its visit and nobody who solves it.
+    /// The solver is off for this run.
     pub fn disable_solver(&mut self) {
-        self.solving.is_disabled = true;
+        self.switch.is_off_for_now();
+        self.is_switched();
+    }
+
+    /// The person turns the solver on or off for the browser.
+    fn turns_solver(&mut self, is_on: bool) {
+        self.switch.turns(is_on);
+        self.is_switched();
+    }
+
+    /// The switch stands otherwise: what it is off for is solved no further, from this moment on.
+    fn is_switched(&mut self) {
+        let sites = self.solving.solved_sites();
+        let off: Vec<Site> = sites
+            .filter(|site| !self.is_solved(site))
+            .cloned()
+            .collect();
+        self.ends_solvers(|site| off.contains(site));
+        self.are_changed();
+    }
+
+    /// Whether a page is solved that a tab of this site has from now on, or a service worker of it.
+    fn is_solved(&self, site: &Site) -> bool {
+        self.switch.off(site).is_none()
+    }
+
+    /// The pages below a top-level site that `is_off` says are solved no more, those in frames and those of workers too: their solvers end, with what these
+    /// asked for. The records stay, and the visits are as they were.
+    fn ends_solvers(&mut self, is_off: impl Fn(&Site) -> bool) {
+        let gone = self.solving.ends_solvers(is_off);
+        let is_solvers =
+            |owed: &solving::Owed| owed.visits().is_none() && gone.contains(&owed.page());
+        let is_its = |then: &Then| match then {
+            Then::Solving(owed) => is_solvers(owed),
+            Then::Import(owed, _) => is_solvers(owed),
+            _ => false,
+        };
+        let waiting = self.waiting.iter().filter(|(_, then)| is_its(then));
+        let fetches: Vec<FetchId> = waiting.map(|(fetch, _)| *fetch).collect();
+        fetches.into_iter().for_each(|fetch| self.gives_up(fetch));
     }
 
     /// `--disable-popup-blocking`.
@@ -2261,8 +2321,10 @@ impl Session {
         let is_served = document.served.is_some();
         // An address that no message holds is one that no server takes.
         if let Some(opens) = self.opens(tab, &document, (kind, state), None) {
+            let top_level_site = Site::of_origin(document.record.origin());
+            let is_solved = self.is_solved(&top_level_site);
             let page = solving::Page {
-                top_level_site: Site::of_origin(document.record.origin()),
+                top_level_site,
                 document: document.record,
                 opens,
                 from,
@@ -2273,6 +2335,7 @@ impl Session {
                 is_for_own_site: document.is_for_own_site,
                 is_unstored: document.is_unstored,
                 reached: document.reached,
+                is_solved,
             };
             let area = self.view(tab).map_or([0; 2], |view| view.areas[0]);
             let room = platform::commit_room().saturating_sub(RESERVE);
@@ -2505,7 +2568,7 @@ impl Session {
             self.downloads.page_goes(root);
             self.clipboard_reads.is_gone(root);
             let is_its = |of: &PageDialog| match of.by {
-                By::Permission(of, _) => of.root == root,
+                By::Permission(of, _) => of.is_some_and(|of| of.root == root),
                 by => by.asker().is_some_and(|of| of.root == root),
             };
             // What asked is gone, and nobody waits for the answer.
@@ -3038,7 +3101,7 @@ impl Session {
         }
         if let By::Permission(of, what) = dialog.by {
             let origin = dialog.origin.expect("the question is about it");
-            self.permission_ended((of, what), &origin, Ended::Ignored);
+            self.permission_ended(tab, (of, what), &origin, Ended::Ignored);
             return;
         }
         let asker = dialog.by.asker().filter(|_| !dialog.is_answered);
@@ -3072,7 +3135,7 @@ impl Session {
                     Ended::Blocked
                 };
                 let origin = dialog.origin.expect("the question is about it");
-                self.permission_ended((of, what), &origin, how);
+                self.permission_ended(tab, (of, what), &origin, how);
             }
             By::Files(of) => {
                 self.tabs[tab].chooser = None;
@@ -3138,7 +3201,7 @@ impl Session {
         self.is_changed(tab);
         if let By::Permission(of, what) = dialog.by {
             let origin = dialog.origin.expect("the question is about it");
-            self.permission_ended((of, what), &origin, Ended::Dismissed);
+            self.permission_ended(tab, (of, what), &origin, Ended::Dismissed);
         }
     }
 
@@ -3150,12 +3213,18 @@ impl Session {
 
     fn permits(&self, site: Option<&PermittedOrigin>) -> Permits {
         let of = |what| match site {
-            Some(site) => self.permissions.of(site, what, history_store::now()),
+            Some(site) => self.permits_one(site, what),
             None => Permitted::Blocked,
         };
         Permits {
             clipboard_read: of(Permission::ClipboardRead),
+            local_network: of(Permission::LocalNetwork),
+            loopback_network: of(Permission::LoopbackNetwork),
         }
+    }
+
+    fn permits_one(&self, site: &PermittedOrigin, what: Permission) -> Permitted {
+        self.permissions.of(site, what, history_store::now())
     }
 
     /// What the person says of a site has another answer now: its pages hear of it.
@@ -3167,16 +3236,24 @@ impl Session {
         self.solving.permits(&its, now);
     }
 
-    /// The question about a site ended, for which this document waits.
+    /// The question about a site ended, for which this document waits, or none where it is of what the page asked servers for.
     fn permission_ended(
         &mut self,
-        (of, what): (Asker, Permission),
+        tab: TabId,
+        (of, what): (Option<Asker>, Permission),
         site: &PermittedOrigin,
         how: Ended,
     ) {
         self.permissions
             .ended(site, what, how, history_store::now());
         self.is_permitted_anew(site);
+        let Some(of) = of else {
+            // Those that wait go by what the person said, once it is this turn's work.
+            if matches!(how, Ended::Dismissed | Ended::Ignored) {
+                self.reaches_nothing(tab, what);
+            }
+            return;
+        };
         // The document has the keys again, by which it may read.
         self.sees_hearer();
         match how {
@@ -3209,7 +3286,7 @@ impl Session {
             {
                 let what = Permission::ClipboardRead;
                 let shown = page_dialog::asks_for(what, &site);
-                let by = By::Permission(Asker { root, number }, what);
+                let by = By::Permission(Some(Asker { root, number }), what);
                 let mut dialog = PageDialog::of(shown, by);
                 dialog.origin = Some(site);
                 self.shows_dialog(tab, dialog);
@@ -3693,12 +3770,7 @@ impl Session {
     fn is_under(&mut self, root: Root, link: &str, title: &str) {
         let seen = self.tab_of(root).filter(|tab| self.tabs.is_active(*tab));
         if let Some(view) = seen.and_then(|tab| self.view_mut(tab)) {
-            view.under = Under {
-                link: kept_as(link).unwrap_or_default(),
-                title: title.trim().to_owned(),
-                due: Instant::now() + RESTS,
-            };
-            view.changed = true;
+            view.is_under(kept_as(link).unwrap_or_default(), title);
         }
     }
 
@@ -3909,6 +3981,7 @@ impl Session {
         match (own.did(did), of) {
             (None, _) => {}
             (Some(Own::Points(cursor)), _) => (view.link.point)(area, cursor),
+            (Some(Own::Says(title)), _) => view.is_under(String::new(), &title),
             (Some(Own::Asks(words)), OwnOf::Panel) => self.panel_asks(at, &words),
             (Some(Own::Asks(words)), OwnOf::List(of)) => self.list_asks(at, of, &words),
             (Some(Own::Asks(_)), OwnOf::Text(_)) => unreachable!("it was left above"),
@@ -3928,7 +4001,25 @@ impl Session {
             view.panel_page.own.refuses(&format!("{intent:?}"), &why);
         }
         view.changed = true;
+        if let Some(what) = view.panel.take_switched() {
+            self.switches(self.tabs.active(at), what);
+        }
         self.keeps_splits();
+    }
+
+    /// The person did this with the solver, before anything of it is shown.
+    fn switches(&mut self, tab: TabId, what: Switch) {
+        match what {
+            Switch::Everywhere(is_on) => self.turns_solver(is_on),
+            Switch::Here => {
+                let site = self.own_site(tab);
+                if let Some(host) = site.as_ref().and_then(Site::host) {
+                    self.switch.turns_site(host, true);
+                    self.is_switched();
+                }
+            }
+            Switch::Reload => self.reloads(tab, CacheMode::NoCache),
+        }
     }
 
     /// What the person split of the endpoints that the panel shows is kept.
@@ -3950,6 +4041,7 @@ impl Session {
             (own_list::Asked::To(list), _) => return self.opens_list(at, list),
             (own_list::Asked::Turns, _) => _ = self.removal.ends(),
             (own_list::Asked::GoesOn, _) => return self.begins_without_walls(),
+            (own_list::Asked::Solves(is_on), _) => self.turns_solver(is_on),
             (own_list::Asked::Removes(address), OwnList::History) => self.visited.forgets(&address),
             (own_list::Asked::RemovesAll, OwnList::History) => {
                 let keys = os_crypt::keys_anew(&self.key_file);
@@ -3979,6 +4071,10 @@ impl Session {
                 all.has(site, "behind your password".to_owned());
             }
         }
+        all.is_unsolved = !self.switch.is_on();
+        for host in self.switch.sites() {
+            all.is_unsolved_at(host);
+        }
         for (origin, marker) in self.markers.all() {
             let words = format!("marked \u{201c}{}\u{201d}", marker.text);
             all.has(&origin.to_string(), words);
@@ -3986,13 +4082,6 @@ impl Session {
         for (origin, what, is_allowed) in self.permissions.all() {
             let word = if is_allowed { "allowed" } else { "blocked" };
             all.has(&origin.to_string(), format!("{what} {word}"));
-        }
-        let (granted, standing) = self.zone.granted();
-        for (origin, name, values) in granted {
-            all.has(
-                &origin,
-                format!("granted there: {name} {}", values.join(" or ")),
-            );
         }
         for (origin, count) in self.store.splits().all() {
             let more = if count == 1 { "" } else { "s" };
@@ -4007,8 +4096,8 @@ impl Session {
         }
         for (what, standing) in [
             ("markers", self.markers.standing()),
+            (site_settings_page::SITES_WITHOUT, self.switch.standing()),
             ("permissions", self.permissions.standing()),
-            ("what the solver may send", standing),
             ("split address parts", self.splits_file.standing()),
             ("zoom", self.zooms.standing()),
         ] {
@@ -4032,13 +4121,17 @@ impl Session {
         }
         if let Some(origin) = PermittedOrigin::read(name) {
             self.markers.marks(origin.clone(), None);
-            self.permissions.forgets(&origin, Permission::ClipboardRead);
+            for (what, _) in permission_store::NAMES {
+                self.permissions.forgets(&origin, what);
+            }
             self.is_permitted_anew(&origin);
         }
-        self.zone.revokes(name);
         self.store.forgets_splits(Some(name));
         self.keeps_splits();
         self.zooms.forgets(name);
+        if self.switch.has(name) {
+            self.switch.turns_site(name, true);
+        }
         self.are_changed();
     }
 
@@ -4057,11 +4150,11 @@ impl Session {
         for origin in permitted {
             self.is_permitted_anew(&origin);
         }
-        self.zone.revokes_all(&keys);
         self.store.forgets_splits(None);
         self.keeps_splits();
         self.splits_file.clears(&keys);
         self.zooms.clears(&keys);
+        self.switch.clears(&keys);
         self.are_changed();
     }
 
@@ -5070,11 +5163,16 @@ impl Session {
         }
     }
 
+    /// The page whose solver is that of the one that the person has before them.
+    fn shown_solver(&self) -> Option<solving::PageId> {
+        let shown = self.tabs[self.tabs.active(self.tabs.front())].solved;
+        shown.map(|(page, _)| self.solving.solves(page))
+    }
+
     /// Gives the solvers of the pages their next work, as many at once as there are processors beside the one that the person's
     /// page has: the page that they have before them first, and then the one that had least.
     fn give_work(&mut self) {
-        let shown = self.tabs[self.tabs.active(self.tabs.front())].solved;
-        let shown = shown.map(|(page, _)| self.solving.solves(page));
+        let shown = self.shown_solver();
         self.solving.end_done(shown);
         let now = Instant::now();
         let read = self.room.filter(|(at, _)| now < *at + READING);
@@ -5084,13 +5182,12 @@ impl Session {
         self.solving
             .begin_late(&self.pump, room.saturating_sub(RESERVE));
         let is_short = room < RESERVE || self.solving.is_short(room - RESERVE);
-        if is_short && self.solving.end_one(shown)
-            || self.solving.end_full(shown, room.saturating_sub(RESERVE))
-        {
+        if is_short && self.solving.end_one(shown) {
             // The room comes back as the process ends.
             self.room = None;
             return;
         }
+        (self.solving).end_full(shown, room.saturating_sub(RESERVE));
         (self.solving).give_back(shown, room.saturating_sub(RESERVE));
         while self.solving.has_slot() {
             let next = (self.solving).ready(Instant::now(), shown, room.saturating_sub(RESERVE));
@@ -5203,10 +5300,12 @@ impl Session {
             let next_lock = self.locks_go_on(Instant::now());
             // Before the requests, which leave with the cookies that were set before them.
             let next_act = self.take_acts();
+            self.solving.says_place(self.shown_solver(), Instant::now());
             self.zone.start_due(&mut self.net, Instant::now());
             self.downloads_go_on();
             self.files_go_on();
             self.asks_credentials();
+            self.reaches_go_on();
             let next_silent = self.asks_about_silent();
             let next_news = self.solving.tells_windows();
             let next_picture = self.take_pictures();
@@ -5404,7 +5503,6 @@ impl Session {
     /// Brings what the zone recorded since the last fold to the store.
     fn fold(&mut self) {
         fold_passive(&mut self.store, &mut self.zone, &mut self.speakers);
-        fold_refused(&mut self.store, &self.zone, &mut self.refused_seen);
         for message in self.zone.cookies.news() {
             (self.store).lacks(BROWSER, Construct { message }, true, false);
         }
@@ -5413,10 +5511,17 @@ impl Session {
     /// Where the work on the page before the person stands.
     fn solver(&self, at: BrowserId) -> Solver {
         let of = &self.tabs[self.tabs.active(at)];
+        if !self.switch.is_on() {
+            return Solver::Off;
+        }
+        let site = self.own_site(self.tabs.active(at));
+        if site.is_some_and(|site| self.switch.off(&site).is_some()) {
+            return Solver::OffHere;
+        }
         match of.solved.map(|(page, _)| self.solving.standing(page)) {
             None if of.history.is_loading() => Solver::Running,
             None => Solver::None,
-            Some(_) if self.solving.is_disabled => Solver::None,
+            Some(solving::Standing::Off) => Solver::Unsolved,
             Some(solving::Standing::Done) => Solver::Done,
             Some(solving::Standing::Works) => Solver::Running,
             Some(solving::Standing::Gone) => Solver::Stopped,
@@ -5450,6 +5555,8 @@ impl Session {
         let solver = self.solver(at);
         let solved = self.tabs[self.tabs.active(at)].solved;
         let done = solved.map(|(page, _)| (self.solving.number(page), solver == Solver::Done));
+        let spent = solved.map(|(page, _)| self.solving.fetched(page));
+        let spent = spent.filter(|of| of.is_spent);
         let view = self.views.get_mut(&at).expect("just seen");
         let tab = self.tabs.active(at);
         let page = self.tabs[tab].history.current_url();
@@ -5458,7 +5565,7 @@ impl Session {
             &mut self.zone,
             &self.speakers,
             page,
-            (solver, done),
+            (solver, spent, done),
         );
         if let Some(copied) = view.panel.take_copied() {
             (view.copied, view.changed) = (Some(copied), true);
@@ -6755,7 +6862,7 @@ impl Session {
         let own = own.map(|page| (page, solving::DOCUMENT));
         let front = of.solved.or(own);
         let [findings, requests, ..] = view.panel.counts().map(|(held, _)| held);
-        let is_early = view.panel.solver().is_early();
+        let solver = view.panel.solver();
         let is_panel_gone = view.panel_page.own.is_gone();
         let is_live = |root: Root| self.solving.is_live(root.0);
         let tabs = self.tabs.strip(at).all();
@@ -6809,7 +6916,7 @@ impl Session {
             find: of.find.as_ref().map(Find::shown),
             findings,
             requests,
-            is_early,
+            solver,
         }));
     }
 }
@@ -6965,44 +7072,14 @@ fn hints(of: &followed_chromium::Hints) -> Option<Hints> {
     })
 }
 
-/// The requests the zone's egress decision refused that changed after revision `*seen`, recorded or restated in
-/// `store` as refused rows, each keyed by the zone's order of its first refusal.
-fn fold_refused(store: &mut RecordStore, zone: &ZoneFetch, seen: &mut u64) {
-    for (seq, s) in zone.refused_since(*seen) {
-        let url =
-            Url::parse(&s.url, None).expect("the zone's egress decision parsed the URL it refused");
-        store.refused(RefusedRow {
-            seq,
-            method: s.method.clone(),
-            url: s.url.clone(),
-            origin: origin_serialization(&url),
-            signal: s.signal.to_owned(),
-            value: s.value.to_owned(),
-            sightings: s.sightings,
-            witnesses: s
-                .witnesses
-                .iter()
-                .map(|w| RefusedWitness {
-                    fetch: w.fetch.number(),
-                    leg: w.leg.to_owned(),
-                    redirect: w.redirect,
-                    destination: w.destination.name().to_owned(),
-                    requester: w
-                        .requester
-                        .as_ref()
-                        .map(|d| (d.url().to_owned(), serialized_origin(d.origin()))),
-                    signals: w.signals(),
-                })
-                .collect(),
-        });
-    }
-    *seen = zone.refused_revision();
-}
-
-/// The person's world's exchanges the zone recorded since the last fold, added to `store`'s observed rows beside the
+/// The exchanges the zone recorded since the last fold: whose each was, and the visit's added to `store`'s observed rows beside the
 /// solver's rows, each request of a shape its endpoint had not seen as one `[host] @OBSERVED <json>` line.
 fn fold_passive(store: &mut RecordStore, zone: &mut ZoneFetch, speakers: &mut Vec<Speaker>) {
     for s in zone.take_passive() {
+        store.is_sent(&s.exchange, s.by, s.at);
+        if s.by != Sender::Page {
+            continue;
+        }
         let speaker = s.sender.as_ref().and_then(sender);
         let document = speaker.map(|d| numbered(speakers, d));
         for key in store.observed(s.exchange, document) {
@@ -7015,7 +7092,7 @@ fn fold_passive(store: &mut RecordStore, zone: &mut ZoneFetch, speakers: &mut Ve
                 .expect("a new shape is the last request");
             let status = match &r.outcome {
                 ObservedOutcome::Answered { status, .. } => Some(*status),
-                ObservedOutcome::NetworkError(_) | ObservedOutcome::Declined(_) => None,
+                ObservedOutcome::NetworkError(_) | ObservedOutcome::Unsent(_) => None,
             };
             eprintln!(
                 "[host] @OBSERVED {}",

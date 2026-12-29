@@ -153,7 +153,7 @@ for (const name of Object.keys(PAGES).filter((name) => !args.of || args.of === n
     return keysOf(act).flatMap((of) => [...lineOf(of), 'wait 30']);
   }), 'wait 400', 'key F8 F8 119', 'wait 400', ...(args.pictures ? [`picture ${join(args.pictures, `${name}-${i}-host.ppm`)}`] : [])]);
   writeFileSync(script, ['wait 500', 'drawn', 'wait 3000', ...lines, 'wait 60000'].join('\n') + '\n');
-  last = await hostSession(args, seed, { done: () => said.length === own.length, ms: 120000, extra: ['--disable-solver', '--scripted-window', script, `--window-size=${SIZE[0]},${SIZE[1] + TOP}`] });
+  last = await hostSession(args, seed, { done: () => said.length === own.length, ms: 120000, extra: ['--scripted-window', script, `--window-size=${SIZE[0]},${SIZE[1] + TOP}`] });
   rmSync(dir, { recursive: true, force: true });
   for (const [i, [step]] of own.entries()) {
     const [want, got] = [chrome[i], said[i]].map((of) => JSON.stringify(of));
