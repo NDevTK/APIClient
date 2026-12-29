@@ -757,6 +757,7 @@ pub fn sweep(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
 fn forget(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
     cancel(interpreter, mem, frame);
     if let Some(realm) = mem.get(frame).realm.some() {
+        inside(interpreter, mem, frame, reporting::leaves);
         worker::is_left(interpreter, mem, realm);
     }
     // First that the window is gone: who hears that nothing is shown any more takes it for one that waits for its next document.
