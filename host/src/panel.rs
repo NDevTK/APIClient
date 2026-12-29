@@ -10,6 +10,7 @@ use apiclient_zone::record_store::RecordStore;
 use url::Url;
 
 use crate::confirmation::{Answer, Ask, Confirmation};
+use crate::fetch::pace::Fetched;
 use crate::fetch::{FetchRequest, Outcome, Paused, Preview, Response, ZoneFetch, isomorphic};
 use crate::gap_list::GapList;
 use crate::panel_state::{Count, PanelIntent, PanelState, RowRef, Section, Solver, Tab};
@@ -82,6 +83,8 @@ pub struct PanelView {
     filter: TextFilter,
     /// Where the solving stood as the last turn saw it.
     solver: Solver,
+    /// See `PanelState::spent`.
+    spent: Option<Fetched>,
     /// The state the window was last handed; None before the first.
     shown: Option<PanelState>,
     /// The row that the arrow keys stand on.
@@ -140,6 +143,7 @@ impl PanelView {
             gaps: GapList::default(),
             filter: TextFilter::default(),
             solver: Solver::Running,
+            spent: None,
             shown: None,
             cursor: None,
             asks: 0,
@@ -166,10 +170,11 @@ impl PanelView {
         zone: &mut ZoneFetch,
         speakers: &[Speaker],
         page: Option<&str>,
-        (solver, done): (Solver, Option<(u64, bool)>),
+        (solver, spent, done): (Solver, Option<Fetched>, Option<(u64, bool)>),
     ) -> bool {
         let answers: Vec<Answer> = self.link.answers.try_iter().collect();
         let mut turned = std::mem::replace(&mut self.solver, solver) != solver;
+        turned |= std::mem::replace(&mut self.spent, spent) != spent;
         for answer in answers {
             let is_one = self.answered_send(zone, answer) || self.answered_open(answer);
             if !is_one {
@@ -435,6 +440,7 @@ impl PanelView {
         };
         state.typing = self.filter.editing.as_ref().map(halves);
         state.solver = self.solver;
+        state.spent = self.spent;
         if let Some(at) = self.at_cursor(&state) {
             state.selected = Some(at);
         }
@@ -597,7 +603,7 @@ mod tests {
                     &mut zone,
                     &[],
                     Some("https://a.test/"),
-                    (Solver::Done, None),
+                    (Solver::Done, None, None),
                 );
                 panel.state(&store, &mut zone, &speakers)
             };

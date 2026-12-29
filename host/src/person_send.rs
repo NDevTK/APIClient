@@ -155,6 +155,7 @@ pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, S
         travels: None,
         around: Arc::new([]),
         is_attack: false,
+        budget: None,
         keepalive: false,
         by_worker: None,
         how: NavigationType::Navigates,

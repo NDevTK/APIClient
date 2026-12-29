@@ -273,6 +273,7 @@ fn request(asks: &Asks, client: DocumentRecord) -> FetchRequest {
         travels: None,
         around: Arc::new([]),
         is_attack: false,
+        budget: None,
         user_activation: false,
         asker: Asker::Person,
         asks_redirects: is_itself,

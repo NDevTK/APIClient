@@ -62,7 +62,10 @@ use fetch_metadata::{Destination, Mode, Origin, potentially_trustworthy};
 use http_cache::{Field, HttpCache, Key, Plan, Stale, Transaction};
 use request_headers::{has_unsafe_request_header, safelisted_method, unsafe_request_header_names};
 
+pub mod pace;
 mod workers;
+
+use pace::{Budget, Pace, To, Turn};
 
 pub use workers::{
     BROWSERS, Brought, Navigation, News as WorkerNews, Reply as WorkerReply, headers_of, is_workers,
@@ -175,6 +178,8 @@ pub struct FetchRequest {
     pub around: Arc<[Origin]>,
     /// It shows the person an attack, and goes where the attacker's page has it go: `isolation` does not stop it.
     pub is_attack: bool,
+    /// What pays for it, of the solver's: that of its page.
+    pub budget: Option<Arc<Budget>>,
     /// Fetch §2.2.5's "user-activation" of a navigation.
     pub user_activation: bool,
     /// Who asks: the person, whose visit a page's own act and a typed navigation are, the tool, or the person's send.
@@ -540,6 +545,8 @@ struct Exchange {
     hop: usize,
     /// The names of the cookies the store answered the request that left, an empty one a cookie with no name.
     cookies: Vec<String>,
+    to: To,
+    budget: Option<Arc<Budget>>,
 }
 
 /// Which request of a hop an exchange carries: Fetch §4.8's CORS-preflight request, or the actual request.
@@ -609,12 +616,6 @@ pub enum Asker {
     /// The solver's, on a path that may be none of the visit's.
     Solver,
 }
-
-/// How many requests of the solver are out at a time for the pages of one site, and how many while the visit waits for an answer.
-///
-/// A placeholder: it leaves the visit two of the six connections that Chromium has to an HTTP/1.1 server
-/// (net/socket/client_socket_pool_manager.cc). What the number does to the time that a real page is learned in was not measured.
-const AT_ONCE: (usize, usize) = (4, 1);
 
 /// A document that made a request of the person's world, as the zone recorded it when it asked.
 #[derive(Clone, Debug)]
@@ -749,6 +750,22 @@ impl Fetch {
         let is_its = |site: &Site| site.host() == Some(host);
         self.top_level.as_ref().is_some_and(is_its)
             || self.url_list.last().and_then(site::host) == Some(host)
+    }
+
+    fn to(&self) -> To {
+        let current = self.url_list.last().expect("it is never empty");
+        let origin = origin_of_url(current);
+        (serialized_origin(&origin), self.r.last_event_id.is_some())
+    }
+
+    /// Whether its server is asked for it. Of what the solver finds that is what has a safe method (RFC 9110 §9.2.1), and any other is a record, which
+    /// the person can send. That is a convention between sites and browsers and holds nothing off: a site whose GET does something does it.
+    ///
+    /// Residual. Not covered: the document of a frame, a window or a navigation of a path that is none of the visit's, and its WebSocket. The next
+    /// diff builds: such a document as part of that path. Absence shows as: a frame that only such a path makes, with nothing in it.
+    fn is_asked(&self) -> bool {
+        let is_none = self.r.destination.is_navigation() || self.is_websocket();
+        self.r.asker != Asker::Solver || request_headers::method_is_safe(&self.method) && !is_none
     }
 
     /// Whether an exchange of it may start under `leaves`.
@@ -1051,8 +1068,7 @@ pub struct ZoneFetch {
     by_key: HashMap<Key, Vec<Parked>>,
     /// The tool's exchanges waiting on an identical act that is ahead (`identical_ahead`).
     behind_send: Vec<Parked>,
-    /// Those that wait for room (`has_room`), by the site of their page, in the order they came.
-    behind_visit: BTreeMap<String, VecDeque<Parked>>,
+    pace: Pace,
     /// Exchanges whose request real time has not reached the asking moment of, by when it does and the order they came.
     early: BTreeMap<(Instant, u64), Parked>,
     early_next: u64,
@@ -1090,7 +1106,7 @@ impl ZoneFetch {
             writing: HashMap::new(),
             by_key: HashMap::new(),
             behind_send: Vec::new(),
-            behind_visit: BTreeMap::new(),
+            pace: Pace::default(),
             at_workers: Vec::new(),
             worker_streams: 0,
             worker_news: VecDeque::new(),
@@ -1437,6 +1453,17 @@ impl ZoneFetch {
             .sends
             .remove(&send)
             .expect("the network process answers only a send this zone has out");
+        let mut rests = false;
+        if let Ok(reply) = &answer {
+            let says = (reply.status, &reply.headers[..]);
+            rests = self.pace.rests(&out.x.to.0, says, Instant::now());
+            if let Some(budget) = &out.x.budget {
+                budget.comes(reply.body.len());
+            }
+            if out.x.asker == Asker::Solver && self.fetches[&out.fetch].stream == Some(send) {
+                self.pace.begins(send, &out.x);
+            }
+        }
         match answer {
             // Nobody has an event stream again.
             Ok(reply)
@@ -1464,7 +1491,9 @@ impl ZoneFetch {
             Ok(reply) => {
                 let is_validated = reply.status == 304;
                 let a = self.complete(net, &out.x, out.cached, &reply);
-                if self.fetches[&out.fetch].stream != Some(send) {
+                if rests && out.x.asker == Asker::Solver {
+                    // Another path that asks the same asks once the server has had its rest.
+                } else if self.fetches[&out.fetch].stream != Some(send) {
                     self.keep_answer(&out.x, &a);
                 } else if is_validated && a.status != 304 {
                     // The body is the stored one.
@@ -1523,6 +1552,11 @@ impl ZoneFetch {
 
     /// This came of the body of a reply that comes in pieces.
     pub fn on_stream(&mut self, net: &mut NetProcess, send: u64, event: &FromStream) {
+        let bytes = match event {
+            FromStream::Bytes(bytes) => Some(bytes.len()),
+            FromStream::Ended(_) => None,
+        };
+        self.pace.hears(send, bytes);
         let Some(writing) = self.writing.get_mut(&send) else {
             return;
         };
@@ -1549,6 +1583,7 @@ impl ZoneFetch {
             self.worker_news.push_back((send, workers::News::Dropped));
             return;
         }
+        self.pace.hears(send, None);
         self.forgets(net, send);
         net.drop_stream(send);
     }
@@ -1592,6 +1627,9 @@ impl ZoneFetch {
             SendError::Refused(why) => Stop::NetworkError { why },
             SendError::Network(why) => Stop::Lost { why },
         };
+        if let Stop::Lost { why } = &stop {
+            self.record.keep_failure(&x.act, why);
+        }
         self.release_behind(net, &x.act);
         self.answered(net, id, leg, Err(stop));
     }
@@ -1630,43 +1668,21 @@ impl ZoneFetch {
             let p = e.remove();
             self.start(net, p.fetch, p.leg, p.x);
         }
-        let sites: Vec<String> = self.behind_visit.keys().cloned().collect();
-        for site in sites {
-            while self.has_room(&site)
-                && let Some(p) = self
-                    .behind_visit
-                    .get_mut(&site)
-                    .and_then(VecDeque::pop_front)
-            {
-                self.start(net, p.fetch, p.leg, p.x);
-            }
-        }
-        self.behind_visit.retain(|_, all| !all.is_empty());
-    }
-
-    /// Whether one more request of the solver may go out for a page of this site: see `AT_ONCE`.
-    fn has_room(&self, site: &str) -> bool {
-        let (mut solvers, mut waits) = (0, false);
-        let sent = self.sends.values().map(|of| (&of.x, true));
-        let coming = self.writing.values().map(|of| (&of.x, false));
-        for (x, is_awaited) in sent.chain(coming).filter(|(x, _)| x.partition == site) {
-            match x.asker {
-                Asker::Solver => solvers += 1,
-                Asker::Person => waits |= is_awaited,
-                Asker::Send => {}
-            }
-        }
-        solvers < if waits { AT_ONCE.1 } else { AT_ONCE.0 }
+        self.lines_go_on(net, now);
     }
 
     /// When the next one leaves, or a time that is past where one ended that nobody has taken.
     pub fn next_due(&self) -> Option<Instant> {
-        let is_done = self.finished.is_empty()
-            && self.at_workers.is_empty()
-            && self.worker_news.is_empty()
-            && !self.behind_visit.keys().any(|site| self.has_room(site));
+        let is_done =
+            self.finished.is_empty() && self.at_workers.is_empty() && self.worker_news.is_empty();
         match is_done {
-            true => self.early.first_key_value().map(|(at, _)| at.0),
+            true => {
+                let early = self.early.first_key_value().map(|(at, _)| at.0);
+                early
+                    .into_iter()
+                    .chain(self.next_turn(Instant::now()))
+                    .min()
+            }
             false => Some(Instant::now()),
         }
     }
@@ -1783,10 +1799,7 @@ impl ZoneFetch {
         let stays = |p: &Parked| !gone.contains(&p.fetch);
         self.early.retain(|_, p| stays(p));
         self.behind_send.retain(stays);
-        for waiting in self.behind_visit.values_mut() {
-            waiting.retain(stays);
-        }
-        self.behind_visit.retain(|_, all| !all.is_empty());
+        self.pace.drops(stays);
         for waiting in self.by_key.values_mut() {
             waiting.retain(stays);
         }
@@ -1827,18 +1840,33 @@ impl ZoneFetch {
     /// once one that is ahead has its answer; otherwise it goes by the network alone, as the person's send
     /// does at each click, and once there is room behind the visit's. An act waits here until real time reaches the moment that its page's clock asked at, so no
     /// server receives a page's requests faster than a browser would send them; an identical one answered meanwhile answers it.
-    fn start(&mut self, net: &mut NetProcess, id: FetchId, leg: Leg, mut x: Exchange) {
+    fn start(&mut self, net: &mut NetProcess, fetch: FetchId, leg: Leg, x: Exchange) {
+        self.starts(net, Parked { fetch, leg, x }, Instant::now());
+    }
+
+    /// The same of one that waits for its turn since then.
+    fn starts(&mut self, net: &mut NetProcess, p: Parked, since: Instant) {
+        let Parked {
+            fetch: id,
+            leg,
+            mut x,
+        } = p;
         // One asked once the session ends stays unsent until `end_fetches` drops it.
         if !self.fetches[&id].leaves(self.leaves) {
             return;
         }
         if x.asker == Asker::Solver {
             if let Some(a) = self.record.reply_for(&x.act) {
-                return self.answered(net, id, leg, Ok((a, None)));
+                let a = a.map(|a| (a, None)).map_err(|why| Stop::Lost { why });
+                return self.answered(net, id, leg, a);
             }
             if self.identical_ahead(&x) {
                 self.behind_send.push(Parked { fetch: id, leg, x });
                 return;
+            }
+            if !self.fetches[&id].is_asked() {
+                let why = "it is for the person to send".to_owned();
+                return self.answered(net, id, leg, Err(Stop::Declined(why)));
             }
         }
         let asked = self.fetches.get_mut(&id);
@@ -1854,10 +1882,16 @@ impl ZoneFetch {
             self.at_workers.push(id);
             return;
         }
-        if x.asker == Asker::Solver && !self.has_room(&x.partition) {
-            let site = self.behind_visit.entry(x.partition.clone()).or_default();
-            site.push_back(Parked { fetch: id, leg, x });
-            return;
+        if x.asker == Asker::Solver {
+            let now = Instant::now();
+            if self.turn(&x, since, now) != Turn::Now {
+                return self.pace.parks(since, Parked { fetch: id, leg, x });
+            }
+            if !x.budget.as_ref().is_none_or(|of| of.takes()) {
+                let why = "the budget of its page is spent".to_owned();
+                return self.answered(net, id, leg, Err(Stop::Declined(why)));
+            }
+            self.pace.goes(&x.to, now);
         }
         // A preflight's act is its request, since it includes none.
         let mut carried = Carried::default();
@@ -1878,10 +1912,10 @@ impl ZoneFetch {
         if self.fetches[&id].is_websocket() {
             return self.open_socket(net, id, leg, x, cookie);
         }
-        // Fetch §4.6 HTTP-network-or-cache fetch: "If includeCredentials is true", an authentication entry goes along. What the solver
-        // asks has none, and is answered by what the visit was, where that asked the same.
-        let is_persons = x.asker == Asker::Person && leg == Leg::Actual && x.act.credentialed;
-        let authorization = is_persons.then(|| {
+        // Fetch §4.6 HTTP-network-or-cache fetch: "If includeCredentials is true", an authentication entry goes along. What the person
+        // sends from the panel has none, as it is shown.
+        let has_entry = x.asker != Asker::Send && leg == Leg::Actual && x.act.credentialed;
+        let authorization = has_entry.then(|| {
             let url = &self.fetches[&id].hop().current;
             self.server_auth.field(id.0, url, &x.partition)
         });
@@ -2239,7 +2273,7 @@ impl ZoneFetch {
                 let Some(preflight) = self.stops_at_worker(net, id, preflight) else {
                     return;
                 };
-                match preflight {
+                match preflight.filter(|_| self.fetches[&id].is_asked()) {
                     Some(x) => self.start(net, id, Leg::Preflight, x),
                     None => self.actual(net, id),
                 }
@@ -2319,6 +2353,8 @@ impl ZoneFetch {
         let x = Exchange {
             act: f.act(),
             asker: f.r.asker,
+            to: f.to(),
+            budget: f.r.budget.clone(),
             key: h.key.clone(),
             partition: h.partition.clone(),
             hop: h.index,
@@ -2586,6 +2622,8 @@ impl ZoneFetch {
                         credentialed: false,
                     },
                     asker: r.asker,
+                    to: f.to(),
+                    budget: r.budget.clone(),
                     key: key.clone(),
                     partition: partition.clone(),
                     hop: index,
@@ -3174,12 +3212,21 @@ pub(crate) mod tests {
         r.destination = Destination::None;
         r.credentials = Credentials::Include;
         r.mode = Mode::Cors;
-        r.client = Some(DocumentRecord {
+        r.client = Some(client_at("https://a.test/"));
+        p.f = Fetch::new(r, Some(site("https://a.test")), p.f.url_list[0].clone());
+        p.f.url_list.push(at.clone());
+        let shown = z.preview_next(&p).expect("it would leave");
+        assert_eq!((shown.method(), shown.url()), ("GET", "https://b.test/x"));
+        assert_eq!(shown.cookies, ["b"]);
+        p.resumable = false;
+        assert!(z.preview_next(&p).is_err());
+    }
+
+    fn client_at(address: &str) -> DocumentRecord {
+        let origin = origin_of_url(&Url::parse(address, None).expect("a URL"));
+        DocumentRecord {
             name: "d1".to_owned(),
-            place: DocumentPlace::new(
-                seen.to_owned(),
-                origin_of_url(&Url::parse(seen, None).expect("a URL")),
-            ),
+            place: DocumentPlace::new(address.to_owned(), origin),
             referrer_policy: ReferrerPolicy::default(),
             is_worker: false,
             is_cross_site: false,
@@ -3189,14 +3236,7 @@ pub(crate) mod tests {
             is_secure: true,
             prohibits_mixed: true,
             permissions: Arc::default(),
-        });
-        p.f = Fetch::new(r, Some(site("https://a.test")), p.f.url_list[0].clone());
-        p.f.url_list.push(at.clone());
-        let shown = z.preview_next(&p).expect("it would leave");
-        assert_eq!((shown.method(), shown.url()), ("GET", "https://b.test/x"));
-        assert_eq!(shown.cookies, ["b"]);
-        p.resumable = false;
-        assert!(z.preview_next(&p).is_err());
+        }
     }
 
     fn site(of: &str) -> Site {
@@ -3283,19 +3323,7 @@ pub(crate) mod tests {
             let mut f = paused_at(target).f;
             f.r.destination = Destination::IFrame;
             f.r.mode = Mode::SameOrigin;
-            f.r.client = Some(DocumentRecord {
-                name: "d1".to_owned(),
-                place: DocumentPlace::new(seen.to_string(), origin_of_url(&seen)),
-                referrer_policy: ReferrerPolicy::default(),
-                is_worker: false,
-                is_cross_site: false,
-                is_without_same_site: false,
-                sandbox: Flags::NONE,
-                embedder: embedder_policy::Policy::UnsafeNone,
-                is_secure: true,
-                prohibits_mixed: true,
-                permissions: Arc::default(),
-            });
+            f.r.client = Some(client_at("https://a.test/"));
             f.request_origin = origin_of_url(&seen);
             z.hop_facts(&mut f).map(|_| ())
         };
@@ -3317,19 +3345,7 @@ pub(crate) mod tests {
         f.r.credentials = Credentials::Include;
         f.r.mode = Mode::Cors;
         let seen = Url::parse("https://a.test/", None).expect("a URL");
-        f.r.client = Some(DocumentRecord {
-            name: "d1".to_owned(),
-            place: DocumentPlace::new(seen.to_string(), origin_of_url(&seen)),
-            referrer_policy: ReferrerPolicy::default(),
-            is_worker: false,
-            is_cross_site: false,
-            is_without_same_site: false,
-            sandbox: Flags::NONE,
-            embedder: embedder_policy::Policy::UnsafeNone,
-            is_secure: true,
-            prohibits_mixed: true,
-            permissions: Arc::default(),
-        });
+        f.r.client = Some(client_at("https://a.test/"));
         f.request_origin = origin_of_url(&seen);
         f.method = "POST".to_owned();
         f.body = Some(b"[1]".to_vec());
@@ -3418,6 +3434,59 @@ pub(crate) mod tests {
         }
     }
 
+    /// What the solver asks for is stopped before a site that the person isolated or has behind the password, and where a redirect leads there.
+    #[test]
+    fn the_solver_comes_through_no_wall() {
+        let to = "https://b.test/x";
+        let straight = || {
+            let mut f = forced_at(to);
+            f.url_list.remove(0);
+            f
+        };
+        let client = client_at("https://a.test/");
+        let asked = |z: &mut ZoneFetch| {
+            [forced_at(to), straight()].map(|mut f| {
+                f.r.destination = Destination::Script;
+                f.r.client = Some(client.clone());
+                z.hop_facts(&mut f).err().map(|stop| match stop {
+                    Stop::NetworkError { why } => why.contains("isolated"),
+                    _ => false,
+                })
+            })
+        };
+        let mut z = zone_fetch();
+        assert_eq!(asked(&mut z), [None, None]);
+        z.isolation.isolates(&site(to), true);
+        assert_eq!(asked(&mut z), [Some(true); 2]);
+        let mut z = zone_fetch();
+        let password = z.protected.asks(b"one", "b.test").expect("it is short");
+        z.protected.protects(&password, [7; 8], false);
+        assert_eq!(asked(&mut z), [None, None]);
+        z.protected.closes("b.test");
+        assert_eq!(asked(&mut z), [Some(false); 2]);
+    }
+
+    /// What of the solver's requests goes to a server.
+    #[test]
+    fn the_solver_asks_for_what_is_safe() {
+        let mut f = forced_at("https://b.test/x");
+        for (destination, method, is_asked) in [
+            (Destination::None, "GET", true),
+            (Destination::None, "HEAD", true),
+            (Destination::Script, "GET", true),
+            (Destination::Image, "GET", true),
+            (Destination::None, "POST", false),
+            (Destination::None, "PURGE", false),
+            (Destination::IFrame, "GET", false),
+        ] {
+            f.r.destination = destination;
+            f.method = method.to_owned();
+            assert_eq!(f.is_asked(), is_asked, "{destination:?} {method}");
+        }
+        f.r.asker = Asker::Person;
+        assert!(f.is_asked());
+    }
+
     /// What a send shows is what it would send: the origin, the referrer and the cookies are the speaking document's and
     /// the store's, and the names of the cookies stand without their values.
     #[test]
@@ -3441,23 +3510,10 @@ pub(crate) mod tests {
         r.method = "DELETE".to_owned();
         r.asker = Asker::Send;
         let mut sent_by = |url: &str, credentials: Credentials, of: &str| {
-            let u = Url::parse(url, None).expect("a URL");
             let mut r = r.clone();
             r.credentials = credentials;
             r.referrer = Some(url.to_owned());
-            r.client = Some(DocumentRecord {
-                name: "d1".to_owned(),
-                place: DocumentPlace::new(url.to_owned(), origin_of_url(&u)),
-                referrer_policy: ReferrerPolicy::default(),
-                is_worker: false,
-                is_cross_site: false,
-                is_without_same_site: false,
-                sandbox: Flags::NONE,
-                embedder: embedder_policy::Policy::UnsafeNone,
-                is_secure: true,
-                prohibits_mixed: true,
-                permissions: Arc::default(),
-            });
+            r.client = Some(client_at(url));
             z.preview(r, site(of)).expect("it would leave")
         };
         let own = sent_by(
@@ -3499,7 +3555,7 @@ pub(crate) mod tests {
         f
     }
 
-    fn exchange(asker: Asker) -> Exchange {
+    pub(super) fn exchange(asker: Asker) -> Exchange {
         Exchange {
             act: Act {
                 request: request(&[]),
@@ -3510,6 +3566,8 @@ pub(crate) mod tests {
             partition: String::new(),
             hop: 0,
             cookies: Vec::new(),
+            to: ("https://a.test".to_owned(), false),
+            budget: None,
         }
     }
 
@@ -3528,7 +3586,11 @@ pub(crate) mod tests {
     fn an_answered_act_is_never_sent_again() {
         let mut z = zone_fetch();
         let (tool, person) = (exchange(Asker::Solver), exchange(Asker::Person));
-        let served = |z: &ZoneFetch| z.record.reply_for(&tool.act).map(|a| a.status);
+        let served = |z: &ZoneFetch| {
+            z.record
+                .reply_for(&tool.act)
+                .map(|a| a.expect("an answer").status)
+        };
         assert_eq!(served(&z), None);
         z.keep_answer(&tool, &answer(201));
         assert_eq!(served(&z), Some(201));
@@ -3590,7 +3652,7 @@ pub(crate) mod tests {
         // Each field that has a fetch in it: whoever adds one says here which answer it has.
         #[rustfmt::skip]
         let ZoneFetch {
-            fetches, at_workers, early, by_key, behind_send, behind_visit, sends, finished, challenges,
+            fetches, at_workers, early, by_key, behind_send, pace, sends, finished, challenges,
             opaque: _, cookies: _, isolation: _, strict: _, protected: _, cache: _, preflights: _, cleared: _, record: _, passive: _,
             next: _, worker_streams: _, worker_news: _, writing: _,
             early_next: _, leaves: _, handshakes: _, sockets: _, server_auth: _, asks_person: _, challenged: _,
@@ -3601,43 +3663,12 @@ pub(crate) mod tests {
         early.insert((Instant::now(), 0), parked(3));
         by_key.insert(key, vec![parked(4)]);
         behind_send.push(parked(5));
-        behind_visit.insert("https://a.test".to_owned(), [parked(10)].into());
+        pace.parks(Instant::now(), parked(10));
         sends.extend([(60, out(6)), (70, out(7))]);
         finished.push_back((FetchId(8), outcome()));
         challenges.insert(FetchId(9), (fetch(), outcome()));
         let unwritten = (1..=10).filter(|id| z.is_unwritten(|send| send == 70, FetchId(*id)));
         assert_eq!(unwritten.collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6, 10]);
-    }
-
-    /// The solver's requests go a few at a time for each site, and one at a time while the visit waits for an answer.
-    #[test]
-    fn the_solver_leaves_the_visit_its_room() {
-        let mut z = zone_fetch();
-        let site = exchange(Asker::Solver).partition;
-        let out = |asker| Out {
-            fetch: FetchId(1),
-            leg: Leg::Actual,
-            x: exchange(asker),
-            cached: None,
-        };
-        for send in 0..AT_ONCE.0 as u64 {
-            assert!(z.has_room(&site));
-            z.sends.insert(send, out(Asker::Solver));
-        }
-        assert!(!z.has_room(&site) && z.has_room("https://b.test"));
-        let parked = Parked {
-            fetch: FetchId(2),
-            leg: Leg::Actual,
-            x: exchange(Asker::Solver),
-        };
-        z.behind_visit.insert(site.clone(), [parked].into());
-        assert_eq!(z.next_due(), None);
-        z.sends.remove(&0);
-        assert!(z.next_due().is_some());
-        z.sends.insert(9, out(Asker::Person));
-        assert!(!z.has_room(&site) && z.next_due().is_none());
-        z.sends.retain(|send, _| *send == 9);
-        assert!(z.has_room(&site));
     }
 
     fn request(headers: &[(&str, &str)]) -> Request {

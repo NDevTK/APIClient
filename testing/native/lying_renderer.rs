@@ -2917,7 +2917,9 @@ fn main() {
         failed.push(format!("a page that spells its address: {why}"));
     }
     if let Err(why) = a_solver_asks_as_a_visit(&programs) {
-        failed.push(format!("a solver that asks for a script and an image: {why}"));
+        failed.push(format!(
+            "a solver that asks for a script and an image: {why}"
+        ));
     }
     failed.iter().for_each(|why| println!("FAIL {why}"));
     println!(

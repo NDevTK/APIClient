@@ -98,6 +98,7 @@ pub fn request(address: &str, document: &DocumentRecord) -> FetchRequest {
         travels: None,
         around: Arc::new([]),
         is_attack: false,
+        budget: None,
         keepalive: false,
         by_worker: None,
         how: NavigationType::Navigates,

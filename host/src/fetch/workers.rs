@@ -153,6 +153,8 @@ impl ZoneFetch {
         let x = Exchange {
             act: f.act(),
             asker: f.r.asker,
+            to: f.to(),
+            budget: None,
             key: None,
             partition: h.partition.clone(),
             hop: h.index,

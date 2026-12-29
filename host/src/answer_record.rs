@@ -3,26 +3,30 @@
 
 use std::collections::HashMap;
 
-use crate::fetch::Asker;
-
-use crate::fetch::{Act, Answer};
+use crate::fetch::{Act, Answer, Asker};
 
 /// Every answered request, with whose it was and the newest answer it was given.
 #[derive(Default)]
 pub struct AnswerRecord {
-    answers: HashMap<Act, (Asker, Answer)>,
+    answers: HashMap<Act, (Asker, Result<Answer, String>)>,
 }
 
 impl AnswerRecord {
     /// `a`, the answer to `act` asked by `by`, kept: the visit's replaces any, and the
-    /// tool's is kept only where no answer is.
+    /// tool's is kept only where no answer of the visit's is.
     pub fn keep_reply(&mut self, act: &Act, by: Asker, a: &Answer) {
         match self.answers.get(act) {
             Some((Asker::Person, ..)) if by != Asker::Person => {}
             _ => {
-                self.answers.insert(act.clone(), (by, a.clone()));
+                self.answers.insert(act.clone(), (by, Ok(a.clone())));
             }
         }
+    }
+
+    /// No server answered it, for this reason, which stands until one does.
+    pub fn keep_failure(&mut self, act: &Act, why: &str) {
+        let of = self.answers.entry(act.clone());
+        of.or_insert_with(|| (Asker::Solver, Err(why.to_owned())));
     }
 
     /// No answer to one of these stays.
@@ -31,7 +35,7 @@ impl AnswerRecord {
     }
 
     /// The answer to `act` as the tool asks it.
-    pub fn reply_for(&self, act: &Act) -> Option<Answer> {
+    pub fn reply_for(&self, act: &Act) -> Option<Result<Answer, String>> {
         self.answers.get(act).map(|(_, answer)| answer.clone())
     }
 }

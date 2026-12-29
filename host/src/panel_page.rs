@@ -264,6 +264,16 @@ fn parts(state: &PanelState, number: u64, rows: &mut HashMap<RowRef, u64>) -> Ve
         put!(page, "<div class=ended><b>{why}</b> {numbers}</div>");
         head.push(page.takes());
     }
+    if let Some(of) = state.spent {
+        let megabytes = of.bytes >> 20;
+        put!(
+            page,
+            "<div class=ended>The solver fetched {} requests of this page, {megabytes} MB, and fetches no more. \
+             What is not sent yet you can send yourself.</div>",
+            of.requests
+        );
+        head.push(page.takes());
+    }
     let Some(detail) = &state.detail else {
         let list = list(&mut page, state, rows);
         return vec![("head", head), ("detail", Vec::new()), ("list", list)];

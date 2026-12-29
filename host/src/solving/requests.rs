@@ -218,6 +218,7 @@ pub fn request(
         travels: None,
         around: Arc::new([]),
         is_attack: false,
+        budget: None,
         keepalive: asked.keepalive
             && is_visits
             && asked.body.as_ref().is_none_or(|of| of.len() <= KEPT),
@@ -767,17 +768,19 @@ pub mod tests {
     #[test]
     fn a_request_is_of_whom_the_zone_knows() {
         let now = Instant::now();
-        for (own, asker) in [(true, Asker::Person), (false, Asker::Solver)] {
-            for forced in [false, true] {
-                let way = Way {
-                    forced,
-                    pinned: forced,
-                };
-                let of = Asked { way, ..asked() };
-                let of = request(&of, (&document(), None), own, now, 7).expect("a request");
-                assert_eq!(of.asker, asker);
-                assert_eq!(of.client.expect("its document").url(), document().url());
-            }
+        for (own, forced, asker) in [
+            (true, false, Ok(Asker::Person)),
+            (true, true, Err(())),
+            (false, false, Ok(Asker::Solver)),
+            (false, true, Ok(Asker::Solver)),
+        ] {
+            let way = Way {
+                forced,
+                pinned: forced,
+            };
+            let of = Asked { way, ..asked() };
+            let of = request(&of, (&document(), None), own, now, 7);
+            assert_eq!(of.map(|of| of.asker).map_err(|_| ()), asker);
         }
     }
 

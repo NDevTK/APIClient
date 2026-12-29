@@ -3,6 +3,7 @@
 
 use apiclient_view::surface::{Construct, RowKey};
 
+use crate::fetch::pace::Fetched;
 use crate::record_detail::{CopyForm, DetailLine};
 
 /// Which list the panel shows.
@@ -197,6 +198,8 @@ pub struct PanelState {
     /// The selected row's detail, shown in place of the list; None while the list is shown.
     pub detail: Option<Detail>,
     pub solver: Solver,
+    /// What the solver had fetched for the page, once its budget for that is spent.
+    pub spent: Option<Fetched>,
 }
 
 /// Where the work on the page in view stands.
@@ -252,6 +255,7 @@ impl PanelState {
             rows,
             detail: None,
             solver: Solver::Done,
+            spent: None,
         }
     }
 }

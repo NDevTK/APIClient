@@ -73,6 +73,7 @@ pub fn request(to: To<'_>) -> FetchRequest {
     let headers = form.headers.into_iter();
     FetchRequest {
         is_upgradeable: false,
+        budget: None,
         asks_for_form: form.is_one,
         // Blink's DetermineCacheMode validates for a form that posts, which the same Chrome sends as `max-age=0`.
         cache_mode: match form.method.as_str() {
