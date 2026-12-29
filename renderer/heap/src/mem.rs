@@ -23,7 +23,7 @@ pub(crate) const PLACES: u64 = WORDS as u64;
 const HANDLES_END: u64 = 1 << 48;
 
 /// Blocks whose address a thread remembers: a megabyte of records.
-const WAYS: usize = if cfg!(miri) { 16 } else { 4096 };
+const WAYS: usize = if cfg!(miri) { 16 } else { 16384 };
 /// The same for what goes over bytes, which has addresses of its own: it reads far more blocks than records lie in.
 const BYTE_WAYS: usize = if cfg!(miri) { 16 } else { 2048 };
 /// Bits of a remembered block's tag below its number: that it may be written, that it is packed, and above those which
