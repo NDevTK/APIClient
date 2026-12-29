@@ -67,12 +67,13 @@ impl RecordStore {
     }
 
     /// What was found on a page that is solved. A finding is told once: by what it is, and not by the text that proved it. One in the
-    /// site's own origin takes the place of one in a sandbox without it.
+    /// site's own origin takes the place of one in a sandbox without it, and one with fewer steps that of a longer one.
     pub fn found(&mut self, row: FindingRow) {
         let key = RowKey::Record(row.partition.clone(), row.identity);
         let is_worse = |known: &Row| match known {
             Row::Finding(known) => {
-                (known.is_apart, known.is_silent) > (row.is_apart, row.is_silent)
+                let rank = |of: &FindingRow| (of.is_apart, of.is_silent, of.attack.len());
+                rank(known) > rank(&row)
             }
             _ => unreachable!("the identity of a finding is that of no other row"),
         };
@@ -323,12 +324,13 @@ impl RecordStore {
         });
     }
 
-    /// An attacker had the page ask for that of this record. Of two runs one that the person does nothing for says more.
+    /// An attacker had the page ask for that of this record. Of two runs one that the person does nothing for says more, and then the one with fewer steps.
     pub fn attacked(&mut self, partition: &str, record: Identity, run: Attacked) {
         self.tells(partition, record, |row| {
-            let was = row.attacked.take();
-            row.attacked = Some(run);
-            if was.is_some() && row.needs_person() {
+            let steps = |row: &ApiRow| row.attacked.as_ref().map(|of| of.steps.len());
+            let known = (row.needs_person(), steps(row));
+            let was = row.attacked.replace(run);
+            if was.is_some() && (row.needs_person(), steps(row)) > known {
                 row.attacked = was;
             }
         });

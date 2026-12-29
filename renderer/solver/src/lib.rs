@@ -25,6 +25,7 @@ mod queue;
 pub mod record;
 mod recorder;
 mod shared;
+mod shorter;
 mod sources;
 mod stand;
 mod stands;
