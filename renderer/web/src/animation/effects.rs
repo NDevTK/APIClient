@@ -77,7 +77,7 @@ fn timed(
             option::DURATION => {
                 let is_time = match number {
                     Some(of) => of >= 0.0,
-                    None => word(store, mem, v) == "auto",
+                    None => text::whole(store, mem, v).is("auto"),
                 };
                 if !is_time {
                     return Err("duration must be non-negative or auto".to_owned());
@@ -279,7 +279,7 @@ fn get_timing(call: &mut Call<'_, '_>, computes: bool) -> Result<Value, Stop> {
         let v = match of {
             "easing" => short(call.interpreter.store, call.mem, v),
             "duration" if computes && v.as_number().is_none() => Value::int(0),
-            "fill" if computes && word(call.interpreter.store, call.mem, v) == "auto" => {
+            "fill" if computes && text::whole(call.interpreter.store, call.mem, v).is("auto") => {
                 name(call, "none")
             }
             _ => v,

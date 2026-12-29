@@ -162,30 +162,26 @@ impl Digits {
 
 /// A number of a colour or of a path as Chrome 159 writes it: as ECMAScript's toPrecision(6) does, without zeros at the end of a plain one.
 pub fn write_as_script(value: f64, to: &mut String) {
-    let power = format!("{value:e}");
-    let power = power
-        .split_once('e')
-        .and_then(|(_, power)| power.parse().ok());
-    let power: i32 = power.expect("a number of a style is finite");
-    if (-4..6).contains(&power) {
+    debug_assert!(value.is_finite(), "a number of a style is finite");
+    let size = value.abs();
+    if size == 0.0 || (1e-4..1e6).contains(&size) {
         return write(value, to);
     }
-    let text = format!("{value:.5e}");
-    if !(-6..6).contains(&power) {
-        let text = text.replace('e', if power > 0 { "e+" } else { "e" });
-        return to.push_str(&text);
+    if (1e-6..1e-4).contains(&size) {
+        let decimals = if size < 1e-5 { 11 } else { 10 };
+        let text = format!("{value:.decimals$}");
+        return to.push_str(text.trim_end_matches('0'));
     }
-    let decimals = (5 - power) as usize;
-    let text = format!("{value:.decimals$}");
-    to.push_str(text.trim_end_matches('0'));
+    let text = format!("{value:.5e}");
+    to.push_str(&text.replace('e', if size < 1.0 { "e" } else { "e+" }));
 }
 
 /// cssom-1 §6.7.2 Serializing CSS Values has "at most six decimals"; Chrome 159 writes six significant digits, with a power of ten
 /// where C's `%g` does.
 pub fn write(value: f64, to: &mut String) {
     use std::fmt::Write;
-    if value == 0.0 {
-        to.push('0');
+    if value.fract() == 0.0 && value.abs() < 1e6 {
+        write!(to, "{}", value as i32).expect("a String takes all");
         return;
     }
     let text = format!("{value:.5e}");
@@ -195,7 +191,7 @@ pub fn write(value: f64, to: &mut String) {
         Some(rest) => ("-", rest),
         None => ("", number),
     };
-    let digits: String = number.chars().filter(|c| *c != '.').collect();
+    let digits = number.replacen('.', "", 1);
     let digits = digits.trim_end_matches('0');
     to.push_str(sign);
     if !(-4..6).contains(&power) {
@@ -223,7 +219,7 @@ pub fn write(value: f64, to: &mut String) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Digits, Unit, write};
+    use super::{Digits, Unit, write, write_as_script};
 
     #[test]
     fn a_number_is_written_as_chrome_does() {
@@ -241,6 +237,24 @@ mod tests {
         ] {
             let mut written = String::new();
             write(value, &mut written);
+            assert_eq!(written, text);
+        }
+    }
+
+    #[test]
+    fn a_number_of_a_path_is_written_as_chrome_does() {
+        for (value, text) in [
+            (0.0, "0"),
+            (1e6, "1.00000e+6"),
+            (-1234567.0, "-1.23457e+6"),
+            (999999.0, "999999"),
+            (0.0001, "0.0001"),
+            (0.00001234565, "0.0000123456"),
+            (0.0000012, "0.0000012"),
+            (-1.5e-7, "-1.50000e-7"),
+        ] {
+            let mut written = String::new();
+            write_as_script(value, &mut written);
             assert_eq!(written, text);
         }
     }

@@ -441,7 +441,7 @@ fn relist(interpreter: &mut Interpreter<'_>, mem: &mut Mem, animation: Value, is
 }
 
 fn is_removed(store: &Store, mem: &Mem, animation: Value) -> bool {
-    word(store, mem, cell(mem, animation, of::REPLACE)) == "removed"
+    text::whole(store, mem, cell(mem, animation, of::REPLACE)).is("removed")
 }
 
 /// §5.5.2 Removing replaced animations: those that are over and are seen of nothing any longer, since others lie over them.
@@ -469,7 +469,7 @@ fn remove_replaced(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
         });
         let names = keyframes::names(store, mem, effect);
         let mut keys = names.into_iter().map(|name| (place, name));
-        let is_active = word(store, mem, cell(mem, animation, of::REPLACE)) == "active";
+        let is_active = text::whole(store, mem, cell(mem, animation, of::REPLACE)).is("active");
         if is_active && keys.clone().all(|key| covered.contains(&key)) {
             set(
                 mem,
