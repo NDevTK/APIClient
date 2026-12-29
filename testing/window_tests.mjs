@@ -40,6 +40,8 @@ await Promise.all(Array.from({ length: Number(args['at-once'] ?? Math.max(1, ava
     came.push(of);
     const lines = of.said.trim().split('\n');
     const more = { 'passed': [], 'not run': lines.slice(-1), 'red': lines.filter((line) => !/^ *PASS|chrome_launch/.test(line)).slice(0, 60) }[of.came];
+    // What a test measured is said, whatever came of it.
+    lines.filter((line) => line.startsWith('::notice')).forEach((line) => console.log(line));
     console.log([`${of.came.toUpperCase()} ${name} (${of.seconds} s)`, ...more.map((line) => `    ${line.slice(0, 1000)}`)].join('\n'));
   }
 }));
