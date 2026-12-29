@@ -2659,7 +2659,7 @@ pub static TYPES: &[Type] = &[
     Fields(&IDBVERSION_CHANGE_EVENT_INIT),
     Is(Home::IIRFilterNode),
     Fields(&IIRFILTER_OPTIONS),
-    Enumeration("IPAddressSpace", &["public", "local", "loopback"]),
+    Enumeration("IPAddressSpace", &["unknown", "public", "private", "local", "loopback"]),
     Fields(&IDLE_REQUEST_OPTIONS),
     Is(Home::ImageBitmap),
     Fields(&IMAGE_BITMAP_OPTIONS),

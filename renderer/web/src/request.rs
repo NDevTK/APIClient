@@ -351,6 +351,9 @@ pub struct How {
     pub redirect: u8,
 }
 
+/// Local Network Access §2.1, behind the word that Chrome 159 has for none.
+pub const SPACES: [&str; 4] = ["unknown", "public", "local", "loopback"];
+
 /// §2.2.5 "mode", "credentials mode", "cache mode" and "redirect mode".
 pub const MODES: [&str; 5] = ["navigate", "same-origin", "no-cors", "cors", "websocket"];
 pub const CREDENTIALS: [&str; 3] = ["omit", "same-origin", "include"];
@@ -439,8 +442,17 @@ impl Request {
             mode,
             credentials,
             cache,
-            redirect: redirect & 0xf,
+            redirect: redirect & 0b11,
         }
+    }
+
+    /// Local Network Access §3.1.2 "target IP address space": a place of `SPACES`.
+    pub fn target(&self) -> u8 {
+        (self.how >> 26) as u8 & 0b11
+    }
+
+    pub fn set_target(&mut self, space: u8) {
+        self.how = self.how & !(0b11 << 26) | u32::from(space) << 26;
     }
 
     /// Of one that a service worker is asked: 1 for a navigation that loads the document again, 2 for one within the session history.
@@ -509,7 +521,10 @@ impl Request {
     }
 
     pub fn set_how(mem: &mut Mem, r: Ref<Request>, how: How) {
-        mem.edit(r).how = how.packed();
+        let of = mem.edit(r);
+        let target = of.target();
+        of.how = how.packed();
+        of.set_target(target);
     }
 }
 
@@ -1784,6 +1799,8 @@ pub struct Sent {
     pub is_prefetch: bool,
     /// Whether it goes on where the page ends.
     pub keepalive: bool,
+    /// One of `SPACES`.
+    pub target: &'static str,
     /// The number of the document that asks: see `frames::number`.
     pub document: u32,
     pub client: Client,
@@ -1864,6 +1881,7 @@ impl Sent {
             policy: "",
             is_prefetch: false,
             keepalive: false,
+            target: SPACES[0],
             document: 0,
             client: Client::Itself,
             frame: None,
@@ -1917,6 +1935,7 @@ impl Sent {
             redirect: REDIRECTS[usize::from(how.redirect)],
             integrity: text(of.integrity),
             keepalive: of.keepalive != 0,
+            target: SPACES[usize::from(of.target())],
             document: of.document,
             client: match worker::of_realm(mem, asker) {
                 Some(r) => worker::client(store, mem, r),

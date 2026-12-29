@@ -79,6 +79,7 @@ fn ask(request: u32, address: &str) -> ToHost {
         referrer: None,
         is_prefetch: false,
         keepalive: false,
+        target: None,
         frame: None,
         integrity: Str::new("").expect("short"),
         guards: 0,

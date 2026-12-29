@@ -314,16 +314,19 @@ fn acts(markup: &str, window: Window) -> Vec<Vec<Changed<'_>>> {
                 return Changed::Composes(Composes::Writes(said));
             }
             "permit" => {
-                assert_eq!(words[1], "clipboard-read", "nothing else is asked for");
-                let clipboard_read = match words[2] {
+                let said = match words[2] {
                     "granted" => Permitted::Allowed,
                     "denied" => Permitted::Blocked,
                     _ => Permitted::Asks,
                 };
-                return Changed::Permits {
-                    window: 0,
-                    now: Permits { clipboard_read },
-                };
+                let mut now = Permits::default();
+                match words[1] {
+                    "clipboard-read" => now.clipboard_read = said,
+                    "local-network" => now.local_network = said,
+                    "loopback-network" => now.loopback_network = said,
+                    name => panic!("{name} is not asked for"),
+                }
+                return Changed::Permits { window: 0, now };
             }
             "down" | "up" => return key(words[1], words[0] == "down", &mut pointer.keys),
             name => panic!("nobody does {name}"),

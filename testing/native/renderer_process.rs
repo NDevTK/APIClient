@@ -1054,6 +1054,7 @@ fn stand_in(mode: &str) -> ! {
             destination: Destination::None,
             is_prefetch: false,
             keepalive: false,
+            target: None,
             frame: None,
             integrity: Str::new("").expect("short"),
             guards: 0,

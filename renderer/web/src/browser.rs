@@ -504,7 +504,7 @@ fn query(s: &mut Step<'_, '_>) -> Next {
             return exception::next(s, "NotSupportedError", why);
         }
     }
-    let is_asked = name == "clipboard-read";
+    let asked = clipboard_promise::state(s.interpreter, s.mem, &name);
     let word = |of: &str| Value::name(store.name(of).0);
     let state = match &name[..] {
         "push" | "notifications" if s.stage() != STATED => {
@@ -515,14 +515,13 @@ fn query(s: &mut Step<'_, '_>) -> Next {
             true => word("prompt"),
             false => s.at(ONLY),
         },
-        _ if is_asked => word(clipboard_promise::state(s.interpreter, s.mem)),
-        _ => word(state),
+        _ => word(asked.unwrap_or(state)),
     };
     let state = [word(called), state];
     let state = List::default().extend(s.mem, state);
     let state = Row::value(Row::of(s.mem, state));
     let made = platform::make(s.interpreter, s.mem, Home::PermissionStatus, state);
-    if is_asked {
+    if asked.is_some() {
         let of = [Value::object(made), realm_value(s.interpreter.realm)];
         let of = List::default().extend(s.mem, of);
         let of = Row::value(Row::of(s.mem, of));
@@ -536,7 +535,7 @@ fn query(s: &mut Step<'_, '_>) -> Next {
     s.run_last(web(store).settled, given)
 }
 
-/// §6.2 "PermissionStatus update steps", of those of `clipboard-read`.
+/// §6.2 "PermissionStatus update steps", of those of what a site asks the person for.
 pub fn permission_changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     let leave = clipboard_promise::leave(interpreter, mem);
     let all = *mem.get(leave).statuses;
@@ -551,10 +550,15 @@ pub fn permission_changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
             mem,
             realm.expect("`query` gave it"),
             |interpreter, mem| {
-                let now = clipboard_promise::state(interpreter, mem);
-                let now = Value::name(interpreter.store.name(now).0);
                 let r = made.as_object().expect("a PermissionStatus");
                 let cells = *mem.get(Row::at(platform::state(mem, r))).cells;
+                let called = cells.get(mem, 0).expect("its name");
+                let called = text::whole(interpreter.store, mem, called).to_string();
+                let own = PERMISSIONS.iter().find(|of| of.1 == called);
+                let (name, ..) = own.expect("`query` found it");
+                let now = clipboard_promise::state(interpreter, mem, name);
+                let now = now.expect("one that a site asks for");
+                let now = Value::name(interpreter.store.name(now).0);
                 if cells.get(mem, 1) != Some(now) {
                     cells.set(mem, 1, now);
                     let change = Value::name(interpreter.store.name("change").0);
