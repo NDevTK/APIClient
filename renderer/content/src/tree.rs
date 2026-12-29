@@ -612,6 +612,8 @@ pub struct Tree {
     pub hoists: Vec<Hoist>,
     pub globals: Vec<Global>,
     pub module: Module,
+    /// What the text says that it is called.
+    pub said: Option<Name>,
 }
 
 impl Tree {

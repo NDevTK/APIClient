@@ -270,6 +270,7 @@ impl<U: Unit> Parser<U> {
             // One without an `await` at its top runs to its end, as a script does.
             self.tree.functions[0].is_async = self.tree.module.top_level_await;
         }
+        self.tree.said = self.lexer.said;
         std::mem::take(&mut self.tree)
     }
 
