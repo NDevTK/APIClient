@@ -598,7 +598,6 @@ impl Way {
     /// The same of a side, whose path has most of its reads with others that parted from there: those behind the last that let its own go. Each side of
     /// a loop would go through all that the loop read.
     pub fn let_last_go(&self) {
-        self.before.borrow_mut().take();
         let mut last: Option<&Rc<Read>> = None;
         for of in self.sources.last_first() {
             // A value in JSON has the read of the text that it stands in.
