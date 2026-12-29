@@ -1855,6 +1855,12 @@ impl ZoneFetch {
         self.sends.values().any(|of| of.fetch == id)
     }
 
+    /// Whether a request of this fetch is on its way that the network process has not written to its connection yet.
+    pub fn is_unwritten(&self, net: &NetProcess, id: FetchId) -> bool {
+        let mut sends = self.sends.iter().filter(|(_, of)| of.fetch == id);
+        sends.any(|(&send, _)| !net.written(send))
+    }
+
     /// Refuses those of these fetches that are the visit's and have not left, as the page is gone that would have sent them. The others stay
     /// in the set.
     pub fn withdraw(&mut self, net: &mut NetProcess, fetches: &mut BTreeSet<FetchId>) {

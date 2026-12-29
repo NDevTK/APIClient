@@ -459,6 +459,8 @@ pub struct Session {
     menus: u32,
     local: StorageAreas,
     waiting: BTreeMap<FetchId, Then>,
+    /// Of these, what documents asked for that are over, each with when it is given up at the latest: see `gives_up_written`.
+    orphans: BTreeMap<FetchId, Instant>,
     /// The navigations that wait for the first bytes of a body, by its send.
     heads: BTreeMap<u64, Head>,
     /// The documents that a record was seen in, which the person's send may speak as.
@@ -845,6 +847,7 @@ impl Session {
             searches: 0,
             local: StorageAreas::default(),
             waiting: BTreeMap::new(),
+            orphans: BTreeMap::new(),
             heads: BTreeMap::new(),
             speakers: Vec::new(),
             refused_seen: 0,
@@ -1904,7 +1907,7 @@ impl Session {
     }
 
     /// HTML §7.5.11 Aborting a document load, which the end of a page's documents comes to: what is on its way has nobody who waits for it.
-    /// `may_leave`: what it asked for as it went still does, as Chrome 159 mostly has sent it by then.
+    /// `may_leave`: what it asked for as it went still does, as Chrome 159 mostly has sent it by then, and is given up behind that.
     fn gives_up_of(&mut self, page: solving::PageId, may_leave: bool) {
         let is_its = |then: &Then| matches!(then, Then::Solving(owed) if owed.is_visits(page) && !owed.is_keepalive());
         let waiting = self.waiting.iter().filter(|(_, then)| is_its(then));
@@ -1917,9 +1920,29 @@ impl Session {
         fetches.retain(
             |fetch| matches!(&self.waiting[fetch], Then::Solving(owed) if !owed.is_socket()),
         );
-        for fetch in fetches {
-            self.gives_up(fetch);
+        match may_leave {
+            true => {
+                let until = Instant::now() + page_leave::HELD;
+                self.orphans
+                    .extend(fetches.into_iter().map(|fetch| (fetch, until)));
+            }
+            false => fetches.into_iter().for_each(|fetch| self.gives_up(fetch)),
         }
+    }
+
+    /// Gives up what documents asked for that are over: each once the network process has written it, which wakes the pump, or once its time is
+    /// over, as a server that takes no connection would keep it for ever. When the next one's is.
+    fn gives_up_written(&mut self, now: Instant) -> Option<Instant> {
+        let mut orphans = std::mem::take(&mut self.orphans);
+        orphans.retain(|fetch, _| self.waiting.contains_key(fetch));
+        for (fetch, until) in orphans {
+            if until > now && self.zone.is_unwritten(&self.net, fetch) {
+                self.orphans.insert(fetch, until);
+            } else {
+                self.gives_up(fetch);
+            }
+        }
+        self.orphans.values().min().copied()
     }
 
     /// Every page from now on has its visit and nobody who solves it.
@@ -4393,6 +4416,7 @@ impl Session {
             for page in self.solving.ends_hidden(Instant::now()) {
                 self.gives_up_of(page, true);
             }
+            let next_orphan = self.gives_up_written(Instant::now());
             let next_worker = self.solving.sweeps_workers(Instant::now());
             self.begins_next();
             self.solving.run_visits(Instant::now());
@@ -4442,6 +4466,7 @@ impl Session {
                 next_send,
                 next_run,
                 next_leave,
+                next_orphan,
                 next_kept,
                 next_key,
                 next_silent,
