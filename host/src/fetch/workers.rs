@@ -1,5 +1,5 @@
-//! Fetch §4.4 HTTP fetch, the steps for a request whose "service-workers mode" is "all": a service worker may answer it. The fetch stops there, before
-//! the egress decision, since what a worker answers goes to nobody; the session has the workers and says how it goes on. One that no worker answers
+//! Fetch §4.4 HTTP fetch, the steps for a request whose "service-workers mode" is "all": a service worker may answer it. The fetch stops there: what a worker
+//! answers goes to nobody; the session has the workers and says how it goes on. One that no worker answers
 //! is a request as any other from there on.
 
 use apiclient_messages::caches::{self, Head, Kind};
@@ -497,7 +497,8 @@ impl ZoneFetch {
             .is_workers(reply.brought.is_far, reply.brought.delivery);
         // There is no coding of it that anybody but the worker knows.
         let length = answer.body.len() as u64;
-        match self.judged(f, h, answer, length, true) {
+        let space = self.space_of(&origin_of_url(&h.current));
+        match self.judged(f, h, answer, (length, space), true) {
             Outcome::Response(response) => Outcome::Response(Response {
                 url_list: list.into(),
                 stream: reply.stream,

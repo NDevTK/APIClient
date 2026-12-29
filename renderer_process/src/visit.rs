@@ -29,12 +29,15 @@ use renderer_solver::{
 
 /// What the person allows, in the page's terms.
 fn permits(of: &told::Permits) -> Permits {
+    let one = |of: &told::Permitted| match of {
+        told::Permitted::Asks => Permitted::Asks,
+        told::Permitted::Allowed => Permitted::Allowed,
+        told::Permitted::Blocked => Permitted::Blocked,
+    };
     Permits {
-        clipboard_read: match of.clipboard_read {
-            told::Permitted::Asks => Permitted::Asks,
-            told::Permitted::Allowed => Permitted::Allowed,
-            told::Permitted::Blocked => Permitted::Blocked,
-        },
+        clipboard_read: one(&of.clipboard_read),
+        local_network: one(&of.local_network),
+        loopback_network: one(&of.loopback_network),
     }
 }
 

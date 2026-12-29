@@ -1,7 +1,6 @@
 //! RFC 6265bis-22 Cookies: HTTP State Management Mechanism, §5 "User Agent Requirements": the trusted zone's
 //! cookie store. The zone keeps one `Jar`, as the followed Chromium keeps one store, so a cross-site request
-//! carries the cookies Chrome's defaults send; whether a forced or tool-composed request may carry them at all
-//! is the egress decision's credential-state signal.
+//! carries the cookies Chrome's defaults send, whoever asks.
 //!
 //! Every host this crate is handed is canonical (§5.1.2 Canonicalized Host Names, which the zone's URL parser
 //! has run), and the clock is the caller's, in seconds since the epoch, so a re-execution answers it from its

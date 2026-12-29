@@ -64,7 +64,7 @@ opens(0);
 lines.push(...DOWN, ENTER, 'wait 800', ...DOWN, ENTER, 'wait 1000', 'close', 'wait 20000');
 const script = join(dir, 'script');
 writeFileSync(script, lines.flat().join('\n') + '\n');
-const last = await hostSession(args, `http://127.0.0.1:${server.address().port}/`, { done: () => false, ms: 90000, extra: ['--scripted-window', script] });
+const last = await hostSession(args, `http://127.0.0.1:${server.address().port}/`, { solves: true, done: () => false, ms: 90000, extra: ['--scripted-window', script] });
 server.closeAllConnections();
 server.close();
 

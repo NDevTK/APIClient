@@ -5,6 +5,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::connected::Reach;
+use apiclient_net::address_space::{Space, Spaces};
 use apiclient_net::load_timing::{ConnectTiming, LoadTiming};
 use apiclient_net::protocol::FromProcess;
 use apiclient_net::stream::{CAPACITY, FromStream};
@@ -56,11 +58,14 @@ pub struct Send {
     pub proxy: Option<String>,
     pub supports_spdy: bool,
     pub streams: bool,
+    /// What it may reach without the zone's word.
+    pub spaces: Spaces,
 }
 
 /// One Send, from its start to its answer, and to the last byte of a body that streams.
 pub struct UrlLoader {
     job: UrlRequestHttpJob,
+    reach: Reach,
     began: TimeTicks,
     /// Whether its Written was stated.
     is_written: bool,
@@ -73,6 +78,7 @@ impl UrlLoader {
     /// Starts send `id` on `pool`.
     pub fn start(pool: &Rc<Pool>, id: u64, send: &Send) -> UrlLoader {
         let began = pool.now_ticks();
+        let reach = Reach::new(send.spaces);
         let job = UrlRequestHttpJob::start(
             pool,
             id,
@@ -81,12 +87,14 @@ impl UrlLoader {
             send.request.priority,
             send.supports_spdy,
             apiclient_net::proxy::proxy_chain(send.proxy.as_deref()),
+            Some(reach.callback()),
         );
         if send.streams {
             job.limit_room(CAPACITY);
         }
         UrlLoader {
             job,
+            reach,
             began,
             is_written: false,
             streams: send.streams,
@@ -100,6 +108,9 @@ impl UrlLoader {
     /// and then the error; here the send is answered by the error alone. Next diff: every reply that a page's script reads streams. Its
     /// absence shows as a no-cors fetch() rejecting where Chrome's resolves, as through a tunnel whose 407 no identity answered.
     pub fn tell(&mut self, pool: &Pool, id: u64, tell: &dyn Fn(FromProcess)) -> bool {
+        if let Some(space) = self.reach.take_asked() {
+            tell(FromProcess::Reaches { id, space });
+        }
         if !self.is_written && self.job.request_sent() {
             self.is_written = true;
             tell(FromProcess::Written { id });
@@ -110,7 +121,7 @@ impl UrlLoader {
                 && let Some(head) = self.job.head()
             {
                 self.is_answered = true;
-                let reply = reply(self.began, head, (Vec::new(), 0));
+                let reply = reply((self.began, self.reach.space()), head, (Vec::new(), 0));
                 tell(FromProcess::Reply { id, reply });
             }
             let bytes = self.job.take_body();
@@ -135,12 +146,20 @@ impl UrlLoader {
             Ok(length) => {
                 let head = self.job.head();
                 let head = head.expect("a job that ended OK read its final head");
-                let reply = reply(self.began, head, (self.job.take_body(), length));
+                let reply = reply(
+                    (self.began, self.reach.space()),
+                    head,
+                    (self.job.take_body(), length),
+                );
                 FromProcess::Reply { id, reply }
             }
             Err(error) => FromProcess::Error { id, error },
         });
         true
+    }
+
+    pub fn goes_on(&self) {
+        self.reach.goes_on();
     }
 
     /// The zone has taken so many bytes of the body.
@@ -156,7 +175,11 @@ impl UrlLoader {
 }
 
 /// The protocol's Reply of a response with this head and body.
-fn reply(began: TimeTicks, head: Head, (body, encoded_length): (Vec<u8>, u64)) -> Reply {
+fn reply(
+    (began, space): (TimeTicks, Space),
+    head: Head,
+    (body, encoded_length): (Vec<u8>, u64),
+) -> Reply {
     Reply {
         timing: timing(began, &head.timing),
         encoded_length,
@@ -177,6 +200,7 @@ fn reply(began: TimeTicks, head: Head, (body, encoded_length): (Vec<u8>, u64)) -
             .collect(),
         status_text: head.status_text,
         body,
+        space,
     }
 }
 
@@ -280,7 +304,11 @@ mod tests {
                 ..LoadTimingInfo::default()
             },
         };
-        let r = reply(TimeTicks::from_microseconds(50), head, (b"ok".to_vec(), 2));
+        let r = reply(
+            (TimeTicks::from_microseconds(50), Space::Local),
+            head,
+            (b"ok".to_vec(), 2),
+        );
         assert_eq!((r.timing.request_start, r.timing.connection), (20, None));
         assert_eq!(r.protocol, Protocol::H2);
         assert_eq!(r.headers[0].name, b"b");

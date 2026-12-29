@@ -1,6 +1,6 @@
-//! A record's detail as the solver panel shows it: every computed fact of one record store row, in labelled lines. A request record states its egress signals, what an attacker's source roots, its minimal input classes
+//! A record's detail as the solver panel shows it: every computed fact of one record store row, in labelled lines. A request record states what it carries, what an attacker's source roots, its minimal input classes
 //! and its params; a finding states its sink, source, the exact payload that fired, its steps (poc_steps.rs) and for a request finding
-//! the request that left with its egress signals.
+//! the request that left with what it carries.
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -507,6 +507,7 @@ fn answer(l: &mut Lines, o: &Outcome) {
             }
         }
         Outcome::NetworkError(why) => l.field("no answer", why),
+        Outcome::Unsent(why) => l.field("not sent", why),
     }
 }
 
@@ -999,7 +1000,7 @@ fn engine_record(l: &mut Lines, a: &ApiRow) {
             }
         }
     }
-    l.heading("Egress signals");
+    l.heading("What it carries");
     for c in &a.credentials {
         l.field("credentials", c.as_deref().unwrap_or("unstated"));
     }

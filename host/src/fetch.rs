@@ -18,6 +18,7 @@ use apiclient_check::dfail;
 use apiclient_messages::service_workers::Registration;
 use apiclient_messages::visit::NavigationType;
 use apiclient_messages::{Credentials, Redirect, Str};
+use apiclient_net::address_space::Space;
 use apiclient_net::server_auth::{Challenged, ServerAuth};
 use apiclient_net::stream::FromStream;
 use apiclient_net::web_socket::{FromSocket, Open as OpenSocket};
@@ -29,7 +30,7 @@ use apiclient_net_stack::base::auth::{AuthChallengeInfo, AuthCredentials};
 use apiclient_net_stack::base::request_priority::RequestPriority;
 use apiclient_net_stack::json_object;
 use apiclient_sandbox::platform;
-use apiclient_view::endpoint::{Answerer as By, Outcome as ObservedOutcome};
+use apiclient_view::endpoint::{Answerer as By, Outcome as ObservedOutcome, Sender};
 use apiclient_zone::chrome_request::{
     CacheMode, Composed, Composition, PreflightComposition, SUBPROTOCOLS, WebSocketComposition,
     compose, compose_preflight, compose_websocket,
@@ -63,6 +64,7 @@ use http_cache::{Field, HttpCache, Key, Plan, Stale, Transaction};
 use request_headers::{has_unsafe_request_header, safelisted_method, unsafe_request_header_names};
 
 pub mod pace;
+pub mod reach;
 mod workers;
 
 use pace::{Budget, Pace, To, Turn};
@@ -93,6 +95,8 @@ pub struct DocumentRecord {
     /// Mixed Content §4.3 "Does settings prohibit mixed security contexts?": it came by `https:`, or a document around it did.
     pub prohibits_mixed: bool,
     pub permissions: Arc<Permissions>,
+    /// Local Network Access §2.1: of the server that it came from, or its creator's where none sent it.
+    pub space: Space,
 }
 
 impl DocumentRecord {
@@ -180,6 +184,8 @@ pub struct FetchRequest {
     pub is_attack: bool,
     /// What pays for it, of the solver's: that of its page.
     pub budget: Option<Arc<Budget>>,
+    /// Local Network Access §3.2.1 `targetAddressSpace`, where the page says one.
+    pub target: Option<Space>,
     /// Fetch §2.2.5's "user-activation" of a navigation.
     pub user_activation: bool,
     /// Who asks: the person, whose visit a page's own act and a typed navigation are, the tool, or the person's send.
@@ -237,6 +243,8 @@ pub struct Response {
     pub is_by_worker: bool,
     /// Fetch §2.2.6 "request-includes-credentials".
     pub is_credentialed: bool,
+    /// What the server that it came of is.
+    pub space: Space,
     /// How long the body was before its codings, or 0 of one that streams.
     ///
     /// Residual. Not covered: one that the HTTP cache had, of which this is the length behind them. The next diff builds: the length in
@@ -325,7 +333,12 @@ impl Stop {
 /// Mixed Content §4.4: what becomes of a hop to this address. The person's own send goes where they saw that it does, and so does a tab.
 fn mixed(r: &FetchRequest, current: &Url) -> Mixed {
     let is_prohibited = r.client.as_ref().is_some_and(|of| of.prohibits_mixed);
-    match is_prohibited && r.destination != Destination::Document && r.asker != Asker::Send {
+    let is_said = matches!(r.target, Some(Space::Local | Space::Loopback));
+    match is_prohibited
+        && !is_said
+        && r.destination != Destination::Document
+        && r.asker != Asker::Send
+    {
         true => mixed_content::becomes(current, r.is_upgradeable),
         false => Mixed::Goes,
     }
@@ -625,10 +638,12 @@ pub struct SentBy {
     pub top_level_site: Option<Site>,
 }
 
-/// One request of the person's world and its answer: Passive discovery, shown beside the solver's rows and never merged
+/// One request and its answer. That of the visit is Passive discovery, shown beside the solver's rows and never merged
 /// into them.
 #[derive(Clone, Debug)]
 pub struct PassiveSend {
+    pub by: Sender,
+    pub at: i64,
     pub exchange: observed::Exchange,
     /// None for a navigation the person typed.
     pub sender: Option<SentBy>,
@@ -1081,6 +1096,8 @@ pub struct ZoneFetch {
     server_auth: ServerAuth,
     /// Whether a person is there to be asked for credentials.
     asks_person: bool,
+    /// What the servers of each origin were found to be: `space_of`.
+    reached: BTreeMap<String, Space>,
     /// The fetches whose server asks for some, each as it was before the answer, what it comes to where the person gives none, and
     /// those that nobody was told of yet.
     challenges: BTreeMap<FetchId, (Fetch, Outcome)>,
@@ -1118,6 +1135,7 @@ impl ZoneFetch {
             sockets: Vec::new(),
             server_auth: ServerAuth::default(),
             asks_person: false,
+            reached: BTreeMap::new(),
             challenges: BTreeMap::new(),
             challenged: Vec::new(),
         }
@@ -1422,25 +1440,22 @@ impl ZoneFetch {
         self.server_auth.forgets(is_at);
     }
 
-    /// The request that fetch `id`'s exchange `x`, the person's world's, is of, recorded as answered by `outcome`. A
+    /// The request that fetch `id`'s exchange `x` is of, recorded as answered by `outcome`. A
     /// CORS-preflight request is the browser's own: one that passes is no record, and one that fails is its request's
     /// failure.
     fn record_passive(&mut self, id: FetchId, leg: Leg, x: &Exchange, outcome: ObservedOutcome) {
-        debug_assert!(
-            x.asker == Asker::Person,
-            "a passive record of an exchange the visit did not make"
-        );
         let f = self
             .fetches
             .get(&id)
             .expect("an exchange is answered while its fetch is being made");
         let send = match (leg, outcome) {
+            (_, kept @ ObservedOutcome::Unsent(_)) => passive_send(f, Vec::new(), kept),
             (Leg::Actual | Leg::Worker, outcome) => passive_send(f, x.cookies.clone(), outcome),
             (Leg::Preflight, ObservedOutcome::Answered { .. }) => return,
             (Leg::Preflight, ObservedOutcome::NetworkError(why)) => passive_send(
                 f,
                 Vec::new(),
-                ObservedOutcome::NetworkError(preflight_failed(&why)),
+                ObservedOutcome::Unsent(preflight_failed(&why)),
             ),
         };
         self.passive.push(send);
@@ -1472,14 +1487,12 @@ impl ZoneFetch {
                     && self.fetches[&out.fetch].r.last_event_id.is_none() =>
             {
                 let a = Answer::of_reply(&reply);
-                if out.x.asker == Asker::Person {
-                    let answered = ObservedOutcome::Answered {
-                        status: a.status,
-                        by: By::Server,
-                        mime: computed_type(&a.headers, &[]),
-                    };
-                    self.record_passive(out.fetch, out.leg, &out.x, answered);
-                }
+                let answered = ObservedOutcome::Answered {
+                    status: a.status,
+                    by: By::Server,
+                    mime: computed_type(&a.headers, &[]),
+                };
+                self.record_passive(out.fetch, out.leg, &out.x, answered);
                 let writing = Writing {
                     x: out.x,
                     cached: out.cached,
@@ -1504,14 +1517,12 @@ impl ZoneFetch {
                     net.drop_stream(send);
                     self.keep_answer(&out.x, &a);
                 }
-                if out.x.asker == Asker::Person {
-                    let answered = ObservedOutcome::Answered {
-                        status: a.status,
-                        by: By::Server,
-                        mime: computed_type(&a.headers, &a.body),
-                    };
-                    self.record_passive(out.fetch, out.leg, &out.x, answered);
-                }
+                let answered = ObservedOutcome::Answered {
+                    status: a.status,
+                    by: By::Server,
+                    mime: computed_type(&a.headers, &a.body),
+                };
+                self.record_passive(out.fetch, out.leg, &out.x, answered);
                 self.release_behind(net, &out.x.act);
                 self.answered(net, out.fetch, out.leg, Ok((a, Some(reply))));
             }
@@ -1617,12 +1628,10 @@ impl ZoneFetch {
             self.cache.abandon(c.tx);
             self.release(net, key);
         }
-        if x.asker == Asker::Person {
-            let why = match &e {
-                SendError::Refused(why) | SendError::Network(why) => why.clone(),
-            };
-            self.record_passive(id, leg, &x, ObservedOutcome::NetworkError(why));
-        }
+        let why = match &e {
+            SendError::Refused(why) | SendError::Network(why) => why.clone(),
+        };
+        self.record_passive(id, leg, &x, ObservedOutcome::NetworkError(why));
         let stop = match e {
             SendError::Refused(why) => Stop::NetworkError { why },
             SendError::Network(why) => Stop::Lost { why },
@@ -1837,8 +1846,8 @@ impl ZoneFetch {
 
     /// One exchange started, as its answerer says. The visit's own act goes by Fetch §4.6 HTTP-network-or-cache fetch, its fields
     /// composed with the HTTP cache's validators, and is recorded. The tool's is answered from the record of an identical act, or
-    /// once one that is ahead has its answer; otherwise it goes by the network alone, as the person's send
-    /// does at each click, and once there is room behind the visit's. An act waits here until real time reaches the moment that its page's clock asked at, so no
+    /// once one that is ahead has its answer; otherwise it goes as the visit's does once there is room behind that, so the visit finds in the
+    /// cache what the server lets it keep. The person's send goes by the network alone, at each click. An act waits here until real time reaches the moment that its page's clock asked at, so no
     /// server receives a page's requests faster than a browser would send them; an identical one answered meanwhile answers it.
     fn start(&mut self, net: &mut NetProcess, fetch: FetchId, leg: Leg, x: Exchange) {
         self.starts(net, Parked { fetch, leg, x }, Instant::now());
@@ -1887,11 +1896,10 @@ impl ZoneFetch {
             if self.turn(&x, since, now) != Turn::Now {
                 return self.pace.parks(since, Parked { fetch: id, leg, x });
             }
-            if !x.budget.as_ref().is_none_or(|of| of.takes()) {
+            if x.budget.as_ref().is_some_and(|of| !of.has_room()) {
                 let why = "the budget of its page is spent".to_owned();
                 return self.answered(net, id, leg, Err(Stop::Declined(why)));
             }
-            self.pace.goes(&x.to, now);
         }
         // A preflight's act is its request, since it includes none.
         let mut carried = Carried::default();
@@ -1944,7 +1952,7 @@ impl ZoneFetch {
                 ..x.act.request.clone()
             }
         };
-        if x.asker != Asker::Person {
+        if x.asker == Asker::Send {
             let sent = wire(self, &[]);
             return self.issue(net, id, leg, x, sent, None);
         }
@@ -2048,6 +2056,7 @@ impl ZoneFetch {
             headers,
             protocols: protocols.collect(),
             proxy: None,
+            spaces: f.spaces(),
         };
         match net.open_socket(open, CredentialState::Credentialed) {
             Ok(socket) => {
@@ -2088,19 +2097,19 @@ impl ZoneFetch {
                                "incremental": sent.priority_incremental, "headers": listed)
         );
         // Fetch §4.6 HTTP-network-or-cache fetch uses a proxy-authentication entry whatever the request's
-        // credentials mode, so the page's own act carries the person's proxy credentials; the tool's act only
-        // where it includes credentials (docs/net-stack-design.md §3).
+        // credentials mode; the person's send only where it includes credentials (docs/net-stack-design.md §3).
         let credentials = match x.asker {
-            Asker::Person => CredentialState::Credentialed,
-            Asker::Solver | Asker::Send if x.act.credentialed => CredentialState::Credentialed,
-            Asker::Solver | Asker::Send => CredentialState::Uncredentialed,
+            Asker::Send if !x.act.credentialed => CredentialState::Uncredentialed,
+            _ => CredentialState::Credentialed,
         };
         // A preflight has no body that anybody reads.
         let streams = self.fetches[&id].r.streams && leg == Leg::Actual;
-        let issued = match streams {
-            true => net.issue_streaming(&x.partition, privacy_mode, &sent, credentials),
-            false => net.issue(&x.partition, privacy_mode, &sent, credentials),
-        };
+        let how = (streams, self.fetches[&id].spaces());
+        if let Some(budget) = &x.budget {
+            budget.goes();
+            self.pace.goes(&x.to, Instant::now());
+        }
+        let issued = net.send(&x.partition, privacy_mode, &sent, credentials, how);
         match issued {
             Ok(send) => {
                 let f = self.fetches.get_mut(&id).expect("just seen");
@@ -2150,10 +2159,8 @@ impl ZoneFetch {
                     self.actual(net, id);
                 }
                 Err(s) => {
-                    if let (Asker::Person, Stop::NetworkError { why } | Stop::Lost { why }) =
-                        (f.r.asker, &s)
-                    {
-                        let failed = ObservedOutcome::NetworkError(preflight_failed(why));
+                    if let Stop::NetworkError { why } | Stop::Lost { why } = &s {
+                        let failed = ObservedOutcome::Unsent(preflight_failed(why));
                         self.passive.push(passive_send(&f, Vec::new(), failed));
                     }
                     let outcome = s.outcome();
@@ -2264,6 +2271,10 @@ impl ZoneFetch {
         }
         match self.hop_facts(&mut f) {
             Err(s) => {
+                if let (Asker::Solver, Stop::NetworkError { why }) = (f.r.asker, &s) {
+                    let kept = ObservedOutcome::Unsent(why.clone());
+                    self.passive.push(passive_send(&f, Vec::new(), kept));
+                }
                 let outcome = s.outcome();
                 self.finished.push_back((id, outcome));
             }
@@ -2324,6 +2335,7 @@ impl ZoneFetch {
                 served: None,
                 fetch: None,
                 is_credentialed: f.r.credentials == Credentials::Include,
+                space: Space::Public,
                 length: 0,
             }
         });
@@ -2726,6 +2738,13 @@ impl ZoneFetch {
         network: Option<Reply>,
     ) -> Option<Outcome> {
         let h = f.hop.take().expect("an answered hop is the fetch's hop");
+        let origin = origin_of_url(&h.current);
+        if let Some(sent) = &network {
+            self.reaches(&origin, sent.space);
+        }
+        let space = network
+            .as_ref()
+            .map_or(self.space_of(&origin), |sent| sent.space);
         // The bytes of one that was validated are the HTTP cache's.
         let sent = network.as_ref().filter(|sent| sent.status == reply.status);
         let length = sent.map_or(reply.body.len() as u64, |sent| sent.encoded_length);
@@ -2834,6 +2853,7 @@ impl ZoneFetch {
                     fetch: None,
                     is_by_worker: false,
                     is_credentialed: h.include_credentials,
+                    space,
                     length: 0,
                 });
                 if let (false, Some(response)) = (resumable, &paused) {
@@ -2904,7 +2924,7 @@ impl ZoneFetch {
                 });
             }
         }
-        Some(self.judged(f, h, reply, length, false))
+        Some(self.judged(f, h, reply, (length, space), false))
     }
 
     /// Fetch §4.1 Main fetch, from what blocks a response by its type on. `is_by_worker`: no server was asked, so nothing that the network's part of
@@ -2914,7 +2934,7 @@ impl ZoneFetch {
         f: &mut Fetch,
         h: Hop,
         reply: Answer,
-        length: u64,
+        (length, space): (u64, Space),
         is_by_worker: bool,
     ) -> Outcome {
         let current = &h.current;
@@ -3013,6 +3033,7 @@ impl ZoneFetch {
             fetch: None,
             is_by_worker,
             is_credentialed: h.include_credentials,
+            space,
             length,
         })
     }
@@ -3057,13 +3078,14 @@ fn supplied_type(headers: &[Header]) -> (Option<mime_sniff::MimeType>, bool) {
 
 /// The actual request of fetch `f`'s hop, answered by `outcome` with the cookies named `cookies`.
 fn passive_send(f: &Fetch, cookies: Vec<String>, outcome: ObservedOutcome) -> PassiveSend {
-    let h = f.hop();
+    let mut url = f.url_list.last().expect("it is never empty").clone();
+    url.set_fragment(None);
     let exchange = observed::Exchange {
         method: f.method.clone(),
-        url: h.wire.to_string(),
+        url: url.to_string(),
         destination: f.r.destination,
         is_prefetch: f.r.is_prefetch,
-        redirected: h.index > 0,
+        redirected: f.url_list.len() > 1,
         requester: f
             .r
             .client
@@ -3075,11 +3097,17 @@ fn passive_send(f: &Fetch, cookies: Vec<String>, outcome: ObservedOutcome) -> Pa
             .map(|(n, v)| (isomorphic(n), isomorphic(v)))
             .collect(),
         body: f.body.clone(),
-        credentialed: h.include_credentials,
+        credentialed: f.hop.as_ref().is_some_and(|h| h.include_credentials),
         cookies,
         outcome,
     };
     PassiveSend {
+        by: match f.r.asker {
+            Asker::Person => Sender::Page,
+            Asker::Send => Sender::Person,
+            Asker::Solver => Sender::Solver,
+        },
+        at: now_micros(),
         exchange,
         sender: f.r.client.clone().map(|record| SentBy {
             record,
@@ -3188,6 +3216,7 @@ pub(crate) mod tests {
                 fetch: None,
                 is_by_worker: false,
                 is_credentialed: false,
+                space: Space::Public,
             },
         }
     }
@@ -3236,6 +3265,7 @@ pub(crate) mod tests {
             is_secure: true,
             prohibits_mixed: true,
             permissions: Arc::default(),
+            space: Space::Public,
         }
     }
 
@@ -3655,7 +3685,7 @@ pub(crate) mod tests {
             fetches, at_workers, early, by_key, behind_send, pace, sends, finished, challenges,
             opaque: _, cookies: _, isolation: _, strict: _, protected: _, cache: _, preflights: _, cleared: _, record: _, passive: _,
             next: _, worker_streams: _, worker_news: _, writing: _,
-            early_next: _, leaves: _, handshakes: _, sockets: _, server_auth: _, asks_person: _, challenged: _,
+            early_next: _, leaves: _, reached: _, handshakes: _, sockets: _, server_auth: _, asks_person: _, challenged: _,
         } = &mut z;
         fetches.extend((1..=7).chain([10]).map(|id| (FetchId(id), fetch())));
         // The first is with its worker.

@@ -4,8 +4,8 @@
 //! The list is data/log_list_inc.rs, which tools/ct_known_logs_list.mjs generates from log_list.json at the
 //! followed tag, so it is a build constant, as the Chrome Root Store is (docs/net-stack-verify-design.md §4):
 //! it changes when the followed Chromium does, by regenerating the table. Chrome also replaces it at run time
-//! with lists from the PKI Metadata component, which the product does not fetch: that is a request the browser
-//! makes, and the unconfigured egress default sends only the page's own acts. A stale table answers
+//! with lists from the PKI Metadata component, which the product does not fetch: it makes no
+//! request that no page and no person made. A stale table answers
 //! CT_POLICY_BUILD_NOT_TIMELY, as a Chrome without component updates does.
 
 use super::data::log_list_inc::{CT_LOG_LIST, DISQUALIFIED_CT_LOG_LIST, LOG_LIST_TIMESTAMP};

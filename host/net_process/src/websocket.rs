@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 use std::rc::Rc;
 
+use crate::connected::Reach;
 use apiclient_net::web_socket::{FromSocket, MessageType, Open, ToSocket};
 use apiclient_net_stack::base::single_thread_task_runner::SingleThreadTaskRunner;
 use apiclient_net_stack::http::http_request_headers::HttpRequestHeaders;
@@ -30,6 +31,7 @@ enum Pending {
 
 pub struct WebSocket {
     state: State,
+    reach: Reach,
     pending: VecDeque<Pending>,
     /// blocked_on_websocket_channel_: a frame was given to the channel and is not handed to the connection yet.
     is_blocked: bool,
@@ -62,6 +64,7 @@ impl WebSocket {
             ..HttpRequestInfo::new(url)
         };
         let proxy = apiclient_net::proxy::proxy_chain(open.proxy.as_deref());
+        let reach = Reach::new(open.spaces);
         Self {
             state: State::Connecting(WebSocketStreamRequest::start(
                 pool,
@@ -70,10 +73,16 @@ impl WebSocket {
                 &open.partition,
                 info,
                 proxy,
+                reach.callback(),
             )),
+            reach,
             pending: VecDeque::new(),
             is_blocked: false,
         }
+    }
+
+    pub fn reach(&self) -> &Reach {
+        &self.reach
     }
 
     /// The zone's `message`, but for its Open and its Drop.

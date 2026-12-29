@@ -120,6 +120,7 @@ impl Zone {
                 .collect(),
             protocols: protocols.iter().map(|p| (*p).to_owned()).collect(),
             proxy: None,
+            spaces: apiclient_net::address_space::Spaces::ALL,
         };
         self.net
             .open_socket(open, CredentialState::Credentialed)

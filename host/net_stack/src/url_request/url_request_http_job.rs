@@ -19,7 +19,7 @@ use crate::filter::filter_source_stream::{
 use crate::filter::source_stream::SourceStream;
 use crate::filter::source_stream_type::SourceStreamType;
 use crate::http::http_connection_info::HttpConnectionInfo;
-use crate::http::http_network_transaction::HttpNetworkTransaction;
+use crate::http::http_network_transaction::{ConnectedCallback, HttpNetworkTransaction};
 use crate::http::http_request_info::HttpRequestInfo;
 use crate::socket::transport_client_socket_pool::{GroupId, Pool, SendStreamFactory};
 
@@ -191,6 +191,7 @@ impl UrlRequestHttpJob {
         priority: RequestPriority,
         supports_spdy: bool,
         proxy_chain: ProxyChain,
+        connected: Option<ConnectedCallback>,
     ) -> UrlRequestHttpJob {
         let scheme = info.url.scheme();
         assert!(
@@ -222,6 +223,9 @@ impl UrlRequestHttpJob {
             supports_spdy,
         });
         let transaction = HttpNetworkTransaction::new(priority, factory);
+        if let Some(connected) = connected {
+            transaction.set_connected_callback(connected);
+        }
         let body = Rc::new_cyclic(|this| Body {
             this: this.clone(),
             buf: IoBuffer::new(K_READ_SIZE),
