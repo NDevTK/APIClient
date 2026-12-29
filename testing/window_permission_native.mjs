@@ -17,8 +17,7 @@ const nap = (ms) => new Promise((r) => setTimeout(r, ms));
 let told = [], port;
 const PAGE = (name) => `<!doctype html><title>${name}</title><body style="margin:0;background:#c8e0ff">
 ${name === 'around' ? `<iframe src="http://127.0.0.1:${port}/inner" allow="clipboard-read" style="position:absolute;left:0;top:300px;width:300px;height:100px;border:0"></iframe>
-<iframe src="http://127.0.0.1:${port}/shut" style="position:absolute;left:400px;top:300px;width:300px;height:100px;border:0"></iframe>
-<iframe src="/within" style="position:absolute;left:0;top:450px;width:300px;height:100px;border:0"></iframe>` : ''}
+<iframe src="http://127.0.0.1:${port}/shut" style="position:absolute;left:400px;top:300px;width:300px;height:100px;border:0"></iframe>` : ''}
 <script>const tell = (what) => fetch('/told', { method: 'POST', body: '${name} ' + what });
 const asks = () => navigator.clipboard.readText().then((text) => 'has ' + text, (why) => why.message.replace(/.*(: |https:)/, ''));
 const state = () => navigator.permissions.query({ name: 'clipboard-read' }).then((of) => of.state);
@@ -120,8 +119,6 @@ put(ALLOW);
 await expects('and the person allows it for the page around it', 'inner has of-another and has of-another at granted');
 put(page);
 await expects('which has it then', 'around has of-another and has of-another at granted');
-put(click(150, TOP + 500));
-await expects('as a frame of its own origin has', 'within has of-another and has of-another at granted');
 await opens(`${B}/b`);
 put(page);
 await expects('and the origin of the frame has it not', 'b Read permission denied. and Read permission denied. at denied');

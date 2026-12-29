@@ -1,5 +1,5 @@
 # Every test on Linux and Windows, in one job for each: the workspace's, clippy, fmt, the acts that the sandbox refuses, the window's and the recursion
-# census. macOS is tested with its package (packages.yml), and heap.yml runs the heap crate under Miri. Started by hand, for what landed:
+# census. macOS is not tested, and heap.yml runs the heap crate under Miri. Started by hand, for what landed:
 #   gh api repos/<owner>/<repo>/actions/workflows/tests.yml/dispatches -f ref=main -f 'inputs[ref]=<revision>'
 # The verdict is the jobs' own; no file is written.
 name: tests

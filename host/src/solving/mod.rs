@@ -2064,16 +2064,15 @@ impl Solving {
     /// Whether this document has the keys that what `hearer` names hears.
     pub fn is_hearer(&self, hearer: Hearer, (page, document): Root) -> bool {
         let root = hearer.at.ok().and_then(|window| self.root_at(page, window));
-        // Of the documents that one renderer has it knows itself which has the focus.
-        let outer = self.pages.get(&page).map(|of| of.outer_of(document));
-        hearer.page == page && root.is_none_or(|root| Some(root) == outer)
+        // A frame whose document its page's renderer has too is no root: the renderer knows which of its own has the focus.
+        hearer.page == page && root.is_none_or(|root| root == document)
     }
 
     /// What is on the clipboard, for the document's read of this number, or nothing where it may not have it.
     pub fn has_clipboard(&mut self, (page, document): Root, number: u32, clip: Option<&Clip>) {
         match clip {
             Some(clip) => {
-                self.does_in((page, document), |renderer, document, at| {
+                self.does(page, |renderer, at| {
                     renderer.pastes(document, at, Some(number), clip);
                 });
             }
@@ -2968,20 +2967,9 @@ impl Solving {
 
     /// Something is done to a document of the page, now. Whether there is a visit that takes it.
     fn tells(&mut self, page: PageId, document: Document, input: Input) -> bool {
-        self.does_in((page, document), |renderer, document, at| {
+        self.does(page, |renderer, at| {
             renderer.input(document, at, input);
         })
-    }
-
-    /// The renderer hears it as said to the outermost of its documents that this one is in. It knows by the number of what it asked who that was.
-    fn does_in(
-        &mut self,
-        (page, document): Root,
-        says: impl FnOnce(&mut Renderer, Document, u32),
-    ) -> bool {
-        let of = self.pages.get(&page);
-        let outer = of.map_or(document, |of| of.outer_of(document));
-        self.does(page, |renderer, at| says(renderer, outer, at))
     }
 
     /// Another document is to take the place of the one in the tab, or none: it and those in its frames are asked whether they want the person to be
@@ -3003,7 +2991,7 @@ impl Solving {
 
     /// Gives a document the next piece of the files that the person chose for it. Whether it is there.
     pub fn gives(&mut self, (page, document): Root, piece: file_chooser::Piece) -> bool {
-        self.does_in((page, document), |renderer, document, _| {
+        self.does(page, |renderer, _| {
             renderer.say(&match piece {
                 file_chooser::Piece::File {
                     name,

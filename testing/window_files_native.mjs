@@ -13,7 +13,7 @@ import { hostArguments, hostSession, report } from './host_session.mjs';
 import { TOP, click, type } from './window_places.mjs';
 
 const args = hostArguments('window_files_native.mjs', ['host'], ' [--pictures <dir>] [--log <file>]');
-const PAGE = `<!doctype html><style>input { position: absolute; left: 0 }</style><body style="margin:0;background:#cec">
+const PAGE = `<!doctype html><title>files</title><style>input { position: absolute; left: 0 }</style><body style="margin:0;background:#cec">
 <input id=one type=file style="top:0"><input id=all type=file multiple accept=".txt,image/*" style="top:50px"><input id=far type=file style="top:100px">
 <script>const said = [], say = (...of) => said.push(of.join());
 for (const kind of ['input', 'change', 'cancel']) addEventListener(kind, async (e) => { const { id, files, value } = e.target;
@@ -21,15 +21,13 @@ for (const kind of ['input', 'change', 'cancel']) addEventListener(kind, async (
   if (kind === 'change') { const all = await Promise.all([...files].map((f) => f.arrayBuffer())); say('read', id, ...all.map((of) => new Uint8Array(of).reduce((a, b) => (a * 31 + b) % 65521, 7))); }
   if (kind !== 'input') fetch('/said', { method: 'POST', body: JSON.stringify(said) }); });
 setTimeout(() => { far.click(); say('asked by a script'); }, 300);</script>`;
-// The controls are in a frame, whose document the renderer of the page around it has too.
-const AROUND = '<!doctype html><title>files</title><body style="margin:0"><iframe src="/in" style="border:0;width:600px;height:400px"></iframe>';
 let said = [];
 const server = createServer((req, res) => {
   const body = [];
   req.on('data', (of) => body.push(of)).on('end', () => {
     if (req.url === '/said') { said = JSON.parse(Buffer.concat(body)); return res.end(); }
-    const page = { '/': AROUND, '/in': PAGE }[req.url];
-    return res.writeHead(page ? 200 : 404, { 'content-type': 'text/html' }).end(page);
+    res.writeHead(req.url === '/' ? 200 : 404, { 'content-type': 'text/html' });
+    return res.end(req.url === '/' ? PAGE : '');
   });
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));

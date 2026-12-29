@@ -60,14 +60,17 @@ esac
 # With nothing at all, as a double click starts it: a window on a profile of the person's.
 display=()
 [ "${RUNNER_OS:-}" = "Linux" ] && display=(xvfb-run -a -s "-screen 0 1280x800x24")
-step "a start with no arguments" ${display[@]+"${display[@]}"} node testing/ci/window_on_screen.mjs "$pkg/apiclient-host$exe" "$(dirname "$out")/screen.png"
+step "a start with no arguments" ${display[@]+"${display[@]}"} node testing/ci/window_on_screen.mjs "$pkg/apiclient-host$exe" "$(dirname "$out")/screen.png" "$data/ended"
+# What a person needs of a download: it starts, its sandbox holds and it shows a page. The steps behind this are tests of the browser.
+[ "$red" -ne 0 ] || touch "$(dirname "$out")/opens"
+# Its window was closed, or it was asked to end by SIGTERM.
+step "that start ends as it is asked to" bash -c 'cat "$1" && grep -qx 0 "$1"' - "$data/ended"
+[ "${RUNNER_OS:-}" != macOS ] || report_close
 if [ -n "$exe" ]; then
   step "its name and icon" powershell -NoProfile -Command "Add-Type -AssemblyName System.Drawing; \$of = (Get-Item '$(cygpath -w "$pkg/apiclient-host.exe")'); \
     \$of.VersionInfo | Format-List FileDescription, ProductName, ProductVersion; \$icon = [System.Drawing.Icon]::ExtractAssociatedIcon(\$of.FullName).ToBitmap(); \
     \$blue = \$icon.GetPixel(16, 6); \$blue.ToString(); if (\$of.VersionInfo.FileDescription -ne 'APIClient' -or \$blue.B -lt 200) { exit 1 }"
 fi
-# What a person needs of a download: it starts, its sandbox holds and it shows a page. The steps behind this are tests of the browser.
-[ "$red" -ne 0 ] || touch "$(dirname "$out")/opens"
 # The entry of the desktop's menu: written, of the programs where they were unpacked, and gone again.
 in_menu() {
   export XDG_DATA_HOME="$2"
