@@ -26,7 +26,7 @@ use apiclient_sandbox::platform;
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_view::attack::{Gesture, Place, Step};
 use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
-use apiclient_view::surface::{RefusedRow, RefusedWitness, Row, RowKey};
+use apiclient_view::surface::{BROWSER, Construct, RefusedRow, RefusedWitness, Row, RowKey};
 use apiclient_view::unknown::spelled;
 use apiclient_window::clipboard::{self, Contents, Markup, Selection, Stamp};
 use apiclient_window::{Composes, Display, Key, Modifiers, Rect, Spec, Windows};
@@ -4401,7 +4401,8 @@ impl Session {
                     self.window_closes(at);
                 }
             }
-            let next_kept = self.keeps_windows();
+            let next_kept = [self.keeps_windows(), self.zone.cookies.settles()];
+            let next_kept = next_kept.into_iter().flatten().min();
             self.take_second_starts();
             self.walls_go_on();
             // Before the requests, which leave with the cookies that were set before them.
@@ -4576,6 +4577,7 @@ impl Session {
         self.waiting.clear();
         self.solving.end_all();
         self.downloads.end();
+        self.zone.cookies.ends();
         self.release_profile();
     }
 
@@ -4589,6 +4591,9 @@ impl Session {
     fn fold(&mut self) {
         fold_passive(&mut self.store, &mut self.zone, &mut self.speakers);
         fold_refused(&mut self.store, &self.zone, &mut self.refused_seen);
+        for message in self.zone.cookies.news() {
+            (self.store).lacks(BROWSER, Construct { message }, true, false);
+        }
     }
 
     /// Where the work on the page before the person stands.

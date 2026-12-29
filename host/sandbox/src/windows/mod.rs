@@ -13,6 +13,7 @@ mod desktop;
 mod handle_closer;
 pub(crate) mod local_socket;
 mod mitigations;
+pub(crate) mod os_crypt;
 pub(crate) mod platform;
 mod policy;
 mod pump;

@@ -28,6 +28,7 @@ path = "../testing/native/program_name.rs"
 
 [dependencies]
 apiclient-check.workspace = true
+apiclient-cookies.workspace = true
 apiclient-fonts.workspace = true
 apiclient-window.workspace = true
 apiclient-sandbox.workspace = true
@@ -40,7 +41,6 @@ apiclient-zone.workspace = true
 crypto.workspace = true
 csp.workspace = true
 url.workspace = true
-cookie_jar.workspace = true
 fetch_metadata.workspace = true
 http_cache.workspace = true
 mime_sniff.workspace = true

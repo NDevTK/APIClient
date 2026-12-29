@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use apiclient_view::surface::{Change, Construct, Feed, GapRow, Row, RowKey};
+use apiclient_view::surface::{BROWSER, Change, Construct, Feed, GapRow, Row, RowKey};
 
 use crate::panel_state::{Count, Detail, PanelIntent, PanelState, RowRef, RowTone, RowView, Tab};
 use crate::record_detail::{DetailLine, Lines};
@@ -104,13 +104,26 @@ impl GapList {
 
     fn detail_lines(&self, c: &Construct) -> Vec<DetailLine> {
         let mut l = Lines::default();
-        l.heading("Not built");
-        l.field("what", &c.message);
-        l.field(
-            "means",
-            "a page came to this, which the browser does not have yet, so what lay behind it on that path was not seen",
-        );
         let rows = self.constructs.get(c).map(|x| &x.rows);
+        let is_own = rows.is_some_and(|rows| rows.contains_key(BROWSER));
+        l.heading(if is_own {
+            "Not as it should be"
+        } else {
+            "Not built"
+        });
+        l.field("what", &c.message);
+        let means = match is_own {
+            true => {
+                "the browser goes on without this, so a page may show less to it than to the person's other browsers"
+            }
+            false => {
+                "a page came to this, which the browser does not have yet, so what lay behind it on that path was not seen"
+            }
+        };
+        l.field("means", means);
+        if is_own {
+            return l.0;
+        }
         for r in rows.into_iter().flat_map(BTreeMap::values) {
             l.field("origin", &r.partition);
             l.field("pages", &r.reached.to_string());
@@ -126,6 +139,7 @@ impl GapList {
     fn row(&self, c: &Construct) -> RowView {
         let rows = &self.constructs[c].rows;
         let first = rows.values().next().expect("a construct holds a row");
+        let is_own = rows.contains_key(BROWSER);
         let pages: u64 = rows.values().map(|r| r.reached).sum();
         let at = match rows.len() {
             1 => first.partition.clone(),
@@ -143,7 +157,10 @@ impl GapList {
             key: RowRef::Gap(c.clone()),
             lead: String::new(),
             main: c.message.clone(),
-            sub: format!("{pages} of {at}{on}"),
+            sub: match is_own {
+                true => format!("of {BROWSER}"),
+                false => format!("{pages} of {at}{on}"),
+            },
             mark: None,
             tone: RowTone::Plain,
         }

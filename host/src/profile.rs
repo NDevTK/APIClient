@@ -3,9 +3,7 @@
 //! directory holds a profile directory, `Default`, and each store is a directory of its own inside it. One host at a
 //! time stands on a user data directory (process_singleton.rs).
 //!
-//! The HTTP cache (modules/http_cache) names its move here at its own site. Named residual. Not covered: the cookie jar's
-//! persistent cookies, which live no longer than the session. Next diff builds the jar as a store in the profile directory. Its absence shows as a second session's
-//! request carrying none of the persistent cookies Chrome would send.
+//! The HTTP cache (modules/http_cache) names its move here at its own site.
 //!
 //! Residual. Not covered: a private window, of whose pages nothing is kept. The next diff builds: a profile that lives in memory alone, for a
 //! window of its own. Absence shows as: every page that the person opens stands in the history.
@@ -55,6 +53,16 @@ impl Profile {
     /// The person's per-origin egress grants (grant_store.rs).
     pub fn egress_grants(&self) -> PathBuf {
         self.dir.join("Egress Grants")
+    }
+
+    /// The cookies, sealed (apiclient_cookies).
+    pub fn cookies(&self) -> PathBuf {
+        self.dir.join("Cookies")
+    }
+
+    /// The key to what is sealed here, where the system has no place for it, and on Windows as the system sealed it (apiclient_sandbox::os_crypt).
+    pub fn key(&self) -> PathBuf {
+        self.dir.join("Key")
     }
 
     /// The width the person gave the solver panel (panel_width.rs).
