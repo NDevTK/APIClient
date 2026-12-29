@@ -1,9 +1,13 @@
 //! read_only.rs on Windows: a section that the paging file backs. The zone writes it through a view of its own that is gone before anybody else has
-//! the section, and gives each process a handle that maps it for reading alone, whose value goes in the frame.
+//! the section, and gives each process a handle that maps it for reading alone, whose value goes in the frame, and of which none that may more is made.
 
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 
-use windows_sys::Win32::Foundation::{DuplicateHandle, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{DuplicateHandle, HANDLE, INVALID_HANDLE_VALUE, LocalFree};
+use windows_sys::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
+use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::System::Memory::{
     CreateFileMappingW, FILE_MAP_READ, FILE_MAP_WRITE, MapViewOfFile, PAGE_READWRITE,
     UnmapViewOfFile,
@@ -34,25 +38,54 @@ fn for_reading(section: &OwnedHandle, to: HANDLE) -> std::io::Result<HANDLE> {
     if ok == 0 { Err(last_error()) } else { Ok(copy) }
 }
 
+/// Nobody is given more of a section than its handle has: whoever has one for reading would make another of it that writes, since a section without a
+/// name has no security where none is stated. Chromium states an empty list (base/memory/platform_shared_memory_region_win.cc), and this one
+/// takes from the owner, whom the sandboxed process runs as, that they may change the list.
+const NOBODY: &str = "D:P(A;;RC;;;OW)\0";
+
+/// A section of so many bytes with that security.
+fn section(len: u64) -> std::io::Result<OwnedHandle> {
+    let words: Vec<u16> = NOBODY.encode_utf16().collect();
+    let mut security = std::ptr::null_mut();
+    // SAFETY: a NUL-terminated string and a writable pointer.
+    let ok = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            words.as_ptr(),
+            SDDL_REVISION_1,
+            &mut security,
+            std::ptr::null_mut(),
+        )
+    };
+    assert!(ok != 0, "the security of a section: {}", last_error());
+    let of = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: security,
+        bInheritHandle: 0,
+    };
+    // SAFETY: a section without a name, and a descriptor that lives until it is made.
+    let section = unsafe {
+        CreateFileMappingW(
+            INVALID_HANDLE_VALUE,
+            &of,
+            PAGE_READWRITE,
+            (len >> 32) as u32,
+            len as u32,
+            std::ptr::null(),
+        )
+    };
+    let error = last_error();
+    // SAFETY: what the call above allocated, once.
+    unsafe { LocalFree(security) };
+    if section.is_null() {
+        return Err(error);
+    }
+    // SAFETY: a new handle, whose one owner this is.
+    Ok(unsafe { OwnedHandle::from_raw_handle(section) })
+}
+
 impl ReadOnly {
     pub(crate) fn of(bytes: &[u8]) -> std::io::Result<ReadOnly> {
-        let len = bytes.len() as u64;
-        // SAFETY: a section without a name and with default security, which grants the creating user alone.
-        let section = unsafe {
-            CreateFileMappingW(
-                INVALID_HANDLE_VALUE,
-                std::ptr::null(),
-                PAGE_READWRITE,
-                (len >> 32) as u32,
-                len as u32,
-                std::ptr::null(),
-            )
-        };
-        if section.is_null() {
-            return Err(last_error());
-        }
-        // SAFETY: a new handle, whose one owner this is.
-        let section = unsafe { OwnedHandle::from_raw_handle(section) };
+        let section = section(bytes.len() as u64)?;
         let raw = section.as_raw_handle() as HANDLE;
         // SAFETY: a new view of the whole section, which is as large as `bytes`, written before anybody else has it and then gone.
         unsafe {

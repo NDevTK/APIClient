@@ -113,6 +113,10 @@ mod acts {
 mod acts {
     use super::{LEN, Outcome, last_error, write_at};
     use windows_sys::Win32::Foundation::{DuplicateHandle, HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Security::{
+        DACL_SECURITY_INFORMATION, SE_DACL_PRESENT, SECURITY_DESCRIPTOR, SetKernelObjectSecurity,
+    };
+    use windows_sys::Win32::Storage::FileSystem::WRITE_DAC;
     use windows_sys::Win32::System::Memory::{
         CreateFileMappingW, FILE_MAP_READ, FILE_MAP_WRITE, MapViewOfFile, PAGE_READWRITE,
         VirtualProtect,
@@ -151,6 +155,28 @@ mod acts {
             match ok {
                 0 => Err(last_error()),
                 _ => write_at(mapped(more, true)?),
+            }
+        }),
+        ("whoever may use it written anew", |of, _| {
+            let security = SECURITY_DESCRIPTOR {
+                Revision: 1,
+                // A list that is stated and is none lets everybody in.
+                Control: SE_DACL_PRESENT,
+                ..Default::default()
+            };
+            let (mut lists, mut more) = (std::ptr::null_mut(), std::ptr::null_mut());
+            // SAFETY: handles of this process and writable ones, and a descriptor that lives as long as the call.
+            let ok = unsafe {
+                let own = GetCurrentProcess();
+                let how = FILE_MAP_READ | FILE_MAP_WRITE;
+                let of_it = (&raw const security).cast_mut().cast();
+                DuplicateHandle(own, of, own, &mut lists, WRITE_DAC, 0, 0) != 0
+                    && SetKernelObjectSecurity(lists, DACL_SECURITY_INFORMATION, of_it) != 0
+                    && DuplicateHandle(own, of, own, &mut more, how, 0, 0) != 0
+            };
+            match ok {
+                false => Err(last_error()),
+                true => write_at(mapped(more, true)?),
             }
         }),
     ];
