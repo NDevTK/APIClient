@@ -953,11 +953,11 @@ impl Session {
         };
         let room = platform::commit_room();
         let opens = opens().filter(|_| room > RESERVE);
-        let of = (document, site);
         let script = self.serving.all.digest(at);
+        let script = script.filter(|_| self.is_solved(&site));
         let room = room.saturating_sub(RESERVE);
         self.solving
-            .begins_service(&self.pump, (at, script), of, opens, room)
+            .begins_service(&self.pump, (at, script), (document, site), opens, room)
     }
 
     pub(super) fn loses(&mut self, at: &At) {
