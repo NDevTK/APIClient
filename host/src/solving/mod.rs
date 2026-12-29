@@ -2557,8 +2557,8 @@ impl Solving {
         let page = self.pages.get_mut(&who.page).expect("a page that is open");
         let worker = page.worker(who.is_visits);
         let worker = worker.as_mut().expect("a renderer that did not end");
-        // What a visit says that the person has left did not come to be, nor does what a renderer says behind that for which it is ended.
-        let is_left = worker.state == State::Ends;
+        // What a visit says that the person has left did not come to be.
+        let is_left = who.is_visits && worker.state == State::Ends;
         let is_hidden = who.is_visits && page.hides.is_some();
         let mut events = events.into_iter();
         while let Some(mut event) = events.next() {

@@ -47,7 +47,6 @@ fn run(ceiling: usize, script: &str) -> Vec<Record> {
             break;
         }
         for ask in asks {
-            assert_ne!(ask.sent.method, "", "nobody can send {}", ask.sent.address);
             explorer.came(ask.number, Came::Unsent);
         }
     }
@@ -546,9 +545,8 @@ fn a_list_of_any_length_is_one_request() {
 fn a_method_that_nobody_gave_is_not_known() {
     let script = "window.api = {
         opens(o) { const x = new XMLHttpRequest(); x.open((o.method || 'put').toUpperCase(), 'one/' + o.id); x.send(); },
-        fetches(o) { fetch('two/' + o.id, { method: o.method || 'post' }).then(() => fetch('behind')); } };";
+        fetches(o) { fetch('two/' + o.id, { method: o.method || 'post' }); } };";
     let all = [
-        "fetches: GET behind",
         "fetches: POST two/{}",
         "fetches: {} two/{}",
         "opens: PUT one/{}",

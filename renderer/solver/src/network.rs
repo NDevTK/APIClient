@@ -335,26 +335,24 @@ impl Network {
         let (at, behind) = at?;
         let number = u32::try_from(self.entries.len()).expect("requests that are in memory");
         of.push(number);
-        // A method that nobody knows is none that a request could have, and such a one is not asked for.
-        let is_one = !sent.method.is_empty();
         self.entries.push(Entry {
             marks,
             heard: Vec::new(),
             sent: sent.clone(),
             before,
-            came: (!is_one).then_some(Came::Unsent),
+            came: None,
             load: Load::default(),
             at,
             asked: gone,
             waiting: Vec::new(),
         });
-        self.asks.extend(is_one.then_some(Ask {
+        self.asks.push(Ask {
             number,
             marks,
             sent,
             at,
             behind,
-        }));
+        });
         Some(number)
     }
 }
