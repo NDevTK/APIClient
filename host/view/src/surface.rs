@@ -397,6 +397,9 @@ pub struct Construct {
     pub message: String,
 }
 
+/// The `GapRow::partition` of what this browser could not do, whatever the page.
+pub const BROWSER: &str = "this browser";
+
 /// A gap that a page of a partition came to.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct GapRow {

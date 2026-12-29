@@ -1,0 +1,93 @@
+// The cookies of the profile in the host as a person has it. Two tabs of one site, each origin of which has a renderer of its own: what one sets is in
+// the other's next read of `document.cookie`, and in a request behind the end of the cookie process, which this kills. The host is started again on the
+// profile: with the last session every cookie is there, without it those that have an expiry, and in no file of the profile can one be read.
+//
+//   node testing/window_cookies_native.mjs --host <apiclient-host>
+"use strict";
+import { spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { hostArguments, killsLate, report } from './host_session.mjs';
+import { TOP, click } from './window_places.mjs';
+
+const args = hostArguments('window_cookies_native.mjs', ['host']);
+const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+const rows = [], told = [], asked = [];
+const holds = (what, wanted, found) => rows.push([what, found === wanted, found === wanted ? found : `${found}, and it is to be ${wanted}`]);
+
+const TELLS = 'const tells = (what) => fetch("/told?" + encodeURIComponent(what));';
+const PAGES = {
+  '/first': `<title>first</title><body style="background: gray"><script>${TELLS}
+    onclick = () => open("http://b.shop.test:" + location.port + "/second");
+    onmessage = (e) => { document.cookie = "both=3; Domain=shop.test"; e.source.postMessage("it is set", "*"); };
+    tells("first " + document.cookie);</script>`,
+  '/second': `<title>second</title><body><script>${TELLS}
+    onmessage = () => { tells("second " + document.cookie); };
+    opener.postMessage("set it", "*");
+    onclick = async () => { await fetch("/asked"); };</script>`,
+  '/again': `<title>again</title><body><script>${TELLS} tells("again " + document.cookie);</script>`,
+};
+const server = createServer((req, res) => {
+  const { pathname, search } = new URL(req.url, 'http://a.test');
+  if (pathname === '/told') { told.push(decodeURIComponent(search.slice(1))); return res.writeHead(204).end(); }
+  if (pathname !== '/favicon.ico') asked.push(`${pathname} ${req.headers.cookie ?? ''}`);
+  const set = pathname === '/first' ? { 'set-cookie': ['kept=secret-1; Max-Age=9999; Domain=shop.test', 'session=secret-2; Domain=shop.test', 'own=secret-4; HttpOnly'] } : {};
+  return res.writeHead(200, { 'content-type': 'text/html', ...set }).end(`<!doctype html>${PAGES[pathname] ?? ''}`);
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const profile = mkdtempSync(join(tmpdir(), 'window-cookies-'));
+const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^https?_proxy$/i.test(k)));
+const last = { code: '0', text: '' };
+
+function starts(path, ...more) {
+  const seed = `http://a.shop.test:${server.address().port}${path}`;
+  const host = spawn(args.host, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', '--disable-solver', '--scripted-window', '-', '--seed', seed, ...more], { stdio: ['pipe', 'ignore', 'pipe'], env });
+  host.stdin.on('error', () => { /* it ended, which `close` reads */ });
+  host.stderr.on('data', (d) => { last.text += d; });
+  const ended = new Promise((r) => host.on('close', (code, signal) => r(signal ?? String(code))));
+  return {
+    acts: (acts) => host.stdin.write(`${acts.join('\n')}\n`),
+    async ends() {
+      host.stdin.end('close\n');
+      const kill = killsLate(host, 20000), code = await ended;
+      clearTimeout(kill);
+      if (code !== '0') last.code = code;
+    },
+  };
+}
+/** The first of `all` that `is` true of, once there is one. */
+async function comes(all, is) {
+  for (const end = Date.now() + 15000; !all.some(is) && Date.now() < end;) await nap(50);
+  return all.find(is) ?? 'nothing';
+}
+
+const host = starts('/first');
+holds('a page has what its reply set', 'first kept=secret-1; session=secret-2', await comes(told, (of) => of.startsWith('first ')));
+await nap(500);
+host.acts(click(300, TOP + 200));
+holds('what one tab sets is in the next read of another', 'second kept=secret-1; session=secret-2; both=3', await comes(told, (of) => of.startsWith('second ')));
+const pids = /@PROCESS \{"role":"cookies".*?"pids":\[([\d,]+)\]/.exec(last.text)?.[1].split(',').map(Number) ?? [];
+rows.push(['one process has the cookies', pids.length > 0, `${pids}`]);
+if (pids.length) process.kill(pids.at(-1), 'SIGKILL');
+await nap(300);
+host.acts(click(300, TOP + 200));
+holds('behind the end of that process a request has them all', '/asked kept=secret-1; session=secret-2; both=3', await comes(asked, (of) => of.startsWith('/asked')));
+await host.ends();
+
+const files = readdirSync(profile, { recursive: true, withFileTypes: true }).filter((of) => of.isFile()).map((of) => join(of.parentPath, of.name));
+const open = files.filter((of) => /secret-\d/.test(readFileSync(of, 'latin1')));
+rows.push(['no file of the profile has one in it', open.length === 0 && files.some((of) => of.endsWith('Cookies')), open.join(', ') || `${files.length} files were read`]);
+
+const all = 'kept=secret-1; session=secret-2; own=secret-4; both=3';
+for (const [what, more, wanted] of [['with the last session', ['--restore-last-session'], all], ['without it', [], 'kept=secret-1']]) {
+  asked.length = 0;
+  const again = starts('/again', ...more);
+  holds(`a request of the next start, ${what}`, `/again ${wanted}`, await comes(asked, (of) => of.startsWith('/again')));
+  await again.ends();
+}
+server.close();
+server.closeAllConnections();
+rmSync(profile, { recursive: true, force: true });
+report(rows, last);

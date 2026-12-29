@@ -130,3 +130,6 @@ pub(crate) fn raise_close_request() {
     let rc = unsafe { libc::kill(libc::getpid(), libc::SIGINT) };
     assert!(rc == 0, "kill failed: {}", std::io::Error::last_os_error());
 }
+
+/// macOS has no call that leaves pages out of a core dump, and writes none by itself.
+pub(crate) fn leaves_out(_: *mut std::ffi::c_void, _: usize, _: bool) {}

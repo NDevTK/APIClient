@@ -31,6 +31,8 @@ step "windows" "${display[@]}" cargo test --locked -p apiclient-window --test sy
 step "sandbox probe" cargo run --locked -p apiclient-sandbox --features probe --example sandbox_probe
 # The other process that reads a stranger's files, and the zone's side of it. Under `test` where all runs.
 [ "$part" = all ] || step "font process" cargo test --locked -p apiclient-fonts --no-fail-fast
+# The process that has the cookies, and the zone's side of it.
+[ "$part" = all ] || step "cookie process" cargo test --locked -p apiclient-cookies --no-fail-fast
 # The cryptography's vectors by the instructions of this runner's processor.
 [ "$part" = all ] || step "crypto" cargo test --locked -p crypto --no-fail-fast
 # A program in an engine's place that tries what native code could.
