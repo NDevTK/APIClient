@@ -207,16 +207,12 @@ fn the_file() {
         panic!("one site has some: {sites:?}");
     };
     assert_eq!((&*of.site, of.count, of.is_locked), ("shop.test", 2, false));
-    store
-        .removes(SiteName::new("other.test"))
-        .expect("it is done");
+    store.removes(SiteName::new("other.test"));
     assert_eq!(
         header(&mut store, "shop.test"),
         "login=kept-secret; own=part"
     );
-    store
-        .removes(SiteName::new("shop.test"))
-        .expect("it is done");
+    store.removes(SiteName::new("shop.test"));
     drop(store);
     assert_eq!(again(true), "");
     println!("ok    what the person removes is not in the file any more");

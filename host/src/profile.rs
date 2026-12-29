@@ -104,6 +104,11 @@ impl Profile {
         self.dir.join("Site Storage")
     }
 
+    /// The local storage of the sites, a directory (local_storage.rs).
+    pub fn local_storage(&self) -> PathBuf {
+        self.dir.join("Local Storage")
+    }
+
     /// What is in the machine's font files, as they were last read (apiclient_fonts).
     pub fn font_list(&self) -> PathBuf {
         self.dir.join("Font List")

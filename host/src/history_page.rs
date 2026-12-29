@@ -13,7 +13,11 @@ use crate::own_page::{OwnPage, Plain, Written};
 use crate::solving::Solving;
 
 const ADDRESS: &str = "https://history.invalid/";
-const DOCUMENT: &str = include_str!("history_page/history.html");
+const DOCUMENT: &str = concat!(
+    "<!doctype html><meta charset=utf-8><title>History</title><style>",
+    include_str!("own_page/list.css"),
+    "</style><body></body>"
+);
 
 /// How many pages are on one side of the list.
 const SIDE: usize = 150;
@@ -56,6 +60,8 @@ pub enum Asked {
     Turns,
     /// All of it goes, with the tabs of the last session.
     Clears,
+    /// What the sites keep is to be shown in its place.
+    SiteData,
 }
 
 impl Default for HistoryPage {
@@ -127,6 +133,7 @@ impl HistoryPage {
         match word {
             "all" => self.is_asking = true,
             "keep" => self.is_asking = false,
+            "data" => return Some(Asked::SiteData),
             "clear" if self.given.is_question => {
                 (self.first, self.is_asking) = (0, false);
                 return Some(Asked::Clears);
@@ -148,6 +155,9 @@ impl HistoryPage {
 /// What stands for the number of the list in its links until it is given.
 const MARK: &str = "\u{1}";
 
+/// The way to the other list: site_data_page.rs.
+const DATA: &str = "<a href='#\u{1}-data'>Cookies and site data</a>";
+
 /// One side of the list.
 fn body(history: &HistoryStore, (first, is_asking): (usize, bool), now: u64) -> Given {
     let mut all: Vec<_> = history.pages().collect();
@@ -156,14 +166,16 @@ fn body(history: &HistoryStore, (first, is_asking): (usize, bool), now: u64) -> 
     let side: Vec<_> = all.into_iter().skip(first).take(SIDE).collect();
     let mut body = "<h1>History</h1>".to_owned();
     if side.is_empty() {
-        body.push_str("<p>The pages that you visit in this window will stand here.</p>");
+        body.push_str(&format!(
+            "<p>The pages that you visit in this window will stand here.</p><div class=pages>{DATA}</div>"
+        ));
     } else if is_asking {
         body.push_str(&format!(
-            "<div class=ask><p>Remove all {count} pages with their visits, and the tabs of the last session? Cookies, the cache and the zoom of each site stay.</p><div class=pages><a href='#{MARK}-clear'>Remove all</a><a href='#{MARK}-keep'>Keep them</a></div></div>"
+            "<div class=ask><p>Remove all {count} pages with their visits, and the tabs of the last session? Cookies, site data and the zoom of each site stay.</p><div class=pages><a href='#{MARK}-clear'>Remove all</a><a href='#{MARK}-keep'>Keep them</a></div></div>"
         ));
     } else {
         body.push_str(&format!(
-            "<div class=pages><a href='#{MARK}-all'>Remove all\u{2026}</a></div>"
+            "<div class=pages><a href='#{MARK}-all'>Remove all\u{2026}</a>{DATA}</div>"
         ));
     }
     let mut under = "";
@@ -209,7 +221,7 @@ fn body(history: &HistoryStore, (first, is_asking): (usize, bool), now: u64) -> 
 }
 
 /// How long ago so many seconds are.
-fn ago(seconds: u64) -> String {
+pub fn ago(seconds: u64) -> String {
     let (count, of) = match seconds {
         0..60 => return "now".to_owned(),
         60..3600 => (seconds / 60, "minute"),
@@ -261,7 +273,7 @@ mod tests {
         assert_eq!(asked(&mut page, "2-all"), Some(Asked::Turns));
         assert_eq!(asked(&mut page, "2-clear"), None, "nobody was asked yet");
         let third = given(&mut page, 150);
-        assert!(third.contains("Cookies, the cache") && third.contains("-keep'"));
+        assert!(third.contains("Cookies, site data and") && third.contains("-keep'"));
         assert_eq!(asked(&mut page, "3-clear"), Some(Asked::Clears));
     }
 }
