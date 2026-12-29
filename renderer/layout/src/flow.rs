@@ -1859,6 +1859,7 @@ pub(crate) fn replaced_size(
     };
     let around = [edges[LEFT] + edges[RIGHT], edges[TOP] + edges[BOTTOM]];
     let inner = |size: LayoutUnit, axis: usize| (size - around[axis]).or_zero();
+    let width_is_known = width.is_some();
     let across = |size: &Size| match size {
         Size::Of(length) => {
             let of = width.or((!length.asks()).then_some(LayoutUnit::ZERO))?;
@@ -1924,8 +1925,9 @@ pub(crate) fn replaced_size(
             if size[0] != width
                 && let Some(down) = by_width(size[0])
             {
-                // Chrome 159 has the width go by the height that it gives.
-                size = [by_height(down).unwrap_or(size[0]), down];
+                // Chrome 159 has the width go by the height that it gives, but for the box around it.
+                let across = by_height(down).filter(|_| width_is_known);
+                size = [across.map_or(size[0], |width| within(width, 0)), down];
             }
             let down = within(size[1], 1);
             if down != size[1] {
