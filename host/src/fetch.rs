@@ -39,8 +39,8 @@ use apiclient_zone::cors::cors_check;
 use apiclient_zone::cors_preflight::{self, Asked, Matched, PreflightCache};
 use apiclient_zone::egress_policy::{
     ALL_SIGNALS, Actor, Admission, Answerer, Asker, Body, Bytes, Decision, DocRecord, Driven,
-    Facts, Pinned, Reach, Signal, Table, Vector, Zone, method_is_safe, signal_name, signal_usable,
-    signal_value_name,
+    Facts, Pinned, Reach, Role, Signal, Table, Vector, Zone, method_is_safe, signal_name,
+    signal_usable, signal_value_name,
 };
 use apiclient_zone::egress_url::{NoAddress, origin_serialization, widenable};
 use apiclient_zone::observed;
@@ -550,6 +550,8 @@ impl Preview {
 #[derive(Clone)]
 struct Exchange {
     act: Act,
+    /// Whether its page asks for it with credentials, which a script of a solving path goes without: `ZoneFetch::hop_facts`.
+    asks_credentials: bool,
     answerer: Answerer,
     refusal: Option<Refusal>,
     key: Option<Key>,
@@ -557,6 +559,22 @@ struct Exchange {
     hop: usize,
     /// The names of the cookies the store answered the request that left, an empty one a cookie with no name.
     cookies: Vec<String>,
+}
+
+impl Exchange {
+    /// Whether the answer to `act` is one to this: the same request, with the credentials that it has or that its page asks for.
+    fn is_answered_by(&self, act: &Act) -> bool {
+        let is_so = act.credentialed == self.act.credentialed;
+        (is_so || act.credentialed == self.asks_credentials) && act.request == self.act.request
+    }
+
+    /// The same act as the visit would make it.
+    fn as_the_visit(&self) -> Act {
+        Act {
+            credentialed: self.asks_credentials,
+            ..self.act.clone()
+        }
+    }
 }
 
 /// Which request of a hop an exchange carries: Fetch §4.8's CORS-preflight request, or the actual request.
@@ -822,6 +840,8 @@ struct Hop {
     cookie_partition: Partition,
     pairs: Vec<(Vec<u8>, Vec<u8>)>,
     include_credentials: bool,
+    /// See `Exchange::asks_credentials`.
+    asks_credentials: bool,
     serialized_origin: String,
     origin_header: Option<String>,
     referer: Option<String>,
@@ -1993,7 +2013,7 @@ impl ZoneFetch {
     fn release_behind(&mut self, net: &mut NetProcess, act: &Act) {
         let (these, later) = std::mem::take(&mut self.behind_send)
             .into_iter()
-            .partition(|p| p.x.act == *act);
+            .partition(|p| p.x.is_answered_by(act));
         self.behind_send = later;
         let these: Vec<Parked> = these;
         for p in these {
@@ -2161,9 +2181,10 @@ impl ZoneFetch {
     /// Whether an act identical to `x`, the tool's, is out, or is the visit's and waits for its moment, which the tool's does not
     /// overtake: the visit's leaves whatever the tool sent, so the server would see it twice.
     fn identical_ahead(&self, x: &Exchange) -> bool {
-        let waits = |p: &Parked| p.x.answerer == Answerer::Person && p.x.act == x.act;
-        self.sends.values().any(|o| o.x.act == x.act)
-            || self.writing.values().any(|of| of.x.act == x.act)
+        let is_it = |of: &Exchange| x.is_answered_by(&of.act);
+        let waits = |p: &Parked| p.x.answerer == Answerer::Person && is_it(&p.x);
+        self.sends.values().any(|o| is_it(&o.x))
+            || self.writing.values().any(|of| is_it(&of.x))
             || self.early.values().any(waits)
     }
 
@@ -2178,7 +2199,8 @@ impl ZoneFetch {
             return;
         }
         if x.answerer == Answerer::Tool {
-            if let Some(a) = self.record.reply_for(&x.act) {
+            let of_visit = self.record.reply_for(&x.as_the_visit());
+            if let Some(a) = of_visit.or_else(|| self.record.reply_for(&x.act)) {
                 return self.answered(net, id, leg, Ok((a, None)));
             }
             if self.identical_ahead(&x) {
@@ -2674,6 +2696,7 @@ impl ZoneFetch {
         let h = f.hop();
         let x = Exchange {
             act: f.act(),
+            asks_credentials: h.asks_credentials,
             answerer: h.answerer,
             refusal: h.refusal.clone(),
             key: h.key.clone(),
@@ -2799,9 +2822,12 @@ impl ZoneFetch {
             && r.client
                 .as_ref()
                 .is_some_and(|of| of.embedder == embedder_policy::Policy::Credentialless);
-        let include_credentials = !is_credentialless
+        let asks_credentials = !is_credentialless
             && (r.credentials == Credentials::Include
                 || (r.credentials == Credentials::SameOrigin && f.tainting == Tainting::Basic));
+        // The tool reads the scripts that its paths load with nothing of the person's, whatever the page asks for.
+        let is_read = r.asker == Asker::Page(Role::Solving) && r.destination.is_script_like();
+        let include_credentials = asks_credentials && !is_read;
         let headers = if classes.is_empty() {
             None
         } else {
@@ -2967,6 +2993,7 @@ impl ZoneFetch {
                         // response tainting "cors", so it includes none.
                         credentialed: false,
                     },
+                    asks_credentials: false,
                     answerer: d.answerer,
                     refusal: refusal_of(&d, index, &preflight_facts),
                     key: key.clone(),
@@ -2993,6 +3020,7 @@ impl ZoneFetch {
                 cookie_partition,
                 pairs,
                 include_credentials,
+                asks_credentials,
                 serialized_origin,
                 origin_header,
                 referer,
@@ -3080,7 +3108,8 @@ impl ZoneFetch {
         let sent = network.iter().flat_map(|sent| &sent.headers);
         let mut stated =
             sent.filter(|of| of.name.eq_ignore_ascii_case(b"strict-transport-security"));
-        if let Some(stated) = stated.next() {
+        // What the tool is told of it is nothing that the visit goes by.
+        if let Some(stated) = stated.next().filter(|_| h.answerer != Answerer::Tool) {
             let now = history_store::now();
             self.strict.states(&h.current, &stated.value, now);
         }
@@ -3455,7 +3484,6 @@ pub fn mode_word(m: Mode) -> &'static str {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use apiclient_zone::egress_policy::Role;
 
     fn typed(address: &str) -> FetchRequest {
         crate::visit::request(crate::visit::To {
@@ -3998,6 +4026,7 @@ pub(crate) mod tests {
                 request: request(&[]),
                 credentialed: true,
             },
+            asks_credentials: true,
             answerer,
             refusal: None,
             key: None,
@@ -4047,6 +4076,9 @@ pub(crate) mod tests {
         assert!(z.identical_ahead(&tool));
         let mut other = exchange(Answerer::Tool);
         other.act.credentialed = false;
+        // A script goes without what its page asks for with it, and has the visit's answer all the same.
+        assert!(z.identical_ahead(&other));
+        other.asks_credentials = false;
         assert!(!z.identical_ahead(&other));
     }
 

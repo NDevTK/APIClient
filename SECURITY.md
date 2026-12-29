@@ -62,10 +62,14 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
 
 - The egress decision (`host/zone/src/egress_policy.rs`, `Zone::decide`) is one rule
   over one computed signal vector for every act that reaches another party. The unconfigured default admits
-  only the page's own act on its unforced run, the attacker site the zone answers, and the load the person
-  asked for; a request with a part that has no example never leaves; anything else leaves only where the person
-  permitted every gating signal's value at its origin. The unit test
+  only the page's own act on its unforced run, the attacker site the zone answers, the load the person
+  asked for, and a script that a path of the solver loads; a request with a part that has no example never leaves;
+  anything else leaves only where the person permitted every gating signal's value at its origin. The unit test
   `the_default_sends_the_person_own_act_only` holds the default and its refusals.
+- A script that a path of the solver loads is fetched without cookies (`ZoneFetch::hop_facts` in `host/src/fetch.rs`), and nothing in the page or
+  its address decides whether it is. No cookie of its reply is kept, and the visit and its cache do not have it. What that costs: a renderer of the
+  solver that lies, as a page that has its solver do so, can send a GET without cookies to any address that a page may ask a script of, with
+  what it knows in the address. The visit of the same page can do as much, with cookies.
 - A request speaks as a document only with the Origin and Referer the zone derives from its own record
   (`host/zone/src/request_referrer.rs`, Referrer Policy §8.3 and Fetch §3.2), with the cookies the followed
   Chromium's defaults would send (`host/modules/cookie_jar`) and the fetch metadata it computes
