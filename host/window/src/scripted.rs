@@ -1,7 +1,7 @@
 //! Windows with no screen, for a test: `run` at the `Shell` boundary by what a person does, in a script that only who starts the process names.
 //! It has one act a line, but for blank lines and those that begin with `#`:
 //!   window <number> | resize <width> <height>   what follows is for the one opened as that, from 1, once it is there | its inner area, in pixels
-//!   wait <milliseconds> | drawn          drawn: until the page is in the window as it is now, with its images and frames
+//!   fills <width> <height> <ms> | wait <ms>   one that gets the whole screen is so large, and takes so long to and from that | nothing
 //!   move <x> <y> | files [path]... | fall   the pointer, in window pixels, be it outside with a button held | has these from outside, or none | lets go
 //!   press | release [secondary | auxiliary]   a button of the pointer, the primary one where none is named
 //!   wheel <dx> <dy>                      turned by that many CSS pixels, rightwards and down
@@ -12,7 +12,7 @@
 //!   picture <file>                       the window as it is now, kept as a binary PPM
 //!   clipboard | copied <text> | unframed   from now on, the system's in place of its own | another program puts this there | no frame is the system's
 //!   permits <origin> <name> granted | denied | prompt   what they allow that site from now on, by the permission's name
-//!   says <word> | close                  `@SAYS <word>` on stderr, once all above is done | as the window's close button asks
+//!   drawn | says <word> | close   until the page is there as it is now, with images and frames | `@SAYS <word>` on stderr, behind all above | its close button
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::BufRead;
@@ -31,6 +31,7 @@ enum Act {
     Wait(Duration),
     Drawn,
     Resize(f64, f64),
+    Fills(Filled),
     Input(Input),
     Look(Look),
     Changed,
@@ -42,6 +43,10 @@ enum Act {
     Permits([String; 3]),
     Close,
 }
+
+/// How large a window becomes that gets the whole screen, or as large as it is, and how long it takes to and from that.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Filled(Option<(f64, f64)>, Duration);
 
 /// The part of the window whose changes are stated: x, y, width and height, and the pixels it last had.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -103,6 +108,13 @@ fn parse(script: &str) -> Result<Vec<Act>, String> {
             ("wait", 2) => acts.push(Act::Wait(Duration::from_millis(n(1)?.into()))),
             ("resize", 3) if n(1)? > 0 && n(2)? > 0 => {
                 acts.push(Act::Resize(n(1)?.into(), n(2)?.into()));
+            }
+            ("fills", 4) if n(1)? > 0 && n(2)? > 0 => {
+                let size = (n(1)?.into(), n(2)?.into());
+                acts.push(Act::Fills(Filled(
+                    Some(size),
+                    Duration::from_millis(n(3)?.into()),
+                )));
             }
             ("move", 3) => acts.push(Act::Input(Input::PointerMoved {
                 x: d(1)?.into(),
@@ -233,6 +245,10 @@ struct Open<S> {
     looks: Instant,
     came: Option<Duration>,
     pointer: Cursor,
+    /// The askings for the whole screen, or to give it back, that the window is still to follow, each with its moment.
+    fills: VecDeque<(Instant, bool)>,
+    /// How large it was before it had the whole screen.
+    before: Option<(f64, f64)>,
 }
 
 impl<S: Shell> Open<S> {
@@ -255,6 +271,23 @@ impl<S: Shell> Open<S> {
             height,
         } = self.bounds;
         self.says(&format!("{what} {x} {y} {width} {height}"));
+    }
+
+    /// Follows such askings, as far as their moment came.
+    fn follows(&mut self, filled: Option<(f64, f64)>, screen: (f64, f64)) {
+        while let Some((_, is_full)) = self.fills.pop_front_if(|(at, _)| *at <= Instant::now()) {
+            let own = self.size();
+            let size = match is_full {
+                true => filled.inspect(|_| _ = self.before.get_or_insert(own)),
+                false => self.before.take(),
+            };
+            if let Some(size) = size.filter(|size| *size != own) {
+                (self.bounds.width, self.bounds.height) = size;
+                self.shell.resized(self.display(screen));
+            }
+            self.shell.followed();
+            self.paints();
+        }
     }
 
     /// Its display, at one device pixel per CSS pixel. The first has all of the screen.
@@ -321,6 +354,7 @@ struct Screen<S> {
     front: Number,
     /// How large the first window is, or was.
     size: (f64, f64),
+    filled: Filled,
     /// The last that was opened.
     last: Number,
     /// The modifier keys that are down.
@@ -355,6 +389,8 @@ impl<S: Shell> Screen<S> {
                     looks: Instant::now(),
                     came: None,
                     pointer: Cursor::Named(CursorIcon::Default),
+                    fills: VecDeque::new(),
+                    before: None,
                 };
                 if number.0 != 1 {
                     open.says_bounds("@OPENED");
@@ -380,8 +416,12 @@ impl<S: Shell> Screen<S> {
                 open.dresses();
             }
             Told::Raise => open.says("@RAISED"),
-            // It has no frame, and its screen is as large as the first is.
-            Told::FillsScreen(_) | Told::Named(_) => {}
+            // It has no frame.
+            Told::Named(_) => {}
+            Told::FillsScreen(is_full) => {
+                open.fills
+                    .push_back((Instant::now() + self.filled.1, is_full));
+            }
             Told::Stands(bounds) => {
                 open.bounds = bounds;
                 open.says_bounds("@STANDS");
@@ -430,7 +470,12 @@ impl<S: Shell> Screen<S> {
             return;
         };
         let repaint = match act {
-            Act::Window(_) | Act::Wait(_) | Act::Clipboard | Act::Copied(_) | Act::Says(_) => {
+            Act::Window(_)
+            | Act::Wait(_)
+            | Act::Fills(_)
+            | Act::Clipboard
+            | Act::Copied(_)
+            | Act::Says(_) => {
                 unreachable!("they are for no window")
             }
             Act::Changed => {
@@ -496,6 +541,17 @@ impl<S: Shell> Screen<S> {
         }
     }
 
+    /// Has each follow what it was asked for by now, and says when the next is to.
+    fn follows(&mut self) -> Option<Instant> {
+        let (size, filled) = (self.size, self.filled.0);
+        let all = self.windows.values_mut();
+        all.filter_map(|open| {
+            open.follows(filled, size);
+            open.fills.front().map(|of| of.0)
+        })
+        .min()
+    }
+
     /// The close button of each.
     fn closes(&mut self) {
         self.windows
@@ -553,6 +609,7 @@ pub fn run_scripted<S: Shell + Send + 'static>(
         windows: BTreeMap::new(),
         front: Number(1),
         size: OPENED.map(f64::from).into(),
+        filled: Filled::default(),
         last: Number(0),
         down: Modifiers::default(),
     };
@@ -584,6 +641,7 @@ pub fn run_scripted<S: Shell + Send + 'static>(
             && let Some(act) = acts.pop_front()
         {
             match act {
+                Act::Fills(filled) => screen.filled = filled,
                 Act::Wait(d) => until = Some(Instant::now() + d),
                 Act::Clipboard => clipboard::is_apart(false),
                 Act::Says(word) => eprintln!("[window] @SAYS {word}"),
@@ -596,7 +654,8 @@ pub fn run_scripted<S: Shell + Send + 'static>(
             }
             continue;
         }
-        let next = match until.into_iter().chain(closes).min() {
+        let next = until.into_iter().chain(closes).chain(screen.follows());
+        let next = match next.min() {
             None => told.recv().map_err(|_| RecvTimeoutError::Disconnected),
             Some(t) => told.recv_timeout(t.saturating_duration_since(Instant::now())),
         };

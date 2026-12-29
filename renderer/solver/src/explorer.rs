@@ -914,7 +914,8 @@ impl<'s> Explorer<'s> {
             self.counts.again += spent;
             self.others = self.others.saturating_sub(1);
         } else if !self.had_visit {
-            self.queue.charge(spent + BESIDE, asked);
+            let kinds = self.queue.charge(spent + BESIDE, asked);
+            self.uncalled.readers.stand(&kinds, &self.queue.tally);
         } else if let Some(had) = &mut self.idles {
             *had += spent + BESIDE;
         }
@@ -1603,8 +1604,7 @@ impl<'s> Explorer<'s> {
             }
             let is_visit = here.is_visits();
             // What the page has to say to who shows it is work, so a path that is made again has it where it was the visit's, and nobody hears it.
-            let is_as_visits =
-                is_visit || here.is_made_again() && Marks::of(&here.way) == Marks::default();
+            let is_as_visits = is_visit || here.is_made_again() && here.way.is_visits_so_far();
             self.pages.notes = is_as_visits;
             self.pages.has_person = is_visit && self.person.is_some();
             self.pages.frame = is_visit && self.pictures.is_some();

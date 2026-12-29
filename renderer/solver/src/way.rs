@@ -532,6 +532,11 @@ impl Way {
         self.forces += 1;
     }
 
+    /// Whether all that it did yet is what the visit did, whatever is due on it.
+    pub fn is_visits_so_far(&self) -> bool {
+        self.given() == 0 && self.acts.is_empty() && self.sources.count_changed() == 0
+    }
+
     /// Whether somebody outside does something to the page on it.
     pub fn has_acts(&self) -> bool {
         !self.acts.is_empty() || !self.due.is_empty()

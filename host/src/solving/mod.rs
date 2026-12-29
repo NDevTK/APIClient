@@ -652,6 +652,11 @@ impl Owed {
         self.asked.frame.is_some()
     }
 
+    /// Whether it asks for what a navigation brings, by which it follows no redirect.
+    pub fn is_navigation(&self) -> bool {
+        self.asked.mode == Mode::Navigate
+    }
+
     /// Whether what it asks for has an origin that is no one else's, by its container's word or since the one that asks has.
     pub fn is_apart(&self) -> bool {
         let frame = self.asked.frame.as_ref();
@@ -1026,10 +1031,10 @@ impl Worker {
     /// Gives it the next slice of work, so many milliseconds after its page began, and so many bytes of memory.
     fn runs(&mut self, at: u32, memory: u64) {
         self.room.too_few = None;
-        self.goes_on(SLICE, at, memory);
+        self.gives(SLICE, at, memory);
     }
 
-    fn goes_on(&mut self, work: u32, at: u32, memory: u64) {
+    fn gives(&mut self, work: u32, at: u32, memory: u64) {
         self.state = State::Runs;
         self.room.may = memory;
         (self.is_told, self.is_read, self.moves) = (false, false, None);
@@ -3799,7 +3804,7 @@ impl Solving {
             let page = self.pages.get_mut(&id).expect("just seen");
             let at = page.at(Instant::now());
             let solver = page.solver.as_mut().expect("just seen");
-            solver.goes_on(0, at, part);
+            solver.gives(0, at, part);
         }
     }
 

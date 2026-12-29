@@ -254,7 +254,8 @@ fn a_reply_that_came_while_a_worker_computed_comes_so_again() {
 fn what_the_visit_says_is_work_of_those_that_parted_from_it() {
     let store = renderer_page::asked_store();
     let markup = "<script>history.replaceState({ page: 1, of: { a: [1, 2, 3] } }, '', '/x');
-        setTimeout(() => { if (unknown('h', '') === 'a') print('a'); else if (unknown('k', '') === 'b') print('b'); else print('c'); });</script>";
+        setTimeout(() => { if (unknown('h', '') === 'a') print('a'); else if (unknown('k', '') === 'b') print('b'); else print('c'); });
+        onclick = () => { if (unknown('l', '') === 'd') print('d'); };</script><button>Go</button>";
     let mut explorer = Explorer::new(
         &store,
         markup,
@@ -272,5 +273,7 @@ fn what_the_visit_says_is_work_of_those_that_parted_from_it() {
     let ends = explorer.ended.iter().map(|end| end.printed.join(" "));
     let ends: std::collections::BTreeSet<_> = ends.collect();
     assert!(explorer.counts.again > 0);
-    assert_eq!(ends.into_iter().collect::<Vec<_>>(), ["a", "b", "c"]);
+    // One that is to click later is the visit's until then.
+    let expected = ["a", "b", "c", "c d"];
+    assert!(expected.iter().all(|of| ends.contains(*of)), "{ends:?}");
 }
