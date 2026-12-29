@@ -4,7 +4,6 @@
 use crate::code::Form;
 use crate::code::{Compare, Math};
 use crate::store::Name;
-use renderer_regexp::Program;
 
 /// The number of a node. Node 0 is `Node::Nothing`.
 pub type At = u32;
@@ -525,7 +524,6 @@ pub struct Class {
 pub struct Regexp {
     pub pattern: Name,
     pub flags: Name,
-    pub program: Program,
 }
 
 /// ECMAScript §13.3.6.1 Runtime Semantics: Evaluation of a call whose callee is the name `eval`.
