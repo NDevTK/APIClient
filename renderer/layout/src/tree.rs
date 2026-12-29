@@ -527,12 +527,13 @@ impl Boxes {
         })
     }
 
-    /// The places of an element or a text and of what it is in, up to that of the root's box, or none where it has no box.
-    pub fn way(&self, r: Ref<Node>) -> Option<Vec<Place>> {
-        let get = |r: Ref<Node>| self.places.get(r).cloned();
-        let way: Vec<Place> = std::iter::successors(get(r), |place| get(place.of)).collect();
-        // Where an element around has no box any longer it ends before the root's.
-        way.last()?.of.is_none().then_some(way)
+    pub(crate) fn place_of(&self, r: Ref<Node>) -> Option<&Place> {
+        self.places.get(r)
+    }
+
+    /// The places of an element or a text and of what it is in. Where it has a box the last is that of the root's, which is of none.
+    pub fn way(&self, r: Ref<Node>) -> impl Iterator<Item = &Place> {
+        std::iter::successors(self.place_of(r), |place| self.place_of(place.of))
     }
 
     /// The elements and the texts whose place is in the box of an element, in no order of theirs.
@@ -573,7 +574,7 @@ impl Boxes {
 
     /// The containers, each behind those around it.
     pub fn containers(&self) -> Vec<Ref<Node>> {
-        let depth = |r: &Ref<Node>| self.way(*r).map_or(0, |way| way.len());
+        let depth = |r: &Ref<Node>| self.way(*r).count();
         let mut all: Vec<Ref<Node>> = self.named.iter().copied().collect();
         all.sort_by_cached_key(depth);
         all
