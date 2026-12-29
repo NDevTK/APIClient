@@ -957,7 +957,13 @@ impl<'s> Explorer<'s> {
                 self.goes_on_at().map_or(Waits::Answers, Waits::Time)
             }
             (None, Some(seek)) => Waits::Again(seek.aim.led),
-            (None, None) => Waits::Nothing,
+            (None, None) => {
+                debug_assert!(
+                    !self.misses(),
+                    "a page that is over was looked through for the functions that nobody called"
+                );
+                Waits::Nothing
+            }
         }
     }
 
