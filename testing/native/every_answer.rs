@@ -320,6 +320,7 @@ fn ask(
         referrer: None,
         is_prefetch: is_plain && chance.below(8) == 0,
         keepalive: chance.below(8) == 0,
+        target: None,
         frame: asked.frame,
         integrity: short(integrity),
         guards: guards.len() as u32,
