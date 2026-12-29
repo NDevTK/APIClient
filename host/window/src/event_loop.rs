@@ -296,6 +296,11 @@ impl<S: Shell> Open<S> {
             }
             Told::FillsScreen(is_full) => {
                 let full = is_full.then_some(Fullscreen::Borderless(None));
+                // winit takes a window for a small one that something other than its menu had back, and then leaves its style as it is.
+                #[cfg(windows)]
+                if self.window.is_minimized() == Some(false) {
+                    self.window.set_minimized(false);
+                }
                 self.window.set_fullscreen(full);
             }
             Told::Stands(bounds) => {

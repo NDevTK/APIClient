@@ -341,7 +341,8 @@ fn menu(hwnd: HWND, at: POINT) {
         ] {
             EnableMenuItem(menu, command, can(is));
         }
-        SetMenuDefaultItem(menu, SC_CLOSE, 0);
+        // What two presses of the strip do.
+        SetMenuDefaultItem(menu, if is_large { SC_RESTORE } else { SC_MAXIMIZE }, 0);
         TrackPopupMenu(menu, TPM_RETURNCMD, at.x, at.y, 0, hwnd, null())
     };
     if chosen != 0 {
@@ -432,12 +433,12 @@ unsafe extern "system" fn hears(hwnd: HWND, what: u32, w: WPARAM, l: LPARAM) -> 
             );
             0
         }
-        WM_SYSKEYDOWN if w == usize::from(VK_SPACE) && is_framed(hwnd) => {
+        // No page hears of it. The menu opens with the character that it makes, which would close one that is open already.
+        WM_SYSKEYDOWN if w == usize::from(VK_SPACE) && is_framed(hwnd) => 0,
+        WM_SYSCHAR if w == usize::from(b' ') && is_framed(hwnd) => {
             menu_by_keys(hwnd);
             0
         }
-        // The character of the same key.
-        WM_SYSCHAR if w == usize::from(b' ') => 0,
         WM_SYSCOMMAND => {
             points(hwnd, None);
             passes()

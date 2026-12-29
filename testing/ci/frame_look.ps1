@@ -30,6 +30,7 @@ function Shoot($name) {
 function To($x, $y) { [void][U]::SetCursorPos($x, $y); [U]::mouse_event(1, 1, 0, 0, 0); Start-Sleep -Milliseconds 300 }
 function Down { [U]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 200 }
 function Up { [U]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -Milliseconds 700 }
+function Twice { foreach ($k in 1..2) { [U]::mouse_event(2, 0, 0, 0, 0); [U]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -Milliseconds 60 }; Start-Sleep 1 }
 function Drag($x, $y, $a, $b) { To $x $y; Down; for ($k = 1; $k -le 10; $k++) { To ($x + ($a - $x) * $k / 10) ($y + ($b - $y) * $k / 10) }; Up }
 $screen = [System.Windows.Forms.SystemInformation]::PrimaryMonitorSize
 function Looks($name, $file, $arguments) {
@@ -54,12 +55,13 @@ function Looks($name, $file, $arguments) {
   [System.Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep -Milliseconds 500
   [U]::keybd_event(0x12, 0, 0, 0); [U]::keybd_event(0x20, 0, 0, 0); [U]::keybd_event(0x20, 0, 2, 0); [U]::keybd_event(0x12, 0, 2, 0); Start-Sleep 1; Shoot "$name-7-alt-space"
   [System.Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep -Milliseconds 500
-  To 640 178; Down; Up; Down; Up; Start-Sleep 1; Write-Host "$name twice: $([U]::Rect($w))"; Shoot "$name-8-large"
+  To 640 178; Twice; Write-Host "$name twice: $([U]::Rect($w))"; Shoot "$name-8-large"
   [U]::Hides($true); Start-Sleep 4; Shoot "$name-9-large-hidden-taskbar"
   To 500 ($screen.Height - 1); Start-Sleep 2; Shoot "$name-10-taskbar-comes"
   [U]::Hides($false); Start-Sleep 2
-  To 600 14; Down; Up; Down; Up; Start-Sleep 1; Write-Host "$name twice again: $([U]::Rect($w))"
+  To 600 14; Twice; Write-Host "$name twice again: $([U]::Rect($w))"
   Drag 640 178 2 300; Start-Sleep 1; Write-Host "$name to the left edge: $([U]::Rect($w))"; Shoot "$name-11-half"
+  [System.Windows.Forms.SendKeys]::SendWait("{F11}"); Start-Sleep 2; Shoot "$name-13-full"; [System.Windows.Forms.SendKeys]::SendWait("{F11}"); Start-Sleep 2; Shoot "$name-14-back"
   $back = Start-Process notepad -PassThru; Start-Sleep 3; Shoot "$name-12-behind"; Stop-Process -Id $back.Id
   Get-Process | Where-Object { $_.Id -eq $own.Id -or $_.ProcessName -eq [IO.Path]::GetFileNameWithoutExtension($file) } | Stop-Process -Force
   Start-Sleep 2
