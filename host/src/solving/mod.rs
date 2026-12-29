@@ -2799,15 +2799,15 @@ impl Solving {
         }
     }
 
-    /// A document of this page did this to the local storage of its origin, by the key that `of` gives a document and the site of its tab.
+    /// A document of this page, or the person where there is none, did this to what a storage key has, by the key that `of` gives a document and the site of its tab.
     pub fn stored(
         &mut self,
-        by: PageId,
+        by: Option<PageId>,
         stores: &Stores,
         mut is_its: impl FnMut(&DocumentRecord, &Site) -> bool,
     ) {
         let mut all = Vec::new();
-        for (id, page) in self.pages.iter().filter(|(id, _)| **id != by) {
+        for (id, page) in self.pages.iter().filter(|(id, _)| Some(**id) != by) {
             let Some(visit) = page.visit.as_ref() else {
                 continue;
             };
@@ -3260,16 +3260,6 @@ impl Solving {
             page.replay.answered(place, answer.clone(), took, None);
         }
         page.answers(owed.who.is_visits, &owed.asked, answer, took);
-    }
-
-    /// The person took away all that the sites keep.
-    pub fn forget_caches(&mut self) {
-        let change = caches::Change::Ends;
-        let stores = Stores::Caches { change };
-        let pages = self.pages.iter();
-        let all = pages.flat_map(|(id, page)| page.roots.keys().map(|root| (*id, *root)));
-        let all = all.map(|root| (root, stores.clone())).collect();
-        self.tells_stores(all);
     }
 
     /// The fetch for a request ended.
