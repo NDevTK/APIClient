@@ -321,10 +321,9 @@ fn animations(
     let named = motion::animations(store, &moved.after);
     let mut matched = vec![None; named.len()];
     for (at, named) in named.iter().enumerate().rev() {
-        let name = String::from_utf16_lossy(&named.name);
         let is_it = |row: &Value| {
             let animation = item(mem, *row, began::ANIMATION);
-            word(store, mem, cell(mem, animation, of::NAME)) == name
+            text::units(store, mem, cell(mem, animation, of::NAME)) == named.name
         };
         matched[at] = old.iter().rposition(is_it).map(|at| old.remove(at));
     }
@@ -369,7 +368,8 @@ fn animations(
             changed = true;
         }
         let effect = cell(mem, animation, of::EFFECT);
-        if word(store, mem, item(mem, row, began::SAYS)) != says && effect != Value::NULL {
+        if !text::whole(store, mem, item(mem, row, began::SAYS)).is(&says) && effect != Value::NULL
+        {
             for (at, v) in effect_cells(store, mem, named, &frames) {
                 if effects::follows(mem, effect, at) {
                     set(mem, effect, at, v);
