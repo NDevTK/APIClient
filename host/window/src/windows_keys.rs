@@ -489,14 +489,16 @@ pub(crate) fn hears(hwnd: HWND, what: u32, w: WPARAM, l: LPARAM) -> Option<LRESU
         WM_MOUSEWHEEL | WM_MOUSEHWHEEL => vec![wheeled(what, w)],
         _ => return None,
     };
-    HEARD.with_borrow_mut(|all| {
-        let waiting = all.waiting.entry(hwnd as isize).or_default();
-        waiting.extend(inputs);
-    });
+    inputs.into_iter().for_each(|input| hears_of(hwnd, input));
     Some(match what {
         WM_SYSKEYDOWN => passes(),
         _ => 0,
     })
+}
+
+/// The window has this behind what waits for it.
+pub(crate) fn hears_of(hwnd: HWND, input: Input) {
+    HEARD.with_borrow_mut(|all| all.waiting.entry(hwnd as isize).or_default().push(input));
 }
 
 /// The window is gone.
