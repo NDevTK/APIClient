@@ -1066,7 +1066,7 @@ impl Explorer<'_> {
             .filter(is_written)
             .collect();
         let knows = |run: &Run| knows(&named, run);
-        let better = (self.examples).says(store, &mut record, knows, learns);
+        let better = (self.examples).says(&mut record, knows, learns);
         self.better.extend(better);
         record
     }

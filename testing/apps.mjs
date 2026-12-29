@@ -6,9 +6,8 @@
  * the last of --at, in millions of units of work, and is read at each. Of the endpoints that the server states:
  *   in scripts   those whose path and method the front end's files spell, the most that a run can come to
  *   named        those that a request of some path goes to, its method and its path
- *   usable       those of them of which one request is whole: the page names each part of its path and each value of its body (below), and it has
- *                a body where the server takes one. A body with an object of a caller's is not whole, since nobody knows what else is in it, nor is
- *                one with nothing in it where another request of the endpoint has members
+ *   usable       those of them of which one request is whole: the page names each part of its path and each value of its body, if the server takes
+ *                one. None is whole with an object of a caller's, nor with nothing where another request of the endpoint has members
  *   with an id   those that are, or would be once somebody took a value for each unknown part of the path from a list that is named: a GET of
  *                the path before that part
  *   wrong        requests to the app's API that no endpoint takes, another path or the path with another method, and that the scripts do not
@@ -211,16 +210,17 @@ function written(record) {
   return { address, values, fields: fields.filter(Boolean), json, isOpen: record.body.nodes.some((of) => of.open) || (root.is === null && json === '{}') };
 }
 
-/* The fields of a request's query and body, each with how the page names a value of it: `sent` where its code or a reply has it, `compared` where it
- * asked whether it is that, `offered` where a control has a list, and null where it names none, as of what a person types. The items of a list
- * are one field, and what an object of a caller's has for no more than that something asked for it is none. Beside them whether the body is whole, and
- * whether a person typed a part of it. */
-function valued(record) {
-  const whys = new Map(record.holes.map((of) => [of.run, of.why]));
+/* The fields of a request's query and body, each with how the page names a value of it: `sent` where its code has it there, as a default or in another
+ * request of `endpoint`, `compared` where it asked whether it is that, `offered` where a control has a list, and null where it names none, as of what
+ * a person types: what another endpoint has under the name says nothing of this one. The items of a list are one field, and what an object of a caller's has
+ * for no more than that something asked for it is none. Beside them whether the body is whole, and whether a person typed a part of it. */
+function valued(record, endpoint) {
+  const isSent = ({ why, said }) => why === 'page' || (why === 'elsewhere' && said === endpoint);
+  const whys = new Map(record.holes.map((of) => [of.run, isSent(of) ? 'sent' : of.why === 'asked' ? 'compared' : undefined]));
   const hows = (runs) => runs.map(({ text, from, at }) => {
     if (from.some(([source]) => record.offers.includes(source))) return 'offered';
     if (from.some(([source]) => source.startsWith('typed in '))) return 'typed';
-    if (text === null) return { asked: 'compared', page: 'sent', elsewhere: 'sent' }[whys.get(at)];
+    if (text === null) return whys.get(at);
     return from.length ? 'compared' : 'sent';
   });
   const how = (runs) => {
@@ -294,7 +294,7 @@ function read(records, endpoints, app, scripts, most, calls) {
     const method = record.method.map((of) => of.text ?? '').join('');
     const path = segments && '/' + segments.map((of) => (of.isUnknown ? '{}' : of.text)).join('/');
     if (!segments || !app.api.test(path)) continue;
-    const { fields: found, isWhole, isTyped } = valued(record);
+    const { fields: found, isWhole, isTyped } = valued(record, `${method} ${path}`);
     for (const [name, how] of found) {
       const field = `${method} ${path} ${name}`;
       values.set(field, [values.get(field), how].find((of) => of === 'sent') ?? values.get(field) ?? how);
