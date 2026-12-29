@@ -1,5 +1,6 @@
 //! The elements of a document that have a key by which a selector asks for them: a tag, an id, a class or an attribute's name. A script that
-//! asks for one key again and again while the tree stays as it is walks it for the first two times, and then has them here.
+//! asks for one key again and again while the tree stays as it is walks it for the first two times, and then has them here. The same of what
+//! else a script asks a whole document for.
 //!
 //! What was asked for is a fact of the path, so that each path that is made again walks as often as before.
 
@@ -68,6 +69,25 @@ pub fn keep(mem: &mut Mem, document: Ref<Node>, key: u64, nodes: impl IntoIterat
     let nodes = List::default().extend(mem, nodes);
     let own = mem.edit(own);
     (own.nodes, own.is_whole) = (nodes, 1);
+}
+
+/// The key of the elements that may have a sheet, which is no selector's: those have their sort in the higher half.
+pub const OWNERS: u64 = u64::MAX;
+
+/// Those of a key as `ask` has them, which are found in one go where they are not there.
+pub fn listed(
+    mem: &mut Mem,
+    document: Ref<Node>,
+    key: u64,
+    find: impl FnOnce(&Mem) -> Vec<Ref<Node>>,
+) -> Vec<Ref<Node>> {
+    if let Asked::Again(nodes) = ask(mem, document, key) {
+        let all = (0..nodes.len()).filter_map(|at| nodes.get(mem, at));
+        return all.map(Ref::of_number).collect();
+    }
+    let all = find(mem);
+    keep(mem, document, key, all.iter().map(|r| r.number()));
+    all
 }
 
 /// Those that `ask` gave, if it did.

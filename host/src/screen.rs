@@ -14,7 +14,6 @@ use crate::downloads;
 use crate::edit_line::{EditLine, Field};
 use crate::find_bar;
 use crate::full_screen;
-use crate::hover;
 use crate::lettering::{Sheet, plain};
 use crate::marker::{self, Colour};
 use crate::own_list::OwnList;
@@ -22,10 +21,12 @@ use crate::own_text::OwnTexts;
 use crate::page_dialog::{self, Part};
 use crate::page_view::Place;
 use crate::solving::Root;
+use crate::status_bubble;
 use crate::suggestions;
 use crate::tab_strip_model::TabId;
 use crate::text_edit::TextEdit;
 use crate::toolbar;
+use crate::tooltip;
 use crate::window_frame;
 use crate::zoom_levels::Zooms;
 
@@ -65,7 +66,7 @@ pub struct Shown {
     /// What the page asks the person.
     pub dialog: Option<page_dialog::Shown>,
     /// Where the link under the pointer leads, and the words that the page has for that place.
-    pub link: Option<String>,
+    pub link: Option<status_bubble::Shown>,
     pub tip: Option<String>,
     pub downloads: Vec<downloads::Line>,
     pub find: Option<find_bar::Shown>,
@@ -294,13 +295,19 @@ pub struct Screen {
     find: Option<find_bar::Layout>,
     suggestions: Option<suggestions::Layout>,
     marker: Option<marker::Layout>,
-    hover: hover::Layout,
+    tooltip: tooltip::Layout,
+    bubble: status_bubble::Layout,
     full: full_screen::Layout,
     /// Its pixels, once they were made.
     drawn: RefCell<Option<Vec<u32>>>,
 }
 
 impl Screen {
+    /// Whether the pointer went where something that it is not to be under is laid out.
+    pub fn is_in_the_way(&self, pointer: (f64, f64)) -> bool {
+        self.bubble.is_elsewhere(pointer)
+    }
+
     /// `pointer`: where that is, in the window's pixels.
     pub fn of(shown: &Shown, parts: Parts, pointer: (f64, f64), texts: &mut OwnTexts) -> Screen {
         texts.is_behind = parts.is_behind;
@@ -321,13 +328,16 @@ impl Screen {
             find: None,
             suggestions: None,
             marker: None,
-            hover: hover::Layout::default(),
+            tooltip: tooltip::Layout::default(),
+            bubble: status_bubble::Layout::default(),
             full: full_screen::Layout::default(),
             drawn: RefCell::default(),
         };
         let page = parts.page(shown.is_panel_open);
-        let said = [&shown.link, &shown.tip].map(Option::as_deref);
-        screen.hover = hover::Layout::of(said, (page, pointer), parts.scale, texts);
+        let tip = shown.tip.as_deref();
+        screen.tooltip = tooltip::Layout::of(tip, (page, pointer), parts.scale, texts);
+        let (link, look) = (shown.link.as_ref(), (parts.scale, parts.is_behind));
+        screen.bubble = status_bubble::Layout::of(link, (page, pointer), look);
         screen.full = full_screen::Layout::of(shown.full.as_ref(), page, parts.scale);
         let dialog = shown.dialog.as_ref();
         screen.dialog = dialog.map(|of| page_dialog::Layout::of(of, page, parts.scale, texts));
@@ -495,7 +505,8 @@ impl Screen {
             || self.find.is_some()
             || self.suggestions.is_some()
             || self.marker.is_some()
-            || !self.hover.is_empty()
+            || !self.tooltip.is_empty()
+            || !self.bubble.is_empty()
             || !self.full.is_empty()
     }
 
@@ -509,7 +520,8 @@ impl Screen {
 
     /// Draws what stands over the page over what is there.
     pub fn paint_over(&self, target: &mut [u32], page: Place) {
-        self.hover.paint(target, self.parts.width);
+        self.bubble.paint(target, self.parts.width);
+        self.tooltip.paint(target, self.parts.width);
         self.full.paint(target, self.parts.width);
         if let Some(dialog) = &self.dialog {
             dialog.paint(target, self.parts.width, page);
@@ -604,7 +616,10 @@ mod tests {
             marker: None,
             zoom: 100,
             dialog: None,
-            link: Some("https://c.test/".to_owned()),
+            link: Some(status_bubble::Shown {
+                address: url::Url::parse("https://c.test/", None).expect("an address"),
+                is_wide: false,
+            }),
             tip: Some("one\ntwo".to_owned()),
             downloads: Vec::new(),
             find: None,
@@ -692,10 +707,11 @@ mod tests {
                 (9.0, 700.0),
                 &mut OwnTexts::default(),
             );
-            let mut target = vec![0; (size[0] * size[1]) as usize];
+            // No pixel is so once it is painted.
+            let mut target = vec![u32::MAX; (size[0] * size[1]) as usize];
             screen.paint(&mut target);
             screen.paint_over(&mut target, screen.parts.page(true));
-            assert!(!target.contains(&0), "{size:?}");
+            assert!(!target.contains(&u32::MAX), "{size:?}");
         }
     }
 }

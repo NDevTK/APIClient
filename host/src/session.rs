@@ -111,11 +111,13 @@ use crate::site_data_page::{self, Keeping, SiteData};
 use crate::site_settings_page::{self, SiteSettings};
 use crate::site_store::{self, Answer, Asks, Kept, Lists, SiteStore};
 use crate::solving::{self, Framed, Hearer, Root, Solving, WindowId};
+use crate::status_bubble::Bubble;
 use crate::suggestions::{Does as OfBar, Known, Omnibox};
 use crate::tab_icon::{self, TabIcon};
 use crate::tab_strip_model::{Opened, TabId};
 use crate::text_edit::{self, Points, TextEdit};
 use crate::toolbar;
+use crate::tooltip;
 use crate::ui::{self, Link, PersonAct, Ui};
 use crate::visit::{self, Form, Missing, To, essence};
 use crate::web_storage::StorageAreas;
@@ -366,26 +368,26 @@ fn asks(row: &ApiRow) -> Vec<String> {
 
 /// What the page has under the pointer: where a link leads, and words for it, which are shown once the pointer rests there.
 struct Under {
-    link: String,
+    link: Bubble,
     title: String,
     due: Instant,
 }
 
-/// How long it rests: views::TooltipController's delay.
-const RESTS: Duration = Duration::from_millis(500);
-
 impl Under {
     fn nothing() -> Under {
         Under {
-            link: String::new(),
+            link: Bubble::default(),
             title: String::new(),
             due: Instant::now(),
         }
     }
 
-    /// When the words are to be shown that are not yet.
+    /// When something is to be shown or hidden that is not yet.
     fn due(&self) -> Option<Instant> {
-        (!self.title.is_empty() && self.due > Instant::now()).then_some(self.due)
+        let now = Instant::now();
+        let title = [self.due, self.due + tooltip::STAYS].into_iter();
+        let title = title.filter(|at| !self.title.is_empty() && *at > now);
+        title.chain(self.link.due()).min()
     }
 }
 
@@ -3693,11 +3695,10 @@ impl Session {
     fn is_under(&mut self, root: Root, link: &str, title: &str) {
         let seen = self.tab_of(root).filter(|tab| self.tabs.is_active(*tab));
         if let Some(view) = seen.and_then(|tab| self.view_mut(tab)) {
-            view.under = Under {
-                link: kept_as(link).unwrap_or_default(),
-                title: title.trim().to_owned(),
-                due: Instant::now() + RESTS,
-            };
+            let now = Instant::now();
+            view.under.link.points(seen_as(link), now);
+            view.under.title = title.trim().to_owned();
+            view.under.due = now + tooltip::COMES;
             view.changed = true;
         }
     }
@@ -6746,10 +6747,12 @@ impl Session {
                 own.leaves(&mut self.solving);
             }
         }
+        let now = Instant::now();
+        let link = view.under.link.passes(now).cloned();
         view.tells_at = view.under.due();
-        let link = Some(view.under.link.clone()).filter(|link| !link.is_empty());
         let tip = Some(view.under.title.clone());
-        let tip = tip.filter(|tip| !tip.is_empty() && view.tells_at.is_none());
+        let is_due = (view.under.due..view.under.due + tooltip::STAYS).contains(&now);
+        let tip = tip.filter(|tip| !tip.is_empty() && is_due);
         let own = view.lists.iter().find_map(ListPage::page);
         let own = own.map(|page| (page, solving::DOCUMENT));
         let front = of.solved.or(own);
