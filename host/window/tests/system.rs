@@ -1,6 +1,10 @@
 //! Two windows in the system's own loop, as a person has them: each gets the keys as it comes to the front, one closes and the other goes on, and
 //! it stands where it is told to. On Linux it runs where there is an X server (`xvfb-run`), and says so where there is none.
 
+#[cfg(windows)]
+#[path = "system/windows_frame.rs"]
+mod windows_frame;
+
 use std::process::ExitCode;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
@@ -16,6 +20,8 @@ enum Said {
     Resized(char, Display),
     Painted(char),
     Hears(char, Input),
+    #[cfg(windows)]
+    Closes(char),
 }
 
 struct Says {
@@ -62,7 +68,15 @@ impl Shell for Says {
         true
     }
 
-    fn closed(&mut self) {}
+    fn closed(&mut self) {
+        #[cfg(windows)]
+        self.says(Said::Closes(self.name));
+    }
+
+    #[cfg(windows)]
+    fn frame_laid(&self) -> apiclient_window::FrameLaid {
+        windows_frame::laid()
+    }
 }
 
 /// How long each thing may take that the system does.
@@ -236,6 +250,8 @@ fn drives(windows: &Windows<Says>) {
         }
         _ => None,
     });
+    #[cfg(windows)]
+    windows_frame::holds(&titled('B'), &b, &mut heard);
     b.close();
 }
 
@@ -246,13 +262,16 @@ fn main() -> ExitCode {
     }
     let mut driver = None;
     run(|windows| {
-        driver = Some(std::thread::spawn(move || drives(&windows)));
+        driver = Some(std::thread::spawn(move || {
+            // The loop has the first thread and would go on.
+            let ends = std::panic::AssertUnwindSafe(|| drives(&windows));
+            if std::panic::catch_unwind(ends).is_err() {
+                std::process::exit(1);
+            }
+        }));
     });
-    match driver.expect("the loop began").join() {
-        Ok(()) => {
-            println!("two windows in the system's loop: ok");
-            ExitCode::SUCCESS
-        }
-        Err(_) => ExitCode::FAILURE,
-    }
+    let driver = driver.expect("the loop began").join();
+    driver.expect("a failure ends the program");
+    println!("two windows in the system's loop: ok");
+    ExitCode::SUCCESS
 }
