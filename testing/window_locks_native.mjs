@@ -39,7 +39,9 @@ const PAGES = {
 const WORKER = 'oninstall = (e) => e.waitUntil(caches.open("c").then((c) => c.put("/kept", new Response("secret-3")))); onmessage = (e) => e.waitUntil(fetch("/never"));';
 let holdsBack = null;
 const server = createServer((req, res) => {
-  const { pathname, search } = new URL(req.url, 'http://a.test');
+  const { pathname: path, search } = new URL(req.url, 'http://a.test');
+  // A tab that was locked goes to the first page of the site: where the person was in it is not kept.
+  const pathname = path === '/' && req.headers.host.startsWith('bank.localhost') ? '/account' : path;
   if (pathname === '/told') { told.push(decodeURIComponent(search.slice(1))); return res.writeHead(204).end(); }
   if (req.headers.host.startsWith('bank.localhost') && !['/favicon.ico', '/worker'].includes(pathname)) asked.push(`${pathname} ${/kept=[^;]*/.exec(req.headers.cookie)?.[0] ?? ''}`);
   if (pathname === '/never') return undefined;
@@ -215,6 +217,20 @@ holdsBack.splice(0).forEach((res) => res.destroy());
 holdsBack = null;
 first.acts(type('open'), ENTER);
 holds('and opens again by the password', ALL, await comes(told, ALL));
+
+/* The person leaves the machine: the tab stays, and asks for the password. */
+await nap(1000);
+told.length = asked.length = 0;
+const lost = renderers(first.text(), 'bank');
+const away = first.text().split('@LOCKED').length;
+first.acts('away');
+holds('it locks as the person leaves the machine', true, await first.says('@LOCKED', away));
+for (const end = Date.now() + 10000; lost.some(isAlive) && Date.now() < end;) await nap(100);
+holds('with the processes of its pages', 0, lost.filter(isAlive).length);
+await nap(1200);
+holds('and asks for nothing', '', asked.join('; '));
+first.acts(type('open'), ENTER);
+holds('its tab opens by the password', ALL, await comes(told, ALL));
 
 /* The browser is killed while it is open. */
 const NAMES = NAMED.replace('Site ', 'Session, Site ');

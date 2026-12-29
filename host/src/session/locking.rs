@@ -322,18 +322,26 @@ impl Session {
             || self.solving.visits_site(host)
     }
 
-    /// Closes the tabs of the site without a word of their pages, by which it locks once those have ended.
+    /// Every site that is open locks.
+    pub(super) fn locks_all(&mut self) {
+        let open: Vec<String> = self.zone.protected.open().map(str::to_owned).collect();
+        open.iter().for_each(|site| self.locks_now(site));
+    }
+
+    /// Ends the pages of the site without a word of theirs. Their tabs stay, each at the first page of the site, and ask for the password.
     fn locks_now(&mut self, host: &str) {
-        for tab in self.tabs_of(host) {
-            let is_last = self.tabs.of(tab).is_some_and(|at| {
-                let strip = self.tabs.strip(at);
-                strip.ids().count() == 1
-            });
-            if is_last {
-                let at = self.tabs.of(tab).expect("just seen");
-                self.opens_empty(at);
+        let all = self.tabs_of(host);
+        for tab in &all {
+            self.unload(*tab);
+            let of = &mut self.tabs[*tab];
+            of.window = self.solving.parts(of.window);
+        }
+        self.locks(host);
+        for tab in all {
+            let address = self.tabs[tab].history.current_url().map(str::to_owned);
+            if let Some(address) = address {
+                self.goes_on_to(tab, &address);
             }
-            self.closed(tab);
         }
     }
 
