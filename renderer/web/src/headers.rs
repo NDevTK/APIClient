@@ -8,8 +8,10 @@ use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::object::{Object, ObjectValue, Row, tag};
+use renderer_js::spot;
 use renderer_js::store::Store;
 use renderer_js::text;
+use renderer_js::unknown;
 use request_headers::{forbidden_request_header, no_cors_safelisted};
 
 record! {
@@ -52,6 +54,41 @@ pub type Refused = String;
 pub fn is_token(name: &str) -> bool {
     let is_one = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
     !name.is_empty() && name.bytes().all(is_one)
+}
+
+/// A method that a script gives for a request.
+pub enum Method {
+    Is(Value),
+    /// The text is none.
+    Wrong(String),
+    /// Fetch §2.2.1 Methods, "forbidden method".
+    Forbidden(String),
+}
+
+/// Fetch §2.2.1 Methods, "normalize". One that needs none is the text that was given, which says where its units came from.
+pub fn method(store: &Store, mem: &Mem, given: Value) -> Method {
+    // Who calls a function that nobody called gives it a method, whatever that is.
+    let runs = text::runs(store, mem, given, 0, text::len(store, mem, given));
+    let mut left: Vec<_> = runs.iter().map(|run| run.of).collect();
+    while let Some(of) = left.pop() {
+        let v = Value::handle::<{ tag::UNKNOWN }, _>(of);
+        if unknown::known(mem, v).is_none() && spot::may_be_function(store, mem, v) {
+            return Method::Is(given);
+        }
+        left.extend(mem.get(of).made_of());
+    }
+    let said = text::whole(store, mem, given).to_string();
+    if !is_token(&said) {
+        return Method::Wrong(said);
+    }
+    let large = said.to_ascii_uppercase();
+    match &large[..] {
+        "CONNECT" | "TRACE" | "TRACK" => Method::Forbidden(said),
+        "DELETE" | "GET" | "HEAD" | "OPTIONS" | "POST" | "PUT" if large != said => {
+            Method::Is(Value::name(store.name(&large).0))
+        }
+        _ => Method::Is(given),
+    }
 }
 
 /// A header's value as it is sent, whose units are bytes.
