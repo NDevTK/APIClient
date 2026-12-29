@@ -671,10 +671,7 @@ impl<'s> Interpreter<'s> {
             return Key::Name(self.store.name(&crate::number::text(v)));
         }
         if text::is_text(v) {
-            return Key::of(
-                self.store,
-                self.store.intern(text::whole(self.store, mem, v)),
-            );
+            return Key::of(self.store, text::name(self.store, mem, v));
         }
         Key::Name(match operate::kind(v) {
             Kind::Undefined => Name::UNDEFINED,
