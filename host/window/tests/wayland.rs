@@ -1,5 +1,5 @@
 //! A window and its clipboard in a session of Wayland beside another program, which is a second connection here: what each puts there the other
-//! has, form by form, and one that stops half way brings nothing. The compositor is a sway without a screen that this starts. Where there is
+//! has, form by form, and one that stops half way brings nothing; and the files that a person drags out of that program. The compositor is a sway without a screen that this starts. Where there is
 //! none it says so, and fails on GitHub's runners. Linux alone.
 
 #[cfg(not(target_os = "linux"))]
@@ -15,19 +15,25 @@ mod linux {
     use std::fs::{self, File};
     use std::io::{Read, Write};
     use std::os::fd::{AsFd, OwnedFd};
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::process::{Command, ExitCode, Stdio};
-    use std::sync::mpsc::channel;
+    use std::sync::mpsc::{Receiver, channel};
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
     use apiclient_window::clipboard::{self, Contents, Markup, Picture, Selection};
     use apiclient_window::{Cursor, CursorIcon, Display, Input, Part, Shell, Spec, run};
     use wayland_client::globals::{GlobalListContents, registry_queue_init};
-    use wayland_client::protocol::{wl_pointer, wl_registry, wl_seat};
-    use wayland_client::{
-        Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop, event_created_child,
+    use wayland_client::protocol::wl_data_device_manager::DndAction;
+    use wayland_client::protocol::{
+        wl_buffer, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer,
+        wl_data_source, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
     };
+    use wayland_client::{
+        Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop,
+        event_created_child,
+    };
+    use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
     use wayland_protocols_wlr::data_control::v1::client::{
         zwlr_data_control_device_v1 as device, zwlr_data_control_manager_v1 as manager,
         zwlr_data_control_offer_v1 as offer, zwlr_data_control_source_v1 as source,
@@ -90,14 +96,28 @@ mod linux {
         }
     }
 
-    /// A white window, which says that it was pressed.
-    struct White(std::sync::mpsc::Sender<bool>);
+    #[derive(Debug, PartialEq)]
+    enum Said {
+        Painted,
+        Pressed,
+        Files(Vec<PathBuf>),
+        Moved(f64, f64),
+        Falls,
+    }
+
+    /// A white window, which says what it hears.
+    struct White(std::sync::mpsc::Sender<Said>);
 
     impl Shell for White {
         fn input(&mut self, input: Input) -> bool {
-            if matches!(input, Input::PointerButton { pressed: true, .. }) {
-                self.0.send(true).expect("the test waits");
-            }
+            let said = match input {
+                Input::PointerButton { pressed: true, .. } => Said::Pressed,
+                Input::Files(files) => Said::Files(files),
+                Input::PointerMoved { x, y, .. } => Said::Moved(x, y),
+                Input::Falls => Said::Falls,
+                _ => return false,
+            };
+            self.0.send(said).expect("the test waits");
             false
         }
 
@@ -111,7 +131,7 @@ mod linux {
 
         fn paint(&mut self, target: &mut [u32], _: u32, _: u32, _: bool) -> Vec<Part> {
             target.fill(0x00FF_FFFF);
-            self.0.send(false).expect("the test waits");
+            self.0.send(Said::Painted).expect("the test waits");
             Vec::new()
         }
 
@@ -130,6 +150,10 @@ mod linux {
     #[derive(Default)]
     struct Other {
         offers: [Option<offer::ZwlrDataControlOfferV1>; 2],
+        /// Of its window: that it may be drawn, the number of a press on it, and that what was dragged from it was taken.
+        is_configured: bool,
+        pressed: Option<u32>,
+        is_finished: bool,
     }
 
     /// The forms of one, and what they are in a source. One that stalls sends the half of each and keeps the pipe.
@@ -186,6 +210,29 @@ mod linux {
                 self.pointer.button(2, 0x110, state);
                 self.pointer.frame();
                 self.hears();
+            }
+        }
+
+        /// The pointer goes to half the height of the screen, so many hundredths across.
+        fn moves(&mut self, across: u32) {
+            self.pointer.motion_absolute(1, across, 50, 100, 100);
+            self.pointer.frame();
+            self.hears();
+        }
+
+        fn button(&mut self, state: wl_pointer::ButtonState) {
+            self.pointer.button(2, 0x110, state);
+            self.pointer.frame();
+            self.hears();
+        }
+
+        /// The first thing that the window says of which `is` holds, while this program answers.
+        fn until(&mut self, said: &Receiver<Said>, is: impl Fn(&Said) -> bool) -> Said {
+            loop {
+                match said.recv_timeout(Duration::from_millis(5)) {
+                    Ok(of) if is(&of) => return of,
+                    _ => self.hears(),
+                }
             }
         }
 
@@ -263,11 +310,11 @@ mod linux {
         });
     }
 
-    fn tries(said: &std::sync::mpsc::Receiver<bool>) {
+    fn tries(said: &Receiver<Said>) {
         let on = Selection::Clipboard;
         let mut other = Program::new();
-        assert!(!said.recv().expect("it is painted"));
-        while !said.try_iter().any(|is_press| is_press) {
+        assert_eq!(said.recv(), Ok(Said::Painted));
+        while !said.try_iter().any(|of| of == Said::Pressed) {
             other.presses();
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -347,6 +394,85 @@ mod linux {
         other.gives(on, vec![("UTF8_STRING", b"theirs".to_vec())], false);
         assert_eq!(other.is_read(on).text.as_deref(), Some("theirs"));
         println!("the text that is selected goes both ways");
+        drags(&mut other, said);
+    }
+
+    /// The other program has a window too, which the compositor puts beside the first, and the person drags files from there.
+    fn drags(other: &mut Program, said: &Receiver<Said>) {
+        let handle = other.queue.handle();
+        let (globals, _) = registry_queue_init::<Other>(&other.connection).expect("its globals");
+        let compositor: wl_compositor::WlCompositor =
+            globals.bind(&handle, 4..=4, ()).expect("a compositor");
+        let shell: xdg_wm_base::XdgWmBase = globals.bind(&handle, 1..=1, ()).expect("a shell");
+        let shm: wl_shm::WlShm = globals.bind(&handle, 1..=1, ()).expect("memory");
+        let seat: wl_seat::WlSeat = globals.bind(&handle, 1..=1, ()).expect("a seat");
+        let _pointer = seat.get_pointer(&handle, ());
+        let devices: wl_data_device_manager::WlDataDeviceManager =
+            globals.bind(&handle, 3..=3, ()).expect("it has it");
+        let device = devices.get_data_device(&seat, &handle, ());
+        let surface = compositor.create_surface(&handle, ());
+        let own = shell.get_xdg_surface(&surface, &handle, ());
+        let _toplevel = own.get_toplevel(&handle, ());
+        surface.commit();
+        while !other.other.is_configured {
+            other.hears();
+        }
+        // As large as the screen, of which its half shows a part.
+        const SIZE: [i32; 2] = [1280, 720];
+        const BYTES: i32 = SIZE[0] * SIZE[1] * 4;
+        let path = std::env::temp_dir().join(format!("wayland-{}-pixels", std::process::id()));
+        let pixels = vec![0xFF; BYTES as usize];
+        fs::write(&path, pixels).expect("a file");
+        let file = File::options().read(true).write(true).open(&path);
+        let file = file.expect("it is there");
+        fs::remove_file(&path).expect("it is ours");
+        let pool = shm.create_pool(file.as_fd(), BYTES, &handle, ());
+        let format = wl_shm::Format::Xrgb8888;
+        let buffer = pool.create_buffer(0, SIZE[0], SIZE[1], SIZE[0] * 4, format, &handle, ());
+        surface.attach(Some(&buffer), 0, 0);
+        surface.commit();
+        other.hears();
+
+        let list = b"file:///tmp/a%20b\r\nfile:///tmp/c\r\n".to_vec();
+        let gives = Gives {
+            all: vec![("text/uri-list", list)],
+            stalls: None,
+        };
+        let source = devices.create_data_source(&handle, Arc::new(gives));
+        source.offer("text/uri-list".to_owned());
+        source.set_actions(DndAction::Copy);
+        let by = Instant::now() + Duration::from_secs(10);
+        while other.other.pressed.is_none() {
+            assert!(Instant::now() < by, "its window is pressed");
+            other.moves(75);
+            other.button(wl_pointer::ButtonState::Pressed);
+            if other.other.pressed.is_none() {
+                other.button(wl_pointer::ButtonState::Released);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let serial = other.other.pressed.take().expect("just seen");
+        device.start_drag(Some(&source), &surface, None, serial);
+        other.hears();
+        let _ = said.try_iter().count();
+        other.moves(20);
+        let files = Said::Files(["/tmp/a b", "/tmp/c"].map(PathBuf::from).to_vec());
+        other.until(said, |of| *of == files);
+        let place = other.until(said, |of| matches!(of, Said::Moved(..)));
+        other.moves(25);
+        let further = other.until(said, |of| matches!(of, Said::Moved(..)));
+        let (Said::Moved(from, _), Said::Moved(to, _)) = (place, further) else {
+            unreachable!("just seen");
+        };
+        assert!(from > 0.0 && to > from, "{from} {to}");
+        other.button(wl_pointer::ButtonState::Released);
+        other.until(said, |of| *of == Said::Falls);
+        while !other.other.is_finished {
+            other.hears();
+        }
+        println!(
+            "files that are dragged out of another program come over the window and fall there"
+        );
     }
 
     impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Other {
@@ -429,6 +555,102 @@ mod linux {
         }
     }
 
+    impl Dispatch<wl_data_source::WlDataSource, Arc<Gives>> for Other {
+        fn event(
+            own: &mut Other,
+            _: &wl_data_source::WlDataSource,
+            event: wl_data_source::Event,
+            gives: &Arc<Gives>,
+            _: &Connection,
+            _: &QueueHandle<Other>,
+        ) {
+            match event {
+                wl_data_source::Event::Send { fd, .. } => {
+                    File::from(fd)
+                        .write_all(&gives.all[0].1)
+                        .expect("it is read");
+                }
+                wl_data_source::Event::DndFinished => own.is_finished = true,
+                _ => {}
+            }
+        }
+    }
+
+    impl Dispatch<wl_pointer::WlPointer, ()> for Other {
+        fn event(
+            own: &mut Other,
+            _: &wl_pointer::WlPointer,
+            event: wl_pointer::Event,
+            (): &(),
+            _: &Connection,
+            _: &QueueHandle<Other>,
+        ) {
+            if let wl_pointer::Event::Button {
+                serial,
+                state: WEnum::Value(wl_pointer::ButtonState::Pressed),
+                ..
+            } = event
+            {
+                own.pressed = Some(serial);
+            }
+        }
+    }
+
+    impl Dispatch<xdg_surface::XdgSurface, ()> for Other {
+        fn event(
+            own: &mut Other,
+            surface: &xdg_surface::XdgSurface,
+            event: xdg_surface::Event,
+            (): &(),
+            _: &Connection,
+            _: &QueueHandle<Other>,
+        ) {
+            if let xdg_surface::Event::Configure { serial } = event {
+                surface.ack_configure(serial);
+                own.is_configured = true;
+            }
+        }
+    }
+
+    impl Dispatch<xdg_wm_base::XdgWmBase, ()> for Other {
+        fn event(
+            _: &mut Other,
+            shell: &xdg_wm_base::XdgWmBase,
+            event: xdg_wm_base::Event,
+            (): &(),
+            _: &Connection,
+            _: &QueueHandle<Other>,
+        ) {
+            if let xdg_wm_base::Event::Ping { serial } = event {
+                shell.pong(serial);
+            }
+        }
+    }
+
+    impl Dispatch<wl_data_device::WlDataDevice, ()> for Other {
+        fn event(
+            _: &mut Other,
+            _: &wl_data_device::WlDataDevice,
+            _: wl_data_device::Event,
+            (): &(),
+            _: &Connection,
+            _: &QueueHandle<Other>,
+        ) {
+        }
+
+        event_created_child!(Other, wl_data_device::WlDataDevice, [
+            wl_data_device::EVT_DATA_OFFER_OPCODE => (wl_data_offer::WlDataOffer, ()),
+        ]);
+    }
+
+    delegate_noop!(Other: ignore wl_data_offer::WlDataOffer);
+    delegate_noop!(Other: ignore wl_data_device_manager::WlDataDeviceManager);
+    delegate_noop!(Other: ignore wl_compositor::WlCompositor);
+    delegate_noop!(Other: ignore wl_surface::WlSurface);
+    delegate_noop!(Other: ignore wl_shm::WlShm);
+    delegate_noop!(Other: ignore wl_shm_pool::WlShmPool);
+    delegate_noop!(Other: ignore wl_buffer::WlBuffer);
+    delegate_noop!(Other: ignore xdg_toplevel::XdgToplevel);
     delegate_noop!(Other: ignore wl_seat::WlSeat);
     delegate_noop!(Other: ignore manager::ZwlrDataControlManagerV1);
     delegate_noop!(Other: ignore pointers::ZwlrVirtualPointerManagerV1);

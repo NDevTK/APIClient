@@ -4,33 +4,61 @@
 //!
 //! As in Chrome 159 a drag that begins in a page goes to no document of another origin in the same tab: `DragSecurityInfo::IsValidDragTarget`.
 //!
-//! Residual. Not covered: a drag to another program, or from one. The next diff builds: the system's own drags in `host/window`, whose data come here as
-//! those of a page do. Absence shows as: a file that is dragged over the window, of which no page hears.
+//! Files that the person drags out of another program come over any document that the pointer is over. Of those it hears the media types while they are
+//! over it, and has the files themselves once they are let go there, and no others.
+//!
+//! Residual. Not covered: a drag to another program, and a text or a link from one. The next diff builds: the system's own drags in `host/window` in
+//! place of winit's, which knows files alone. Absence shows as: a link of a page that cannot be dropped on the desktop.
 
+use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use apiclient_messages::List;
-use apiclient_messages::visit::{Act, Dragged, Input, Place, Pointer, Stores};
+use apiclient_messages::visit::{Act, Dragged, Input, Keys, Place, Pointer, Stores, effect};
+use apiclient_messages::{List, Str};
 
 use super::pointing::Space;
 use super::{PageId, Root, Solving};
+use crate::download_name::kind_of;
 
 /// How often a drag that stands still is told again: kRepeatMouseMoveTimeout of Chromium's x11_drag_drop_client, where the person's system has no such.
 const AGAIN: Duration = Duration::from_millis(350);
 /// How long a page may take to say what the drag does over it once the button is let go.
 const ANSWERS: Duration = Duration::from_secs(1);
+const NO_KEYS: Keys = Keys {
+    alt: false,
+    control: false,
+    meta: false,
+    shift: false,
+};
+/// Where the pointer is while what the person drags is over no page of the tab.
+const NOWHERE: Place = Place(-1.0, -1.0);
+
+/// What began in a document of a tab.
+#[derive(Clone, Copy)]
+struct Source {
+    root: Root,
+    space: Space,
+}
 
 pub struct Drag {
-    /// The document that it began in, and the tab of that.
-    source: Root,
-    tab: Root,
-    space: Space,
+    /// None of files that come from another program.
+    source: Option<Source>,
     data: Dragged,
-    /// Where the pointer is, in the tab before the person.
+    files: Vec<PathBuf>,
+    /// The tab before the person, and where the pointer is in that.
+    tab: Root,
     at: Pointer,
-    /// The document that hears of it, and the last act that it was told of, until it answered that.
+    /// The document that hears of it, those around that in the tab, from the outermost on, and where the pointer is in it.
     over: Option<Root>,
-    asked: Option<u32>,
+    around: Vec<Root>,
+    there: [f64; 2],
+    /// Those that heard of what types it has.
+    knows: BTreeSet<Root>,
+    /// The pointer is over what is not to hear of it, and what was under it before is so still.
+    is_nowhere: bool,
+    /// The last act, the document that is to answer it, and the place that this is of in that.
+    asked: Option<(u32, Root, [f64; 2])>,
     /// The pointer went on since.
     is_behind: bool,
     /// What it does there.
@@ -38,6 +66,15 @@ pub struct Drag {
     told: Instant,
     /// When the button was let go.
     dropped: Option<Instant>,
+}
+
+/// Files that a document is to have, and the act that drops them there.
+pub struct Given {
+    pub root: Root,
+    pub files: Vec<PathBuf>,
+    data: Dragged,
+    pointer: Pointer,
+    at: [f64; 2],
 }
 
 /// The data without what they are.
@@ -54,6 +91,40 @@ fn types(of: &Dragged) -> Dragged {
 }
 
 impl Drag {
+    fn of(
+        source: Option<Source>,
+        (data, files): (Dragged, Vec<PathBuf>),
+        at: (Root, Pointer),
+    ) -> Drag {
+        Drag {
+            source,
+            data,
+            files,
+            tab: at.0,
+            at: at.1,
+            over: None,
+            around: Vec::new(),
+            there: [0.0; 2],
+            knows: BTreeSet::new(),
+            is_nowhere: false,
+            asked: None,
+            is_behind: false,
+            effect: 0,
+            told: Instant::now(),
+            dropped: None,
+        }
+    }
+
+    /// Whether it began in a page.
+    pub fn is_own(&self) -> bool {
+        self.source.is_some()
+    }
+
+    /// The document that it began in.
+    fn root(&self) -> Option<Root> {
+        self.source.as_ref().map(|of| of.root)
+    }
+
     pub fn effect(&self) -> u32 {
         self.effect
     }
@@ -77,25 +148,66 @@ impl Solving {
             self.drag_is_over(source, 0);
             return None;
         };
-        let now = Instant::now();
         let corner = held.space().out([0.0; 2]);
-        self.drag = Some(Drag {
-            source: own.expect("it holds the press"),
-            tab: held.tab(),
+        let source = Source {
+            root: own.expect("it holds the press"),
             space: held.space(),
-            data,
-            at,
-            over: None,
-            asked: None,
-            is_behind: false,
-            effect: 0,
-            told: now,
-            // The person may have let go before the page came to say it.
-            dropped: (buttons & 1 == 0).then_some(now),
-        });
+        };
+        let mut drag = Drag::of(Some(source), (data, Vec::new()), (held.tab(), at));
+        // The person may have let go before the page came to say it.
+        drag.dropped = (buttons & 1 == 0).then(Instant::now);
+        self.drag = Some(drag);
         self.held = None;
         self.goes_over();
         Some(corner)
+    }
+
+    /// The person has these files of theirs over a tab, from another program, or none any more.
+    pub fn carries(&mut self, tab: Root, mut files: Vec<PathBuf>) {
+        let is_other = self.drag.as_ref().is_some_and(|drag| drag.source.is_some());
+        if is_other {
+            return;
+        }
+        self.drag_ends();
+        if files.is_empty() {
+            return;
+        }
+        files.truncate(4096);
+        let kinds = files.iter().map(|file| {
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            Str::cut(kind_of(&name))
+        });
+        let data = Dragged {
+            texts: List::new(Vec::new()).expect("none"),
+            files: List::new(kinds.collect()).expect("so many were left"),
+            allowed: effect::EVERY,
+            is_dropped: false,
+        };
+        let keys = self
+            .last_pointer
+            .as_ref()
+            .map(|(pointer, _)| pointer.keys.clone());
+        let at = Pointer {
+            number: 0,
+            act: Act::Move,
+            at: NOWHERE,
+            moved: Place(0.0, 0.0),
+            screen: Place(0.0, 0.0),
+            buttons: 1,
+            keys: keys.unwrap_or(NO_KEYS),
+        };
+        self.drag = Some(Drag::of(None, (data, files), (tab, at)));
+    }
+
+    /// The person let go of the files.
+    pub fn lets_fall(&mut self) {
+        let Some(drag) = self.drag.as_mut().filter(|drag| drag.source.is_none()) else {
+            return;
+        };
+        drag.dropped = Some(Instant::now());
+        if drag.asked.is_none() {
+            self.drops();
+        }
     }
 
     pub fn dragged(&self) -> Option<&Drag> {
@@ -107,33 +219,44 @@ impl Solving {
         let Some(drag) = self.drag.as_mut() else {
             return false;
         };
-        if matches!(pointer.act, Act::Wheel { .. }) {
+        if matches!(pointer.act, Act::Wheel { .. }) || drag.dropped.is_some() {
             return true;
         }
-        let is_there = drag.dropped.is_none();
-        if is_there {
-            let is_let_go = matches!(pointer.act, Act::Release { button: 0, .. });
-            let was = (drag.tab, drag.at.at);
-            let act = Act::Move;
-            drag.tab = tab;
-            drag.at = Pointer {
-                act,
-                ..pointer.clone()
-            };
-            if is_let_go {
-                drag.dropped = Some(Instant::now());
+        let is_own = drag.source.is_some();
+        if !is_own && matches!(pointer.act, Act::Press { .. }) {
+            // The other program is through with it, and did not say so.
+            self.drag_ends();
+            return false;
+        }
+        // The browser's own page beside it takes nothing.
+        if !is_own && tab != drag.tab {
+            return true;
+        }
+        let is_let_go = is_own && matches!(pointer.act, Act::Release { button: 0, .. });
+        let mut new = Pointer {
+            act: Act::Move,
+            ..pointer.clone()
+        };
+        if !is_own {
+            // The other program has the pointer, and its button is down.
+            new.buttons = 1;
+            if matches!(pointer.act, Act::Leave) {
+                new.at = NOWHERE;
             }
-            match drag.asked {
-                // The document said by now what the drag does there.
-                None if is_let_go && was == (tab, pointer.at) => self.drops(),
-                None => self.goes_over(),
-                Some(_) => drag.is_behind |= was != (tab, pointer.at),
-            }
+        }
+        let is_same = (drag.tab, drag.at.at) == (tab, new.at);
+        (drag.tab, drag.at) = (tab, new);
+        drag.dropped = is_let_go.then(Instant::now);
+        match drag.asked {
+            // The document said by now what the drag does there.
+            None if is_let_go && is_same => self.drops(),
+            None => self.goes_over(),
+            Some(_) => drag.is_behind |= !is_same,
         }
         true
     }
 
-    /// The document that would hear of the drag where the pointer is, and where it is in that.
+    /// The outermost document that would hear of the drag where the pointer is, and where it is in that.
     fn under_drag(&self) -> Option<(Root, [f64; 2])> {
         let drag = self.drag.as_ref()?;
         let at = [drag.at.at.0, drag.at.at.1];
@@ -145,55 +268,131 @@ impl Solving {
             return None;
         }
         // In the tab of the source its own renderer alone hears of it.
-        if self.top_of(drag.source) != Some(drag.tab) || drag.source.0 == drag.tab.0 {
-            return Some((drag.tab, at));
+        match drag.source {
+            Some(Source { root, space }) if self.is_in_frame(drag) => {
+                let own = space.into(at);
+                is_in(root, own).then_some((root, own))
+            }
+            _ => Some((drag.tab, at)),
         }
-        let own = drag.space.into(at);
-        is_in(drag.source, own).then_some((drag.source, own))
+    }
+
+    /// Whether it began in a document that has a frame of the tab, which another renderer has.
+    fn is_in_frame(&self, drag: &Drag) -> bool {
+        let is_other = |root: &Root| root.0 != drag.tab.0 && self.top_of(*root) == Some(drag.tab);
+        drag.root().as_ref().is_some_and(is_other)
     }
 
     /// Tells the document under the pointer of the drag, and the one that it was over before that it is no more, or ends it.
     fn goes_over(&mut self) {
         let under = self.under_drag();
-        let is_hidden = self.is_over_another();
+        let is_nowhere = under.is_none()
+            && self
+                .drag
+                .as_ref()
+                .is_some_and(|drag| self.is_in_frame(drag));
         let Some(drag) = self.drag.as_mut() else {
             return;
         };
         drag.is_behind = false;
         drag.told = Instant::now();
-        let (over, pointer) = (drag.over, drag.at.clone());
-        // A frame of another renderer is over none, and what was under it before is so still.
-        if is_hidden && drag.dropped.is_none() {
-            return;
+        drag.is_nowhere = is_nowhere;
+        match under {
+            // One that is around the document that it is over says whether it is there still.
+            Some((root, at)) if drag.around.contains(&root) => self.asks(root, at),
+            Some((root, at)) => self.comes_over(root, at, Vec::new()),
+            None if is_nowhere => {}
+            None => self.goes_out(),
         }
-        if over != under.map(|of| of.0) {
-            drag.effect = 0;
-            drag.over = under.map(|of| of.0);
-            if let Some(over) = over {
-                self.leaves(over, &pointer);
-            }
-            if let Some((root, at)) = under {
-                let drag = self.drag.as_ref().expect("just seen");
-                let data = types(&drag.data);
-                self.tells_stores(vec![(root, Stores::Dragged { data })]);
-                self.acts(root, Act::Drag, &pointer, at);
-            }
-        }
-        let asked = under.and_then(|(root, at)| self.acts(root, Act::Drag, &pointer, at));
-        let drag = self.drag.as_mut().expect("just seen");
-        drag.asked = asked;
-        if asked.is_none() && drag.dropped.is_some() {
+        let is_through = |drag: &Drag| drag.asked.is_none() && drag.dropped.is_some();
+        if self.drag.as_ref().is_some_and(is_through) {
             self.drops();
         }
     }
 
-    /// Whether the pointer is over a frame of the tab that is not to hear of the drag: the document that it came from is in another one there.
-    fn is_over_another(&self) -> bool {
-        let Some(drag) = self.drag.as_ref() else {
-            return false;
+    /// It is over no document any more.
+    fn goes_out(&mut self) {
+        let Some(drag) = self.drag.as_mut() else {
+            return;
         };
-        let is_frame = self.top_of(drag.source) == Some(drag.tab) && drag.source.0 != drag.tab.0;
-        is_frame && self.under_drag().is_none()
+        (drag.effect, drag.asked) = (0, None);
+        drag.around.clear();
+        let pointer = drag.at.clone();
+        if let Some(over) = drag.over.take() {
+            self.leaves(over, &pointer);
+        }
+    }
+
+    /// The document has it from here on, within these.
+    fn comes_over(&mut self, root: Root, at: [f64; 2], around: Vec<Root>) {
+        if self
+            .drag
+            .as_ref()
+            .is_some_and(|drag| drag.over != Some(root))
+        {
+            self.goes_out();
+            let drag = self.drag.as_mut().expect("just seen");
+            (drag.over, drag.around) = (Some(root), around);
+            // It comes in by one act and is over it by the next, as Chrome has both.
+            self.asks(root, at);
+        }
+        self.asks(root, at);
+    }
+
+    /// Has the document say what the drag does at this place of it.
+    fn asks(&mut self, root: Root, at: [f64; 2]) {
+        let Some(drag) = self.drag.as_mut() else {
+            return;
+        };
+        let pointer = drag.at.clone();
+        if drag.over == Some(root) {
+            drag.there = at;
+        }
+        if drag.knows.insert(root) {
+            let data = types(&drag.data);
+            self.has_drag(root, data);
+        }
+        let asked = self.acts(root, Act::Drag, &pointer, at);
+        let drag = self.drag.as_mut().expect("just seen");
+        drag.asked = asked.map(|number| (number, root, at));
+    }
+
+    /// The document says that a frame of another renderer is there, which has this document: see `Did::Passes`.
+    pub(super) fn drag_passes(&mut self, (by, act): (Root, u32), (to, at): (Root, [f64; 2])) {
+        let Some(drag) = self.drag.as_ref() else {
+            return;
+        };
+        if drag.asked.is_none_or(|of| (of.0, of.1) != (act, by)) {
+            return;
+        }
+        // One that began in this tab goes to no document of another origin there.
+        let is_nowhere = drag
+            .root()
+            .is_some_and(|root| self.top_of(root) == Some(drag.tab));
+        let drag = self.drag.as_mut().expect("just seen");
+        drag.asked = None;
+        if is_nowhere {
+            drag.is_nowhere = true;
+            if drag.is_behind {
+                self.goes_over();
+            } else if drag.dropped.is_some() {
+                self.drops();
+            }
+        } else if drag.over == Some(to) || drag.around.contains(&to) {
+            self.asks(to, at);
+        } else {
+            let place = drag.around.iter().position(|root| *root == by);
+            let mut around = std::mem::take(&mut drag.around);
+            around.truncate(place.unwrap_or(around.len()));
+            around.push(by);
+            self.comes_over(to, at, around);
+        }
+    }
+
+    /// The stores of the document have this of the drag. Those of the solver never do: it is the person's own.
+    fn has_drag(&mut self, (page, document): Root, data: Dragged) {
+        let stores = Stores::Dragged { data };
+        self.does(page, |renderer, at| renderer.stores(document, at, &stores));
     }
 
     /// Gives a document an act of the drag. Its number, or none where nobody has it.
@@ -227,11 +426,18 @@ impl Solving {
         let Some(drag) = self.drag.as_mut() else {
             return;
         };
-        let is_its = drag.over.is_some_and(|over| over.0 == page) && drag.asked == Some(act);
-        if !is_its {
+        let its = drag.asked.filter(|of| (of.0, of.1.0) == (act, page));
+        let Some((_, root, at)) = its else {
             return;
-        }
+        };
         drag.asked = None;
+        if drag.over != Some(root) {
+            // It came out of the frame that it was over.
+            let place = drag.around.iter().position(|of| *of == root);
+            let mut around = std::mem::take(&mut drag.around);
+            around.truncate(place.unwrap_or(0));
+            return self.comes_over(root, at, around);
+        }
         // One of those that the source allows, and no more than one.
         let does = does & drag.data.allowed;
         drag.effect = if does.count_ones() == 1 { does } else { 0 };
@@ -244,43 +450,68 @@ impl Solving {
 
     /// The button was let go, and what is under the pointer said what that does.
     fn drops(&mut self) {
-        let under = self.under_drag();
         let Some(drag) = self.drag.take() else {
             return;
         };
         if let Some(over) = drag.over {
-            match under.filter(|(root, _)| *root == over && drag.effect != 0) {
-                Some((root, at)) => {
-                    let data = drag.data.clone();
-                    self.tells_stores(vec![(root, Stores::Dragged { data })]);
-                    let pointer = Pointer {
-                        buttons: 1,
-                        ..drag.at.clone()
-                    };
-                    self.acts(root, Act::Drop, &pointer, at);
+            if drag.effect == 0 || drag.is_nowhere {
+                self.leaves(over, &drag.at);
+            } else {
+                let data = Dragged {
+                    is_dropped: true,
+                    ..drag.data.clone()
+                };
+                let pointer = Pointer {
+                    buttons: 1,
+                    ..drag.at.clone()
+                };
+                self.falls = Some(Given {
+                    root: over,
+                    files: drag.files.clone(),
+                    data,
+                    pointer,
+                    at: drag.there,
+                });
+                if drag.files.is_empty() {
+                    let given = self.falls.take().expect("just made");
+                    self.falls_on(given);
                 }
-                None => self.leaves(over, &drag.at),
             }
         }
         self.is_dragged(drag);
     }
 
+    /// What fell with files, which the document is to have before `falls_on`, once `may` says so of its page.
+    pub fn falls(&mut self, may: impl Fn(PageId) -> bool) -> Option<Given> {
+        self.falls.take_if(|given| may(given.root.0))
+    }
+
+    /// The document has its files, if there are any, and what the person let go falls on it.
+    pub fn falls_on(&mut self, given: Given) {
+        self.has_drag(given.root, given.data);
+        self.acts(given.root, Act::Drop, &given.pointer, given.at);
+    }
+
     /// The source hears that the drag is over, and what is under the pointer hears of that again.
     fn is_dragged(&mut self, drag: Drag) {
-        let (page, document) = drag.source;
-        let [x, y] = drag.space.into([drag.at.at.0, drag.at.at.1]);
-        let pointer = Pointer {
-            buttons: 0,
-            at: Place(x, y),
-            ..drag.at.clone()
-        };
-        let effect = drag.effect;
-        self.tells(page, document, Input::DragEnds { pointer, effect });
-        let pointer = Pointer {
-            act: Act::Move,
-            ..drag.at
-        };
-        self.gives_person(drag.tab, Input::Pointer { pointer });
+        if let Some(Source { root, space }) = drag.source {
+            let [x, y] = space.into([drag.at.at.0, drag.at.at.1]);
+            let pointer = Pointer {
+                buttons: 0,
+                at: Place(x, y),
+                ..drag.at.clone()
+            };
+            let effect = if drag.is_nowhere { 0 } else { drag.effect };
+            self.tells(root.0, root.1, Input::DragEnds { pointer, effect });
+        }
+        if drag.at.at != NOWHERE {
+            let pointer = Pointer {
+                act: Act::Move,
+                buttons: 0,
+                ..drag.at
+            };
+            self.gives_person(drag.tab, Input::Pointer { pointer });
+        }
     }
 
     /// The document is told that what it says is dragged is not.
@@ -290,7 +521,7 @@ impl Solving {
         }
     }
 
-    /// The person gives it up, by Escape.
+    /// The person gives it up, by Escape or by taking it out of the window.
     pub fn drag_ends(&mut self) -> bool {
         let Some(mut drag) = self.drag.take() else {
             return false;
@@ -305,12 +536,18 @@ impl Solving {
 
     /// A page is gone, which a drag may have come from or be over.
     pub(super) fn drag_loses(&mut self, page: PageId) {
-        match self.drag.as_mut() {
-            Some(drag) if drag.source.0 == page => self.drag = None,
-            Some(drag) if drag.over.is_some_and(|over| over.0 == page) => {
-                (drag.over, drag.asked, drag.effect) = (None, None, 0);
-            }
-            _ => {}
+        let Some(drag) = self.drag.as_mut() else {
+            return;
+        };
+        if drag.root().is_some_and(|root| root.0 == page) {
+            self.drag = None;
+            return;
+        }
+        let is_its = |root: &Root| root.0 == page;
+        drag.knows.retain(|root| !is_its(root));
+        if drag.over.iter().chain(&drag.around).any(is_its) {
+            (drag.over, drag.asked, drag.effect) = (None, None, 0);
+            drag.around.clear();
         }
     }
 

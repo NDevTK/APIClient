@@ -16,7 +16,7 @@ use encoding::Encoding;
 use raster::image::Pixels;
 use renderer_solver::{
     Act, Aim, Area as Kind, Around, Asks, Became, Browser, Choice as Chosen, Copied as Copies,
-    Did as Done, Disposition as Stands, Edit, Entry, Flags, Framing, Happened, Hints,
+    Did as Done, Disposition as Stands, Edit, Entry, File, Flags, Framing, Happened, Hints,
     How as Entered, Inherited, Input, Keys, Left, Navigated, NavigationType, Noted, Permits,
     Permitted, Pointer, Says, Sender, Sent, Sizes as Lengths, Steps, Timing, Typed, Visit, Window,
     others,
@@ -533,8 +533,8 @@ pub fn posted(of: Posted) -> Input {
     })
 }
 
-/// What the stores of the document in this window have by another.
-pub fn stored(window: u32, stores: Stores) -> Input {
+/// What the stores of the document in this window have by another. `files` came for it.
+pub fn stored(window: u32, stores: Stores, files: &mut Vec<File>) -> Input {
     match stores {
         Stores::Cookies { all, written } => Input::Cookies {
             window,
@@ -562,7 +562,8 @@ pub fn stored(window: u32, stores: Stores) -> Input {
                 .map(|of| [of.kind.to_string(), of.text.to_string()])
                 .collect(),
             allowed: data.allowed & effect::EVERY,
-            has_files: data.has_files,
+            files: data.files.iter().map(|kind| kind.to_string()).collect(),
+            given: data.is_dropped.then(|| std::mem::take(files)),
         },
         Stores::Caches { change } => Input::Caches {
             window,
@@ -864,7 +865,7 @@ fn happened(of: Happened) -> Option<Did> {
         Happened::Fills(is_on) => Did::Fills { is_on },
         Happened::Drags {
             texts,
-            has_files,
+            files,
             allowed,
             area,
             at,
@@ -875,6 +876,7 @@ fn happened(of: Happened) -> Option<Did> {
                     text: Str::new(text)?,
                 })
             });
+            let files = files.into_iter().filter_map(Str::new).take(4096);
             let area = area.map(|[left, top, width, height]| Bounds {
                 left: left.round() as i32,
                 top: top.round() as i32,
@@ -885,8 +887,9 @@ fn happened(of: Happened) -> Option<Did> {
             Did::Drags {
                 data: Dragged {
                     texts: List::new(texts.take(64).collect()).expect("so many were taken"),
-                    has_files,
+                    files: List::new(files.collect()).expect("so many were taken"),
                     allowed,
+                    is_dropped: false,
                 },
                 area,
                 at: Place(at[0] - f64::from(corner[0]), at[1] - f64::from(corner[1])),

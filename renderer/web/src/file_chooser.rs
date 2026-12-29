@@ -74,7 +74,8 @@ pub fn chosen(
     });
 }
 
-fn file(interpreter: &mut Interpreter<'_>, mem: &mut Mem, of: &File) -> Value {
+/// The object of a file that who runs the page gave.
+pub fn file(interpreter: &mut Interpreter<'_>, mem: &mut Mem, of: &File) -> Value {
     let bytes = text::of_latin1(mem, &of.bytes);
     let kind = Value::name(interpreter.store.name(&of.kind).0);
     let name = text::of_str(mem, &of.name);

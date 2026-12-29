@@ -9,7 +9,7 @@ use crate::given::{Given, GivenText};
 use crate::member::{Built, NEW, attribute, does, web};
 use crate::platform;
 use crate::tasks;
-use renderer_heap::{Cells, List, Mem, Ref, Value, record};
+use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
@@ -86,10 +86,7 @@ record! {
         /// A place of `ALLOWED`, or `NO_DRAG`, and one of its first bits for `dropEffect`.
         allowed: u16,
         effect: u16,
-        gap: u32,
-        /// 1 where a drag that goes on has files, of which nothing else is known yet.
-        has_files: u32,
-        /// The "drag data store item list": of each a `Row` of its type and its data, a text or a File, and whether that is the clipboard's.
+        /// The "drag data store item list": of each a `Row` of its type and its data, a text, a File or `UNREAD`, and whether that is the clipboard's.
         entries: List<Value>,
         /// Its FileList.
         files: Value,
@@ -113,17 +110,16 @@ fn parts(mem: &Mem, entry: Value) -> [Value; 2] {
     [0, 1].map(|i| cells.get(mem, i).expect("an entry has two parts"))
 }
 
+/// The data of a file of a drag that goes on, of which nothing but the type is known.
+pub const UNREAD: Value = Value::TRUE;
+
 fn is_file(mem: &Mem, entry: Value) -> bool {
-    parts(mem, entry)[1].as_object().is_some()
+    let data = parts(mem, entry)[1];
+    data == UNREAD || data.as_object().is_some()
 }
 
 fn entries(mem: &Mem, r: Ref<Transfer>) -> Vec<Value> {
     mem.get(r).entries.iter(mem).collect()
-}
-
-fn files(mem: &Mem, r: Ref<Transfer>) -> Cells<Value> {
-    let state = platform::state(mem, mem.get(r).files.as_object().expect("made with it"));
-    *mem.get(Row::at(state)).cells
 }
 
 /// Gives the store other entries. Its FileList stays the same object, and its types are listed anew when they are asked for.
@@ -211,12 +207,12 @@ pub fn with(
     object
 }
 
-/// That of a drag, with a text of each of these types. `allowed`: what the source allows, or none for that of the source itself, which has not said.
+/// That of a drag, with these entries of a type and its data. `allowed`: what the source allows, or none for that of the source itself, which has not said.
 pub fn of_drag(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     mode: Mode,
-    texts: &[[Value; 2]],
+    given: &[[Value; 2]],
     allowed: Option<u32>,
 ) -> Ref<Object> {
     let object = make(interpreter, mem);
@@ -226,18 +222,12 @@ pub fn of_drag(
     new.allowed = allowed.map_or(UNSAID, |of| of as u16);
     new.effect = allowed.map_or(effect::NONE, by_itself) as u16;
     let mut all = Vec::new();
-    for pair in texts {
+    for pair in given {
         let row = List::default().extend(mem, *pair);
         all.push(Row::value(Row::of(mem, row)));
     }
     becomes(mem, r, &all);
     object
-}
-
-/// A drag that goes on has files too.
-pub fn has_files(mem: &mut Mem, object: Ref<Object>) {
-    let r = of(mem, object);
-    mem.edit(r).has_files = 1;
 }
 
 /// What a drag does over an element that takes it and says no effect: Blink's DefaultOperationForDrag.
@@ -273,13 +263,17 @@ pub fn turns(mem: &mut Mem, object: Ref<Object>, mode: Mode, effect: u32) {
     (new.mode, new.effect) = (mode as u16, effect as u16);
 }
 
-/// Each type of a text that it has, with the text, and whether it has a file.
-pub fn texts(mem: &Mem, object: Ref<Object>) -> (Vec<[Value; 2]>, bool) {
-    let all = entries(mem, of(mem, object));
-    let texts = all.iter().filter(|entry| !is_file(mem, **entry));
-    let texts: Vec<_> = texts.map(|entry| parts(mem, *entry)).collect();
-    let has_file = texts.len() < all.len();
-    (texts, has_file)
+/// Each type of a text that it has, with the text, and the type of each file.
+pub fn texts(mem: &Mem, object: Ref<Object>) -> (Vec<[Value; 2]>, Vec<Value>) {
+    let (mut texts, mut files) = (Vec::new(), Vec::new());
+    for entry in entries(mem, of(mem, object)) {
+        let own = parts(mem, entry);
+        match is_file(mem, entry) {
+            true => files.push(own[0]),
+            false => texts.push(own),
+        }
+    }
+    (texts, files)
 }
 
 /// The File that a picture of the clipboard is, as Blink's DataObjectItem::GetAsFile makes it.
@@ -414,11 +408,10 @@ pub const TRANSFER: &[Built] = &[
     does("types", |call| {
         let r = this(call);
         if call.mem.get(r).types == Value::HOLE {
-            let all = entries(call.mem, r).into_iter();
-            let texts = all.filter(|entry| !is_file(call.mem, *entry));
-            let mut types: Vec<Value> = texts.map(|entry| parts(call.mem, entry)[0]).collect();
-            let has_files = call.mem.get(r).has_files != 0;
-            if has_files || !files(call.mem, r).is_empty() {
+            let all = entries(call.mem, r);
+            let texts = all.iter().filter(|entry| !is_file(call.mem, **entry));
+            let mut types: Vec<Value> = texts.map(|entry| parts(call.mem, *entry)[0]).collect();
+            if types.len() < all.len() {
                 types.push(Value::name(call.store().name("Files").0));
             }
             let types = List::default().extend(call.mem, types);
@@ -553,9 +546,10 @@ fn entry(call: &Call<'_, '_>) -> Value {
 
 pub const ITEM: &[Built] = &[
     does("kind", |call| {
-        let word = match parts(call.mem, entry(call))[1] {
+        let entry = entry(call);
+        let word = match parts(call.mem, entry)[1] {
             Value::HOLE => "",
-            data if data.as_object().is_some() => "file",
+            _ if is_file(call.mem, entry) => "file",
             _ => "string",
         };
         Ok(Value::name(call.store().name(word).0))
