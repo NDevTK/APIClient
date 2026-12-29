@@ -5,14 +5,15 @@ use crate::markup::Gives;
 use crate::member::web;
 use crate::state::States;
 use crate::tree::Mode;
-use crate::{document, pace, tasks, tree, view, window};
+use crate::{activation, context_menu, document, pace, tasks, tree, view, window};
 use renderer_content::store::Name;
 use renderer_dom::attributes;
 use renderer_dom::node::{self, Node};
-use renderer_dom::{Kind, QName, Tree};
+use renderer_dom::{Kind, QName, Tree, pointed};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, B, Next, OWN, Step};
+use renderer_js::machine::{A, B, Early, Next, OWN, Step};
+use renderer_js::need;
 use renderer_js::object::{ObjectValue, Row};
 use renderer_js::text;
 
@@ -71,11 +72,18 @@ fn named(
     })
 }
 
-/// The edits in `A` are made, and then the element whose id is in `B` is brought into what is seen of the page.
+/// How many of the edits are made.
+const DONE: usize = OWN + 1;
+/// Where a link leads that the pointer is over, and how far its top is from the window's.
+const HELD: usize = OWN + 2;
+const TOP: usize = OWN + 3;
+/// The stage of `stays`, behind those of `fill`.
+const STAYS: i32 = 3;
+
+/// The edits in `A` are made, and then the element whose id is in `B` is brought into what is seen of the page. Where that names none, the link that
+/// the pointer is over stays there, whatever came or went above it: what the person is about to press is not another one then.
 pub fn fill(s: &mut Step<'_, '_>) -> Next {
     const NEW: usize = OWN;
-    /// How many are made.
-    const DONE: usize = OWN + 1;
     const PARSED: i32 = 1;
     const MADE: i32 = 2;
     let store = s.interpreter.store;
@@ -100,6 +108,9 @@ pub fn fill(s: &mut Step<'_, '_>) -> Next {
     };
     match s.stage() {
         0 => {
+            if s.at(TOP).as_number().is_none() {
+                need!(holds(s));
+            }
             let Some(of) = cell(s, OF) else {
                 return shows(s, body);
             };
@@ -136,6 +147,7 @@ pub fn fill(s: &mut Step<'_, '_>) -> Next {
             ];
             s.run(web(store).insert, given, NEW, MADE)
         }
+        STAYS => stays(s, body),
         _ => {
             s.set_number(DONE, done + 1.0);
             s.to(0)
@@ -143,11 +155,91 @@ pub fn fill(s: &mut Step<'_, '_>) -> Next {
     }
 }
 
+/// Keeps the link under the pointer, and where it is, or that there is none.
+fn holds(s: &mut Step<'_, '_>) -> Early<()> {
+    let document = window::document(s.interpreter, s.mem);
+    let over = pointed::over(s.mem, document).filter(|_| pointed::has_pointer(s.mem, document));
+    let to = over.and_then(|at| context_menu::link(s, at));
+    let top = match to.and_then(|to| linking(s, document::body(s.mem, document), to)) {
+        Some(link) => view::rect_of(s, link)?.map(|[_, top, ..]| top),
+        None => None,
+    };
+    s.set_number(TOP, top.unwrap_or(0.0));
+    s.set(HELD, to.filter(|_| top.is_some()).unwrap_or(Value::NULL));
+    if top.is_none() {
+        let body = document::body(s.mem, document);
+        attributes::remove(s.mem, body, style_name(s));
+    }
+    Ok(())
+}
+
+/// The first link in the body that leads there. One that was written anew is another element, and the same link to who reads it.
+fn linking(s: &mut Step<'_, '_>, body: Ref<Node>, to: Value) -> Option<Ref<Node>> {
+    let store = s.interpreter.store;
+    let to = text::whole(store, s.mem, to);
+    let mut count = 0;
+    let states = States { store, mem: s.mem };
+    let found = { states.tree(body).inspect(|_| count += 1) }.find(|r| {
+        let own = activation::link(store, s.mem, *r);
+        own.is_some_and(|own| text::whole(store, s.mem, own) == to)
+    });
+    s.work.charge(count);
+    found
+}
+
+/// How often `stays` may look: once where it scrolls, and again behind the room that it made for that.
+const LOOKS: f64 = 3.0;
+
+/// Scrolls the window by as much as the held link went, where it is there yet, `DONE` times by now. A list too short for that has as much room behind
+/// it, until the pointer is gone.
+fn stays(s: &mut Step<'_, '_>, body: Ref<Node>) -> Next {
+    let (to, looks) = (s.at(HELD), s.at(DONE).as_number().unwrap_or(0.0));
+    let link = match to == Value::NULL || looks >= LOOKS {
+        true => None,
+        false => linking(s, body, to),
+    };
+    let Some(link) = link else {
+        return Next::Return(Value::UNDEFINED);
+    };
+    let was = s.at(TOP).as_number().expect("`holds` has it");
+    let is = need!(view::rect_of(s, link)).map_or(was, |[_, top, ..]| top);
+    if (is - was).abs() < 0.5 {
+        return Next::Return(Value::UNDEFINED);
+    }
+    let [x, y] = need!(view::window_at(s));
+    let wanted = y + is - was;
+    need!(view::go_to(s, [x, wanted], "instant"));
+    let [_, came] = need!(view::window_at(s));
+    if wanted - came >= 0.5 {
+        let room = room(s, body) + (wanted - came).ceil();
+        let style = text::of_str(s.mem, &format!("{ROOM}{room}px"));
+        attributes::set(s.interpreter.store, s.mem, body, style_name(s), style);
+    }
+    s.set_number(DONE, looks + 1.0);
+    s.to(STAYS)
+}
+
+/// The style of the body while it has room behind it that nothing stands in.
+const ROOM: &str = "padding-bottom:";
+
+fn style_name(s: &Step<'_, '_>) -> QName {
+    QName::plain(s.interpreter.store.name("style"))
+}
+
+/// How much that is.
+fn room(s: &Step<'_, '_>, body: Ref<Node>) -> f64 {
+    let style = attributes::get(s.mem, body, style_name(s));
+    let style = style.map(|of| text::whole(s.interpreter.store, s.mem, of).to_string());
+    let side = style.and_then(|of| of.strip_prefix(ROOM)?.strip_suffix("px")?.parse().ok());
+    side.unwrap_or(0.0)
+}
+
 fn shows(s: &mut Step<'_, '_>, body: Ref<Node>) -> Next {
     let store = s.interpreter.store;
     let id = s.at(B);
     if text::len(store, s.mem, id) == 0 {
-        return Next::Return(Value::UNDEFINED);
+        s.set_number(DONE, 0.0);
+        return s.to(STAYS);
     }
     let mut count = 0;
     let states = States { store, mem: s.mem };
