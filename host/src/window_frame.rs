@@ -7,27 +7,27 @@
 
 use std::time::{Duration, Instant};
 
-use apiclient_window::Frames;
+pub use apiclient_window::FramePart as Part;
+use apiclient_window::{Buttons, Frames};
 
-/// How wide one of its buttons is, in logical pixels, and how wide all are.
-pub const BUTTON: f32 = 34.0;
-pub const BUTTONS: f32 = 3.0 * BUTTON + 4.0;
+/// How wide one of its buttons is and how high at the most, and how wide all are with what is free before them, in logical pixels. Those of Windows are
+/// `WindowFrameUtil`'s, with the pixel between them.
+pub fn button(of: Buttons) -> [f32; 2] {
+    match of {
+        Buttons::Own => [34.0, f32::INFINITY],
+        Buttons::Windows { .. } => [46.0, 29.0],
+    }
+}
+
+pub fn buttons(of: Buttons) -> f32 {
+    3.0 * button(of)[0] + 4.0
+}
 
 /// How far the pointer goes before it takes the window along (`View::GetHorizontalDragThreshold`), and until when and how near a second press belongs
 /// to the first (`ui::kDoubleClickTimeMs` and `MouseEvent::IsRepeatedClickEvent`).
 const FAR: f64 = 8.0;
 const TWICE: Duration = Duration::from_millis(500);
 const NEAR: f64 = 2.0;
-
-/// What of the frame is at a place.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Part {
-    Minimises,
-    Enlarges,
-    Closes,
-    /// What the window is taken by.
-    Grip,
-}
 
 /// What comes of an act on it.
 #[derive(Clone, Copy, Debug, PartialEq)]
