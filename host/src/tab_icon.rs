@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use apiclient_messages::Credentials;
+use apiclient_messages::visit::NavigationType;
 use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::egress_policy::{Actor, Body, Bytes, Driven, Pinned, Reach, Role};
 use fetch_metadata::{Destination, Mode};
@@ -96,6 +97,8 @@ pub fn request(address: &str, document: &DocumentRecord) -> FetchRequest {
         around: Arc::new([]),
         is_attack: false,
         keepalive: false,
+        by_worker: None,
+        how: NavigationType::Navigates,
     }
 }
 

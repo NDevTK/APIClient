@@ -83,7 +83,7 @@ impl Headers {
         Headers::new(mem, Guard::Immutable, list)
     }
 
-    fn guard(&self) -> Guard {
+    pub fn guard(&self) -> Guard {
         GUARDS[usize::from(self.guard)]
     }
 

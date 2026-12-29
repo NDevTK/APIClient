@@ -147,6 +147,7 @@ tasks! {
     FlushEnded,
     // Bodies, and iteration.
     BodyRead,
+    BodySends,
     BodyClosed,
     IterNext,
     IterCame,
@@ -553,6 +554,7 @@ impl Cx<'_, '_, '_> {
             Do::Flushed => self.flushed(transform::at(a), b),
             Do::FlushEnded => self.flush_ended(transform::at(a), b),
             Do::BodyRead => self.body_read(a),
+            Do::BodySends => self.body_sends(a),
             Do::BodyClosed => self.body_closed(a),
             Do::IterNext => self.iter_next(iterate::at(a), b),
             Do::IterCame => self.iter_came(iterate::at(a), b),
