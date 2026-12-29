@@ -25,6 +25,15 @@ public class Source : Form {
         Bounds = new Rectangle(to.X + 500, to.Y, 100, 100);
     }
 
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out Point p);
+    static void Says(string what) {
+        Point p; GetCursorPos(out p); StringBuilder s = new StringBuilder(100); IntPtr w = WindowFromPoint(p); GetWindowText(w, s, 100);
+        Console.Error.WriteLine("DBG " + what + " at " + p + " over " + w + " '" + s + "' foreground");
+    }
+    protected override void OnGiveFeedback(GiveFeedbackEventArgs e) { Says("feedback " + e.Effect); base.OnGiveFeedback(e); }
+    protected override void OnQueryContinueDrag(QueryContinueDragEventArgs e) { Says("query " + e.KeyState + " " + e.Action); base.OnQueryContinueDrag(e); }
     static void Goes(int x, int y) {
         SetCursorPos(x, y);
         mouse_event(MOVE, 1, 0, 0, IntPtr.Zero);
@@ -37,12 +46,14 @@ public class Source : Form {
         Thread hand = new Thread(() => {
             Thread.Sleep(500);
             Goes(from.X, from.Y);
+            Says("to press");
             mouse_event(DOWN, 0, 0, 0, IntPtr.Zero);
             Thread.Sleep(500);
             for (int at = 1; at <= 10; at++)
                 Goes(from.X + (to.X - from.X) * at / 10, from.Y + (to.Y - from.Y) * at / 10);
             for (int at = 1; at <= 10; at++)
                 Goes(to.X + at, to.Y);
+            Says("to let go");
             mouse_event(UP, 0, 0, 0, IntPtr.Zero);
         });
         hand.IsBackground = true;
@@ -57,6 +68,7 @@ public class Source : Form {
     }
 
     protected override void OnMouseDown(MouseEventArgs e) {
+        Says("pressed");
         DataObject data = new DataObject();
         data.SetData(DataFormats.UnicodeText, "\u00e9");
         data.SetData(DataFormats.Html, Html("<b>x</b>"));
