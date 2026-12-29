@@ -339,6 +339,7 @@ fn main() {
             let file = files.get(address).map(PathBuf::from);
             let in_directory = |of: &PathBuf| served(of, &origin, address);
             let file = file.or_else(|| directory.as_ref().and_then(in_directory));
+            let file = file.filter(|_| !(ask.marks.forced && ask.sent.destination == Destination::Script));
             let reply = |status, kind: &str, body| {
                 Answer::Reply(Reply {
                     status,
