@@ -78,6 +78,13 @@ async function takes(pointer, [left, top]) {
   return said;
 }
 
+/* Has the window in front take the layout with the dead keys. Chrome reads a layout at the first key that comes by it, and a dead key would be forgotten by that. */
+async function international(pointer) {
+  await pointer.layout(INTERNATIONAL);
+  for (const isDown of [true, false]) await pointer.key(KEY.Shift, isDown);
+  await says();
+}
+
 let text = '';
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^https?_proxy$/i.test(k)));
 const codes = [];
@@ -105,14 +112,14 @@ const c = await chromeWindow(args.chrome, [800, 420]);
 if (!IS_WINDOWS) await c.pointer.enters(KEY.q, DEAD);
 await c.send('Page.navigate', { url: `http://${origin}/` });
 await isReady();
-if (IS_WINDOWS) await c.pointer.layout(INTERNATIONAL);
+if (IS_WINDOWS) await international(c.pointer);
 const chrome = await takes(c.pointer, c.corner);
 await c.send('Page.navigate', { url: 'about:blank' });
 await says();
 const SIZE = [820, 560], { XMODIFIERS, ...bare } = env;
 const own = await withHost(['--window', `--window-size=${SIZE}`], { ...bare, ...c.pointer.env }, async () => {
   if (!await c.pointer.focus(...SIZE)) throw new Error(`the host has no window there: ${text.trim().split('\n').slice(-5).join('\n')}`);
-  if (IS_WINDOWS) await c.pointer.layout(INTERNATIONAL);
+  if (IS_WINDOWS) await international(c.pointer);
   await nap(500);
   // The side of a window of Windows is before its inner area.
   return takes(c.pointer, [IS_WINDOWS ? c.corner[0] : 0, TOP]);
@@ -129,7 +136,7 @@ for (const [name, of] of chrome) {
     if (has.some(is)) has.splice(has.findIndex(is), 1);
   }
   const at = of.findIndex((line, i) => line !== said[i]);
-  rows.push([`${name}: as Chrome's page hears it`, of.length > 0 && at < 0 && said.length === of.length, at < 0 ? `${said.length} lines of ${of.length}` : `Chrome ${of[at]}, host ${said[at]}`]);
+  rows.push([`${name}: as Chrome's page hears it`, of.length > 0 && at < 0 && said.length === of.length, at < 0 ? `${said.length} lines of ${of.length}` : `from line ${at} on\n    Chrome ${of.slice(at).join(' ')}\n    host ${said.slice(at).join(' ')}`]);
 }
 const hears = (what, is, had) => rows.push([what, is, JSON.stringify(had)?.slice(0, 300)]);
 await withHost(['--scripted-window', '-', `--window-size=${SIZE}`], env, async (host) => {

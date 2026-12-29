@@ -113,7 +113,7 @@ const DOCUMENTS = {
   offrame: `says("finds", () => [seen(opener), opener.parent === opener, opener.parent.opener, name]); addEventListener("load", () => done());`,
 };
 
-const HIGH = 40, names = Object.keys(STEPS).filter((name) => !args.only || args.only.split(',').includes(name));
+const HIGH = 24, names = Object.keys(STEPS).filter((name) => !args.only || args.only.split(',').includes(name));
 let said = new Map(), port;
 const filled = (text) => text.replaceAll('PORT', port);
 const PAGE = () => `<!doctype html><title>top</title><body style="margin:0">${names.map((name) => `<div id="${name}" style="height:${HIGH}px;width:300px"></div>`).join('')}<script>${COMMON}
@@ -142,7 +142,7 @@ const goes = async (click) => {
   await nap(1500);
   for (const [i, name] of names.entries()) {
     await nap(300);
-    await click(50, HIGH * i + 15);
+    await click(50, HIGH * i + 12);
     if (name === 'frame' && await heard('frame there')) { await nap(700); await click(60, 200); }
     if (!await heard(`${name} over`)) said.set(`${name} over`, [['it ended', 'no']]);
   }

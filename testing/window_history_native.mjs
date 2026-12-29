@@ -15,7 +15,7 @@ import { hostArguments, killsLate, report } from './host_session.mjs';
 import { BACK, FORWARD, TOP, click, command, go } from './window_places.mjs';
 
 const args = hostArguments('window_history_native.mjs', ['chrome', 'host'], ' [--only <case,case>]');
-const SIZE = [900, 600], SPOT = [600, 500];
+const SIZE = [900, 520], SPOT = [600, 440];
 /* Where Chrome 159 has its buttons in a window that begins at the corner of the screen, from where its page begins and from the upper edge. */
 const CHROME = { BACK: [23, 63], FORWARD: [57, 63] };
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));

@@ -12,6 +12,7 @@ use crate::explorer::{Explorer, Here, Waiting};
 use crate::fact::Learned;
 use crate::network::{Given, Requests};
 use crate::record::{Kind, Record};
+use crate::shared::Shared;
 use crate::sources::Source;
 use crate::stand::Stand;
 use crate::table::Table;
@@ -82,7 +83,7 @@ pub(crate) struct Recipe {
     begins: Requests,
     /// The page's numbers of the requests that had no answer yet when it came there.
     open: Vec<u32>,
-    acts: Vec<Act>,
+    acts: Shared<Act>,
     /// Those of the record's sources that are the text of a reply or its status, with the page's number of the request.
     replies: Vec<(u32, String)>,
     /// The request's number in its page, where the page's code asked for it, and what of its method and address are the page's own.

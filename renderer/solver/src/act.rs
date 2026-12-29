@@ -435,7 +435,8 @@ impl Explorer<'_> {
         way.due = vec![Act {
             at: self.moment(here),
             does: Does::Any(all.into()),
-        }];
+        }]
+        .into();
         let other = self.world.fork();
         let mine = self.world.switch(other);
         self.pages.waits_again(&mut self.world);

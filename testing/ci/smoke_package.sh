@@ -68,6 +68,7 @@ if [ -n "$exe" ]; then
 fi
 # What a person needs of a download: it starts, its sandbox holds and it shows a page. The steps behind this are tests of the browser.
 [ "$red" -ne 0 ] || touch "$(dirname "$out")/opens"
+[ "${RUNNER_OS:-}" != macOS ] || report_close
 # The entry of the desktop's menu: written, of the programs where they were unpacked, and gone again.
 in_menu() {
   export XDG_DATA_HOME="$2"

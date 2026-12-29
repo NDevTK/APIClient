@@ -23,6 +23,7 @@ mod protobuf;
 mod queue;
 pub mod record;
 mod recorder;
+mod shared;
 mod sources;
 mod stand;
 mod stands;
