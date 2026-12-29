@@ -82,6 +82,10 @@ impl Walks {
 
 /// The first function of each code that is wanted, in the order in which they were made, and how many records were looked at. `from`: of those
 /// made since the world gave this for `World::now`, or 0.
+///
+/// Residual. Not covered: an older object that has a new function as a member, whose `this` is undefined. The next diff builds: what a world wrote
+/// since a moment, known of it also once it was forked. Absence shows as: a method that a call puts on an object which stood before it and that
+/// throws at its first `this`.
 pub fn closures(
     world: &World,
     from: u64,
@@ -102,7 +106,11 @@ pub fn closures(
         }
     }
     let mut places: Numbered<Value, usize> = Numbered::default();
-    let mut looked = world.each_since::<Object>(from, &mut |r, object| {
+    let each = |show: &mut dyn FnMut(Ref<Object>, &Object)| match from {
+        0 => world.each::<Object>(show),
+        from => world.each_since::<Object>(from, show),
+    };
+    let mut looked = each(&mut |r, object| {
         // Residual. Not covered: the functions of a frame and of a worker. The next diff builds: a call in the realm and on the stack of the
         // agent whose function it is. Absence shows as: a worker's script of which nothing is called that it does not call itself.
         if !object.is(Class::Function) || object.has(flag::INNER) {
@@ -125,7 +133,7 @@ pub fn closures(
     let mem = &world.mem;
     // The first object under each other.
     let mut heirs: Numbered<u64, Ref<Object>> = Numbered::default();
-    looked += world.each_since::<Object>(from, &mut |r, object| {
+    looked += each(&mut |r, object| {
         if let Some(above) = object.prototype.some() {
             heirs.entry(above.number()).or_insert(r);
         }
