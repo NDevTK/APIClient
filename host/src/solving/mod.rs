@@ -404,8 +404,9 @@ pub type Root = (PageId, Document);
 struct Shown {
     /// None of one that a tab shows.
     around: Option<Around>,
-    /// See `Page::is_unstored`.
+    /// See `Page::is_unstored`, and whether a script of the page had such an answer: `Solving::is_let_go`.
     is_unstored: bool,
+    had_unstored: bool,
     /// The site of the outermost document of its tab.
     site: Site,
     /// The number of its window in its own renderer, and how large it was told that this is.
@@ -1341,6 +1342,7 @@ impl Solving {
             let shown = Shown {
                 around: None,
                 is_unstored: page.is_unstored,
+                had_unstored: false,
                 site: page.top_level_site,
                 window: Navigable::OWN,
                 sizes: page.opens.window.clone(),
@@ -1440,6 +1442,7 @@ impl Solving {
         let shown = Shown {
             around: None,
             is_unstored: false,
+            had_unstored: false,
             site: Site::of_origin(document.origin()),
             window,
             sizes: sizes.clone(),
@@ -1650,6 +1653,7 @@ impl Solving {
         let shown = Shown {
             around,
             is_unstored: page.is_unstored,
+            had_unstored: false,
             site: page.top_level_site.clone(),
             window: Navigable::OWN,
             sizes: page.opens.window.clone(),
@@ -2761,6 +2765,7 @@ impl Solving {
             let shown = Shown {
                 around: Some(around),
                 is_unstored: document.is_unstored,
+                had_unstored: false,
                 site: framed.top_level_site,
                 window: Navigable::OWN,
                 sizes,
@@ -3441,7 +3446,7 @@ impl Solving {
     /// The fetch for a request ended.
     /// The document that it brings the visit's renderer, where it is one.
     pub fn answered(&mut self, owed: Owed, outcome: Outcome, zone: &mut Zone<'_>) -> Option<Root> {
-        let Some(page) = self.pages.get_mut(&owed.who.page) else {
+        if !self.pages.contains_key(&owed.who.page) {
             if let Outcome::Response(Response {
                 stream: Some(stream),
                 ..
@@ -3450,7 +3455,22 @@ impl Solving {
                 zone.fetch.drop_stream(zone.net, stream);
             }
             return None;
+        }
+        let of = &owed.asked;
+        // Of `fetch()` and XMLHttpRequest.
+        let is_scripts = of.destination == Destination::None && !of.keepalive && !of.is_prefetch;
+        let is_unstored = owed.who.is_visits
+            && is_scripts
+            && matches!(&outcome, Outcome::Response(of) if crate::visit::is_unstored(&of.headers));
+        let document = (owed.who.page, of.document);
+        let top = match is_unstored {
+            true => self.top_of(document),
+            false => None,
         };
+        if let Some(top) = top {
+            self.had_unstored(top);
+        }
+        let page = self.pages.get_mut(&owed.who.page).expect("just seen");
         if owed.asked.wants != Wants::Whole {
             page.begins(owed, outcome, zone);
             return None;

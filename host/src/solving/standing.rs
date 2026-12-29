@@ -32,7 +32,7 @@ const EXTENDED: Duration = Duration::from_mins(5);
 /// How long one is there, and does nothing, for a page that the person may go back to: Chrome 159 keeps the page itself so long, with six of a tab at the
 /// most (back_forward_cache_impl.cc).
 ///
-/// Residual. Not covered: which pages Chrome does not keep but for one whose response says `no-store`, and the sixth of a tab. The next diff builds: such pages, as the session history has them.
+/// Residual. Not covered: which pages Chrome does not keep but for those of `is_let_go`, and the sixth of a tab. The next diff builds: such pages, as the session history has them.
 /// Absence shows as: a SharedWorker that the page of its origin finds after one that Chrome would have let go, as it was left.
 const KEPT: Duration = Duration::from_mins(10);
 
@@ -258,9 +258,37 @@ impl Solving {
             port,
             top: self
                 .top_of(of)
-                .filter(|(page, document)| !self.pages[page].roots[document].is_unstored)
+                .filter(|top| !self.is_let_go(*top))
                 .zip(self.tab_of(of)),
             until: None,
+        }
+    }
+
+    /// Whether Chrome 159 does not keep the page of this outermost document: its response says `no-store`, and so does that of a request which a script of
+    /// it made, or that of its icon (kJsNetworkRequestReceivedCacheControlNoStoreResource).
+    fn is_let_go(&self, (page, document): Root) -> bool {
+        let shown = self
+            .pages
+            .get(&page)
+            .and_then(|page| page.roots.get(&document));
+        shown.is_some_and(|of| of.is_unstored && of.had_unstored)
+    }
+
+    /// The page of this outermost document had an answer that says `no-store`.
+    pub fn had_unstored(&mut self, top: Root) {
+        let shown = self.pages.get_mut(&top.0);
+        if let Some(shown) = shown.and_then(|page| page.roots.get_mut(&top.1)) {
+            shown.had_unstored = true;
+        }
+        if self.is_let_go(top) {
+            let clients = self
+                .standing
+                .there
+                .iter_mut()
+                .flat_map(|of| &mut of.clients);
+            for of in clients.filter(|of| of.top.is_some_and(|(of, _)| of == top)) {
+                of.top = None;
+            }
         }
     }
 
