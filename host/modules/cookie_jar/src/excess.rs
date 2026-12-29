@@ -140,10 +140,11 @@ mod tests {
             .expect("it may");
     }
 
-    /// The names of those that a host has.
+    /// The names of those that a host has, which are used by that.
     fn names(jar: &mut Jar, host: &str, now: i64) -> Vec<String> {
         let of = Retrieval::NonHttp { same_site: true };
         let partition = Partition::default();
+        let _ = jar.cookie_string((uri(host), &partition), of, now);
         let names = jar
             .cookie_names((uri(host), &partition), of, now)
             .into_iter();
@@ -182,6 +183,7 @@ mod tests {
             path,
             ..uri("a.test")
         };
+        let _ = jar.cookie_string((there, &partition), of, 130);
         assert_eq!(jar.cookie_names((there, &partition), of, 130).len(), 180);
         sets(&mut jar, "a.test", "last=1", 131);
         let names = jar.cookie_names((there, &partition), of, 131);

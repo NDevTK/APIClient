@@ -130,14 +130,6 @@ impl Deref for OwnedHttpStream {
     }
 }
 
-impl Drop for OwnedHttpStream {
-    fn drop(&mut self) {
-        if !std::thread::panicking() {
-            self.0.destroy();
-        }
-    }
-}
-
 /// SpdyHttpStreamTest: the session over the case's SequencedSocketData. Dropping it runs TearDown: the loop runs
 /// until idle and the socket data is consumed, before the pool closes what is left.
 struct SpdyHttpStreamTest {

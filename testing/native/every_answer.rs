@@ -317,6 +317,7 @@ fn ask(
         destination: asked.destination,
         by: None,
         policy: chance.one(&[Policy::Unstated, Policy::NoReferrer, Policy::UnsafeUrl]),
+        referrer: None,
         is_prefetch: is_plain && chance.below(8) == 0,
         keepalive: chance.below(8) == 0,
         frame: asked.frame,

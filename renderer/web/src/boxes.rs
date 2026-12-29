@@ -453,6 +453,11 @@ impl Source for Sized<'_> {
     }
 
     fn pseudo(&mut self, element: Ref<Node>, pseudo: Pseudo) -> Option<Arc<Style>> {
+        // css-pseudo-4 §4.1 Generated Content Pseudo-elements: these are there by their `content` alone, which no element has without a rule.
+        let is_generated = matches!(pseudo, Pseudo::Before | Pseudo::After);
+        if is_generated && !self.styled.has_pseudo(element, pseudo) {
+            return None;
+        }
         let work = &mut Work::new(u32::MAX);
         match self.styled.style(self.answers, element, Some(pseudo), work) {
             Poll::Ready(style) => Some(style.laid()),
@@ -461,7 +466,7 @@ impl Source for Sized<'_> {
     }
 
     fn has_letter(&mut self, element: Ref<Node>) -> bool {
-        self.styled.has_letter(element)
+        self.styled.has_pseudo(element, Pseudo::FirstLetter)
     }
 
     fn has_line(&self, element: Ref<Node>) -> bool {
@@ -500,7 +505,15 @@ impl Source for Sized<'_> {
             true => image::shown_size(store, mem, element, self.image),
             false => None,
         };
-        if size.is_none() && mem.get(element).name() != QName::html(Name::IMG) {
+        let name = mem.get(element).name();
+        if size.is_none() && name == QName::html(Name::INPUT) {
+            return Natural {
+                shows: image::why_none(store, mem, element, self.image)
+                    .map_or(Pictured::Nothing, Pictured::Unbuilt),
+                ..Natural::default()
+            };
+        }
+        if size.is_none() && name != QName::html(Name::IMG) {
             return tree::natural(store, mem, element);
         }
         let size = size.unwrap_or_default().map(|side| side as f32);
@@ -508,7 +521,11 @@ impl Source for Sized<'_> {
         let Some((file, density)) = own else {
             return Natural::of(size.map(|side| Some(LayoutUnit::of(side))));
         };
-        let shows = Pictured::Image(file.name);
+        // That of a film, of which no picture is there: `ImageFile::of_answer`.
+        let shows = match file.name {
+            0 => Pictured::Unbuilt("a picture of a `video`"),
+            name => Pictured::Image(name),
+        };
         match file.sides {
             Some(sides) if size.contains(&0.0) || sides.size.contains(&None) => {
                 let of = |side: f32| LayoutUnit::of(side / density as f32);

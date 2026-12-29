@@ -410,11 +410,11 @@ impl Endpoint {
 pub mod tests {
     use super::*;
     use apiclient_view::body::Encoding;
-    use apiclient_view::endpoint::template_text;
+    use apiclient_view::endpoint::{Answerer, template_text};
 
     /// `x` added to `e`, one of the endpoints it was sent to.
     fn add(e: &mut Endpoint, x: Exchange, document: Option<usize>) -> bool {
-        let mut parts = read(&x, &Splits::none()).into_iter();
+        let mut parts = read(&x, &Splits::default()).into_iter();
         let part = parts.find(|p| p.key == e.row.key);
         let part = part.expect("an exchange of this endpoint");
         let new = Kept {
@@ -427,7 +427,7 @@ pub mod tests {
 
     /// The one endpoint `x` was sent to.
     pub fn key_of(x: &Exchange) -> GroupKey {
-        let mut parts = read(x, &Splits::none());
+        let mut parts = read(x, &Splits::default());
         assert_eq!(parts.len(), 1);
         parts.remove(0).key
     }
@@ -449,7 +449,7 @@ pub mod tests {
             cookies: Vec::new(),
             outcome: Outcome::Answered {
                 status: 200,
-                from_cache: false,
+                by: Answerer::Server,
                 mime: mime.to_owned(),
             },
         }
@@ -510,7 +510,7 @@ pub mod tests {
                 r#"[{{"operationName":"A","v":{a}}},{{"operationName":"B","v":{b}}},{{"operationName":"A","v":{b}}}]"#
             ))
         };
-        let parts = read(&batch(1, 2), &Splits::none());
+        let parts = read(&batch(1, 2), &Splits::default());
         assert_eq!(parts.len(), 2);
         assert_eq!((parts[0].beside, parts[1].beside), (1, 2));
         let mut e = Endpoint::new(parts[0].key.clone(), vec![]);

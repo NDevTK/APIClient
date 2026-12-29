@@ -148,6 +148,15 @@ fn is_open(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, source: V
     text::whole(store, mem, trusted) != text::whole(store, mem, source)
 }
 
+/// HTML §4.12.1.1 "prepare the script element" by the parser of a document that runs none: it is "already started" all the same, so that it
+/// runs nowhere that a page puts it later.
+pub fn passes(store: &Store, mem: &mut Mem, r: Ref<Node>) {
+    let has_text = child_text(store, mem, r).is_ok_and(|text| text::len(store, mem, text) > 0);
+    if (has_text || source_of(store, mem, r).is_some()) && sort_of(store, mem, r) != Sort::None {
+        mem.edit(r).set_flag(node_flag::STARTED, true);
+    }
+}
+
 /// "Prepare the script element", which is connected.
 ///
 /// Residual: speculation rules, which only say what may be loaded ahead, are passed over.

@@ -28,12 +28,13 @@ const KINDS: [&str; 4] = [
 ];
 
 /// The cells of a row of `Layers::screen_asks`: what it is, the element or the document, the promise or undefined, and whether it goes by a name
-/// with `webkit`.
+/// with `webkit`, and which it is of all those of the documents under one root, which are answered in this order.
 const WHAT: u32 = 0;
 const OF: u32 = 1;
 const PROMISE: u32 = 2;
 const IS_PREFIXED: u32 = 3;
-const CELLS: u32 = 4;
+const NUMBER: u32 = 4;
+const CELLS: u32 = 5;
 
 /// What an ask is: for the screen, to give it back, to go back to the element that had it before, which nobody else is asked for, and one for the
 /// screen that no act of a person is behind.
@@ -122,7 +123,24 @@ fn why_not(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> Option<&'s
     })
 }
 
-fn put(mem: &mut Mem, document: Ref<Node>, row: Row) {
+/// The document around this one and all others that this renderer has.
+fn root(mem: &Mem, document: Ref<Node>) -> Ref<Node> {
+    let around = |of: &Ref<Node>| container(mem, *of).map(|around| mem.get(around).owner());
+    let all = std::iter::successors(Some(document), around);
+    all.last().expect("the document itself")
+}
+
+fn put(mem: &mut Mem, document: Ref<Node>, [what, of, promise, is_prefixed]: [Value; 4]) {
+    let root = root(mem, document);
+    let count = &mut raised::edit_layers(mem, root).screen_count;
+    *count += 1;
+    let row: Row = [
+        what,
+        of,
+        promise,
+        is_prefixed,
+        Value::number(f64::from(*count)),
+    ];
     let asks = std::mem::take(&mut raised::edit_layers(mem, document).screen_asks);
     let asks = asks.extend(mem, row);
     raised::edit_layers(mem, document).screen_asks = asks;
@@ -130,7 +148,7 @@ fn put(mem: &mut Mem, document: Ref<Node>, row: Row) {
 
 fn first(mem: &Mem, document: Ref<Node>) -> Option<Row> {
     let asks = *raised::layers(mem, document)?.screen_asks;
-    let row = [WHAT, OF, PROMISE, IS_PREFIXED].map(|at| asks.get(mem, at));
+    let row = [WHAT, OF, PROMISE, IS_PREFIXED, NUMBER].map(|at| asks.get(mem, at));
     row[0].map(|_| row.map(|cell| cell.expect("a row is whole")))
 }
 
@@ -294,6 +312,18 @@ fn enters(
 
 /// The documents below one that have a fullscreen element, each behind the one around it.
 fn below(interpreter: &Interpreter<'_>, mem: &Mem, document: Ref<Node>) -> Vec<Ref<Node>> {
+    below_where(interpreter, mem, document, |of| {
+        !raised::full(mem, of).is_empty()
+    })
+}
+
+/// Those below one that are so and stand in one that is.
+fn below_where(
+    interpreter: &Interpreter<'_>,
+    mem: &Mem,
+    document: Ref<Node>,
+    is_so: impl Fn(Ref<Node>) -> bool,
+) -> Vec<Ref<Node>> {
     let mut found = Vec::new();
     let mut open = vec![document];
     while let Some(next) = open.pop() {
@@ -301,7 +331,7 @@ fn below(interpreter: &Interpreter<'_>, mem: &Mem, document: Ref<Node>) -> Vec<R
         let realms = frames.filter_map(|frame| frames::realm_here(mem, frame));
         let inner: Vec<_> = realms
             .map(|realm| mem.get(window::of_realm(mem, realm)).document)
-            .filter(|of| !raised::full(mem, *of).is_empty())
+            .filter(|of| is_so(*of))
             .collect();
         open.extend(inner.iter().rev());
         found.extend(inner);
@@ -376,9 +406,9 @@ pub fn answers(s: &mut Step<'_, '_>) -> Next {
         }
         _ => {}
     }
-    let asks = std::mem::take(&mut raised::edit_layers(s.mem, document).screen_asks);
-    let asks = asks.without_first(s.mem, CELLS);
-    raised::edit_layers(s.mem, document).screen_asks = asks;
+    let all = std::mem::take(&mut raised::edit_layers(s.mem, document).screen_asks);
+    let rest = all.without_first(s.mem, CELLS);
+    raised::edit_layers(s.mem, document).screen_asks = rest;
     if matches!(what, ENTERS | LEAVES) {
         s.set(A, Value::HOLE);
     }
@@ -388,8 +418,9 @@ pub fn answers(s: &mut Step<'_, '_>) -> Next {
             let of = (r, promise, is_prefixed);
             refuses(s.interpreter, s.mem, document, of, why);
             // Nobody has the screen that was given for it.
-            if answer == Value::TRUE && what == ENTERS && raised::full(s.mem, document).is_empty() {
-                asks_back(s.interpreter, s.mem);
+            let root = root(s.mem, document);
+            if answer == Value::TRUE && what == ENTERS && raised::full(s.mem, root).is_empty() {
+                asks(s.interpreter, s.mem, false);
             }
             return s.to(0);
         }
@@ -400,12 +431,6 @@ pub fn answers(s: &mut Step<'_, '_>) -> Next {
         s.interpreter.fulfil(s.mem, promise, Value::UNDEFINED);
     }
     s.to(0)
-}
-
-fn asks_back(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
-    if container(mem, window::document(interpreter, mem)).is_none() {
-        asks(interpreter, mem, false);
-    }
 }
 
 /// The next event of the document whose realm runs, and what it is fired at: §2 "run the fullscreen steps".
@@ -472,7 +497,20 @@ pub fn frame_fills(interpreter: &mut Interpreter<'_>, mem: &mut Mem, window: u32
     }
 }
 
-/// Who runs the page gave the document whose realm runs the screen, or takes it.
-pub fn is_answered(interpreter: &Interpreter<'_>, mem: &mut Mem, is_on: bool) {
-    goes_on(interpreter, mem, Value::boolean(is_on));
+/// Who runs the page gave the document whose realm runs the screen, or takes it: the answer to the one of the documents here that asked first.
+pub fn is_answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, is_on: bool) {
+    let document = window::document(interpreter, mem);
+    let inner = below_where(interpreter, mem, document, |_| true);
+    let waits = |of: Ref<Node>| {
+        let row = first(mem, of)?;
+        let what = row[WHAT as usize].as_int().expect("what it is");
+        let number = row[NUMBER as usize].as_number().expect("its number");
+        matches!(what, ENTERS | LEAVES).then_some((number as u32, of))
+    };
+    let all = [document].into_iter().chain(inner);
+    let asked = all.filter_map(waits).min_by_key(|(number, _)| *number);
+    let of = asked.map_or(document, |(_, of)| of);
+    frames::within_that_of(interpreter, mem, of, |interpreter, mem| {
+        goes_on(interpreter, mem, Value::boolean(is_on));
+    });
 }

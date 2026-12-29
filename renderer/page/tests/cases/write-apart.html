@@ -1,0 +1,37 @@
+<!DOCTYPE html><meta charset=utf-8><title>apart</title><script>/*print*/</script><body><script>
+/* Documents that no window shows, into which a page writes what comes to it in pieces, and takes the nodes out as they stand there. */
+var made = function (t) { return document.implementation.createHTMLDocument(t); };
+var shape = function (d) { return (d.doctype ? "!" : "") + (d.documentElement ? d.documentElement.outerHTML : "none"); };
+var tries = function (k, f) { try { print(k, f()); } catch (e) { print(k, e.name, e.message); } };
+var d = made("t"), heard = [], n = 0, old = d.body, late = [];
+["readystatechange", "DOMContentLoaded"].forEach(function (k) { d.addEventListener(k, function () { heard.push(k); }); });
+old.onclick = function () { n++; };
+tries("before", function () { return [d.readyState, d.compatMode, d.URL, shape(d)]; });
+tries("write", function () { return String(d.write("<div id=a>one")); });
+tries("at once", function () { return [d.readyState, d.compatMode, shape(d), d.getElementById("a").firstChild.data]; });
+tries("more", function () { d.write(" two<b>x</b>", "<i>y"); return shape(d); });
+tries("half a tag", function () { d.write("<sp"); var a = shape(d); d.write("an>z</span>&am"); var b = shape(d); d.write("p;"); return [a, b, shape(d)].join(" | "); });
+tries("old", function () { old.click(); return [n, old.isConnected, old.parentNode.localName, d.body === old]; });
+tries("moved away", function () { var a = d.getElementById("a"); document.body.append(a); d.write("behind"); var s = shape(d) + " " + a.outerHTML; a.remove(); return s; });
+tries("script", function () { window.ran = 0; d.write("<script>top.ran = 1<\/script><noscript><p>n</p></noscript>"); return [ran, shape(d)]; });
+tries("another", function () { var e = made(""); e.write("<body><script>top.ran = 2<\/script><noscript><p>n</p></noscript>"); var s = shape(e); document.body.append(e.querySelector("script")); return [ran, s]; });
+tries("close", function () { return [d.close(), d.readyState, shape(d)]; });
+print("heard", heard.join());
+tries("behind the end", function () { d.write("<!doctype html><title>new</title>x"); return [d.readyState, d.compatMode, d.title, shape(d)]; });
+tries("open", function () { return [d.open() === d, d.readyState, shape(d), d.childNodes.length]; });
+tries("open again", function () { d.writeln("a"); d.open(); return shape(d); });
+tries("open while it is", function () { d.write("<p>1"); var p = d.querySelector("p"); d.open(); d.write("<p>2"); return [shape(d), p.isConnected]; });
+tries("a window", function () { return d.open("about:blank", "_x", ""); });
+tries("parsed", function () { var p = new DOMParser().parseFromString("<p>q", "text/html"); p.write("<u>"); return [shape(p), p.readyState, p.URL === document.URL]; });
+["write", "open", "close"].forEach(function (k) { tries("xml " + k, function () { return new DOMParser().parseFromString("<a/>", "text/xml")[k]("a"); }); });
+tries("a table", function () { var h = made(""); h.write("<table><tr><td>c"); var r = shape(h); h.write("<td>d</table>e"); return r + " " + shape(h); });
+tries("nothing", function () { var e = made("k"); e.write(""); return [shape(e), e.readyState]; });
+tries("close alone", function () { var e = made("k"); e.close(); return [shape(e), e.readyState]; });
+tries("a picture", function () { var e = made("k"); e.write("<img src=nothing.png onerror='top.ran = 3'>"); return [e.images.length, e.images[0].complete]; });
+tries("a clone", function () { var c = made("k").cloneNode(true); c.write("<p>c"); return shape(c); });
+tries("much", function () { var e = made("k"); for (var i = 0; i < 40; i++) e.write("<p>" + "<b>t</b>".repeat(200)); e.close(); return [e.querySelectorAll("p").length, e.querySelectorAll("b").length]; });
+d.close(); d.addEventListener("DOMContentLoaded", function () { late.push("content", d.readyState); }); d.addEventListener("readystatechange", function () { late.push("ready", d.readyState); });
+var w = made("k"); w.write("x"); ["DOMContentLoaded", "readystatechange", "load"].forEach(function (k) { w.addEventListener(k, function () { late.push(k, w.readyState); }); }); w.close(); print("its end", late.join());
+var told = [], watched = made("k"); new MutationObserver(function (all) { all.forEach(function (r) { told.push(r.type + r.addedNodes.length + r.removedNodes.length); }); print("observed", told.join(), "later", late.join(), ran); }).observe(watched, { childList: true, subtree: true });
+watched.write("<p>1</p><p>2");
+</script></body>

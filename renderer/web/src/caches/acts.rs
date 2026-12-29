@@ -581,20 +581,25 @@ pub fn of_request(store: &Store, mem: &Mem, r: Ref<Request>) -> Option<Does> {
     })
 }
 
+/// What a response is to who runs the page.
+pub fn of_response(store: &Store, mem: &Mem, r: Ref<Response>) -> Of {
+    let of = mem.get(r);
+    match (of.by_request, of.by_entry) {
+        (0, 0) => Of::Made(body::head(store, mem, r)),
+        (0, entry) => Of::Entry(entry),
+        (request, _) => Of::Reply(request),
+    }
+}
+
 fn new(store: &Store, mem: &Mem, request: Ref<Request>, response: Ref<Response>) -> New {
     let text = |v| text::whole(store, mem, v).to_string();
     let of = mem.get(request);
     let (address, headers) = (text(of.address), Headers::all(store, mem, of.headers));
     let of = mem.get(response);
-    let head = body::head(store, mem, response);
     New {
         address,
         headers,
-        of: match (of.by_request, of.by_entry) {
-            (0, 0) => Of::Made(head),
-            (0, entry) => Of::Entry(entry),
-            (request, _) => Of::Reply(request),
-        },
+        of: of_response(store, mem, response),
         body: (of.body != Value::NULL).then(|| body::bytes(store, mem, of.body)),
     }
 }

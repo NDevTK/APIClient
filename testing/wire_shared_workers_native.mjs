@@ -4,20 +4,12 @@
 //
 //   node testing/wire_shared_workers_native.mjs --host <apiclient-host> --chrome <Chrome's binary>
 "use strict";
-import { spawn } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
-import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { removeProfile } from './chrome_launch.mjs';
-import { hostArguments, killsLate, report } from './host_session.mjs';
+import { hostArguments, report } from './host_session.mjs';
+import { pageOf, pagesBeside } from './pages_beside.mjs';
 
 const args = hostArguments('wire_shared_workers_native.mjs', ['host', 'chrome']);
 
-const HELPS = `const told = [], say = (...of) => told.push(of.join(' '));
-const at = (host, path) => 'http://' + host + '.localhost:' + location.port + path;
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-/* A worker that \`next\` gives what it says, one after the other, or that it failed. */
+const HELPS = `/* A worker that \`next\` gives what it says, one after the other, or that it failed. */
 const has = (url, options) => {
   const worker = new SharedWorker(url, options), heard = [], waits = [];
   const comes = (of) => waits.length ? waits.shift()(of) : heard.push(of);
@@ -108,75 +100,19 @@ const SCRIPTS = {
   'dependency.js': 'self.dependency = 1;',
 };
 
-/* What the pages said and the server was asked, as \`run\` has a browser at an address until all of them did. */
-async function told(run, isDone = async () => {}) {
-  const all = new Map(), asked = [];
-  let port, isOver = false;
-  const page = (name) => {
-    const next = ORDER[ORDER.indexOf(name) + 1];
-    return `<!doctype html><title>${name}</title><body><script>${HELPS}
-      (async () => { try { ${PAGES[name]} } catch (e) { say('threw', e.name, e.message); }
-        await fetch('/told', { method: 'POST', body: JSON.stringify([${JSON.stringify(name)}, told]) }); ${ORDER.includes(name) && next ? `location = '/${next}';` : ''} })();</script>`;
-  };
-  const server = createServer((req, res) => {
-    const url = new URL(req.url, 'http://x'), name = url.pathname.slice(1), of = req.headers;
-    const text = (kind, body, more = {}) => { res.writeHead(200, { 'content-type': kind, 'cache-control': 'no-store', ...more }); res.end(body); };
-    if (name === 'told') {
-      let body = '';
-      return void req.on('data', (part) => { body += part; }).on('end', () => {
-        const [who, said] = JSON.parse(body.replaceAll(port, 'PORT').replaceAll(/PORT\/[0-9a-f-]{36}/g, 'PORT/UUID'));
-        said.forEach((line, i) => all.set(`${who} ${i}`, line));
-        res.end();
-        isOver ||= who === ORDER.at(-1);
-      });
-    }
-    if (name !== 'favicon.ico') {
-      const said = ['sec-fetch-dest', 'sec-fetch-mode', 'sec-fetch-site', 'referer', 'origin', 'cookie', 'accept'].map((of_) => `${of_}=${of[of_] ?? '-'}`);
-      asked.push(`${req.method} ${of.host} ${req.url} ${said.join(' ')}`.replaceAll(port, 'PORT').replaceAll(/PORT\/[0-9a-f-]{36}/g, 'PORT/UUID'));
-    }
-    if (SCRIPTS[name]) return text('text/javascript', SCRIPTS[name]);
-    const cookies = ['lax=1; SameSite=Lax', 'strict=1; SameSite=Strict', 'plain=1'];
-    if (PAGES[name]) return text('text/html', page(name), { 'set-cookie': cookies, ...(name === 'policy' && { 'content-security-policy': "connect-src 'self'/told; worker-src 'self' blob:".replace("'self'/told", `http://a.localhost:${port}/told`) }) });
-    res.writeHead(name === 'api' ? 200 : 404);
-    return res.end();
-  });
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  port = String(server.address().port);
-  const profile = mkdtempSync(join(tmpdir(), 'shared-workers-'));
-  const browser = run(profile, `http://a.localhost:${port}/a`);
-  const ended = new Promise((r) => browser.on('close', (code, signal) => r(signal ?? String(code))));
-  for (const end = Date.now() + 60000; !isOver && browser.exitCode === null && Date.now() < end;) await new Promise((r) => setTimeout(r, 100));
-  await isDone(browser);
-  browser.kill('SIGTERM');
-  const late = killsLate(browser, 20000);
-  const end = await ended;
-  clearTimeout(late);
-  server.closeAllConnections();
-  server.close();
-  await removeProfile(profile);
-  return [all, asked.sort(), end];
-}
-
-const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^https?_proxy$/i.test(k)));
-const MAPS = 'MAP * 127.0.0.1';
-const [chrome, wanted] = await told((profile, address) => spawn(args.chrome, ['--headless', '--no-sandbox', '--no-first-run', '--no-proxy-server', '--disable-popup-blocking', `--user-data-dir=${profile}`, `--host-resolver-rules=${MAPS}`, address], { stdio: ['ignore', 'ignore', 'pipe'], env }));
-/* What the solver says, until it said nothing for a while. */
-let said = '';
-const isSolved = async () => { for (let n = -1, i = 0; n !== said.length && i < 12; i++) { n = said.length; await new Promise((r) => setTimeout(r, 4000)); } };
-const [ours, asked, end] = await told((profile, address) => spawn(args.host, ['--user-data-dir', profile, '--disable-popup-blocking', '--host-resolver-rules', MAPS, '--seed', address], { stdio: ['ignore', 'ignore', 'pipe'], env }).on('spawn', function () { this.stderr.on('data', (of) => { said += of; }); }), isSolved);
-const rows = [...new Set([...chrome.keys(), ...ours.keys()])].map((what) => {
-  const [want, got] = [chrome, ours].map((of) => of.get(what));
-  return [what, want === got, want === got ? want : `Chrome ${want}, host ${got}`];
-});
-/* Each request once more than the other has it. */
-const more = (a, b) => { const rest = [...b]; return a.filter((of) => { const i = rest.indexOf(of); if (i >= 0) rest.splice(i, 1); return i < 0; }); };
-rows.push(['Chrome said something', chrome.size > 20, `${chrome.size} lines, ${wanted.length} requests`]);
-for (const of of more(wanted, asked)) rows.push(['a request of Chrome\'s', false, of]);
-for (const of of more(asked, wanted)) rows.push(['a request that Chrome does not make', false, of]);
-const records = said.split('\n').filter((line) => line.startsWith('[host] @RECORD ')).map((line) => JSON.parse(line.slice(15)));
-const hidden = records.find((of) => of.resolved?.includes('/hidden?by=worker'));
+const answers = (name, { res, port, text }) => {
+  if (SCRIPTS[name]) return text('text/javascript', SCRIPTS[name]);
+  const cookies = ['lax=1; SameSite=Lax', 'strict=1; SameSite=Strict', 'plain=1'];
+  const policy = { 'content-security-policy': `connect-src http://a.localhost:${port}/told; worker-src 'self' blob:` };
+  const next = ORDER.includes(name) ? ORDER[ORDER.indexOf(name) + 1] : undefined;
+  if (PAGES[name]) return text('text/html', pageOf(name, PAGES[name], { helps: HELPS, next }), { 'set-cookie': cookies, ...(name === 'policy' && policy) });
+  res.writeHead(name === 'api' ? 200 : 404);
+  return res.end();
+};
+const headers = ['sec-fetch-dest', 'sec-fetch-mode', 'sec-fetch-site', 'referer', 'origin', 'cookie', 'accept'];
+/* What the solver is to say. */
+const HIDDEN = '/hidden?by=worker';
+const { rows, records } = await pagesBeside(args, { name: 'shared-workers', first: 'a', last: ORDER.at(-1), headers, answers, solves: HIDDEN }, 20);
+const hidden = records.find((of) => of.resolved?.includes(HIDDEN));
 rows.push(['the solver finds what the worker does by another name', hidden?.provenance === 'Derived', JSON.stringify(hidden ?? null)]);
-const broke = said.split('\n').filter((line) => /@(SOLVER|PAGE|WORKER|FRAME)GONE/.test(line));
-rows.push(['no renderer ended', broke.length === 0, broke.join(' ')]);
-rows.push(['the host ran to its end', end === '0', end]);
 report(rows);

@@ -59,8 +59,12 @@ one goes on when another is closed and the session ends with the last. `testing/
 off its strip and into that of another window, and looks that its page goes on as it stood. It begins with no address, as the desktop's menu starts it.
 `testing/window_frame_native.mjs` has a window that the system draws no frame for, whose buttons and strip the person uses.
 `testing/window_marker_native.mjs` gives an origin a marker, and looks for it before its address, on its tab and in its popup, and before no other address.
+`testing/window_form_native.mjs` sends forms of an `https:` page by plain HTTP, and sees that the person is asked first.
 `testing/window_isolated_native.mjs` isolates a site and has others open it, frame it, ask it and hold its window in each way there is, and the site lead out and be
 come back to; each row has the same act without the isolation beside it, where it does reach the site.
+`testing/window_cookies_native.mjs` has two tabs of one site read what the other set, ends the process that has the cookies, and starts the browser again. Then the person takes away what the site keeps, and
+the next request, the open page and the next start find nothing.
+`testing/window_drags_native.mjs` drags elements, links and texts in a page and its frame, and files from outside, beside Chrome's window, and compares what each document hears.
 `testing/window_full_screen_native.mjs` has elements of a page, and of one in its frames, take the whole screen, and looks at who gets it, what the browser
 says over it and what ends it.
 
@@ -117,8 +121,11 @@ way, `window_lines_native` the browser's own lines with texts that a renderer dr
 `wire_partitioned_native` compares which cookies a page has under which others.
 `wire_mixed_native` compares what an `https:` page and its frames ask plain HTTP for.
 `wire_strict_native` compares which hosts are never asked by plain HTTP.
+`wire_clear_site_data_native` compares what a server has the browser take away of its site.
 `wire_caches_native` compares what a page has kept in its caches, in frames and once the browser was started again, and `wire_shared_workers_native` the
-workers that several documents have together, with a solver beside them that asks the server nothing.
+workers that several documents have together, with a solver beside them that asks the server nothing. `wire_service_workers_native` compares what a page hears of
+its service workers, what these answer, post and ask for, `wire_workers_kept_native` what the profile has of them once the browser was killed or closed in
+the middle of their work, and `wire_worker_policies_native` what each kind of worker may ask for by its own embedder policy.
 `testing/ci/wire_beside_chrome.sh` runs all of these but those of the window, as `programs.yml` does for each landing on main, and for a lane's revision by
 `node tools/ghtest.mjs <rev> --lane <name> --chrome`.
 
@@ -149,6 +156,18 @@ node testing/sites.mjs out <results> --chrome /opt/chrome-for-testing-<version>/
 ```
 
 `testing/usecounters.mjs` ranks what is not built by Chrome's use counters.
+
+## What the main thread of a page costs
+
+`testing/heard.mjs` keeps all that the renderer of a visit hears in the host's window until the page rests: each message, and each look at the clock.
+`heard_renderer --again <file>` runs that visit by itself, with no host, no sandbox and nothing by chance, so valgrind counts its instructions, and two builds
+are compared by one number that no load of the machine moves. The file has the pages of who serves them, so it stays out of the repository.
+
+```
+cargo build --release -p apiclient-renderer-process --example heard_renderer
+node testing/heard.mjs out target/release/examples/heard_renderer <file> https://example.com/
+valgrind --tool=callgrind target/release/examples/heard_renderer --again <file>
+```
 
 ## Published apps, against what their servers state
 

@@ -53,6 +53,7 @@ pub use renderer_web::request::{Comes, Ends};
 pub use renderer_web::root::{Around, Flags, Inherited};
 use renderer_web::script::{self, Prepared, Prepares};
 pub use renderer_web::search_params::name_in;
+pub use renderer_web::service_workers;
 pub use renderer_web::shared_worker;
 use renderer_web::sheets::{self, Beside};
 pub use renderer_web::simple_dialog::Kind as Asks;
@@ -62,9 +63,9 @@ pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
 use renderer_web::uncalled;
 pub use renderer_web::visit::{
-    Act, Bounds, Browser, Changed, Clip, Copied, Entry, File, Framing, Goes, Happened, Hints, How,
-    Key, Keys, Load, Navigated, NavigationType, Noted, Permits, Permitted, Pointer, Sizes,
-    TextPiece, Timing, Visit, Window,
+    Act, Bounds, Browser, Carried, Changed, Clip, Copied, Entry, File, Framing, Goes, Happened,
+    Hints, How, Key, Keys, Load, Navigated, NavigationType, Noted, Permits, Permitted, Pointer,
+    Sizes, TextPiece, Timing, Visit, Window,
 };
 pub use renderer_web::web_socket::Heard;
 use renderer_web::{
@@ -313,6 +314,8 @@ pub enum Answer {
     Media(Option<([u32; 2], f64)>),
     /// What came of what the page does to its caches.
     Kept(caches::Done),
+    /// The same of its service workers.
+    Served(service_workers::Done),
     /// The document of a frame is in another renderer, or one there is loaded.
     Elsewhere,
     /// Nothing, or not what was asked for.
@@ -403,6 +406,9 @@ impl<'s> Pages<'s> {
         self.stands(world, path, top);
         if let Some(stands) = &visit.stands {
             shared_worker::stands(&mut self.interpreter, &mut world.mem, stands);
+        }
+        if let Some(runs) = visit.runs {
+            service_workers::scope::stands(&mut self.interpreter, &mut world.mem, runs);
         }
     }
 
@@ -999,6 +1005,10 @@ impl<'s> Pages<'s> {
             Answer::Elsewhere => Value::TRUE,
             Answer::Kept(done) => {
                 request::kept(&mut self.interpreter, mem, id, &done);
+                return Pages::has_news(world);
+            }
+            Answer::Served(done) => {
+                request::served(&mut self.interpreter, mem, id, &done);
                 return Pages::has_news(world);
             }
         };

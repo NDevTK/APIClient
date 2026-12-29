@@ -1,9 +1,6 @@
 //! HTML §12 Web storage as the zone keeps it: the local storage of each origin, and the session storage that each has in a tab (§12.2.3 The
 //! localStorage getter, §12.2.2 The sessionStorage getter). A page finds what stands here as it opens and says what it wrote; which
-//! origin's it is, the zone's record of the page says.
-//!
-//! Residual. Not covered: the profile, so what a page left is gone with the session, as persistent cookies are (profile.rs). The
-//! next diff keeps both there. Absence shows as a page that greets the person as a new one at each start, where Chrome's does not.
+//! origin's it is, the zone's record of the page says. The local ones stand in the profile too (local_storage.rs).
 
 use std::collections::BTreeMap;
 
@@ -45,25 +42,41 @@ impl StorageAreas {
         List::new(all.take(1 << 20).collect()).expect("no more were taken")
     }
 
-    /// A page of the origin wrote an item, took it away where there is no value, or took all away where there is no key.
-    pub fn stored(&mut self, origin: &str, (key, value): (Option<&str>, Option<&str>)) {
+    /// Each item of an origin with its value, in the order of their keys.
+    pub fn each(&self, origin: &str) -> impl Iterator<Item = (&str, &str)> {
+        let items = self.all.get(origin).into_iter().flat_map(|of| &of.of);
+        items.map(|(key, value)| (&key[..], &value[..]))
+    }
+
+    pub fn item(&self, origin: &str, key: &str) -> Option<&str> {
+        self.all.get(origin)?.of.get(key).map(|value| &value[..])
+    }
+
+    /// All goes that the origins have of which this is true.
+    pub fn removes(&mut self, is_its: &dyn Fn(&str) -> bool) {
+        self.all.retain(|origin, _| !is_its(origin));
+    }
+
+    /// A page of the origin wrote an item, took it away where there is no value, or took all away where there is no key. Whether it stands.
+    pub fn stored(&mut self, origin: &str, (key, value): (Option<&str>, Option<&str>)) -> bool {
         let all = &mut self.all;
         let Some(key) = key else {
             all.remove(origin);
-            return;
+            return true;
         };
         let items = all.entry(origin.to_owned()).or_default();
         let is = value.map_or(0, |value| units(key) + units(value));
         let was = items.of.get(key).map_or(0, |was| units(key) + units(was));
         let size = items.size - was + is;
         if size > MOST {
-            return;
+            return false;
         }
         items.size = size;
         match value {
             Some(value) => items.of.insert(key.to_owned(), value.to_owned()),
             None => items.of.remove(key),
         };
+        true
     }
 }
 

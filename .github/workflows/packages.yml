@@ -1,7 +1,7 @@
 # The browser as a person downloads it, for Linux, Windows and macOS: built, opened on a system of its own, and made the newest release
 # (testing/ci/release.mjs). Once a night after a change to what is shipped. By hand it does the same for any revision, and releases only
-# one that main holds. macOS is not tested: one Mac builds its package and looks that it starts, holds its sandbox and shows a page, which is what a package
-# has to do to be put there; where none is had, the one that was there last stays.
+# one that main holds. Macs are few, so there one does it all, with the tests of its sandbox behind the package; where none is had, the package of macOS that
+# was there last stays.
 name: packages
 run-name: "packages ${{ inputs.ref || github.sha }}"
 
@@ -165,7 +165,7 @@ jobs:
           compression-level: 0
           retention-days: 5
 
-  # The package of macOS: built, and opened as README.md tells a person to.
+  # The package of macOS: built, opened as README.md tells a person to, and kept before the rest is tried.
   macos:
     needs: ask
     if: needs.ask.outputs.run == 'true'
@@ -210,6 +210,9 @@ jobs:
           name: screen-macos-arm64
           path: ${{ runner.temp }}/result/screen.png
           retention-days: 14
+      - name: What the sandbox refuses
+        if: "!cancelled()"
+        run: bash testing/ci/sandbox_checks.sh "$RUNNER_TEMP/result/sandbox.md"
       - name: What each said
         if: always()
         run: cat "$RUNNER_TEMP"/result/*.md | tee -a "$GITHUB_STEP_SUMMARY"

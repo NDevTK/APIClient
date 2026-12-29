@@ -15,7 +15,9 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use url::Url;
 
 use apiclient_check::dfail;
-use apiclient_messages::Credentials;
+use apiclient_messages::service_workers::Registration;
+use apiclient_messages::visit::NavigationType;
+use apiclient_messages::{Credentials, Redirect, Str};
 use apiclient_net::server_auth::{Challenged, ServerAuth};
 use apiclient_net::stream::FromStream;
 use apiclient_net::web_socket::{FromSocket, Open as OpenSocket};
@@ -27,16 +29,17 @@ use apiclient_net_stack::base::auth::{AuthChallengeInfo, AuthCredentials};
 use apiclient_net_stack::base::request_priority::RequestPriority;
 use apiclient_net_stack::json_object;
 use apiclient_sandbox::platform;
-use apiclient_view::endpoint::Outcome as ObservedOutcome;
+use apiclient_view::endpoint::{Answerer as By, Outcome as ObservedOutcome};
 use apiclient_zone::chrome_request::{
     CacheMode, Composed, Composition, PreflightComposition, SUBPROTOCOLS, WebSocketComposition,
     compose, compose_preflight, compose_websocket,
 };
+use apiclient_zone::clear_site_data;
 use apiclient_zone::cors::cors_check;
 use apiclient_zone::cors_preflight::{self, Asked, Matched, PreflightCache};
 use apiclient_zone::egress_policy::{
     ALL_SIGNALS, Actor, Admission, Answerer, Asker, Body, Bytes, Decision, DocRecord, Driven,
-    Facts, Pinned, Reach, Signal, Vector, Zone, method_is_safe, signal_name, signal_usable,
+    Facts, Pinned, Reach, Signal, Table, Vector, Zone, method_is_safe, signal_name, signal_usable,
     signal_value_name,
 };
 use apiclient_zone::egress_url::{NoAddress, origin_serialization, widenable};
@@ -49,18 +52,29 @@ use crate::answer_record::AnswerRecord;
 use crate::document_place::DocumentPlace;
 use crate::embedder_policy;
 use crate::fetch_timing::FetchTiming;
+use apiclient_sandbox::os_crypt::{Keys, NoKey};
+use apiclient_seal::profile_files::Standing;
+
 use crate::grant_store::GrantStore;
+use crate::history_store;
 use crate::isolation::{Isolation, Stopped, Travels, Way};
 use crate::opener_policy::{self, SentOn};
 use crate::site::{self, Site};
+use apiclient_cookies::{Carried, CookieStore};
+use apiclient_messages::cookies::{Partition, Place, Sent, Source};
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_origin_header, request_referrer};
-use cookie_jar::{Host, Jar, Partition, Place, Retrieval, Source, Uri};
 use csp::mixed_content::{self, Mixed};
 use csp::permissions::Policy as Permissions;
 use csp::sandbox::Flags;
 use fetch_metadata::{Destination, Mode, Origin, potentially_trustworthy};
 use http_cache::{Field, HttpCache, Key, Plan, Stale, Transaction};
 use request_headers::{has_unsafe_request_header, safelisted_method, unsafe_request_header_names};
+
+mod workers;
+
+pub use workers::{
+    BROWSERS, Brought, Navigation, News as WorkerNews, Reply as WorkerReply, headers_of, is_workers,
+};
 
 /// The zone's own record of a document it provisioned: its name, its URL, its origin and how it was reached.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -191,6 +205,12 @@ pub struct FetchRequest {
     pub keepalive: bool,
     /// Mixed Content §4.1: a picture, a sound or a video, but one of a source set.
     pub is_upgradeable: bool,
+    /// It sends a form, and the person is asked before that goes out in the clear from a page that came by `https:`.
+    pub asks_for_form: bool,
+    /// Fetch §2.2.5's "service-workers mode" is "all": one may answer it, which hears this redirect mode.
+    pub by_worker: Option<Redirect>,
+    /// Of a navigation, how it came to be.
+    pub how: NavigationType,
 }
 
 /// A reply: the final response, its URL list, its filtered type and computed MIME type.
@@ -220,6 +240,13 @@ pub struct Response {
     /// where the response varies by `Sec-Fetch-Site`, another value of that.
     pub is_for_own_site: bool,
     pub timing: Box<FetchTiming>,
+    /// The registration whose service worker serves the document or the worker that it brings, and the fetch that it came of: what the session adds.
+    pub served: Option<Box<Registration>>,
+    pub fetch: Option<FetchId>,
+    /// Whether a service worker answered. What it had of another origin has no header that the page may not read.
+    pub is_by_worker: bool,
+    /// Fetch §2.2.6 "request-includes-credentials".
+    pub is_credentialed: bool,
     /// How long the body was before its codings, or 0 of one that streams.
     ///
     /// Residual. Not covered: one that the HTTP cache had, of which this is the length behind them. The next diff builds: the length in
@@ -229,6 +256,8 @@ pub struct Response {
 
 /// How a fetch ended. `Declined` is the zone's own refusal, by the signal and its value; `NetworkError` is Fetch's network error, and
 /// `Lost` the one that the connection has the blame of and none of Fetch's rules.
+// One is there for a moment, so its size is nobody's room.
+#[allow(clippy::large_enum_variant)]
 pub enum Outcome {
     Declined(String),
     NetworkError {
@@ -238,6 +267,8 @@ pub enum Outcome {
         why: String,
     },
     /// A navigation that another site begins, to one that the person isolated: nothing was sent there.
+    /// Of a tab.
+    Form(Box<Held>),
     Walled(Box<Stopped>),
     /// The document of a frame that `mixed_content` blocks: Chrome 159 leaves the one there that was, as if there were no navigation.
     Mixed,
@@ -261,6 +292,16 @@ pub struct Paused {
     pub resumable: bool,
     /// The redirect's own response, whose body is not kept.
     pub response: Response,
+}
+
+/// A form that waits for the person's word: see `FetchRequest::asks_for_form`.
+pub struct Held(Fetch);
+
+impl Held {
+    /// Where it would go.
+    pub fn address(&self) -> &Url {
+        self.0.url_list.last().expect("a URL list is never empty")
+    }
 }
 
 /// How a hop ends its fetch before a response: the zone's refusal, or Fetch's network error with whether the
@@ -313,8 +354,8 @@ fn is_within_another(f: &Fetch, current: &Url) -> bool {
     };
     let is_other = |site: Site| site != *top_level;
     // The document that has a frame go somewhere need not be one that the frame is in: testing/wire_frame_goes_native.mjs.
-    let is_frames = f.r.destination.is_navigation();
-    f.r.destination != Destination::Document
+    let is_frames = f.brings.is_navigation();
+    f.brings != Destination::Document
         && (client.is_cross_site
             || is_other(Site::of_url(current))
             || !is_frames && is_other(Site::of_origin(client.origin())))
@@ -375,14 +416,6 @@ pub fn origin_of_url(u: &Url) -> Origin {
     }
 }
 
-fn now() -> i64 {
-    let s = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("the host's clock is after the epoch")
-        .as_secs();
-    i64::try_from(s).expect("seconds since the epoch fit i64")
-}
-
 /// The address by which a document reads and writes cookies: HTML §3.1.4 "cookie-averse Document object" has none, nor has one whose origin is no
 /// one else's. One that no server brought has those of its origin.
 fn cookie_url(document: &DocumentRecord) -> Option<Url> {
@@ -396,23 +429,23 @@ fn cookie_url(document: &DocumentRecord) -> Option<Url> {
 /// site than the page.
 fn cookie_partition(top_level: &Site, is_within_another: bool) -> Partition {
     Partition {
-        site: top_level.key(),
+        site: Str::cut(&top_level.key()),
         is_within_another,
     }
 }
 
-fn jar_uri(u: &Url) -> Uri<'_> {
-    let host = match u.host() {
-        Some(url::Host::Domain(_)) => Host::Domain(u.host_str().unwrap_or("")),
-        _ => Host::Ip(u.host_str().unwrap_or("")),
-    };
-    Uri {
-        host,
-        path: u.path(),
-        // Chrome 159 has a cookie that is `Secure` from and for this machine by plain HTTP too.
-        secure: matches!(u.scheme(), "https" | "wss")
-            || fetch_metadata::potentially_trustworthy(&origin_of_url(u)),
-    }
+/// Where the cookies of an address are. None for one that is longer than any that is sent.
+fn cookie_place(u: &Url, partition: &Partition) -> Option<Place> {
+    // Chrome 159 has a cookie that is `Secure` from and for this machine by plain HTTP too.
+    let is_secure = matches!(u.scheme(), "https" | "wss")
+        || fetch_metadata::potentially_trustworthy(&origin_of_url(u));
+    Some(Place {
+        is_secure,
+        is_address: !matches!(u.host(), Some(url::Host::Domain(_))),
+        host: Str::new(u.host_str().unwrap_or_default())?,
+        path: Str::new(u.path())?,
+        partition: partition.clone(),
+    })
 }
 
 /// What one hop is answered with: a reply from the network, the HTTP cache or an earlier answer's record.
@@ -514,6 +547,7 @@ impl Preview {
 
 /// One exchange of a hop: its act, who answers it (the egress decision's answerer), the decision's refusal or the
 /// grant it admitted the act by, the HTTP cache key and the network partition it is sent in.
+#[derive(Clone)]
 struct Exchange {
     act: Act,
     answerer: Answerer,
@@ -528,6 +562,8 @@ struct Exchange {
 /// Which request of a hop an exchange carries: Fetch §4.8's CORS-preflight request, or the actual request.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Leg {
+    /// Neither yet: whether a service worker answers the hop.
+    Worker,
     Preflight,
     Actual,
 }
@@ -763,6 +799,11 @@ impl RefusalWitness {
 pub struct FetchId(u64);
 
 impl FetchId {
+    #[cfg(test)]
+    pub fn for_test(number: u64) -> FetchId {
+        FetchId(number)
+    }
+
     /// The fetch's number, in the order the zone began them.
     pub fn number(self) -> u64 {
         self.0
@@ -809,16 +850,17 @@ impl Hop {
             && !metadata.any(|(name, value)| *name == NAME && value == "cross-site")
     }
 
-    /// Where the cookie store has this hop's cookies, and how it is asked for them (RFC 6265bis-22 §5.8.3 Retrieval Algorithm).
-    fn place(&self) -> Place<'_> {
-        (jar_uri(&self.current), &self.cookie_partition)
+    /// Where the cookie store has this hop's cookies.
+    fn place(&self) -> Option<Place> {
+        cookie_place(&self.current, &self.cookie_partition)
     }
 
-    fn retrieval(&self) -> Retrieval {
-        Retrieval::Http {
-            same_site: self.same_site,
-            safe_method: self.safe_method,
-            top_level_navigation: self.top_level_navigation,
+    /// How it is asked for them: RFC 6265bis-22 §5.8.3 Retrieval Algorithm.
+    fn sent(&self) -> Sent {
+        Sent {
+            is_same_site: self.same_site,
+            is_safe_method: self.safe_method,
+            is_top_level_navigation: self.top_level_navigation,
         }
     }
 }
@@ -859,6 +901,14 @@ struct Fetch {
     /// A request of it had a cookie that one of another site's page has not.
     has_strict_cookies: bool,
     timing: Box<FetchTiming>,
+    /// What it brings: its own destination, or that of the navigation which a worker asks for as its own.
+    brings: Destination,
+    /// How many addresses of its list are of the navigation that it is of, before it began: no response of its own has those.
+    before: usize,
+    /// Whether its next hop asks for a service worker, where it may have one, whether one redirected it there, and the preflight that is behind that.
+    asks_worker: bool,
+    is_led_by_worker: bool,
+    behind_worker: Option<Box<Exchange>>,
 }
 
 impl Fetch {
@@ -904,11 +954,35 @@ impl Fetch {
                 || has_unsafe_request_header(&pairs.collect::<Vec<_>>()))
     }
 
+    /// Whether the person is to be asked before the next hop: security_interstitials::InsecureFormNavigationThrottle of Chrome 159. Behind a redirect
+    /// that is where what was written into the form goes along, in the body or in the query.
+    fn asks_for_form(&self) -> bool {
+        let is_secure = self.r.client.as_ref();
+        let is_secure = is_secure.is_some_and(
+            |of| matches!(of.origin(), Origin::Tuple { scheme, .. } if scheme == "https"),
+        );
+        let current = self.url_list.last().expect("a URL list is never empty");
+        let first = &self.url_list[0];
+        let has_query = |url: &Url| url.query().is_some_and(|of| !of.is_empty());
+        let is_told = self.url_list.len() == 1
+            || self.method == "POST"
+            || self.r.method == "GET" && has_query(first) && has_query(current);
+        self.r.asks_for_form
+            && is_secure
+            && is_told
+            && !potentially_trustworthy(&origin_of_url(current))
+    }
+
     /// The addresses that somebody led to, each in the place of the one that `strict` has it go to.
     fn led(&self) -> Vec<Url> {
         let all = self.url_list.iter().enumerate();
         let all = all.filter(|(place, _)| !self.secured.contains(&(place + 1)));
         all.map(|(_, url)| url.clone()).collect()
+    }
+
+    fn own_list(&self) -> Vec<String> {
+        let own = self.url_list.iter().skip(self.before);
+        own.map(Url::to_string).collect()
     }
 
     /// `r`, whose URL is `first`, before its first hop.
@@ -927,6 +1001,9 @@ impl Fetch {
             |c| c.record,
         );
         Fetch {
+            brings: r.destination,
+            before: 0,
+            is_led_by_worker: false,
             top_level,
             request_origin,
             doc,
@@ -947,6 +1024,8 @@ impl Fetch {
             came_back: None,
             has_strict_cookies: false,
             timing: FetchTiming::now(),
+            asks_worker: true,
+            behind_worker: None,
             r,
         }
     }
@@ -1010,35 +1089,25 @@ impl Fetch {
             .collect()
     }
 
-    /// The `Cookie` value Fetch §4.6 HTTP-network-or-cache fetch appends to the hop's actual request ("If
-    /// includeCredentials is true, then: Append a request `Cookie` header"), read from `jar` now, at the send;
-    /// None where credentials are not included or the store has none for it.
-    fn send_cookie(&self, jar: &mut Jar) -> Option<Vec<u8>> {
-        let h = self.hop();
-        h.include_credentials
-            .then(|| jar.cookie_string(h.place(), h.retrieval(), now()))
-            .filter(|c| !c.is_empty())
-    }
-
-    /// The names of the cookies `send_cookie` answers from `jar` now.
-    fn cookie_names(&self, jar: &mut Jar) -> Vec<Vec<u8>> {
+    /// Fetch §4.6 HTTP-network-or-cache fetch: "If includeCredentials is true, then: Append a request `Cookie` header", as the store has it now. Nothing
+    /// where credentials are not included. `is_sent`: the request leaves.
+    fn cookies(&self, store: &mut CookieStore, is_sent: bool) -> Result<Carried, String> {
         let h = self.hop();
         if !h.include_credentials {
-            return Vec::new();
+            return Ok(Carried::default());
         }
-        jar.cookie_names(h.place(), h.retrieval(), now())
+        let place = h.place().ok_or("the address is too long")?;
+        let asker = self.asker();
+        store.carries(place, (h.sent(), asker.as_deref()), is_sent)
     }
 
-    /// Whether the store has fewer of them for the same request of another site's page.
-    fn has_strict_cookies(&self, jar: &mut Jar) -> bool {
-        let h = self.hop();
-        let other = Retrieval::Http {
-            same_site: false,
-            safe_method: h.safe_method,
-            top_level_navigation: h.top_level_navigation,
-        };
-        let has = self.cookie_names(jar).len();
-        has > 0 && jar.cookie_names(h.place(), other, now()).len() < has
+    /// The site of the page that asks, or none where the person does. One that is no one else's has that of its tab in its name.
+    fn asker(&self) -> Option<String> {
+        let site = Site::of_origin(self.r.client.as_ref()?.origin());
+        Some(match &self.top_level {
+            Some(tab) if site.is_alone() => format!("a page of no address in {}", tab.key()),
+            _ => site.key(),
+        })
     }
 
     fn composed(&self, cookie: Option<&[u8]>, validators: &[Field]) -> Composed {
@@ -1046,16 +1115,19 @@ impl Fetch {
             return self.handshake(cookie);
         }
         let h = self.hop();
+        let is_no_ones = self.r.mode == Mode::Navigate && self.r.destination == Destination::None;
+        // The script of such a one Chrome asks for as the worker does the rest.
+        let is_script = matches!(
+            self.r.destination,
+            Destination::ServiceWorker | Destination::SharedWorker
+        );
         compose(&Composition {
             url: h.current.as_str(),
             destination: self.r.destination,
             is_prefetch: self.r.is_prefetch,
-            is_file: self.r.mode == Mode::Navigate && self.r.destination == Destination::None,
-            is_workers: self
-                .r
-                .client
-                .as_ref()
-                .is_some_and(|client| client.is_worker),
+            is_file: is_no_ones && !self.brings.is_navigation(),
+            is_passed: is_no_ones && self.brings.is_navigation(),
+            is_workers: self.r.client.as_ref().is_some_and(|of| of.is_worker) || is_script,
             navigation: self.navigation,
             page_headers: &h.pairs,
             body_length: h.body_length,
@@ -1128,7 +1200,7 @@ pub struct ZoneFetch {
     opaque: u64,
     /// Where the policy's table persists in the profile.
     grants: GrantStore,
-    pub jar: Jar,
+    pub cookies: CookieStore,
     pub isolation: Isolation,
     /// The hosts that are asked by `https:` alone.
     pub strict: StrictTransport,
@@ -1136,6 +1208,8 @@ pub struct ZoneFetch {
     /// Fetch §4.9 CORS-preflight cache, the observed world's.
     preflights: PreflightCache,
     /// Every act that was sent, or answered from the HTTP cache, with its answer.
+    /// See `take_cleared`.
+    cleared: Vec<String>,
     pub record: AnswerRecord,
     /// Every exchange of the observed world, answered or not, in the order it ended.
     passive: Vec<PassiveSend>,
@@ -1149,6 +1223,11 @@ pub struct ZoneFetch {
     refused_revision: u64,
     next: u64,
     fetches: BTreeMap<FetchId, Fetch>,
+    /// Those that stand before a service worker, of which the session was not told yet, and how many bodies came of workers.
+    at_workers: Vec<FetchId>,
+    worker_streams: u64,
+    /// What became of these bodies that their workers are to hear.
+    worker_news: VecDeque<(u64, workers::News)>,
     /// The sends out, by the network process's id.
     sends: HashMap<u64, Out>,
     /// The replies whose bodies come, by the same ids.
@@ -1177,18 +1256,19 @@ pub struct ZoneFetch {
 
 impl ZoneFetch {
     /// The zone over the profile's grant store `grants`, whose table it states before any question reads it.
-    pub fn new(grants: GrantStore) -> ZoneFetch {
+    pub fn new(mut grants: GrantStore, cookies: CookieStore) -> ZoneFetch {
         let mut policy = Zone::new();
         grants.state(&mut policy);
         ZoneFetch {
             policy,
             grants,
-            jar: Jar::new(),
-            isolation: Isolation::default(),
-            strict: StrictTransport::default(),
+            cookies,
+            isolation: Isolation::none(),
+            strict: StrictTransport::none(),
             opaque: 0,
             cache: HttpCache::new(platform::machine_memory()),
             preflights: PreflightCache::new(),
+            cleared: Vec::new(),
             record: AnswerRecord::default(),
             passive: Vec::new(),
             refused: Vec::new(),
@@ -1201,6 +1281,9 @@ impl ZoneFetch {
             writing: HashMap::new(),
             by_key: HashMap::new(),
             behind_send: Vec::new(),
+            at_workers: Vec::new(),
+            worker_streams: 0,
+            worker_news: VecDeque::new(),
             early: BTreeMap::new(),
             early_next: 0,
             leaves: Leaves::Every,
@@ -1320,6 +1403,15 @@ impl ZoneFetch {
         id
     }
 
+    /// One that has all its facts, but for a hop.
+    fn begins(&mut self, net: &mut NetProcess, f: Fetch) -> FetchId {
+        let id = FetchId(self.next);
+        self.next += 1;
+        self.fetches.insert(id, f);
+        self.hop(net, id);
+        id
+    }
+
     /// What `begin` would send first for the person's send `r`, with nothing sent: Err says why nothing would leave.
     pub fn preview(&mut self, r: FetchRequest, top_level: Site) -> Result<Preview, String> {
         assert!(
@@ -1360,7 +1452,7 @@ impl ZoneFetch {
             return Err(refusal.token());
         }
         f.hop = Some(hop);
-        let cookies = f.cookie_names(&mut self.jar);
+        let cookies = f.cookies(&mut self.cookies, false)?.names;
         let cookies = cookies.iter().map(|n| isomorphic(n)).collect();
         Ok(Preview {
             act: f.act(),
@@ -1372,11 +1464,14 @@ impl ZoneFetch {
     /// `next_finished`'s, as `begin`'s is. The hop is judged by the egress decision as every hop is.
     pub fn resume(&mut self, net: &mut NetProcess, p: Paused) -> FetchId {
         assert!(p.resumable, "a redirect to {} was resumed", p.target);
-        let id = FetchId(self.next);
-        self.next += 1;
-        self.fetches.insert(id, p.f);
-        self.hop(net, id);
-        id
+        self.begins(net, p.f)
+    }
+
+    /// The person has a form go where they were asked about. It is a fetch of its own, as a redirect's target is.
+    pub fn sends(&mut self, net: &mut NetProcess, held: Held) -> FetchId {
+        let Held(mut f) = held;
+        f.r.asks_for_form = false;
+        self.begins(net, f)
     }
 
     /// A fetch that ended, with its outcome, in the order they ended: one, as what comes of it may have others given up.
@@ -1408,7 +1503,7 @@ impl ZoneFetch {
                 }
                 ObservedOutcome::Answered {
                     status: 101,
-                    from_cache: false,
+                    by: By::Server,
                     mime: String::new(),
                 }
             }
@@ -1430,11 +1525,49 @@ impl ZoneFetch {
     /// Fetch §4.7 HTTP-network fetch: a `Set-Cookie` of the reply to a request that included credentials.
     fn receive_cookie(&mut self, h: &Hop, cookie: &[u8]) {
         let source = Source::Http {
-            same_site: h.same_site,
-            top_level_navigation: h.top_level_navigation,
+            is_same_site: h.same_site,
+            is_top_level_navigation: h.top_level_navigation,
         };
-        // A cookie §5.6 or §5.7 ignores is the standard's own answer, not a failure.
-        let _ignored = self.jar.receive(h.place(), cookie, source, now());
+        if let Some(place) = h.place() {
+            self.cookies.sets(place, source, cookie);
+        }
+    }
+
+    /// Clear Site Data §4.2 "Clear data for response", for one to the visit that a secure origin gives and that might set cookies. Whether they went.
+    fn clears(&mut self, h: &Hop, headers: &[Header]) -> bool {
+        let its = headers.iter();
+        let its = its.filter(|of| of.name.eq_ignore_ascii_case(b"clear-site-data"));
+        let all = clear_site_data::cleared(its.map(|of| &of.value[..]));
+        let origin = origin_of_url(&h.current);
+        let is_let = h.answerer == Answerer::Person
+            && h.include_credentials
+            && potentially_trustworthy(&origin);
+        if !is_let {
+            return false;
+        }
+        let within = &h.cookie_partition;
+        let site = site::host(&h.current).and_then(Str::new);
+        if let Some(site) = site.filter(|_| all.cookies) {
+            self.cookies.clears(site, within.clone());
+        }
+        let origin = serialized_origin(&origin);
+        if all.cache {
+            self.cache.clears(&h.partition, &origin);
+        }
+        if all.storage {
+            // Chrome 159 has it go by the page alone, whoever is between that and who asks.
+            let key = match Site::of_url(&h.current).key() == h.partition {
+                true => origin,
+                false => format!("{origin}^{}", h.partition),
+            };
+            self.cleared.push(key);
+        }
+        all.cookies
+    }
+
+    /// The storage keys whose servers had all go that they keep, since the last call. That is to be gone before anybody has a reply.
+    pub fn take_cleared(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.cleared)
     }
 
     /// The observed world's exchanges after the first `n` it recorded, in the order they ended.
@@ -1531,6 +1664,23 @@ impl ZoneFetch {
         self.grants.save(&self.policy);
     }
 
+    /// The person takes back what they permitted at this origin.
+    pub fn revokes(&mut self, origin: &str) {
+        self.policy.revokes(Some(origin));
+        self.grants.save(&self.policy);
+    }
+
+    /// The same at all, with what the file has that did not open.
+    pub fn revokes_all(&mut self, keys: &Result<Keys, NoKey>) {
+        self.policy.revokes(None);
+        self.grants.clears(keys);
+    }
+
+    /// The table of what is permitted, and how it is kept.
+    pub fn granted(&self) -> (Table, Standing) {
+        (self.policy.table(), self.grants.standing())
+    }
+
     /// The refused request the zone numbered `seq`.
     pub fn refused(&self, seq: u64) -> &RefusedRequest {
         &self.refused[usize::try_from(seq).expect("a refusal's number indexes the zone's list")]
@@ -1564,7 +1714,7 @@ impl ZoneFetch {
             fetch: id,
             leg: match leg {
                 Leg::Preflight => "preflight",
-                Leg::Actual => "actual",
+                Leg::Actual | Leg::Worker => "actual",
             },
             redirect: refusal.redirect,
             destination: f.r.destination,
@@ -1637,7 +1787,7 @@ impl ZoneFetch {
             .get(&id)
             .expect("an exchange is answered while its fetch is being made");
         let send = match (leg, outcome) {
-            (Leg::Actual, outcome) => passive_send(f, x.cookies.clone(), outcome),
+            (Leg::Actual | Leg::Worker, outcome) => passive_send(f, x.cookies.clone(), outcome),
             (Leg::Preflight, ObservedOutcome::Answered { .. }) => return,
             (Leg::Preflight, ObservedOutcome::NetworkError(why)) => passive_send(
                 f,
@@ -1669,7 +1819,7 @@ impl ZoneFetch {
                 if out.x.answerer == Answerer::Person {
                     let answered = ObservedOutcome::Answered {
                         status: a.status,
-                        from_cache: false,
+                        by: By::Server,
                         mime: computed_type(&a.headers, &[]),
                     };
                     self.record_passive(out.fetch, out.leg, &out.x, answered);
@@ -1699,7 +1849,7 @@ impl ZoneFetch {
                 if out.x.answerer == Answerer::Person {
                     let answered = ObservedOutcome::Answered {
                         status: a.status,
-                        from_cache: false,
+                        by: By::Server,
                         mime: computed_type(&a.headers, &a.body),
                     };
                     self.record_passive(out.fetch, out.leg, &out.x, answered);
@@ -1766,6 +1916,10 @@ impl ZoneFetch {
 
     /// Nobody wants the rest of the body of this send's reply.
     pub fn drop_stream(&mut self, net: &mut NetProcess, send: u64) {
+        if is_workers(send) {
+            self.worker_news.push_back((send, workers::News::Dropped));
+            return;
+        }
         self.forgets(net, send);
         net.drop_stream(send);
     }
@@ -1851,7 +2005,9 @@ impl ZoneFetch {
 
     /// When the next one leaves, or a time that is past where one ended that nobody has taken.
     pub fn next_due(&self) -> Option<Instant> {
-        match self.finished.is_empty() {
+        let is_done =
+            self.finished.is_empty() && self.at_workers.is_empty() && self.worker_news.is_empty();
+        match is_done {
             true => self.early.first_key_value().map(|(at, _)| at.0),
             false => Some(Instant::now()),
         }
@@ -1864,18 +2020,19 @@ impl ZoneFetch {
         let Some(url) = cookie_url(document) else {
             return Vec::new();
         };
-        let same_site = !document.is_cross_site;
         let partition = cookie_partition(site, document.is_cross_site);
-        let place = (jar_uri(&url), &partition);
-        let view = self.jar.document_view(place, same_site, now());
+        let Some(place) = cookie_place(&url, &partition) else {
+            return Vec::new();
+        };
+        let view = self.cookies.views(place, !document.is_cross_site);
         view.iter()
             .map(|cookie| String::from_utf8_lossy(cookie).into_owned())
             .collect()
     }
 
-    /// See `Jar::taken`.
+    /// Another number where a cookie was set.
     pub fn cookies_taken(&self) -> u64 {
-        self.jar.taken()
+        self.cookies.set()
     }
 
     /// The document sets a cookie by this set-cookie-string.
@@ -1887,13 +2044,13 @@ impl ZoneFetch {
         let Some(url) = cookie_url(document) else {
             return;
         };
-        let source = Source::NonHttp {
-            same_site: !document.is_cross_site,
+        let source = Source::Document {
+            is_same_site: !document.is_cross_site,
         };
         let partition = cookie_partition(site, document.is_cross_site);
-        let place = (jar_uri(&url), &partition);
-        // A cookie §5.6 or §5.7 ignores is the standard's own answer, not a failure.
-        let _ignored = self.jar.receive(place, cookie.as_bytes(), source, now());
+        if let Some(place) = cookie_place(&url, &partition) {
+            self.cookies.sets(place, source, cookie.as_bytes());
+        }
     }
 
     /// The number of one more origin that is no one else's. None is so small, which `origin_of_url` has for each address that no server has.
@@ -1905,6 +2062,12 @@ impl ZoneFetch {
     /// Whether a request of this fetch is on its way.
     pub fn is_out(&self, id: FetchId) -> bool {
         self.sends.values().any(|of| of.fetch == id)
+    }
+
+    /// Whether a request of this fetch is on its way that the network process has not written to its connection yet.
+    pub fn is_unwritten(&self, net: &NetProcess, id: FetchId) -> bool {
+        let mut sends = self.sends.iter().filter(|(_, of)| of.fetch == id);
+        sends.any(|(&send, _)| !net.written(send))
     }
 
     /// Refuses those of these fetches that are the visit's and have not left, as the page is gone that would have sent them. The others stay
@@ -2020,6 +2183,9 @@ impl ZoneFetch {
                 return;
             }
         }
+        if leg == Leg::Worker {
+            debug_assert!(x.refusal.is_none(), "it is judged behind the worker");
+        }
         if let Some(refusal) = x.refusal.clone() {
             let token = refusal.token();
             match x.answerer {
@@ -2042,14 +2208,28 @@ impl ZoneFetch {
             self.early_next += 1;
             return;
         }
+        if leg == Leg::Worker {
+            self.at_workers.push(id);
+            return;
+        }
+        // A preflight's act is its request, since it includes none.
+        let mut carried = Carried::default();
+        if leg == Leg::Actual {
+            carried = match self.fetches[&id].cookies(&mut self.cookies, true) {
+                Ok(carried) => carried,
+                Err(why) => {
+                    return self.failed(net, id, leg, x, None, SendError::Network(why));
+                }
+            };
+        }
+        let cookie = carried.header.as_deref();
         if (x.answerer, leg) == (Answerer::Person, Leg::Actual) {
             let of = self.fetches.get_mut(&id).expect("just seen");
-            of.has_strict_cookies |= of.has_strict_cookies(&mut self.jar);
-            let names = of.cookie_names(&mut self.jar);
-            x.cookies = names.iter().map(|n| isomorphic(n)).collect();
+            of.has_strict_cookies |= carried.has_strict;
+            x.cookies = carried.names.iter().map(|n| isomorphic(n)).collect();
         }
         if self.fetches[&id].is_websocket() {
-            return self.open_socket(net, id, leg, x);
+            return self.open_socket(net, id, leg, x, cookie);
         }
         // Fetch §4.6 HTTP-network-or-cache fetch: "If includeCredentials is true", an authentication entry goes along. What the solver
         // asks has none, and is answered by what the visit was, where that asked the same.
@@ -2059,8 +2239,7 @@ impl ZoneFetch {
             self.server_auth.field(id.0, url, &x.partition)
         });
         let authorization = authorization.flatten();
-        // The request that leaves: the act with the `Cookie` the store answers now, where it includes credentials.
-        // A preflight's act is its request, since it includes none.
+        // The request that leaves: the act with the `Cookie` that the store answered.
         let wire = |zone: &mut ZoneFetch, validators: &[Field]| -> Request {
             if leg == Leg::Preflight {
                 return x.act.request.clone();
@@ -2069,8 +2248,7 @@ impl ZoneFetch {
                 .fetches
                 .get(&id)
                 .expect("an exchange starts on a fetch being made");
-            let cookie = f.send_cookie(&mut zone.jar);
-            let mut headers = f.actual_fields(cookie.as_deref(), validators);
+            let mut headers = f.actual_fields(cookie, validators);
             // HttpNetworkTransaction::BuildRequestHeaders puts it first, and one of the page's own takes its place.
             let is_own = |of: &Header| of.name.eq_ignore_ascii_case(b"authorization");
             if let Some(value) = authorization
@@ -2119,7 +2297,7 @@ impl ZoneFetch {
                 self.keep_answer(&x, &a);
                 let answered = ObservedOutcome::Answered {
                     status: a.status,
-                    from_cache: true,
+                    by: By::Cache,
                     mime: computed_type(&a.headers, &a.body),
                 };
                 self.record_passive(id, leg, &x, answered);
@@ -2154,14 +2332,20 @@ impl ZoneFetch {
     }
 
     /// WebSockets Standard §3.1 "establish a WebSocket connection": the handshake leaves, and its fetch is over.
-    fn open_socket(&mut self, net: &mut NetProcess, id: FetchId, leg: Leg, x: Exchange) {
+    fn open_socket(
+        &mut self,
+        net: &mut NetProcess,
+        id: FetchId,
+        leg: Leg,
+        x: Exchange,
+        cookie: Option<&[u8]>,
+    ) {
         assert!(
             x.answerer == Answerer::Person,
             "no setting permits a WebSocket's origin (egress_url.rs's widenable), so the visit alone opens one"
         );
         let f = &self.fetches[&id];
-        let cookie = f.send_cookie(&mut self.jar);
-        let fields = f.actual_fields(cookie.as_deref(), &[]);
+        let fields = f.actual_fields(cookie, &[]);
         let is_protocols = |h: &Header| h.name.eq_ignore_ascii_case(SUBPROTOCOLS.as_bytes());
         let (protocols, headers): (Vec<_>, Vec<_>) = fields.into_iter().partition(is_protocols);
         let text = |h: &Header| format!("{}: {}", isomorphic(&h.name), isomorphic(&h.value));
@@ -2278,6 +2462,7 @@ impl ZoneFetch {
             f.timing.answers(reply.timing, reply.protocol);
         }
         match leg {
+            Leg::Worker => unreachable!("nothing left that has an answer"),
             Leg::Preflight => match self.after_preflight(&mut f, &answer) {
                 Ok(()) => {
                     self.fetches.insert(id, f);
@@ -2384,8 +2569,16 @@ impl ZoneFetch {
             .fetches
             .remove(&id)
             .expect("a hop begins on a fetch being made");
-        if let Some(outcome) = self.secures(&mut f) {
+        // A worker is asked for the address that the page named.
+        if !f.may_have_worker()
+            && let Some(outcome) = self.secures(&mut f)
+        {
             self.finished.push_back((id, outcome));
+            return;
+        }
+        if !f.may_have_worker() && f.asks_for_form() {
+            let held = Outcome::Form(Box::new(Held(f)));
+            self.finished.push_back((id, held));
             return;
         }
         match self.hop_facts(&mut f) {
@@ -2396,6 +2589,9 @@ impl ZoneFetch {
             Ok((hop, preflight)) => {
                 f.hop = Some(hop);
                 self.fetches.insert(id, f);
+                let Some(preflight) = self.stops_at_worker(net, id, preflight) else {
+                    return;
+                };
                 match preflight {
                     Some(x) => self.start(net, id, Leg::Preflight, x),
                     None => self.actual(net, id),
@@ -2411,7 +2607,7 @@ impl ZoneFetch {
         if mixed(&f.r, current) != Mixed::Goes {
             return None;
         }
-        let to = self.strict.secures(current, now().unsigned_abs())?;
+        let to = self.strict.secures(current, history_store::now())?;
         // Fetch §4.7 "CORS-preflight fetch" goes to no other address.
         if f.r.mode == Mode::Cors && origin_of_url(current) != f.request_origin && f.is_unsafe() {
             return Some(Outcome::NetworkError {
@@ -2433,7 +2629,8 @@ impl ZoneFetch {
                 ],
                 is_posted: false,
                 is_for_own_site: false,
-                url_list: f.url_list.iter().map(Url::to_string).collect(),
+                url_list: f.own_list().into(),
+                is_by_worker: false,
                 sent_on: Box::default(),
                 came_back: None,
                 body: Vec::new(),
@@ -2443,6 +2640,9 @@ impl ZoneFetch {
                 referrer: None,
                 violates: Box::default(),
                 timing: f.timing.clone(),
+                served: None,
+                fetch: None,
+                is_credentialed: f.r.credentials == Credentials::Include,
                 length: 0,
             }
         });
@@ -2653,7 +2853,7 @@ impl ZoneFetch {
                 mode_word(said),
                 current.as_str(),
                 f.policy,
-                r.destination == Destination::None && !r.is_prefetch,
+                f.brings == Destination::None && !r.is_prefetch,
             )
         };
         let referer = match &r.client {
@@ -2672,7 +2872,7 @@ impl ZoneFetch {
         }
         // RFC 6265bis-22 §5.2 "Same-site" and "cross-site" Requests: a typed navigation has no initiator; a
         // page's request is same-site when every URL of its chain is same-site with the site it compares against.
-        let top_level_navigation = r.destination == Destination::Document;
+        let top_level_navigation = f.brings == Destination::Document;
         let same_site = match (&r.client, &f.top_level) {
             (None, _) => true,
             // The "site for cookies" of a worker whose origin is no one else's is null in Chrome 159.0.8154.112: it has no site.
@@ -2878,11 +3078,12 @@ impl ZoneFetch {
         let mut stated =
             sent.filter(|of| of.name.eq_ignore_ascii_case(b"strict-transport-security"));
         if let Some(stated) = stated.next() {
-            let now = now().unsigned_abs();
+            let now = history_store::now();
             self.strict.states(&h.current, &stated.value, now);
         }
-        // Fetch §4.7 HTTP-network fetch: a request that included credentials stores the reply's cookies.
-        if let (true, Some(reply)) = (h.include_credentials, &network) {
+        let is_cleared = self.clears(&h, &reply.headers);
+        // Fetch §4.7 HTTP-network fetch: a request that included credentials stores the reply's cookies, but for a reply that has them go.
+        if let (true, false, Some(reply)) = (h.include_credentials, is_cleared, &network) {
             for c in reply
                 .headers
                 .iter()
@@ -2945,7 +3146,11 @@ impl ZoneFetch {
                 if next.fragment().is_none() {
                     next.set_fragment(current.fragment());
                 }
-                let resumable = matches!(next.scheme(), "http" | "https");
+                let credentials_in_url = !next.username().is_empty() || !next.password().is_empty();
+                let is_far = origin_of_url(&next) != origin_of_url(current);
+                let is_refused = credentials_in_url
+                    && (f.r.mode == Mode::Cors && is_far || f.tainting == Tainting::Cors);
+                let resumable = matches!(next.scheme(), "http" | "https") && !is_refused;
                 let paused = (f.r.asks_redirects && f.url_list.len() <= 20).then(|| Response {
                     status: reply.status,
                     status_text: reply.status_text.clone(),
@@ -2960,7 +3165,7 @@ impl ZoneFetch {
                         .collect(),
                     is_posted: false,
                     is_for_own_site: false,
-                    url_list: f.url_list.iter().map(Url::to_string).collect(),
+                    url_list: f.own_list().into(),
                     body: Vec::new(),
                     stream: None,
                     tainting: f.tainting.word(),
@@ -2970,6 +3175,10 @@ impl ZoneFetch {
                     sent_on: Box::default(),
                     came_back: None,
                     timing: f.timing.clone(),
+                    served: None,
+                    fetch: None,
+                    is_by_worker: false,
+                    is_credentialed: h.include_credentials,
                     length: 0,
                 });
                 if let (false, Some(response)) = (resumable, &paused) {
@@ -2983,15 +3192,6 @@ impl ZoneFetch {
                 if !resumable || f.url_list.len() > 20 {
                     return Some(Outcome::NetworkError {
                         why: format!("a redirect to {next} that HTTP-redirect fetch refuses"),
-                    });
-                }
-                let credentials_in_url = !next.username().is_empty() || !next.password().is_empty();
-                if credentials_in_url
-                    && ((f.r.mode == Mode::Cors && origin_of_url(&next) != origin_of_url(current))
-                        || f.tainting == Tainting::Cors)
-                {
-                    return Some(Outcome::NetworkError {
-                        why: "a CORS redirect to a URL with credentials".to_owned(),
                     });
                 }
                 if ((reply.status == 301 || reply.status == 302) && f.method == "POST")
@@ -3029,6 +3229,7 @@ impl ZoneFetch {
                 });
                 let target = next.to_string();
                 f.url_list.push(next);
+                f.asks_worker = true;
                 f.timing.redirects();
                 if let Some(response) = paused {
                     return Some(Outcome::Redirect(Box::new(Paused {
@@ -3049,6 +3250,25 @@ impl ZoneFetch {
                 });
             }
         }
+        Some(self.judged(f, h, reply, length, false))
+    }
+
+    /// Fetch §4.1 Main fetch, from what blocks a response by its type on. `is_by_worker`: no server was asked, so nothing that the network's part of
+    /// the browser looks at was there.
+    fn judged(
+        &mut self,
+        f: &mut Fetch,
+        h: Hop,
+        reply: Answer,
+        length: u64,
+        is_by_worker: bool,
+    ) -> Outcome {
+        let current = &h.current;
+        let from = origin_of_url(current);
+        let embedder =
+            f.r.client
+                .as_ref()
+                .map_or_else(Default::default, |of| of.embedder);
         let headers: Vec<Header> = reply
             .headers
             .into_iter()
@@ -3081,13 +3301,14 @@ impl ZoneFetch {
                 && !essence.is_some_and(mime_sniff::javascript_essence))
                 || (destination == Destination::Style && essence != Some("text/css")));
         if mime_blocked || nosniff_blocked {
-            return Some(Outcome::NetworkError {
+            return Outcome::NetworkError {
                 why: format!("{current} is blocked by its MIME type {essence:?}"),
-            });
+            };
         }
         // A `fetch()` hears no less of one that is blocked, since it has nothing of an opaque body anyway.
         let is_far = |client: &DocumentRecord| *client.origin() != from;
         if f.tainting == Tainting::Opaque
+            && !is_by_worker
             && destination != Destination::None
             && f.r.client.as_ref().is_some_and(is_far)
         {
@@ -3101,20 +3322,20 @@ impl ZoneFetch {
                 body: &reply.body,
             };
             if let Some(why) = opaque.is_blocked() {
-                return Some(Outcome::NetworkError {
+                return Outcome::NetworkError {
                     why: format!("{current} is blocked as an opaque response: {why}"),
-                });
+                };
             }
         }
-        // HTML §7.1.4.2 "check a global object's embedder policy".
-        let destination = f.r.destination;
-        if matches!(destination, Destination::Worker | Destination::SharedWorker)
+        // HTML §7.1.4.2 "check a global object's embedder policy", which asks nothing of the other kinds of worker: each has its script's own, and that
+        // alone.
+        if f.r.destination == Destination::Worker
             && embedder.isolates()
             && !embedder_policy::stated(&headers, potentially_trustworthy(&from)).isolates()
         {
-            return Some(Outcome::NetworkError {
+            return Outcome::NetworkError {
                 why: format!("{current} is a worker without the embedder policy of its owner"),
-            });
+            };
         }
         // Fetch §4.1 Main fetch's last steps, as Chrome 159.0.8154.112 takes them: the null body of a 204 or of a HEAD is an empty
         // one, and an opaque response fails a fetch() by any metadata and an element by what names a digest.
@@ -3123,18 +3344,18 @@ impl ZoneFetch {
             && (integrity.asks()
                 || (f.r.destination == Destination::None && !f.r.integrity.is_empty()));
         if opaque_fails || !integrity.matches(&reply.body) {
-            return Some(Outcome::NetworkError {
+            return Outcome::NetworkError {
                 why: format!("{current} is not what the request's integrity metadata names"),
-            });
+            };
         }
         let computed_type = computed_type(&headers, &reply.body);
-        Some(Outcome::Response(Response {
+        Outcome::Response(Response {
             status: reply.status,
             status_text: reply.status_text,
             is_posted: f.body.is_some(),
             is_for_own_site: f.has_strict_cookies || h.varies_by_site(&headers),
             headers,
-            url_list: f.url_list.iter().map(Url::to_string).collect(),
+            url_list: f.own_list().into(),
             body: reply.body,
             stream: None,
             tainting: f.tainting.word(),
@@ -3144,8 +3365,12 @@ impl ZoneFetch {
             sent_on: std::mem::take(&mut f.sent_on).into(),
             came_back: f.came_back,
             timing: f.timing.clone(),
+            served: None,
+            fetch: None,
+            is_by_worker,
+            is_credentialed: h.include_credentials,
             length,
-        }))
+        })
     }
 }
 
@@ -3236,19 +3461,14 @@ pub(crate) mod tests {
         })
     }
 
-    /// A zone over a grant store of its own, which holds nothing yet.
+    /// Where the cookies of this address are for a page of its own site.
+    fn page_place(at: &Url) -> Place {
+        cookie_place(at, &cookie_partition(&Site::of_url(at), false)).expect("it is short")
+    }
+
+    /// A zone that keeps nothing.
     pub(crate) fn zone_fetch() -> ZoneFetch {
-        let dir = std::env::temp_dir().join(format!(
-            "apiclient-fetch-test-{}-{}",
-            std::process::id(),
-            std::thread::current()
-                .name()
-                .unwrap_or("t")
-                .replace("::", "-")
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        ZoneFetch::new(GrantStore::open(&dir.join("Egress Grants")))
+        ZoneFetch::new(GrantStore::none(), CookieStore::in_memory())
     }
 
     /// A grant no registry row lets name is answered with the registry's reason, and there is none for a value
@@ -3283,6 +3503,7 @@ pub(crate) mod tests {
                 Url::parse(&r.url, None).unwrap(),
                 Url::parse(target, None).unwrap(),
             ],
+            secured: Vec::new(),
             method: r.method.clone(),
             body: None,
             body_class: Body::None,
@@ -3298,6 +3519,11 @@ pub(crate) mod tests {
             came_back: None,
             timing: FetchTiming::now(),
             r,
+            brings: Destination::Document,
+            before: 0,
+            is_led_by_worker: false,
+            asks_worker: true,
+            behind_worker: None,
         };
         Paused {
             f,
@@ -3320,6 +3546,10 @@ pub(crate) mod tests {
                 came_back: None,
                 timing: FetchTiming::now(),
                 length: 0,
+                served: None,
+                fetch: None,
+                is_by_worker: false,
+                is_credentialed: false,
             },
         }
     }
@@ -3329,16 +3559,14 @@ pub(crate) mod tests {
     #[test]
     fn a_redirect_of_a_send_is_shown_before_it_is_followed() {
         let mut z = zone_fetch();
-        let partition = Partition::default();
         let at = Url::parse("https://b.test/x", None).expect("a URL");
+        let place = page_place(&at);
         let from = Source::Http {
-            same_site: true,
-            top_level_navigation: true,
+            is_same_site: true,
+            is_top_level_navigation: true,
         };
         let cookie = b"b=1; SameSite=None; Secure";
-        let _ = z
-            .jar
-            .receive((jar_uri(&at), &partition), cookie, from, now());
+        z.cookies.sets(place.clone(), from, cookie);
         let mut p = paused_at("https://b.test/x");
         let seen = "https://a.test/";
         let mut r = typed(seen);
@@ -3399,16 +3627,14 @@ pub(crate) mod tests {
     #[test]
     fn a_finding_is_opened_from_another_site() {
         let mut z = zone_fetch();
-        let partition = Partition::default();
         let at = Url::parse("https://a.test/x", None).expect("a URL");
+        let place = page_place(&at);
         let from = Source::Http {
-            same_site: true,
-            top_level_navigation: true,
+            is_same_site: true,
+            is_top_level_navigation: true,
         };
         for cookie in [&b"strict=1; SameSite=Strict"[..], b"lax=1; SameSite=Lax"] {
-            let _ = z
-                .jar
-                .receive((jar_uri(&at), &partition), cookie, from, now());
+            z.cookies.sets(place.clone(), from, cookie);
         }
         let vary = [Header {
             name: b"Vary".to_vec(),
@@ -3438,8 +3664,8 @@ pub(crate) mod tests {
                 hop.varies_by_site(&[]),
             );
             f.hop = Some(hop);
-            let names = f.cookie_names(&mut z.jar);
-            (of, names.len(), f.has_strict_cookies(&mut z.jar))
+            let carried = f.cookies(&mut z.cookies, true).expect("the store answers");
+            (of, carried.names.len(), carried.has_strict)
         };
         let typed = ("none".to_owned(), None, true, false);
         assert_eq!(asked(None), (typed, 2, true));
@@ -3524,7 +3750,7 @@ pub(crate) mod tests {
         }];
         let answered = || ObservedOutcome::Answered {
             status: 200,
-            from_cache: false,
+            by: By::Server,
             mime: computed_type(&json, b"{}"),
         };
         z.record_passive(FetchId(9), Leg::Preflight, &x, answered());
@@ -3640,11 +3866,11 @@ pub(crate) mod tests {
         let at = Url::parse("https://api.app.test/x", None).expect("a URL");
         let store = |z: &mut ZoneFetch, c: &[u8]| {
             let from = Source::Http {
-                same_site: true,
-                top_level_navigation: true,
+                is_same_site: true,
+                is_top_level_navigation: true,
             };
-            let partition = Partition::default();
-            let _ = z.jar.receive((jar_uri(&at), &partition), c, from, now());
+            let place = page_place(&at);
+            z.cookies.sets(place.clone(), from, c);
         };
         store(&mut z, b"strict=s1; SameSite=Strict; Secure");
         store(&mut z, b"open=o1; SameSite=None; Secure");

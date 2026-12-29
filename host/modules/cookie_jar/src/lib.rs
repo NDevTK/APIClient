@@ -7,15 +7,15 @@
 //! has run), and the clock is the caller's, in seconds since the epoch, so a re-execution answers it from its
 //! record. "Secure" connections (§5.7 step 13) are the caller's to decide, as the user agent defines them.
 //!
-//! Modelled fields of §5.7 Storage Model: name, value, expiry-time, domain, path, creation-time, host-only,
-//! secure-only, http-only, same-site and last-access-time. The persistent-flag is read only when the session is over.
+//! Modelled fields of §5.7 Storage Model: name, value, expiry-time with the persistent-flag, domain, path, creation-time, host-only,
+//! secure-only, http-only, same-site and last-access-time.
 
 #[cfg(test)]
 mod chrome_rows;
 mod excess;
 
-pub use cookies::{Host, Ignored, SameSite, Source, Uri};
-use cookies::{Priority, domain_match, path_match};
+pub use cookies::{Host, Ignored, Priority, SameSite, Source, Uri};
+use cookies::{domain_match, path_match};
 
 /// A retrieval's type and same-site status (§5.8.1 The Cookie Header Field, §5.8.2 Non-HTTP APIs), with the
 /// facts §5.8.3 step 3's SameSite requirement reads of an HTTP one.
@@ -43,28 +43,40 @@ pub struct Partition {
 /// Where cookies are set and asked for.
 pub type Place<'a> = (Uri<'a>, &'a Partition);
 
-#[derive(Clone, Debug)]
-struct Cookie {
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Cookie {
     /// None for one that is not `Partitioned`.
-    partition: Option<Partition>,
-    name: Vec<u8>,
-    value: Vec<u8>,
-    expiry: i64,
-    domain: Vec<u8>,
-    domain_is_ip: bool,
-    path: Vec<u8>,
+    pub partition: Option<Partition>,
+    pub name: Vec<u8>,
+    pub value: Vec<u8>,
+    /// None for one that lasts as long as the session does.
+    pub expiry: Option<i64>,
+    pub domain: Vec<u8>,
+    pub domain_is_ip: bool,
+    pub path: Vec<u8>,
     /// The creation-time, and the order of insertion among cookies created in the same second.
-    creation: (i64, u64),
-    host_only: bool,
-    secure_only: bool,
-    http_only: bool,
-    same_site: SameSite,
-    priority: Priority,
+    pub creation: (i64, u64),
+    pub host_only: bool,
+    pub secure_only: bool,
+    pub http_only: bool,
+    pub same_site: SameSite,
+    pub priority: Priority,
     /// The last-access-time, by which too many of them go. As in Chrome 159 it is as much as `USED` behind.
-    used: i64,
+    pub used: i64,
 }
 
 impl Cookie {
+    fn is_expired(&self, now: i64) -> bool {
+        self.expiry.is_some_and(|expiry| expiry < now)
+    }
+
+    /// The registrable domain that it is of, or the host where that has none.
+    pub fn site(&self) -> &str {
+        let domain = std::str::from_utf8(&self.domain).expect("CHAR is ASCII");
+        let own = public_suffix::registrable_domain(domain).filter(|_| !self.domain_is_ip);
+        own.unwrap_or(domain)
+    }
+
     /// §5.8.3 step 3.
     fn is_for(&self, (uri, partition): Place<'_>, retrieval: Retrieval) -> bool {
         let c = self;
@@ -114,6 +126,8 @@ const USED: i64 = 60;
 pub struct Jar {
     cookies: Vec<Cookie>,
     inserted: u64,
+    /// Another number for each change of what is in `cookies`.
+    revision: u64,
 }
 
 impl Jar {
@@ -121,15 +135,57 @@ impl Jar {
         Jar::default()
     }
 
-    /// How many cookies were taken: while that is the same, what a document sees of them is, but for those that expire.
-    pub fn taken(&self) -> u64 {
-        self.inserted
+    /// One with these, which `cookies` gave.
+    pub fn of(cookies: Vec<Cookie>, now: i64) -> Jar {
+        let last = cookies.iter().map(|of| of.creation.1).max();
+        let mut jar = Jar {
+            cookies,
+            inserted: last.unwrap_or_default(),
+            revision: 0,
+        };
+        jar.evict_expired(now);
+        jar
+    }
+
+    pub fn cookies(&self) -> &[Cookie] {
+        &self.cookies
+    }
+
+    /// Another one than before where something of its cookies is.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Those of a site go, and those that are kept in its pages alone, or all.
+    pub fn removes(&mut self, site: Option<&str>) {
+        self.revision += 1;
+        let is_in = |of: &Partition, site: &str| {
+            let host = of.site.rsplit("//").next();
+            host == Some(site)
+        };
+        self.cookies.retain(|of| match site {
+            None => false,
+            Some(site) => {
+                of.site() != site && !of.partition.as_ref().is_some_and(|own| is_in(own, site))
+            }
+        });
+    }
+
+    /// Those of a site go that are not partitioned, and those that are by these pages: Clear Site Data §4.2.3 "Clear cookies for origin", as Chrome 159
+    /// does it.
+    pub fn clears(&mut self, site: &str, within: &Partition) {
+        self.revision += 1;
+        self.cookies.retain(|of| {
+            of.site() != site || of.partition.as_ref().is_some_and(|own| own != within)
+        });
     }
 
     /// §5.7: "the user agent MUST evict all expired cookies from the cookie store if, at any time, an expired
     /// cookie exists"; a cookie is expired once its expiry date is in the past.
     fn evict_expired(&mut self, now: i64) {
-        self.cookies.retain(|c| c.expiry >= now);
+        let had = self.cookies.len();
+        self.cookies.retain(|c| !c.is_expired(now));
+        self.revision += u64::from(self.cookies.len() != had);
     }
 
     /// §5.7's "receive a cookie" of `set_cookie` from `uri`: what the store has a part in, steps 16, 23 and 24, behind the others.
@@ -159,11 +215,12 @@ impl Jar {
             return Err(Ignored::OverlaysSecure);
         }
         self.inserted += 1;
+        self.revision += 1;
         let mut cookie = Cookie {
             partition: c.partitioned.then(|| partition.clone()),
             name: c.name.to_vec(),
             value: c.value.to_vec(),
-            expiry: c.expiry,
+            expiry: Some(c.expiry).filter(|expiry| *expiry != i64::MAX),
             domain: c.domain,
             domain_is_ip: !host_name,
             path: c.path,
@@ -195,7 +252,7 @@ impl Jar {
             }
         }
         // Step 24, then the eviction a cookie that is already expired needs.
-        let is_expired = cookie.expiry < now;
+        let is_expired = cookie.is_expired(now);
         self.cookies.push(cookie);
         self.evict_expired(now);
         if !is_expired {
@@ -223,14 +280,13 @@ impl Jar {
         out
     }
 
-    /// The names of the cookies `cookie_string` answers, in its order, an empty one a cookie with no name.
+    /// The names of the cookies `cookie_string` answers, in its order, an empty one a cookie with no name. This is no use of them.
     pub fn cookie_names(
         &mut self,
         place: Place<'_>,
         retrieval: Retrieval,
         now: i64,
     ) -> Vec<Vec<u8>> {
-        self.uses(place, retrieval, now);
         let list = self.retrieve(place, retrieval, now);
         list.iter().map(|c| c.name.clone()).collect()
     }
@@ -258,10 +314,9 @@ impl Jar {
                     s.extend_from_slice(b"; Domain=");
                     s.extend_from_slice(&c.domain);
                 }
-                if c.expiry != i64::MAX {
-                    s.extend_from_slice(
-                        format!("; Max-Age={}", (c.expiry - now).max(0)).as_bytes(),
-                    );
+                if let Some(expiry) = c.expiry {
+                    let left = (expiry - now).max(0);
+                    s.extend_from_slice(format!("; Max-Age={left}").as_bytes());
                 }
                 if c.secure_only {
                     s.extend_from_slice(b"; Secure");
@@ -284,7 +339,12 @@ impl Jar {
     fn uses(&mut self, place: Place<'_>, retrieval: Retrieval, now: i64) {
         let its = self.cookies.iter_mut();
         let its = its.filter(|c| now - c.used >= USED && c.is_for(place, retrieval));
-        its.for_each(|c| c.used = now);
+        let mut count = 0;
+        its.for_each(|c| {
+            c.used = now;
+            count += 1;
+        });
+        self.revision += count;
     }
 
     /// §5.8.3 steps 1 to 4: the cookies `uri` retrieves, in the order step 4 sorts them.

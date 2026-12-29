@@ -20,7 +20,7 @@ use apiclient_window::Key;
 use crate::download_name::kind_of;
 use crate::downloads::size;
 use crate::page_dialog::{CANCEL, Field, Row, Rows, Shown, Sign};
-use crate::solving::Root;
+use crate::solving::{self, Root};
 use crate::text_edit::{Points, TextEdit};
 
 /// How many rows a page of the list is, for the keys.
@@ -411,15 +411,22 @@ pub enum Piece {
     Bytes(Vec<u8>),
 }
 
-/// Files that are on their way to the page that asked for them under this number.
+/// What files are for: the page asked for them under this number, or the person let them go over it.
+pub enum For {
+    Asked(u32),
+    Falls(Box<solving::Given>),
+}
+
+/// Files that are on their way to a page.
 pub struct Giving {
     pub root: Root,
-    pub number: u32,
+    /// Until the page has them.
+    pub of: Option<For>,
     pub pieces: Receiver<Piece>,
 }
 
 /// Has a thread read the files. One that cannot be read any more is left out, as Chrome has it once a page reads it.
-pub fn gives((root, number): (Root, u32), files: Vec<PathBuf>, session: Waker) -> Giving {
+pub fn gives((root, of): (Root, For), files: Vec<PathBuf>, session: Waker) -> Giving {
     let (says, pieces) = sync_channel(WAITING);
     let thread = std::thread::Builder::new().name("files".to_owned());
     let thread = thread.spawn(move || {
@@ -435,7 +442,7 @@ pub fn gives((root, number): (Root, u32), files: Vec<PathBuf>, session: Waker) -
     thread.expect("the OS refused a thread for files");
     Giving {
         root,
-        number,
+        of: Some(of),
         pieces,
     }
 }

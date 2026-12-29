@@ -1,0 +1,15 @@
+# What the profile keeps, sealed: files of records, each by a key that is drawn for it alone (src/lib.rs).
+[package]
+name = "apiclient-seal"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+apiclient-messages.workspace = true
+apiclient-net-stack.workspace = true
+apiclient-sandbox.workspace = true
+crypto.workspace = true
+
+[lints]
+workspace = true

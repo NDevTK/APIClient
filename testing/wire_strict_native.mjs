@@ -1,10 +1,14 @@
 // Which hosts are never asked by plain HTTP, against real Chrome's (RFC 6797): those that said so by `Strict-Transport-Security`, and those of Chrome's
 // own list. One port speaks both and notes by which each address was asked for. A page by plain HTTP asks in each way that it has, before the header
 // came and behind it, and says what it heard. Then each browser goes first of all to a listed host by an address with http:, and once more where it has
-// cookies of it: nothing at all may come in the clear.
+// cookies of it: nothing at all may come in the clear. This browser is started twice then, and knows a
+// host that stated it.
 //
 //   node testing/wire_strict_native.mjs --chrome <binary> --host <apiclient-host>
 "use strict";
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { launchChrome } from './chrome_launch.mjs';
 import { hostArguments, hostSession, report } from './host_session.mjs';
 import { plainAndSecure } from './plain_and_secure.mjs';
@@ -36,7 +40,7 @@ const states = (host, value, scheme = 'https') => fetch(at(host, 'states?' + enc
 })();
 </script>`;
 
-let all = [], isOver = false;
+let all = [], isOver = false, isStated = false;
 const answers = (scheme) => (req, res) => {
   const url = new URL(req.url, 'http://x'), name = decodeURIComponent(url.pathname.slice(1)), port = req.headers.host.split(':')[1];
   if (name === 'end') { isOver = true; return res.end(); }
@@ -44,6 +48,7 @@ const answers = (scheme) => (req, res) => {
   if (name === 'said') { const [k, v] = JSON.parse(decodeURIComponent(url.search.slice(1))); all.push([k, `says ${v}`]); return res.end(); }
   const origin = req.headers.origin?.replace(port, 'P'), head = { 'access-control-allow-origin': '*', 'access-control-allow-methods': '*', 'cache-control': 'no-store' };
   if (name === '') return res.writeHead(200, { 'content-type': 'text/html' }).end(PAGE.replaceAll('PORT', port));
+  isStated ||= name === 'states' && scheme === 'https' && req.headers.host.startsWith('d.test');
   if (name === 'states') return res.writeHead(200, { ...head, 'strict-transport-security': decodeURIComponent(url.search.slice(1)) }).end();
   all.push([name, `${req.method} by ${scheme} of ${req.headers.host.replace(port, 'P')}, Origin ${origin}, Upgrade-Insecure-Requests ${req.headers['upgrade-insecure-requests']}, Cookie ${req.headers.cookie}`]);
   if (!res) return undefined;
@@ -80,5 +85,13 @@ for (const [what, seed, least] of [['the page', `http://a.test:${server.port}/`,
   }
   if (what !== 'the page') rows.push([`${what}: nothing comes in the clear`, theirs === 0 && ours === 0, `Chrome ${theirs} connections, host ${ours}`]);
 }
+// What a host stated is there at the next start of the browser.
+const profile = mkdtempSync(join(tmpdir(), 'strict-hosts-'));
+[all, isOver] = [[], false];
+await hostSession(args, `https://d.test:${server.port}/states?max-age%3D1000`, { done: () => isStated, after: 1000, extra: server.host, profile });
+const before = server.plain();
+last = await hostSession(args, `http://d.test:${server.port}/typed`, { done: () => isOver, extra: server.host, profile });
+rows.push(['the next start: nothing comes in the clear', isOver && server.plain() === before, JSON.stringify(all)]);
+rmSync(profile, { recursive: true, force: true });
 server.closes();
 report(rows, last);

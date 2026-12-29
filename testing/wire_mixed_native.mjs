@@ -1,9 +1,10 @@
 // What an https: page asks plain HTTP for, against real Chrome's (Mixed Content §4): each way that a page and its frames have to ask, behind redirects
 // too, of names and of numbers. One loopback port speaks both and notes by which each address was asked for. The page says what it heard of each. Then the
-// same for a page by plain HTTP that has frames by https:.
+// same for a page by plain HTTP that has frames by https:, and for the first page where all that it asks for is by https: and comes.
 //
 //   node testing/wire_mixed_native.mjs --chrome <binary> --host <apiclient-host>
 "use strict";
+import { readFileSync } from 'node:fs';
 import { launchChrome } from './chrome_launch.mjs';
 import { hostArguments, hostSession, report } from './host_session.mjs';
 import { plainAndSecure } from './plain_and_secure.mjs';
@@ -15,7 +16,7 @@ const say = (k, v) => fetch('/said?' + encodeURIComponent(JSON.stringify([k, Str
 /* A frame of the page, which asks for a picture and an answer, and has a frame. */
 const inner = (k) => `<script>const H = 'http://b.test:PORT/', i = new Image(); i.src = H + '${k}.png'; fetch(H + '${k}').catch(() => 0); document.write('<iframe src="' + H + '${k}.html"></iframe>')</${'script'}>`;
 const PAGE = `<!doctype html><meta charset=utf-8><body><script>${HEAD}
-const el = (tag, k, set) => { const e = document.createElement(tag); e.onload = () => say(k, 'load' + (e.currentSrc ? ' ' + new URL(e.currentSrc).protocol : '')); e.onerror = () => say(k, 'error'); set(e); document.body.append(e); return e; };
+const el = (tag, k, set) => { const e = document.createElement(tag); e.onload = () => say(k, 'load' + (e.currentSrc ? ' ' + new URL(e.currentSrc).protocol : '')); e.onerror = () => say(k, 'error'); e.onloadeddata = () => say(k, 'plays'); set(e); document.body.append(e); return e; };
 const p = (k, f) => { try { Promise.resolve(f()).then((v) => say(k, v), (e) => say(k, e.name + ' ' + e.message)); } catch (e) { say(k, 'throws ' + e.name + ' ' + e.message); } };
 const css = (t) => { const s = document.createElement('style'); s.textContent = t; document.head.append(s); };
 const works = (text) => new Promise((r) => { const w = new Worker(text); w.onmessage = (e) => r(e.data); w.onerror = () => r('error'); });
@@ -31,6 +32,7 @@ const INNER = ${JSON.stringify(Object.fromEntries(['srcdoc', 'data', 'blob', 'al
   document.body.insertAdjacentHTML('beforeend', '<picture><source srcset="' + H + 'image_picture.png"><img src="' + H + 'image_in_picture.png"></picture><p>x<i>x</i></p><svg><image href="' + H + 'image_svg.png" width=5 height=5 /></svg><div>text</div>');
   css('body { background: url(' + H + 'image_background.png) } p { list-style-image: url(' + H + 'image_list.png); display: list-item } i { background: image-set(url(' + H + 'image_of_set.png) 1x) }');
   css('@font-face { font-family: f; src: url(' + H + 'font.woff) } div { font-family: f }');
+  p('font.woff', async () => (await document.fonts.load('10px f')).length);
   css('@import url(' + H + 'import.css);');
   el('video', 'poster.png', (e) => { e.poster = H + 'poster.png'; });
   el('video', 'video.mp4', (e) => { e.src = H + 'video.mp4'; });
@@ -69,6 +71,7 @@ const INNER = ${JSON.stringify(Object.fromEntries(['srcdoc', 'data', 'blob', 'al
 </script>`;
 const PAGES = {
   '/': PAGE,
+  '/secure': PAGE.replaceAll(/http:\/\/(b\.test|[\d.]+):PORT/g, 'https://b.test:PORT').replace('ws:', 'wss:'),
   '/in.html': inner('in_far'),
   '/worker.js': `fetch('http://b.test:PORT/worker').then((x) => postMessage(x.status), (e) => postMessage(e.name + ' ' + e.message));`,
   '/plain': `<!doctype html><iframe src="https://b.test:PORT/in.html"></iframe><iframe sandbox="allow-scripts" src="https://b.test:PORT/in.html?alone"></iframe><iframe src="http://b.test:PORT/middle.html"></iframe>
@@ -78,17 +81,19 @@ const PAGES = {
 };
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
-const KINDS = { png: 'image/png', js: 'text/javascript', css: 'text/css', html: 'text/html', mp4: 'video/mp4', mp3: 'audio/mpeg' };
+const own = (path) => readFileSync(new URL(path, import.meta.url));
+const FILES = { 'image/png': PNG, 'video/webm': own('../renderer/page/tests/cases/green.webm'), 'audio/wav': own('../renderer/page/tests/cases/silent.wav'), 'font/ttf': own('../fonts/src/tests/pictures.ttf') };
+const KINDS = { png: 'image/png', js: 'text/javascript', css: 'text/css', html: 'text/html', mp4: 'video/webm', mp3: 'audio/wav', woff: 'font/ttf' };
 let all = [], isOver = false, port = '';
 const answers = (scheme) => (req, res) => {
   const url = new URL(req.url, 'http://x'), name = url.pathname.slice(1);
   if (name === 'end') { isOver = true; return res.end(); }
   if (name === 'said') { const [k, v] = JSON.parse(decodeURIComponent(url.search.slice(1))); all.push([k, `says ${v}`]); return res.end(); }
-  if (!['', 'plain', 'favicon.ico'].includes(name)) all.push([name, `asked by ${scheme}`]);
+  if (!['', 'plain', 'secure', 'favicon.ico'].includes(name)) all.push([name, `asked by ${scheme}`]);
   const head = { 'access-control-allow-origin': '*', 'cache-control': 'no-store' }, to = url.searchParams.get('to');
   if (to) return res.writeHead(302, { ...head, location: to }).end();
   const kind = PAGES[url.pathname] && !/\./.test(name) ? 'text/html' : KINDS[name.split('.')[1]] ?? 'text/plain';
-  return res.writeHead(200, { ...head, 'content-type': kind }).end(kind === 'image/png' ? PNG : (PAGES[url.pathname] ?? '').replaceAll('PORT', port));
+  return res.writeHead(200, { ...head, 'content-type': kind }).end(FILES[kind] ?? (PAGES[url.pathname] ?? '').replaceAll('PORT', port));
 };
 const server = await plainAndSecure(['a.test', 'b.test'], (scheme) => (req, res) => (res ? answers(scheme)(req, res) : undefined));
 port = server.port;
@@ -101,20 +106,20 @@ const found = () => {
 };
 const rows = [];
 let last;
-for (const [seed, least] of [[`https://a.test:${port}/`, 55], [`http://a.test:${port}/plain`, 6]]) {
+for (const [seed, least] of [[`https://a.test:${port}/`, 55], [`http://a.test:${port}/plain`, 6], [`https://a.test:${port}/secure`, 65]]) {
   [all, isOver] = [[], false];
   const c = launchChrome(args.chrome, seed, server.chrome);
   for (const until = Date.now() + 40000; !isOver && Date.now() < until;) await new Promise((r) => setTimeout(r, 200));
   const chrome = found();
   await c.stop();
-  const word = seed.split(':')[0];
-  rows.push([`Chrome said enough of the page by ${word}`, isOver && chrome.size >= least, `${chrome.size} things`]);
+  const word = seed.replace(/:.*\d/, ':').replace(/:\/$/, ':');
+  rows.push([`Chrome said enough of ${word}`, isOver && chrome.size >= least, `${chrome.size} things`]);
   [all, isOver] = [[], false];
   last = await hostSession(args, seed, { done: () => isOver, ms: 60000, extra: server.host });
   const host = found();
   for (const what of new Set([...chrome.keys(), ...host.keys()])) {
     const [want, got] = [chrome, host].map((of) => of.get(what));
-    rows.push([`by ${word}: ${what}`, want === got, want === got ? want : `Chrome ${want}, host ${got}`]);
+    rows.push([`${word} ${what}`, want === got, want === got ? want : `Chrome ${want}, host ${got}`]);
   }
 }
 server.closes();

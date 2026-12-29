@@ -248,10 +248,16 @@ impl Explorer<'_> {
         let numbers = self.pictures.as_ref().map(Pictures::numbers);
         let mut is_new = false;
         for number in numbers.unwrap_or_default() {
+            let has_one = self.pages.has_frame(&mut self.world, number);
+            let pictures = self.pictured(number).expect("it is one of them");
+            pictures.is_owed = false;
+            // Behind the frame that is to come `visit_shows` looks.
+            if has_one && pictures.looks {
+                continue;
+            }
             let shows = self.pages.shows(&mut self.world, number);
             let at = self.since();
             let pictures = self.pictured(number).expect("it is one of them");
-            pictures.is_owed = false;
             if shows.is_none() {
                 continue;
             }
