@@ -405,6 +405,21 @@ impl Explorer<'_> {
     pub(crate) fn finds_uncalled(&mut self, here: &mut Here, stands: Stands) {
         let is_loaded = stands == Stands::Over || self.pages.is_loaded(&self.world);
         let is_inside = here.way.called().is_some_and(|of| of.inside.is_some());
+        let sort = match stands {
+            Stands::Over => "O",
+            Stands::Between => "B",
+            _ => "P",
+        };
+        self.trace.push(format!(
+            "{sort}{} w{} at{} m{} l{} i{} o{}",
+            here.is_visits() as u8,
+            self.worked,
+            self.walks_at,
+            here.way.makes.iter().count(),
+            is_loaded as u8,
+            is_inside as u8,
+            self.uncalled.is_owed as u8
+        ));
         if !self.calls_uncalled || here.way.makes.is_empty() || !is_loaded || is_inside {
             return;
         }
@@ -449,6 +464,7 @@ impl Explorer<'_> {
         let is_wanted = |code: u32| self.is_unknown(code);
         let before = here.way.before.clone();
         let (found, looked) = closures(&self.world, from, before.borrow().as_ref(), is_wanted);
+        self.trace.push(format!("walk f{} l{looked}", found.len()));
         // As much work of others lies between two walks as twice what this one was. What one of a call made it paid for itself.
         match from {
             0 => self.walks_at = self.worked + 2 * looked as u64 / LOOKS,
@@ -482,6 +498,12 @@ impl Explorer<'_> {
     /// shows as: a page of which nothing is called, whose memory others took as it came to rest.
     pub(crate) fn walks_late(&mut self) -> bool {
         let last = self.uncalled.last;
+        if self.uncalled.is_owed {
+            self.trace.push(format!(
+                "late {last:?} root {}",
+                last.is_some_and(|l| self.uncalled.bases[l].stand.root.is_some())
+            ));
+        }
         let Some(last) = last.filter(|_| std::mem::take(&mut self.uncalled.is_owed)) else {
             return false;
         };
@@ -493,6 +515,7 @@ impl Explorer<'_> {
         let is_wanted = |code: u32| self.is_unknown(code);
         let (found, _) = closures(&self.world, 0, None, is_wanted);
         let has_found = !found.is_empty();
+        self.trace.push(format!("late f{}", found.len()));
         if has_found {
             self.uncalled.moments += 1;
             self.wait_to_be_called(found, last, MADE + self.uncalled.moments);

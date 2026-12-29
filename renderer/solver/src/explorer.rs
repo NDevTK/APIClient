@@ -561,6 +561,8 @@ pub struct Explorer<'s> {
     entered: HashSet<u32>,
     /// Whether it calls such ones, which who drives it may do without.
     pub calls_uncalled: bool,
+    pub trace: Vec<String>,
+    pub traced: usize,
     /// When a world is looked through for more, by `worked`.
     pub(crate) walks_at: u64,
     pub findings: Vec<Finding>,
@@ -725,6 +727,8 @@ impl<'s> Explorer<'s> {
             asked_new: 0,
             entered: HashSet::new(),
             calls_uncalled: true,
+            trace: Vec::new(),
+            traced: 0,
             walks_at: 0,
             findings: Vec::new(),
             attacks: 0,
@@ -954,7 +958,25 @@ impl<'s> Explorer<'s> {
                 self.goes_on_at().map_or(Waits::Answers, Waits::Time)
             }
             (None, Some(seek)) => Waits::Again(seek.aim.led),
-            (None, None) => Waits::Nothing,
+            (None, None) => {
+                let n = self.trace.len();
+                let last = self.trace[n.saturating_sub(14)..].join("; ");
+                if n != self.traced {
+                    self.traced = n;
+                    let all = format!(
+                        "{} of {n}: {last}; all {} calls {} stood {}",
+                        self.worked,
+                        self.uncalled.all.len(),
+                        self.called.len(),
+                        self.has_stood
+                    );
+                    for (i, part) in all.as_bytes().chunks(170).enumerate() {
+                        self.threw
+                            .push((format!("@E {i} {}", String::from_utf8_lossy(part)), false));
+                    }
+                }
+                Waits::Nothing
+            }
         }
     }
 
