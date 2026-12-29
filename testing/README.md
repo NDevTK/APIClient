@@ -57,6 +57,7 @@ off its strip and into that of another window, and looks that its page goes on a
 `testing/window_marker_native.mjs` gives an origin a marker, and looks for it before its address, on its tab and in its popup, and before no other address.
 `testing/window_cookies_native.mjs` has two tabs of one site read what the other set, ends the process that has the cookies, and starts the browser again. Then the person takes away what the site keeps, and
 the next request, the open page and the next start find nothing.
+`testing/window_drags_native.mjs` drags elements, links and texts in a page and its frame, and files from outside, beside Chrome's window, and compares what each document hears.
 `testing/window_full_screen_native.mjs` has elements of a page, and of one in its frames, take the whole screen, and looks at who gets it, what the browser
 says over it and what ends it.
 

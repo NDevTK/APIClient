@@ -395,6 +395,13 @@ pub struct Web {
     pub slides: Machine,
     pub types: Machine,
     pub hears_key: Machine,
+    /// Those of `drag`, and `drop::writes`.
+    pub drag_starts: Machine,
+    pub drag_tells: Machine,
+    pub drag_over: Machine,
+    pub drag_ended: Machine,
+    pub drag_scrolls: Machine,
+    pub drop_writes: Machine,
     /// `fullscreen::answers`.
     pub screen_answers: Machine,
     /// `keys::had_ping`.
@@ -1159,6 +1166,12 @@ pub fn tables(is_asked: bool) -> Tables {
     let slides = machine(&mut tables, "slides", 0, crate::scroll_bar::slides);
     let types = machine(&mut tables, "types", 1, crate::keys::types);
     let hears_key = machine(&mut tables, "hears_key", 2, crate::keys::hears_key);
+    let drag_starts = machine(&mut tables, "drag_starts", 3, crate::drag::starts);
+    let drag_tells = machine(&mut tables, "drag_tells", 0, crate::drag::tells_in);
+    let drag_over = machine(&mut tables, "drag_over", 5, crate::drag::over);
+    let drag_ended = machine(&mut tables, "drag_ended", 1, crate::drag::ended);
+    let drag_scrolls = machine(&mut tables, "drag_scrolls", 0, crate::drag::scrolls_on);
+    let drop_writes = machine(&mut tables, "drop_writes", 3, crate::editing::drop::writes);
     let screen_answers = machine(&mut tables, "screen_answers", 1, crate::fullscreen::answers);
     let had_ping = machine(&mut tables, "had_ping", 1, crate::keys::had_ping);
     let notify = machine(&mut tables, "notify", 5, crate::observer::notify);
@@ -1732,6 +1745,12 @@ pub fn tables(is_asked: bool) -> Tables {
         slides,
         types,
         hears_key,
+        drag_starts,
+        drag_tells,
+        drag_over,
+        drag_ended,
+        drag_scrolls,
+        drop_writes,
         screen_answers,
         had_ping,
         notify,

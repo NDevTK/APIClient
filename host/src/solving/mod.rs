@@ -11,6 +11,7 @@
 
 mod again;
 mod composing;
+mod dragging;
 mod exchange;
 mod fit;
 mod frames;
@@ -86,6 +87,7 @@ use crate::visit;
 use apiclient_zone::chrome_request::CacheMode;
 
 pub use composing::{Composed, Renewed, Set};
+pub use dragging::{Drag, Given};
 pub use frames::Framed;
 use frames::{Around, Container, Far, Going};
 use history::Coming;
@@ -638,6 +640,11 @@ pub struct Solving {
     acts_at: u32,
     hand: VecDeque<Passing>,
     held: Option<Held>,
+    /// What the person drags, and where they had the pointer last, with the buttons that were down behind that.
+    drag: Option<Drag>,
+    /// What the person let go of over a document that is to have its files first.
+    falls: Option<Given>,
+    last_pointer: Option<(apiclient_messages::visit::Pointer, u32)>,
     /// What the person did with the pointer, and when, behind a press whose document is not known yet: see `Solving::keeps_behind`.
     behind: VecDeque<(Root, Input, Instant)>,
     /// When they did what they are told of now, where that is not just now.
@@ -1922,6 +1929,12 @@ impl Solving {
     }
 
     fn gives_person(&mut self, (id, document): Root, mut input: Input) -> bool {
+        if let Input::Pointer { pointer } = &input {
+            self.last_pointer = Some((pointer.clone(), pointer.buttons));
+            if self.drags_on((id, document), pointer) {
+                return true;
+            }
+        }
         if let Input::Pointer { pointer } = &mut input {
             self.acts_at += 1;
             pointer.number = self.acts_at;
@@ -2410,6 +2423,7 @@ impl Solving {
             }
         }
         if is_gone {
+            self.drag_loses(who.page);
             self.pages.remove(&who.page);
         }
         for root in std::mem::take(&mut heard.left) {

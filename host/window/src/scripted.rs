@@ -2,7 +2,7 @@
 //! It has one act a line, but for blank lines and those that begin with `#`:
 //!   window <number> | resize <width> <height>   what follows is for the one opened as that, from 1, once it is there | its inner area, in pixels
 //!   wait <milliseconds> | drawn          drawn: until the page is in the window as it is now, with its images and frames
-//!   move <x> <y>                         the pointer, in window pixels, be it outside with a button held
+//!   move <x> <y> | files [path]... | fall   the pointer, in window pixels, be it outside with a button held | has these from outside, or none | lets go
 //!   press | release [secondary | auxiliary]   a button of the pointer, the primary one where none is named
 //!   wheel <dx> <dy>                      turned by that many CSS pixels, rightwards and down
 //!   key <key> <code> <keyCode> [text]    pressed and released, in UI Events' terms, `\r` for the text of Enter and `\s` for a space
@@ -112,6 +112,11 @@ fn parse(script: &str) -> Result<Vec<Act>, String> {
             ("drawn", 1) => acts.push(Act::Drawn),
             ("press", 1 | 2) => acts.push(button(true)?),
             ("leave", 1) => acts.push(Act::Input(Input::Left)),
+            ("files", _) => {
+                let files = f[1..].iter().map(std::path::PathBuf::from);
+                acts.push(Act::Input(Input::Files(files.collect())));
+            }
+            ("fall", 1) => acts.push(Act::Input(Input::Falls)),
             ("wheel", 3) => {
                 acts.push(Act::Input(Input::Wheel {
                     delta: (d(1)?.into(), d(2)?.into()),
@@ -194,7 +199,7 @@ fn modified(mut input: Input, down: &mut Modifiers) -> Input {
         Input::Wheel { delta, modifiers } => {
             (*delta, *modifiers) = (crate::way_of(*delta, *down), *down);
         }
-        Input::Came | Input::Left => {}
+        Input::Came | Input::Left | Input::Files(_) | Input::Falls => {}
         Input::Key(key) => key.modifiers = *down,
     }
     input
@@ -361,6 +366,8 @@ impl<S: Shell> Screen<S> {
                 return false;
             }
             Wake::Tells(number, told) => (number, told),
+            #[cfg(target_os = "linux")]
+            Wake::Over(_) => unreachable!("no session has these windows"),
         };
         let Some(open) = self.windows.get_mut(&number) else {
             return false;
