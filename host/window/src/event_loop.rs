@@ -130,6 +130,16 @@ impl<S: Shell> Open<S> {
         // WM_CLASS under X11 and the application id under Wayland, by which testing/ci/package/menu/apiclient.desktop has their name and icon.
         #[cfg(target_os = "linux")]
         let attributes = WindowAttributesExtWayland::with_name(attributes, APP, APP);
+        // The program's own, which host/build.rs puts into it.
+        #[cfg(windows)]
+        let attributes = {
+            use winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
+            let icon =
+                |side| winit::window::Icon::from_resource(1, Some(PhysicalSize::new(side, side)));
+            attributes
+                .with_window_icon(icon(16).ok())
+                .with_taskbar_icon(icon(32).ok())
+        };
         let attributes = match spec.at {
             Some((x, y)) => attributes.with_position(LogicalPosition::new(x, y)),
             None => attributes.with_position(monitor.position()),
