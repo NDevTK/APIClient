@@ -214,7 +214,11 @@ fn solves(
     loop {
         let is_painted = documents.values().any(Document::is_painted);
         let done = documents.values().map(|of| of.of_paths).sum();
-        let next = ears.next(running.is_empty() && !is_painted, done);
+        let waits = running.is_empty() && !is_painted;
+        if waits {
+            renderer_solver::rests();
+        }
+        let next = ears.next(waits, done);
         let next = match next {
             Some(Hears::Zone(message)) => Some(message),
             Some(Hears::Looks(document, is_on)) => {
