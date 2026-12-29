@@ -2,10 +2,11 @@
 //! the page keeps and gives to the document that the entry brings back. `write` lays a value that `clone` made out as a row of
 //! primitives and bytes, and `read` makes the value of what `bytes` wrote of that.
 //!
-//! Residual. Not covered: a CryptoKey, an ImageBitmap, a FileList, a module of WebAssembly and the `stack` of an error. The next diff builds:
+//! Residual. Not covered: an ImageBitmap, a FileList, a module of WebAssembly and the `stack` of an error. The next diff builds:
 //! `Mark`s for them. Absence shows as: `history.state` that is null, and a `messageerror` for what the page posted.
 
 use crate::platform;
+use crate::subtle::key::Key as CryptoKey;
 use crate::{blob, boxes, canvas, exception};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
@@ -61,11 +62,13 @@ enum Mark {
     Image,
     /// The place of a MessagePort among those that the value takes along.
     Port,
+    /// The slots of a CryptoKey: `Key::slots`.
+    Key,
     /// Something that is not covered: nothing is read of the whole.
     Lacks,
 }
 
-const MARKS: [Mark; 18] = [
+const MARKS: [Mark; 19] = [
     Mark::Again,
     Mark::End,
     Mark::Plain,
@@ -83,6 +86,7 @@ const MARKS: [Mark; 18] = [
     Mark::Blob,
     Mark::Image,
     Mark::Port,
+    Mark::Key,
     Mark::Lacks,
 ];
 
@@ -293,6 +297,10 @@ fn begin(s: &mut Step<'_, '_>, [out, seen, open]: [usize; 3], v: Value) {
             let data = canvas::data_of(s.mem, r);
             items = held(s, Some(Value::object(data)));
             Mark::Image
+        }
+        Class::Platform if platform::implements(store, s.mem, r, Home::CryptoKey) => {
+            parts.extend(CryptoKey::of(s.mem, v).slots(s.mem));
+            Mark::Key
         }
         Class::Platform if platform::is_made_as(s.mem, r, Home::MessagePort) => {
             let row = s.at(B).as_handle::<{ tag::STATE }, Row>();
@@ -700,6 +708,14 @@ fn begun(
             }
             let modified = modified.as_number()?;
             return Some(blob::make(interpreter, mem, [bytes, kind, name], modified));
+        }
+        Mark::Key => {
+            let mut slots = [Value::HOLE; CryptoKey::SLOTS];
+            for slot in &mut slots {
+                *slot = from.value(mem)?;
+            }
+            let key = CryptoKey::of_slots(mem, slots)?;
+            return key.object(interpreter, mem).as_object();
         }
         Mark::Again
         | Mark::End

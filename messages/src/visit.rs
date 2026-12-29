@@ -3,6 +3,7 @@
 
 use crate::caches;
 use crate::custom_data::CUSTOM;
+use crate::databases;
 use crate::field::{choice, record};
 use crate::ports::{self, Port};
 use crate::service_workers::{self, Registration, Runs};
@@ -893,6 +894,8 @@ choice! {
         Workers { change: service_workers::Change, } = 5,
         /// The service worker of this renderer is to do this.
         Event { event: service_workers::Event, } = 6,
+        /// What another renderer's document, or the person, did to its databases.
+        Databases { change: databases::Change, } = 7,
     }
 }
 

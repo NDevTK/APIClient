@@ -9,6 +9,7 @@
 mod hosts;
 
 use apiclient_messages::caches::{Does, Head, Kind, New, Of};
+use apiclient_messages::databases;
 use apiclient_messages::picture::{
     Area, Backdrop, Cut, Embed, Frame, Ground, Group, Layer, Number, Scroller, Step, Tile,
 };
@@ -157,6 +158,101 @@ fn serves(script: &str, far: &str) -> Vec<Act> {
     let all = (1..).zip(&all);
     all.flat_map(|(at, does)| stays(at, (Destination::Serves, &does.bytes()), true))
         .collect()
+}
+
+/// What a page may not do to its databases: at a turn that is not its own, of a transaction that has no stores, and of stores that are not there.
+fn does_to_databases() -> Vec<Act> {
+    use databases::{Commit, Does, Entry, Store};
+    let name = || Bytes::new(*b"d").expect("short");
+    let entry = || Entry {
+        key: Bytes::new(*b"?").expect("short"),
+        beside: List::new(Vec::new()).expect("none"),
+        value: Bytes::new([9; 99]).expect("short"),
+    };
+    let commits = |number, stores: &[u32]| {
+        let store = |number: &u32| Store {
+            number: *number,
+            head: None,
+            next: u64::MAX,
+            is_cleared: true,
+            gone: List::new(vec![name(), name()]).expect("few"),
+            entries: List::new(vec![entry(), entry()]).expect("few"),
+        };
+        Does::Commits {
+            name: name(),
+            number,
+            commit: Commit {
+                version: u64::MAX,
+                last: 0,
+                gone: List::new(vec![1, 1]).expect("few"),
+                stores: List::new(stores.iter().map(store).collect()).expect("few"),
+            },
+        }
+    };
+    let comes = |reads| Does::Comes {
+        name: name(),
+        reads,
+    };
+    let (told, holds) = ([7, 1].map(|turn| (name(), turn)), true);
+    let [other, own] = told;
+    let tells = |(name, turn): (databases::Units, u32)| Does::Tells {
+        name,
+        turn,
+        old: 9,
+        new: 0,
+    };
+    let all = [
+        Does::Lists,
+        comes(true),
+        tells(other.clone()),
+        Does::Waits {
+            name: name(),
+            turn: 7,
+        },
+        tells(own.clone()),
+        commits(0, &[1, 1, 2]),
+        commits(5, &[1]),
+        Does::Locks {
+            name: name(),
+            number: 5,
+            stores: List::new(vec![1, 1]).expect("few"),
+            writes: true,
+        },
+        commits(5, &[2]),
+        Does::Unlocks {
+            name: name(),
+            number: 8,
+        },
+        Does::Heard {
+            name: name(),
+            turn: 4,
+            holds,
+        },
+        Does::Closes { name: name() },
+        Does::Leaves {
+            name: name(),
+            turn: 9,
+            holds,
+        },
+        Does::Leaves {
+            name: own.0,
+            turn: own.1,
+            holds,
+        },
+        comes(false),
+        comes_of_another(),
+    ];
+    let all = (1..).zip(&all);
+    all.flat_map(|(at, does)| stays(at, (Destination::Databases, &does.bytes()), true))
+        .collect()
+}
+
+/// A second database, whose name is half a unit.
+fn comes_of_another() -> databases::Does {
+    databases::Does::Comes {
+        name: Bytes::new(*b"abc").expect("short"),
+        reads: true,
+    }
 }
 
 /// Words of a service worker, which it is not, and messages to workers, clients and channels that are not there.
@@ -923,6 +1019,16 @@ fn lies(own: &str) -> Vec<Lie> {
             stays(1, (Destination::Serves, &[99, 1]), false),
         ),
         (
+            "does what it may not to databases",
+            true,
+            does_to_databases(),
+        ),
+        (
+            "asks for its databases in words that nobody knows",
+            false,
+            stays(1, (Destination::Databases, &[99, 1]), false),
+        ),
+        (
             "reports what is no report",
             false,
             crosses(&own(""), &json, |of| {
@@ -941,6 +1047,7 @@ fn lies(own: &str) -> Vec<Lie> {
             serves(&own("behind"), &far("behind")),
         ),
         ("wakes a service worker", speaks_as_a_service()),
+        ("does something to databases", does_to_databases()),
     ];
     let of_visits = of_visits.into_iter().map(|(what, goes_on, acts)| Lie {
         what,
