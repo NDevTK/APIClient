@@ -8,7 +8,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { availableParallelism, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { hostArguments, report } from './host_session.mjs';
 
 const IS_MAC = process.platform === 'darwin';
@@ -64,15 +64,22 @@ function had(pids) {
   return lines.reduce((sum, line) => sum + line.trim().split(':').reduce((all, part) => 60 * all + Number(part), 0), 0);
 }
 
-/* What the page and its solver, which compute both, get in two seconds: with cores to spare, and beside as many others as there are cores. */
+/* What the page and its solver, which compute both, get in two seconds: with cores to spare, and beside twice as many others as there are cores.
+ * launchd starts the browser, as it does one that a person opens: a program that the kernel holds to a class hands that down to those that it starts,
+ * and a runner of GitHub's is held to the one that the solver has. */
 async function shares() {
-  const seed = `http://127.0.0.1:${server.address().port}/busy`;
-  const host = spawn(args.host, ['--user-data-dir', join(dir, 'busy.profile'), '--host-resolver-rules', 'MAP * 127.0.0.1', '--scripted-window', '-',
-    '--seed', seed], { stdio: ['pipe', 'ignore', 'pipe'], env });
-  let text = '';
-  host.stderr.on('data', (d) => { text += d; });
+  const seed = `http://127.0.0.1:${server.address().port}/busy`, label = `apiclient.page-alone.${process.pid}`, domain = `gui/${process.getuid()}`;
+  const [script, plist, log] = ['busy.script', 'busy.plist', 'busy.log'].map((name) => join(dir, name));
+  const program = [resolve(args.host), '--user-data-dir', join(dir, 'busy.profile'), '--host-resolver-rules', 'MAP * 127.0.0.1', '--scripted-window', script,
+    '--seed', seed];
+  const text = (of) => `<string>${of.replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</string>`;
+  writeFileSync(script, 'wait 60000\nclose\n');
+  writeFileSync(plist, `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key>${text(label)}<key>ProgramArguments</key>
+    <array>${program.map(text).join('')}</array><key>ProcessType</key><string>Interactive</string><key>RunAtLoad</key><true/>
+    <key>StandardErrorPath</key>${text(log)}</dict></plist>`);
+  execFileSync('launchctl', ['bootstrap', domain, plist]);
   await nap(4000);
-  const all = [...text.matchAll(/@RENDERER (\{.*\})/g)].map((of) => JSON.parse(of[1])).filter((of) => of.url === seed);
+  const all = [...readFileSync(log, 'utf8').matchAll(/@RENDERER (\{.*\})/g)].map((of) => JSON.parse(of[1])).filter((of) => of.url === seed);
   const whose = Object.entries({ visit: true, solver: false }).map(([name, is]) => [name, all.findLast((of) => of.isVisit === is)?.pids ?? []]);
   const two = async () => {
     if (whose.some(([, pids]) => !pids.length)) return {};
@@ -81,13 +88,12 @@ async function shares() {
     return Object.fromEntries(whose.map(([name, pids], at) => [name, Number((had(pids) - before[at]).toFixed(2))]));
   };
   const alone = await two();
-  const others = Array.from({ length: availableParallelism() }, () => spawn(process.execPath, ['-e', 'for (;;);'], { stdio: 'ignore' }));
+  const others = Array.from({ length: 2 * availableParallelism() }, () => spawn(process.execPath, ['-e', 'for (;;);'], { stdio: 'ignore' }));
   await nap(500);
   const full = await two();
+  console.log(execFileSync('ps', ['-axo', 'pid,ppid,pri,time,comm'], { encoding: 'utf8' }).split('\n').filter((l) => /apiclient|node|bash|unner|launchd$/.test(l)).join('\n'));
   others.forEach((of) => of.kill('SIGKILL'));
-  const ended = new Promise((r) => host.on('close', r));
-  host.kill('SIGKILL');
-  await ended;
+  execFileSync('launchctl', ['bootout', `${domain}/${label}`]);
   return { alone, full };
 }
 
