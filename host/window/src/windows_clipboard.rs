@@ -4,7 +4,7 @@ use std::io;
 use std::ptr::{null, null_mut};
 use std::time::Duration;
 
-use windows_sys::Win32::Foundation::{GlobalFree, HANDLE, HWND};
+use windows_sys::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard,
     RegisterClipboardFormatW, SetClipboardData,
@@ -135,9 +135,29 @@ fn put<T: Copy>(_open: &Open, format: u32, all: &[T]) -> Result<(), String> {
     Ok(())
 }
 
+/// What has its forms as blocks of memory: the clipboard, or what is dragged over a window (windows_drops.rs).
+pub trait Blocks {
+    /// Has `does` read the block of this form, if there is one, which stands for so long.
+    fn read(&self, format: u32, does: &mut dyn FnMut(HGLOBAL));
+}
+
+impl Blocks for Open {
+    fn read(&self, format: u32, does: &mut dyn FnMut(HGLOBAL)) {
+        // SAFETY: the clipboard is open, and keeps the block while it is.
+        let block = unsafe { GetClipboardData(format) };
+        if !block.is_null() {
+            does(block);
+        }
+    }
+}
+
 /// What is there up to a NUL. None where there is nothing in this form, or more than `most` of it.
-fn units<T: Copy + Default + PartialEq>(open: &Open, format: u32, most: usize) -> Option<Vec<T>> {
-    let mut all = all::<T>(open, format, most + 1)?;
+pub fn units<T: Copy + Default + PartialEq>(
+    of: &dyn Blocks,
+    format: u32,
+    most: usize,
+) -> Option<Vec<T>> {
+    let mut all = all::<T>(of, format, most + 1)?;
     let end = all.iter().position(|unit| *unit == T::default());
     let is_whole = end.is_some() || all.len() <= most;
     all.truncate(end.unwrap_or(all.len()));
@@ -145,22 +165,36 @@ fn units<T: Copy + Default + PartialEq>(open: &Open, format: u32, most: usize) -
 }
 
 /// The first units that are there, no more than `most`.
-fn all<T: Copy>(_open: &Open, format: u32, most: usize) -> Option<Vec<T>> {
-    // SAFETY: the clipboard keeps the block while it is open, and it is read within the size that the system says. Each pattern of bits is a T,
-    // which is a byte or a unit of UTF-16.
-    unsafe {
-        let block = GetClipboardData(format);
-        if block.is_null() {
-            return None;
+fn all<T: Copy>(of: &dyn Blocks, format: u32, most: usize) -> Option<Vec<T>> {
+    let mut found = None;
+    of.read(format, &mut |block| {
+        // SAFETY: the block stands for this call, and is read within the size that the system says. Each pattern of bits is a T, which is a byte or
+        // a unit of UTF-16.
+        unsafe {
+            let count = GlobalSize(block) / size_of::<T>();
+            let from = GlobalLock(block).cast::<T>();
+            if !from.is_null() {
+                found = Some(std::slice::from_raw_parts(from, count.min(most)).to_vec());
+                GlobalUnlock(block);
+            }
         }
-        let count = GlobalSize(block) / size_of::<T>();
-        let from = GlobalLock(block).cast::<T>();
-        if from.is_null() {
-            return None;
-        }
-        let found = std::slice::from_raw_parts(from, count.min(most)).to_vec();
-        GlobalUnlock(block);
-        Some(found)
+    });
+    found
+}
+
+/// The text there, the markup, and the types of a site's own.
+pub fn contents(of: &dyn Blocks) -> Contents {
+    // A unit is a byte of UTF-8 at least.
+    let text = units(of, CF_UNICODETEXT, MOST);
+    let text = text.map(|units: Vec<u16>| String::from_utf16_lossy(&units));
+    let html = html_format().and_then(|format| units::<u8>(of, format, MOST_MARKUP));
+    let html = html.and_then(|bytes| cf_html::read(&bytes));
+    let custom = custom_format().and_then(|format| all::<u8>(of, format, MOST_CUSTOM + 1));
+    Contents {
+        text: text.filter(|text| text.len() <= MOST),
+        html: html.filter(|html| html.text.len() <= MOST_MARKUP),
+        picture: None,
+        custom: custom.filter(|of| of.len() <= MOST_CUSTOM),
     }
 }
 
@@ -232,17 +266,10 @@ pub fn read(on: Selection, of: Stamp, done: Done) {
             // Nobody changes it while it is open here.
             && of.stands(Stamp(stamp(on)))
         {
-            // A unit is a byte of UTF-8 at least.
-            let text = units(&open, CF_UNICODETEXT, MOST);
-            let text = text.map(|units: Vec<u16>| String::from_utf16_lossy(&units));
-            contents.text = text.filter(|text| text.len() <= MOST);
-            let html = html_format().and_then(|format| units::<u8>(&open, format, MOST_MARKUP));
-            let html = html.and_then(|bytes| cf_html::read(&bytes));
-            contents.html = html.filter(|html| html.text.len() <= MOST_MARKUP);
-            contents.picture = picture(&open);
-            let custom =
-                custom_format().and_then(|format| all::<u8>(&open, format, MOST_CUSTOM + 1));
-            contents.custom = custom.filter(|of| of.len() <= MOST_CUSTOM);
+            contents = Contents {
+                picture: picture(&open),
+                ..self::contents(&open)
+            };
         }
         done(contents);
     };

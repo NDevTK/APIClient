@@ -131,6 +131,16 @@ pub fn how(of: CacheMode) -> NavigationType {
 pub fn attackers_page() -> DocumentRecord {
     let url = "https://attacker.test/";
     let origin = origin_of_url(&Url::parse(url, None).expect("it is an address"));
+    outside(url, origin)
+}
+
+/// Whoever has the browser open a link that the person dropped on a page: Blink's DragController::PerformDrag gives it an origin that no page has.
+pub fn dropped() -> DocumentRecord {
+    outside("about:blank", Origin::Opaque(0))
+}
+
+/// A page that is none of the browser's.
+fn outside(url: &str, origin: Origin) -> DocumentRecord {
     DocumentRecord {
         name: ROOT.to_owned(),
         place: DocumentPlace::new(url.to_owned(), origin),

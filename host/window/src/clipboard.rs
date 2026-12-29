@@ -124,7 +124,7 @@ pub fn read(on: Selection, of: Stamp, done: impl FnOnce(Contents) + Send + 'stat
 
 /// Markup of any program, as Chrome reads it from UTF-8, or by the mark of UTF-16 at its beginning, which older programs write.
 #[cfg(target_os = "linux")]
-fn markup(bytes: &[u8]) -> String {
+pub(crate) fn markup(bytes: &[u8]) -> String {
     let text = match bytes {
         [0xFF, 0xFE, units @ ..] => {
             let units = units.as_chunks().0.iter().map(|of| u16::from_le_bytes(*of));
@@ -160,7 +160,7 @@ mod x11_selection;
 
 /// See `linux_clipboard::follow`.
 #[cfg(target_os = "linux")]
-pub(crate) use system::follow;
+pub(crate) use system::{follow, link as wayland_link};
 
 #[cfg(target_os = "macos")]
 #[path = "macos_pasteboard.rs"]
@@ -169,3 +169,6 @@ mod system;
 #[cfg(windows)]
 #[path = "windows_clipboard.rs"]
 mod system;
+
+#[cfg(windows)]
+pub(crate) use system::{Blocks, contents, units};

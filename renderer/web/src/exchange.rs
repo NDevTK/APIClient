@@ -16,7 +16,7 @@ use crate::encoding;
 use crate::event;
 use crate::exception;
 use crate::given::{Given, GivenText};
-use crate::headers::{Guard, Headers, is_token};
+use crate::headers::{self, Guard, Headers, Method, is_token};
 use crate::member::{Built, NEW, attribute, does, steps, web};
 use crate::platform;
 use crate::request::{self, How, Request, Use};
@@ -343,22 +343,17 @@ fn open(s: &mut Step<'_, '_>) -> Next {
         return Next::Return(Value::UNDEFINED);
     }
     let (store, r) = (s.interpreter.store, of(s.mem, s.object(B)));
-    let said = text::whole(store, s.mem, s.given(0)).to_string();
-    if !is_token(&said) {
-        let why = format!("'{said}' is not a valid HTTP method.");
-        return exception::next(s, "SyntaxError", &why);
-    }
-    // Fetch §2.2.1 Methods: "normalize", and "forbidden method".
-    let large = said.to_ascii_uppercase();
-    if matches!(&large[..], "CONNECT" | "TRACE" | "TRACK") {
-        let why = format!("'{said}' HTTP method is unsupported.");
-        return exception::next(s, "SecurityError", &why);
-    }
-    let is_known = matches!(
-        &large[..],
-        "DELETE" | "GET" | "HEAD" | "OPTIONS" | "POST" | "PUT"
-    );
-    let method = Value::name(store.name(if is_known { &large } else { &said }).0);
+    let method = match headers::method(store, s.mem, s.given(0)) {
+        Method::Is(method) => method,
+        Method::Wrong(said) => {
+            let why = format!("'{said}' is not a valid HTTP method.");
+            return exception::next(s, "SyntaxError", &why);
+        }
+        Method::Forbidden(said) => {
+            let why = format!("'{said}' HTTP method is unsupported.");
+            return exception::next(s, "SecurityError", &why);
+        }
+    };
     let (document, given) = (window::document(s.interpreter, s.mem), s.given(1));
     let Resolved::Is(mut address) = address::resolve(s.interpreter, s.mem, document, given) else {
         return exception::next(s, "SyntaxError", "Invalid URL");

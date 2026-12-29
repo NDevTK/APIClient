@@ -1022,20 +1022,28 @@ fn insert_rule(call: &mut Call<'_, '_>, given: &Text, at: u32) -> Result<Value, 
     }
     let own = stage(given, kind);
     if own != Some(Stage::Rules) || at < count {
+        // Those before the first of the rules, as none of the first two stages is behind one.
         let mut stages = Vec::new();
         for nth in 0..count {
             let spot = spot_in(call.interpreter, call.mem, this, nth).expect("so many are there");
-            stages.push(stage(&spot.text, spot.kind()));
+            match stage(&spot.text, spot.kind()) {
+                Some(Stage::Rules) => break,
+                of => stages.push(of),
+            }
         }
         // As in Chrome 159 a statement with none of the first two behind it is one of the rules.
-        let behind = stages
-            .iter()
-            .rposition(|of| of.is_some_and(|of| of < Stage::Rules));
-        for of in &mut stages[behind.map_or(0, |at| at + 1)..] {
-            *of = Some(Stage::Rules);
+        while stages.last() == Some(&None) {
+            stages.pop();
         }
-        let has_rules = stages.contains(&Some(Stage::Rules));
-        stages.insert(at as usize, own);
+        let has_rules = stages.len() < count as usize;
+        // One of the rules stands for all of them that are on the same side of the new one.
+        if at as usize > stages.len() {
+            stages.push(Some(Stage::Rules));
+        }
+        stages.insert(stages.len().min(at as usize), own);
+        if at < count && has_rules {
+            stages.push(Some(Stage::Rules));
+        }
         let stages: Vec<Stage> = stages.into_iter().flatten().collect();
         let is_namespace = own == Some(Stage::Namespaces);
         if !stages.is_sorted() || is_namespace && has_rules {

@@ -1083,6 +1083,20 @@ fn lies(own: &str) -> Vec<Lie> {
             }),
         ),
     ]);
+    let of_visits = of_visits.into_iter().chain([(
+        "rests for the memory of paths that a visit has none of",
+        false,
+        vec![asks(ToHost::Resting {
+            document: PAGE,
+            waits: Waits::Memory,
+            at: 0,
+            inputs: 0,
+            is_awaited: false,
+            memory: 0,
+            done: 0,
+            again: 0,
+        })],
+    )]);
     let of_solvers = [
         (
             "is gone while a request of it waits for the visit's",
@@ -2139,6 +2153,7 @@ fn asks_by_itself(
                 is_awaited: false,
                 memory: 0,
                 done: 0,
+                again: 0,
             };
             channel.write_all(&frame(&rests)).expect("the zone hears");
         }
@@ -2729,6 +2744,7 @@ fn goes_round(
                 is_awaited: false,
                 memory: 0,
                 done: 0,
+                again: 0,
             };
             channel.write_all(&frame(&rests)).expect("the zone hears");
         }

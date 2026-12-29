@@ -84,6 +84,7 @@ mod site_box;
 mod site_data_page;
 mod site_settings_page;
 mod site_store;
+mod solver_switch;
 mod solving;
 mod suggestions;
 mod tab_icon;
@@ -121,6 +122,7 @@ use process_singleton::{Asked, ProcessSingleton};
 use search_engine::SearchEngine;
 use session::Session;
 use session_store::SessionStore;
+use solver_switch::SolverSwitch;
 
 /// `--window-size=<width>,<height>`, as Chromium has it: the window's inner area in its own pixels, the toolbar in it.
 fn window_size() -> Option<[u32; 2]> {
@@ -500,7 +502,17 @@ fn host_main(
     let engine = SearchEngine::at(&profile.search_engine());
     let permissions = permission_store::PermissionStore::at(profile.permissions(), with);
     let markers = marker::MarkerStore::at(profile.markers(), with);
-    let kept = (zooms, visited, windows, engine, permissions, markers);
+    let solver = [profile.solver_off(), profile.unsolved_sites()];
+    let solver = SolverSwitch::at([&solver[0], &solver[1]], with);
+    let kept = (
+        zooms,
+        visited,
+        windows,
+        engine,
+        permissions,
+        markers,
+        solver,
+    );
     let key = os_crypt::key_of(&keys, site_store::STORE).ok();
     let sites = site_store::SiteStore::start(profile.site_storage(), key, pump.waker());
     let key = os_crypt::key_of(&keys, local_storage::STORE);
@@ -509,7 +521,7 @@ fn host_main(
     drop(keys);
     let own = (fonts, sites, local, (profile.key(), files, splits_file));
     let mut session = Session::new(pump, net, zone, store, own, downloads, kept);
-    // A test switch: pages run as the person has them and nothing solves them (testing/wpt).
+    // The solver is off for this run, as testing/wpt has it, and the profile keeps what it has.
     if has("--disable-solver") {
         session.disable_solver();
     }

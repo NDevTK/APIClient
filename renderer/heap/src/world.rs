@@ -342,30 +342,48 @@ impl World {
 
     /// Shows every record of the type `T` that the world can reach, in the order in which they were made. How many it reached of any type.
     pub fn each<T: Record + ?Sized>(&self, show: &mut dyn FnMut(Ref<T>, &T)) -> usize {
-        self.each_since(0, show)
+        each(
+            &self.mem,
+            &self.stack,
+            &self.roots(Vec::new()),
+            0,
+            None,
+            show,
+        )
     }
 
-    /// The same of those made since the world gave this for [`World::now`], as far as something says so that this world alone has: what a world
-    /// wrote before it was forked again into a record that is older than that is not looked at.
+    /// The same of those made since the world gave this for [`World::now`], where `before` is what was forked from it then. Without that what the
+    /// world wrote before it was forked again into a record that is older is not looked at.
     pub fn each_since<T: Record + ?Sized>(
         &self,
         from: u64,
+        before: Option<&Root>,
         show: &mut dyn FnMut(Ref<T>, &T),
     ) -> usize {
-        each(&self.mem, &self.stack, &self.roots(Vec::new()), from, show)
+        let before = before.map(|before| &before.records);
+        each(
+            &self.mem,
+            &self.stack,
+            &self.roots(Vec::new()),
+            from,
+            before,
+            show,
+        )
     }
 
-    /// Whether such a record of the type `T` was made since then, alive or not: what is cheap to ask before `each_since`.
+    /// Whether such a record of the type `T` was made since then, alive or not: what is cheap to ask before `each_since`. And how many blocks were
+    /// looked at for that.
     pub fn may_have_since<T: Record + ?Sized>(
         &self,
         from: u64,
         is_it: &dyn Fn(&T) -> bool,
-    ) -> bool {
+    ) -> (bool, usize) {
         let arena = &self.mem.heap.arena;
-        let mut found = false;
+        let (mut found, mut looked) = (false, 0);
         self.mem
             .table
             .each_from(arena, from / PLACES, &mut |block, unit| {
+                looked += 1;
                 if arena.state(unit) & CONTENT == RECORDS {
                     let whole = block::copy(arena, unit);
                     let words = whole.map(AtomicU64::new);
@@ -376,7 +394,7 @@ impl World {
                 }
                 !found
             });
-        found
+        (found, looked)
     }
 
     /// Records are made in an order: what is behind all that were made so far.

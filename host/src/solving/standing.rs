@@ -218,6 +218,7 @@ impl Solving {
                 is_for_own_site: self.pages[&by.0].is_for_own_site,
                 is_unstored: false,
                 reached,
+                is_solved: self.is_solved(by.0),
             };
             let tab = self.windows.tab();
             let begun = self.begin(pump, page, page_view::first([0; 2]), None, (tab, None));
@@ -245,8 +246,8 @@ impl Solving {
             served: BTreeSet::from([by.0]),
             until: None,
         });
-        if !self.is_disabled {
-            let of = self.pages.get_mut(&page).expect("it began");
+        let of = self.pages.get_mut(&page).expect("it began");
+        if of.is_solved {
             of.replay = Replay::with_room(HEARD);
         }
         self.is_connected(page, ends);

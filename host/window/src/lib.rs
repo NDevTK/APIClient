@@ -3,14 +3,21 @@
 //! One event loop has all of them (event_loop.rs). It owns the thread that calls `run`, which on macOS must be the process's first thread.
 //! The zone's other threads open a window by `Windows` and reach it only through its `Waker`, which asks its shell to take what they handed
 //! it.
+//!
+//! Residual. Not covered: who does not see the window: nothing tells the system what stands in it, neither the browser's own parts nor a page's. The next
+//! diff builds: the tree of ARIA's roles and names from the renderer's boxes and from the shell, handed to AT-SPI, UI Automation and NSAccessibility.
+//! Absence shows as: a screen reader that says the title of the window and nothing else.
 
 pub mod clipboard;
+mod drag_over;
+#[cfg(target_os = "linux")]
+mod drop_forms;
 mod event_loop;
-mod files_over;
 mod input_method;
 #[cfg(not(windows))]
 mod keys;
 mod message_box;
+#[cfg(target_os = "macos")]
 mod pointer_place;
 #[cfg(target_os = "linux")]
 mod rim;
@@ -20,9 +27,13 @@ mod wayland;
 #[cfg(target_os = "linux")]
 mod wayland_rim;
 #[cfg(windows)]
+mod windows_drops;
+#[cfg(windows)]
 mod windows_frame;
 #[cfg(windows)]
 mod windows_keys;
+#[cfg(target_os = "linux")]
+mod x11_drops;
 #[cfg(target_os = "linux")]
 mod x11_frame;
 #[cfg(target_os = "linux")]
@@ -31,6 +42,7 @@ mod x11_key_code;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+pub use drag_over::{Carried, effect};
 pub use event_loop::run;
 pub use message_box::tells;
 pub use scripted::{Behind, run_scripted};
@@ -169,9 +181,9 @@ pub enum Input {
     Came,
     /// Another window has them.
     Left,
-    /// The person has these files over the window, dragged out of another program, or none any more. The pointer moves meanwhile as ever.
-    Files(Vec<std::path::PathBuf>),
-    /// They let go of them where the pointer is.
+    /// The person has this over the window, dragged out of another program, or nothing any more. The pointer moves meanwhile as ever.
+    Carries(Option<Box<Carried>>),
+    /// They let go of it where the pointer is.
     Falls,
     /// The person leaves the machine, whose screen locks or which goes to sleep.
     ///
@@ -288,6 +300,10 @@ pub trait Shell {
     fn frame_pointed(&mut self, _at: Option<(FramePart, bool)>) {}
     /// What the pointer looks like where it is.
     fn cursor(&self) -> Cursor;
+    /// What would become of that which `Input::Carries` said, were it let go where the pointer is: one of `effect`, or 0.
+    fn drag_does(&self) -> u32 {
+        0
+    }
     /// Where the person writes, or none where nothing takes a text or it is a secret, of which no input method hears.
     fn writes_at(&self) -> Option<Writes> {
         None
@@ -307,8 +323,8 @@ enum Wake<S> {
     Opens(Number, Spec, S),
     Tells(Number, Told),
     /// What the person drags over a window.
-    #[cfg(target_os = "linux")]
-    Over(files_over::Said),
+    #[cfg(not(target_os = "macos"))]
+    Over(drag_over::Said),
 }
 
 /// What it hands a window.

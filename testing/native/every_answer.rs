@@ -484,6 +484,7 @@ fn renderer() -> ! {
             is_awaited: false,
             memory: 0,
             done: 0,
+            again: 0,
         })
     };
     says.extend(rests(0));

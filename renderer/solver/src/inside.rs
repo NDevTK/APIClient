@@ -24,7 +24,7 @@ const NOBODYS: u32 = 1 << 31;
 
 #[derive(Default)]
 pub(crate) struct Inside {
-    callers: Callers,
+    pub callers: Callers,
     /// A function of each script that stands, and the number of the world that it stands in.
     beside: HashMap<u32, (Closure, usize)>,
     asked: Rc<Asked>,
@@ -207,7 +207,7 @@ impl Explorer<'_> {
             .functions
             .len() as u32;
         let all = script..script + count;
-        let (found, _) = closures(&self.world, 0, |code| all.contains(&code));
+        let (found, _) = closures(&self.world, 0, None, |code| all.contains(&code));
         found.into_iter().next()
     }
 

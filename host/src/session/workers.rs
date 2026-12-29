@@ -190,7 +190,11 @@ impl Serving {
 }
 
 /// The document that a worker's requests are of: at this address, for this storage key.
-pub(super) fn record_of(key: &str, address: &str) -> Option<(DocumentRecord, Site)> {
+pub(super) fn record_of(
+    zone: &super::ZoneFetch,
+    key: &str,
+    address: &str,
+) -> Option<(DocumentRecord, Site)> {
     let url = Url::parse(address, None)?;
     let origin = origin_of_url(&url);
     let site = match key.split_once('^') {
@@ -198,6 +202,7 @@ pub(super) fn record_of(key: &str, address: &str) -> Option<(DocumentRecord, Sit
         None => Site::of_origin(&origin),
     };
     let prohibits_mixed = url.scheme() == "https";
+    let space = zone.space_of(&origin);
     let record = DocumentRecord {
         name: "p1".to_owned(),
         place: DocumentPlace::new(address.to_owned(), origin),
@@ -210,7 +215,7 @@ pub(super) fn record_of(key: &str, address: &str) -> Option<(DocumentRecord, Sit
         is_secure: true,
         prohibits_mixed,
         permissions: Arc::default(),
-        space: Space::Public,
+        space,
     };
     Some((record, site))
 }
@@ -856,9 +861,8 @@ impl Session {
             (Wants::Itself { .. }, Some(by)) => Some(by.clone()),
             _ => None,
         };
-        let of = record_of(&asks.key, &asks.worker);
-        let (mut record, site) = of.expect("the address of a worker was looked at");
-        record.space = self.zone.space_of(record.origin());
+        let of = record_of(&self.zone, &asks.key, &asks.worker);
+        let (record, site) = of.expect("the address of a worker was looked at");
         let request = request(&asks, own.unwrap_or(record));
         let fetch = self.zone.begin(&mut self.net, request, Some(site));
         self.waiting
@@ -917,10 +921,9 @@ impl Session {
         let Some(runs) = self.serving.all.opens(at) else {
             return false;
         };
-        let Some((mut document, site)) = record_of(&at.key, &runs.worker.address) else {
+        let Some((document, site)) = record_of(&self.zone, &at.key, &runs.worker.address) else {
             return false;
         };
-        document.space = self.zone.space_of(document.origin());
         let is_isolated = self.serving.all.embedder(at).isolates();
         let opens = || {
             let mut window = Window::COMMON;
@@ -950,11 +953,11 @@ impl Session {
         };
         let room = platform::commit_room();
         let opens = opens().filter(|_| room > RESERVE);
-        let of = (document, site);
         let script = self.serving.all.digest(at);
+        let script = script.filter(|_| self.is_solved(&site));
         let room = room.saturating_sub(RESERVE);
         self.solving
-            .begins_service(&self.pump, (at, script), of, opens, room)
+            .begins_service(&self.pump, (at, script), (document, site), opens, room)
     }
 
     pub(super) fn loses(&mut self, at: &At) {

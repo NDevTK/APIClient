@@ -8,6 +8,11 @@ use std::hash::{BuildHasher, BuildHasherDefault, Hasher, RandomState};
 #[derive(Clone, Copy)]
 pub struct Seeded(u64);
 
+impl Seeded {
+    /// For what is to be the same in every instance.
+    pub const ALIKE: Seeded = Seeded(0x243F_6A88_85A3_08D3);
+}
+
 impl Default for Seeded {
     fn default() -> Seeded {
         Seeded(RandomState::new().hash_one(0))

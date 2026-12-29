@@ -95,17 +95,21 @@ impl Replay {
         way.questions() < self.answers.len() || way.told().len() == self.told.len()
     }
 
-    /// The path is asked its next question at this place. In a build with asserts, whether that is where the path of before was asked it.
-    ///
-    /// Residual. Not covered: whether the page did as much until there. The next diff compares the units too, once no charge goes by what the thread
-    /// remembers. Absence shows as: a path that is made again and rests a few units from where it rested.
+    /// The path is asked its next question at this place. In a build with asserts, whether that is where the path of before was asked it, and behind
+    /// as much work.
     #[cfg(not(debug_assertions))]
     pub fn meets(&self, _: &Way, _: (u32, u32)) {}
 
     #[cfg(debug_assertions)]
     pub fn meets(&self, way: &Way, place: (u32, u32)) {
         let was = self.answers.get(way.questions());
-        if was.is_some_and(|was| was.place != place) {
+        // Behind the last there is the one of a side, or none before the path has done as much.
+        let is_other = match was {
+            Some(was) => (was.place, was.work) != (place, way.work),
+            None if self.parts.is_some() => self.work != way.work,
+            None => way.work < self.work,
+        };
+        if is_other {
             drifts(&format!(
                 "it is asked at {place:?} what was {was:?}: {}",
                 self.says(way)

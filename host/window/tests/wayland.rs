@@ -1,5 +1,5 @@
 //! A window and its clipboard in a session of Wayland beside another program, which is a second connection here: what each puts there the other
-//! has, form by form, and one that stops half way brings nothing; and the files that a person drags out of that program. The compositor is a sway without a screen that this starts. Where there is
+//! has, form by form, and one that stops half way brings nothing; and what a person drags out of that program. The compositor is a sway without a screen that this starts. Where there is
 //! none it says so, and fails on GitHub's runners. Linux alone.
 
 #[cfg(not(target_os = "linux"))]
@@ -22,7 +22,9 @@ mod linux {
     use std::time::{Duration, Instant};
 
     use apiclient_window::clipboard::{self, Contents, Markup, Picture, Selection};
-    use apiclient_window::{Cursor, CursorIcon, Display, Input, Part, Shell, Spec, run};
+    use apiclient_window::{
+        Carried, Cursor, CursorIcon, Display, Input, Part, Shell, Spec, effect, run,
+    };
     use wayland_client::globals::{GlobalListContents, registry_queue_init};
     use wayland_client::protocol::wl_data_device_manager::DndAction;
     use wayland_client::protocol::{
@@ -100,7 +102,7 @@ mod linux {
     enum Said {
         Painted,
         Pressed,
-        Files(Vec<PathBuf>),
+        Carries(Option<Box<Carried>>),
         Moved(f64, f64),
         Falls,
     }
@@ -112,7 +114,7 @@ mod linux {
         fn input(&mut self, input: Input) -> bool {
             let said = match input {
                 Input::PointerButton { pressed: true, .. } => Said::Pressed,
-                Input::Files(files) => Said::Files(files),
+                Input::Carries(of) => Said::Carries(of),
                 Input::PointerMoved { x, y, .. } => Said::Moved(x, y),
                 Input::Falls => Said::Falls,
                 _ => return false,
@@ -139,6 +141,10 @@ mod linux {
             Cursor::Named(CursorIcon::Default)
         }
 
+        fn drag_does(&self) -> u32 {
+            effect::MOVE
+        }
+
         fn is_whole(&mut self) -> bool {
             true
         }
@@ -150,9 +156,11 @@ mod linux {
     #[derive(Default)]
     struct Other {
         offers: [Option<offer::ZwlrDataControlOfferV1>; 2],
-        /// Of its window: that it may be drawn, the number of a press on it, and that what was dragged from it was taken.
+        /// Of its window: that it may be drawn, the number of a press on it, that a window takes what is dragged from it
+        /// for a move, and that it has it.
         is_configured: bool,
         pressed: Option<u32>,
+        is_taken: bool,
         is_finished: bool,
     }
 
@@ -433,46 +441,77 @@ mod linux {
         surface.commit();
         other.hears();
 
+        let files = Carried {
+            files: ["/tmp/a b", "/tmp/c"].map(PathBuf::from).to_vec(),
+            allowed: effect::COPY | effect::MOVE,
+            ..Carried::default()
+        };
         let list = b"file:///tmp/a%20b\r\nfile:///tmp/c\r\n".to_vec();
-        let gives = Gives {
-            all: vec![("text/uri-list", list)],
-            stalls: None,
+        let text = b"/tmp/a b".to_vec();
+        let link = Carried {
+            files: Vec::new(),
+            contents: Contents {
+                html: Some(Markup {
+                    text: "<a>\u{e9}</a>".to_owned(),
+                    part: None,
+                }),
+                ..Contents::of_text("\u{e9}")
+            },
+            address: Some("https://a.test/".to_owned()),
+            ..files.clone()
         };
-        let source = devices.create_data_source(&handle, Arc::new(gives));
-        source.offer("text/uri-list".to_owned());
-        source.set_actions(DndAction::Copy);
-        let by = Instant::now() + Duration::from_secs(10);
-        while other.other.pressed.is_none() {
-            assert!(Instant::now() < by, "its window is pressed");
-            other.moves(75);
-            other.button(wl_pointer::ButtonState::Pressed);
-            if other.other.pressed.is_none() {
-                other.button(wl_pointer::ButtonState::Released);
+        let all = [
+            (vec![("text/uri-list", list), ("text/plain", text)], files),
+            (
+                vec![
+                    ("text/plain", "\u{e9}".into()),
+                    ("text/html", "<a>\u{e9}</a>".into()),
+                    ("text/uri-list", b"https://a.test/\r\n".to_vec()),
+                ],
+                link,
+            ),
+        ];
+        for (all, wanted) in all {
+            let gives = Arc::new(Gives { all, stalls: None });
+            let source = devices.create_data_source(&handle, Arc::clone(&gives));
+            let names = gives.all.iter();
+            names.for_each(|of| source.offer(of.0.to_owned()));
+            source.set_actions(DndAction::Copy | DndAction::Move);
+            (other.other.is_taken, other.other.is_finished) = (false, false);
+            let by = Instant::now() + Duration::from_secs(10);
+            while other.other.pressed.is_none() {
+                assert!(Instant::now() < by, "its window is pressed");
+                other.moves(75);
+                other.button(wl_pointer::ButtonState::Pressed);
+                if other.other.pressed.is_none() {
+                    other.button(wl_pointer::ButtonState::Released);
+                }
+                std::thread::sleep(Duration::from_millis(50));
             }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        let serial = other.other.pressed.take().expect("just seen");
-        device.start_drag(Some(&source), &surface, None, serial);
-        other.hears();
-        let _ = said.try_iter().count();
-        other.moves(20);
-        let files = Said::Files(["/tmp/a b", "/tmp/c"].map(PathBuf::from).to_vec());
-        other.until(said, |of| *of == files);
-        let place = other.until(said, |of| matches!(of, Said::Moved(..)));
-        other.moves(25);
-        let further = other.until(said, |of| matches!(of, Said::Moved(..)));
-        let (Said::Moved(from, _), Said::Moved(to, _)) = (place, further) else {
-            unreachable!("just seen");
-        };
-        assert!(from > 0.0 && to > from, "{from} {to}");
-        other.button(wl_pointer::ButtonState::Released);
-        other.until(said, |of| *of == Said::Falls);
-        while !other.other.is_finished {
+            let serial = other.other.pressed.take().expect("just seen");
+            device.start_drag(Some(&source), &surface, None, serial);
             other.hears();
+            let _ = said.try_iter().count();
+            other.moves(20);
+            let carries = Said::Carries(Some(Box::new(wanted)));
+            other.until(said, |of| *of == carries);
+            let place = other.until(said, |of| matches!(of, Said::Moved(..)));
+            other.moves(25);
+            let further = other.until(said, |of| matches!(of, Said::Moved(..)));
+            let (Said::Moved(from, _), Said::Moved(to, _)) = (place, further) else {
+                unreachable!("just seen");
+            };
+            assert!(from > 0.0 && to > from, "{from} {to}");
+            while !other.other.is_taken {
+                other.hears();
+            }
+            other.button(wl_pointer::ButtonState::Released);
+            other.until(said, |of| *of == Said::Falls);
+            while !other.other.is_finished {
+                other.hears();
+            }
         }
-        println!(
-            "files that are dragged out of another program come over the window and fall there"
-        );
+        println!("what is dragged out of another program comes over the window and falls there");
     }
 
     impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Other {
@@ -565,10 +604,13 @@ mod linux {
             _: &QueueHandle<Other>,
         ) {
             match event {
-                wl_data_source::Event::Send { fd, .. } => {
-                    File::from(fd)
-                        .write_all(&gives.all[0].1)
-                        .expect("it is read");
+                wl_data_source::Event::Send { fd, mime_type } => {
+                    let form = gives.all.iter().find(|of| of.0 == mime_type);
+                    let bytes = &form.expect("it was offered").1;
+                    File::from(fd).write_all(bytes).expect("it is read");
+                }
+                wl_data_source::Event::Action { dnd_action } => {
+                    own.is_taken = dnd_action == WEnum::Value(DndAction::Move);
                 }
                 wl_data_source::Event::DndFinished => own.is_finished = true,
                 _ => {}
