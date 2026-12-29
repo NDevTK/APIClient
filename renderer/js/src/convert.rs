@@ -808,6 +808,45 @@ pub fn instance_of(s: &mut Step<'_, '_>) -> Next {
     }
 }
 
+impl Interpreter<'_> {
+    /// `instance_of` in one step, where the class has the realm's own `Symbol.hasInstance` and nothing of the page has to run.
+    pub fn is_instance(&mut self, mem: &mut Mem, v: Value, target: Value) -> Option<bool> {
+        let class = target.as_object()?;
+        let method = self.get(mem, class, Key::Name(Name::HAS_INSTANCE));
+        let is_own = self.is_intrinsic(mem, method, Intrinsic::HasInstance);
+        let of = mem.get(class);
+        if self.by_machines
+            || !is_own
+            || !of.is_callable()
+            || of.is(Class::Bound)
+            || as_unknown(v).is_some()
+        {
+            return None;
+        }
+        let Some(mut at) = v.as_object() else {
+            return Some(false);
+        };
+        let prototype = match self.get(mem, class, Key::Name(Name::PROTOTYPE)) {
+            Got::Value(v) => v.as_object()?,
+            _ => return None,
+        };
+        let mut climbs = 0;
+        let is = loop {
+            let object = mem.get(at);
+            if object.is(Class::Proxy) {
+                return None;
+            }
+            climbs += 1;
+            match object.prototype.some() {
+                Some(above) if above == prototype => break true,
+                Some(above) => at = above,
+                None => break false,
+            }
+        };
+        self.spend(climbs).then_some(is)
+    }
+}
+
 /// ECMAScript §7.3.20 OrdinaryHasInstance ( C, O ).
 pub fn has_instance(s: &mut Step<'_, '_>) -> Next {
     let (constructor, v) = (s.at(A), s.at(B));

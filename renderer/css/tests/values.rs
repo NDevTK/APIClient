@@ -77,6 +77,10 @@ fn a_long_list_is_refused_as_soon() {
     for (name, item) in [
         ("animation", "a 1s ease 2s 3 both"),
         ("transition", "opacity 1s ease 2s"),
+        (
+            "animation",
+            "a 1s linear(0,.2,.6,.9,1.1,1.1,1.1,1,1,.9,.9,.9,1) 2s 1 normal both",
+        ),
     ] {
         assert!(written(&store, name, &list(item, ""), 1000).is_some());
         assert_eq!(written(&store, name, &list(item, ",'x' 'y'"), 1000), None);

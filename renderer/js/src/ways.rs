@@ -1,0 +1,155 @@
+//! Where a property was found lately, by its name and the shape and class of the object that was asked: for a site that meets many shapes, for
+//! names that a script computes and for what the engine asks itself. A thread's own, so that a path cannot tell whether it stood.
+
+use crate::object::{Class, Object};
+use crate::property::{Got, Place, Property, got};
+use crate::store::{ACCESSOR, DICTIONARY, Name, ShapeId};
+use renderer_heap::{Mem, Ref, Value};
+
+const COUNT: usize = 1024;
+
+/// No cell: neither the object nor one above it has the name.
+const NOWHERE: u32 = u32::MAX;
+
+#[derive(Clone, Copy)]
+pub struct Way {
+    name: Name,
+    pub shape: ShapeId,
+    class: Class,
+    is_accessor: bool,
+    /// How many of `above` were gone up, to the one that has the property or the last of all.
+    pub climbs: u8,
+    pub cell: u32,
+    pub above: [(Ref<Object>, ShapeId); 2],
+}
+
+/// How a value of the name is written: into a cell that is there and may be written, or into a new one, by which the object gets another shape.
+#[derive(Clone, Copy)]
+pub struct Write {
+    name: Name,
+    shape: ShapeId,
+    class: Class,
+    pub cell: u32,
+    pub becomes: ShapeId,
+}
+
+pub struct Ways(Box<[Option<Way>]>, Box<[Option<Write>]>);
+
+fn place(name: Name, shape: ShapeId) -> usize {
+    let mixed = (name.0 ^ shape.0.rotate_left(16)).wrapping_mul(0x9E37_79B9);
+    (mixed >> 22) as usize & (COUNT - 1)
+}
+
+impl Ways {
+    pub fn new() -> Ways {
+        Ways(vec![None; COUNT].into(), vec![None; COUNT].into())
+    }
+
+    /// How the object is written, if that is known. Whether it takes a new key is asked of it.
+    #[inline]
+    pub fn find_write(&self, object: &Object, name: Name) -> Option<Write> {
+        let write = self.1[place(name, object.shape())]?;
+        let is_it = write.name == name && write.shape == object.shape();
+        (is_it && write.class == object.class()).then_some(write)
+    }
+
+    /// Notes that a value of the name was written into this cell of an object, which had the shape `shape` before.
+    pub fn note_write(&mut self, object: &Object, (name, shape): (Name, ShapeId), cell: u32) {
+        let class = object.class();
+        if !class.is_exotic() {
+            self.1[place(name, shape)] = Some(Write {
+                name,
+                shape,
+                class,
+                cell,
+                becomes: object.shape(),
+            });
+        }
+    }
+
+    /// The way that `find` went last for the name from an object of this shape, where it leads to a value.
+    pub fn to_value(&self, shape: ShapeId, name: Name) -> Option<Way> {
+        let way = self.0[place(name, shape)]?;
+        debug_assert_eq!((way.name, way.shape), (name, shape), "it was gone");
+        (way.cell != NOWHERE && !way.is_accessor).then_some(way)
+    }
+
+    /// What `Interpreter::get` gives for the name, if that is known.
+    #[inline]
+    pub fn find(&self, mem: &Mem, from: Ref<Object>, name: Name) -> Option<Got> {
+        let mut object = mem.get(from);
+        let way = self.0[place(name, object.shape())].as_ref()?;
+        if way.name != name || way.shape != object.shape() || way.class != object.class() {
+            return None;
+        }
+        for (above, shape) in &way.above[..usize::from(way.climbs)] {
+            if object.prototype != *above {
+                return None;
+            }
+            object = mem.get(*above);
+            if object.shape() != *shape {
+                return None;
+            }
+        }
+        if way.cell == NOWHERE {
+            return object.prototype.is_none().then_some(Got::Absent);
+        }
+        let value = Some(object.at(mem, way.cell)).filter(|v| *v != Value::HOLE)?;
+        if !way.is_accessor {
+            return Some(Got::Value(value));
+        }
+        let property = Property {
+            value,
+            attributes: ACCESSOR,
+            place: Place::Cell(way.cell),
+        };
+        Some(got(mem, property))
+    }
+
+    /// Notes that so many climbs from the object lead to one that has the name in this cell, an accessor or a value, or to the last of all, and
+    /// none before has it. Only what the shapes say for sure: nothing where keys lie in a map or a class answers for names itself.
+    pub fn note(
+        &mut self,
+        mem: &Mem,
+        (from, name): (Ref<Object>, Name),
+        climbs: usize,
+        found: Option<(u32, bool)>,
+    ) {
+        let mut above = [(Ref::NONE, DICTIONARY); 2];
+        if climbs > above.len() {
+            return;
+        }
+        let says = |object: &Object| {
+            let class = object.class();
+            let answers = matches!(class, Class::Proxy | Class::TypedArray | Class::Namespace);
+            object.shape() != DICTIONARY && !class.is_exotic() && !answers
+        };
+        let object = mem.get(from);
+        let mut at = object;
+        for entry in &mut above[..climbs] {
+            if !says(at) {
+                return;
+            }
+            let next = at.prototype;
+            at = mem.get(next);
+            *entry = (next, at.shape());
+        }
+        if !says(at) {
+            return;
+        }
+        let (cell, is_accessor) = found.unwrap_or((NOWHERE, false));
+        debug_assert!(
+            found.is_some() || at.prototype.is_none(),
+            "what nobody has was sought up to the last object"
+        );
+        self.0[place(name, object.shape())] = Some(Way {
+            name,
+            shape: object.shape(),
+            class: object.class(),
+            is_accessor,
+            climbs: climbs as u8,
+            cell,
+            above,
+        });
+    }
+}
