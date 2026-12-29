@@ -14,8 +14,10 @@ use crate::member::{Built, NEW, does, steps, type_error};
 use crate::platform;
 use crate::referrer;
 use crate::request::{self, CACHES, CREDENTIALS, How, MODES, REDIRECTS, Request, Use};
+use crate::security_policy;
 use crate::streams::body as stream;
 use crate::window;
+use csp::mixed_content::Mixed;
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop, promise};
@@ -425,6 +427,9 @@ pub const BEACON: &[Built] = &[steps("sendBeacon", 1, |s| {
     if !whole.starts_with("http:") && !whole.starts_with("https:") {
         let why = "Beacons are only supported over HTTP(S).";
         return crate::member::next_type_error(s, why);
+    }
+    if security_policy::becomes(s.interpreter, s.mem, to, false) == Mixed::Blocked {
+        return Next::Return(Value::FALSE);
     }
     let (bytes, kind) = match data {
         Value::NULL => (Value::NULL, None),

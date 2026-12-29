@@ -25,6 +25,7 @@ use crate::referrer;
 use crate::script;
 use crate::security_policy;
 use crate::sheets;
+use crate::source_set;
 use crate::svg_files;
 use crate::tasks;
 use crate::visit::{Bounds, TextPiece};
@@ -855,7 +856,7 @@ pub fn send(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, is_bl
     let is_shared = is_image && !is_blocked;
     let out = out.or_else(|| is_shared.then(|| image::asked_by(interpreter, mem, r))?);
     if is_image {
-        image::begins(interpreter, mem, r, out.is_none());
+        image::begins(interpreter, mem, r, out.is_none() && !is_blocked);
     }
     let mut is_joined = false;
     mem.edit(r).out = out.map_or(id, |out| mem.get(out).out);
@@ -1490,6 +1491,12 @@ fn answers_all(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>
     }
 }
 
+/// Whether it is for an image that its element has of a source set.
+fn is_of_set(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> bool {
+    let element = mem.get(r).element.some();
+    element.is_some_and(|element| source_set::is_used(interpreter, mem, element))
+}
+
 /// §2.2.5 "destination", of the requests that a page makes.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Destination {
@@ -1497,6 +1504,8 @@ pub enum Destination {
     None,
     Script,
     Image,
+    /// The same, with the initiator "imageset".
+    ImageSet,
     /// That of an image, of a file whose elements the page shows itself.
     Drawing,
     Style,
@@ -1517,6 +1526,13 @@ pub enum Destination {
     Report,
     /// None: what it has is in `Sent::kept`.
     Kept,
+}
+
+impl Destination {
+    /// Whether its answer is a picture, and not the file.
+    pub fn is_image(self) -> bool {
+        matches!(self, Destination::Image | Destination::ImageSet)
+    }
 }
 
 /// Who asks, of those that are one document to who sends it: HTML §10.2.4 Processing model, steps "set up a worker environment settings
@@ -1729,6 +1745,9 @@ impl Sent {
                 Use::Worker => worker::destination(mem, worker::for_whom(mem, r)),
                 Use::Font => Destination::Font,
                 Use::Track => Destination::Track,
+                Use::Image | Use::LazyImage if is_of_set(interpreter, mem, r) => {
+                    Destination::ImageSet
+                }
                 Use::Image | Use::LazyImage | Use::Backdrop => Destination::Image,
                 Use::Drawing => Destination::Drawing,
                 Use::Style

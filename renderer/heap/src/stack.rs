@@ -7,8 +7,8 @@
 //! others stand is in the table too, in the directory, which has a region for itself.
 
 use crate::arena::{VALUES, ZERO};
+use crate::block;
 use crate::mem::{Mem, PLACES};
-use crate::packed;
 use crate::table::{Table, entry, new_block, release, set_entry};
 use crate::value::Value;
 use std::sync::atomic::Ordering::Relaxed;
@@ -51,8 +51,6 @@ pub struct Stack {
     /// The depth above which the table holds nothing.
     high: u64,
     pub(crate) table: Table,
-    /// The least block written since the last fork, from which on blocks may be packed.
-    whole: Option<u64>,
     /// The agent whose stack it is.
     agent: u32,
     /// What was written to the stacks of others and no trace has read, from one depth to another.
@@ -82,7 +80,6 @@ impl Stack {
             traced: 0,
             high: 0,
             table: Table::default(),
-            whole: None,
             agent: 0,
             aside: Vec::new(),
         }
@@ -105,7 +102,6 @@ impl Stack {
             "the agent {agent} has a stack before the one ahead of it"
         );
         let stood = self.settle(mem);
-        self.pack(mem);
         if self.traced < stood.top {
             self.aside.push((self.traced, stood.top));
         }
@@ -149,13 +145,12 @@ impl Stack {
     fn enter(&mut self, mem: &mut Mem, agent: u32, stood: Stood) {
         let entered = REGION + u64::from(agent) * 2;
         let block = entered / PLACES;
-        let unit = self.own_alone(mem, block);
+        let unit = self.own(mem, block);
         let words = &mem.heap.arena.words(unit)[(entered % PLACES) as usize..];
         for (into, depth) in words.iter().zip([stood.base, stood.top]) {
             let above = Value::number((depth - floor(agent)) as f64);
             into.store(above.word(), Relaxed);
         }
-        self.table.pack(&mem.heap.arena, &mut mem.units, block);
     }
 
     /// The stacks of the agents that do not run, each from its first depth to its last.
@@ -210,7 +205,7 @@ impl Stack {
     fn saved(&self, mem: &Mem, depth: u64) -> Value {
         let unit = self.table.find(&mem.heap.arena, depth / PLACES);
         let at = (depth % PLACES) as usize;
-        Value::of(packed::word(&mem.heap.arena, unit, at))
+        Value::of(block::word(&mem.heap.arena, unit, at))
     }
 
     /// Whether the running frame is the first.
@@ -318,8 +313,17 @@ impl Stack {
         self.base = 0;
         self.top = (top - base) as usize;
         self.clean = 0;
-        for i in 0..self.top {
-            self.cells[i] = self.saved(mem, base + i as u64);
+        let arena = &mem.heap.arena;
+        let (mut depth, mut rest) = (base, &mut self.cells[..self.top]);
+        while !rest.is_empty() {
+            let from = (depth % PLACES) as usize;
+            let count = rest.len().min(PLACES as usize - from);
+            let unit = self.table.find(arena, depth / PLACES);
+            let (cells, behind) = rest.split_at_mut(count);
+            for (cell, word) in cells.iter_mut().zip(&arena.words(unit)[from..]) {
+                *cell = Value::of(word.load(Relaxed));
+            }
+            (depth, rest) = (depth + count as u64, behind);
         }
     }
 
@@ -340,15 +344,10 @@ impl Stack {
         self.high = self.high.max(self.low + end as u64);
     }
 
-    /// The unit of `block` of this stack, whole and this world's alone.
+    /// The unit of `block` of this stack, this world's alone.
     fn own(&mut self, mem: &mut Mem, block: u64) -> u32 {
-        self.whole = Some(self.whole.map_or(block, |least| least.min(block)));
-        self.own_alone(mem, block)
-    }
-
-    fn own_alone(&mut self, mem: &mut Mem, block: u64) -> u32 {
         let arena = &mem.heap.arena;
-        let (mut unit, _) = self.table.own(arena, &mut mem.units, block);
+        let mut unit = self.table.own(arena, &mut mem.units, block);
         if unit == ZERO {
             unit = new_block(arena, &mut mem.units, VALUES);
             let at = self.table.entry(arena, &mut mem.units, block);
@@ -385,21 +384,10 @@ impl Stack {
         }
     }
 
-    /// Packs what was written since the last fork, for the next one to share.
-    pub(crate) fn pack(&mut self, mem: &mut Mem) {
-        let Some(least) = self.whole.take() else {
-            return;
-        };
-        for block in least..self.high.div_ceil(PLACES) {
-            self.table.pack(&mem.heap.arena, &mut mem.units, block);
-        }
-    }
-
     /// Takes over the stack a root holds, whose table the caller put in place.
     pub(crate) fn stand(&mut self, mem: &Mem, at: Stood, traced: u64) {
         self.agent = (at.base / REGION).saturating_sub(1) as u32;
         self.high = at.top;
-        self.whole = Some(at.base / PLACES);
         self.traced = traced.min(at.base);
         self.load(mem, at.base, at.top);
     }

@@ -4,13 +4,13 @@
 //! shares, and nothing else in the renderer knows that a write was captured.
 
 mod arena;
+mod block;
 mod census;
 mod collect;
 mod counting;
 mod derived;
 mod list;
 mod mem;
-mod packed;
 mod park;
 mod record;
 #[cfg(doctest)]
