@@ -182,3 +182,28 @@ fn worlds_that_are_made_again_have_their_made_up_replies() {
         free.0
     );
 }
+
+/// A page that counts the members of an object has a path for each count, and each such path pays for telling its names apart: a million units
+/// of work are no more paths than that is.
+#[test]
+fn a_count_of_members_is_paid_for() {
+    let script = "fetch('v').then(r => r.json()).then(d => fetch('n/' + Object.keys(d).length));";
+    let store = renderer_page::asked_store();
+    let markup = format!("<!doctype html><script>{script}</script>");
+    let mut explorer = Explorer::new(&store, &markup, &Visit::of(VISIT));
+    let mut work = 0;
+    while work < 1_000_000 {
+        explorer.turn(1000);
+        work += explorer.spent();
+        for ask in explorer.asks() {
+            explorer.came(ask.number, Came::Unsent);
+        }
+    }
+    let of = |text: &str| text.rsplit_once("n/")?.1.parse::<u32>().ok();
+    let runs = explorer.records.iter().flat_map(|of| &of.address);
+    let most = runs.filter_map(|run| of(run.text.as_deref()?)).max();
+    assert!(
+        most.is_some_and(|most| (20..200).contains(&most)),
+        "{most:?}"
+    );
+}
