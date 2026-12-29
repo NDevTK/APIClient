@@ -29,6 +29,24 @@ impl<'a> Iterator for Boxes<'a> {
     }
 }
 
+/// How a box begins: its name, how many bytes stand before its content, and how many it has with them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Head {
+    pub name: [u8; 4],
+    pub head: usize,
+    pub size: u64,
+}
+
+/// The head of the box that begins there, or none while not all of it came. One that is to have what is left has a size of 0.
+pub fn head(bytes: &[u8]) -> Option<Head> {
+    let name = *bytes.get(4..)?.first_chunk()?;
+    let (size, head) = match number(bytes, 0, 4)? {
+        1 => (number(bytes, 8, 8)?, 16),
+        size => (size, 8),
+    };
+    Some(Head { name, head, size })
+}
+
 /// The first box of that way of names.
 pub(crate) fn find<'a>(mut bytes: &'a [u8], way: &[&[u8; 4]]) -> Option<&'a [u8]> {
     for name in way {
@@ -87,18 +105,34 @@ pub fn facts(bytes: &[u8]) -> Option<Facts> {
             end = end.max(shown.map_or(units, |shown| shown.min(units)) / scale as f64);
         }
     }
-    // §8.8.2 Movie Extends Header Box: how long the fragments are together.
     if end == 0.0
         && let Some(more) = find(movie, &[b"mvex", b"mehd"])
     {
-        let wide = if more.first() == Some(&1) { 8 } else { 4 };
-        let units = number(more, 4, wide).unwrap_or(0);
+        let units = extended(more).unwrap_or(0);
         end = units as f64 / movie_scale.max(1) as f64;
     }
     // Chrome counts in microseconds.
     let end = (end * 1e6).round() / 1e6;
     facts.duration = if end > 0.0 { end } else { f64::INFINITY };
     Some(facts)
+}
+
+/// How many seconds the presentation of a movie box has, for a MediaSource: `mp4_stream_parser.cc`. Infinite for one that does not say.
+pub fn duration(movie: &[u8]) -> f64 {
+    let header = find(movie, &[b"mvhd"]).and_then(length);
+    let (units, scale) = header.unwrap_or((0, 1));
+    let extended = find(movie, &[b"mvex", b"mehd"]).and_then(extended);
+    let units = extended.filter(|units| *units > 0).unwrap_or(units);
+    match units {
+        0 => f64::INFINITY,
+        units => (units as f64 / scale.max(1) as f64 * 1e6).round() / 1e6,
+    }
+}
+
+/// §8.8.2 Movie Extends Header Box: how long the fragments are together.
+fn extended(header: &[u8]) -> Option<u64> {
+    let wide = if header.first() == Some(&1) { 8 } else { 4 };
+    number(header, 4, wide)
 }
 
 /// §8.6.6 Edit List Box: how long the edits are together, in the units of the movie.

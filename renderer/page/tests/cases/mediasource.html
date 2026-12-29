@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<!-- lasts 17000 -->
+<body><script>
+const EVENTS = "abort canplay canplaythrough durationchange emptied ended error loadeddata loadedmetadata loadstart pause play playing ratechange resize seeked seeking stalled suspend volumechange waiting".split(" ");
+const rest = time => new Promise(done => setTimeout(done, time)), till = (of, type) => new Promise(done => of.addEventListener(type, done, { once: true }));
+let log = [];
+const hears = (name, of, types) => { for (const type of types) of.addEventListener(type, () => log.push(name + type)); return of; };
+const tell = name => { print(name + ":", log.join()); log = []; };
+const span = of => Array.from({ length: of.length }, (_, i) => of.start(i).toFixed(4) + "-" + of.end(i).toFixed(4)).join(" ") || "none";
+const tries = (name, does) => { try { print(name, String(does())); } catch (error) { print(name, "threw", error.name + ": " + error.message); } };
+const state = v => [v.networkState, v.readyState, v.duration, v.videoWidth, v.videoHeight, "buffered", span(v.buffered), "seekable", span(v.seekable), v.error && v.error.code + " " + v.error.message].join();
+// The parts of a file: what begins it, and each fragment.
+const parts = async name => { const all = new Uint8Array(await (await fetch(name)).arrayBuffer()), of = [], view = new DataView(all.buffer); let begins = 0;
+  for (let at = 0; at < all.length; at += view.getUint32(at)) { const kind = String.fromCharCode(...all.subarray(at + 4, at + 8)); if (kind === "moof" || kind === "mfra") { of.push(all.subarray(begins, at)); begins = at; } } return of; };
+const V = 'video/mp4; codecs="avc1.64000a"', A = 'audio/mp4; codecs="mp4a.40.2"';
+const open = async (name, ...kinds) => { const v = hears("", document.createElement("video"), EVENTS), m = hears("source ", new MediaSource, ["sourceopen", "sourceended", "sourceclose"]); v.muted = true;
+  v.src = URL.createObjectURL(m); await till(m, "sourceopen"); const all = kinds.map((kind, i) => hears("b" + i + " ", m.addSourceBuffer(kind), ["updatestart", "update", "updateend", "error", "abort"])); tell(name + " opens"); return [v, m, ...all]; };
+const put = async (b, bytes) => { b.appendBuffer(bytes); await till(b, "updateend"); };
+addEventListener("load", async () => {
+  const video = await parts("pictures.mp4"), sound = await parts("tone.mp4"); print(video.length, sound.length);
+  for (const type of ["", "video/mp4", V, 'video/mp4; codecs="avc1.42E01E, mp4a.40.2"', "video/mp4;codecs=avc1", 'video/mp4; codecs="hvc1.1.6.L93.B0"', 'video/mp4; codecs="av01.0.05M.08"', "video/webm", A, 'audio/mp4; codecs="ac-3"', 'audio/mp4;codecs="opus"', 'audio/mp4;codecs="flac"', 'video/mp4;codecs="vp09.00.10.08"', 'video/mp4;codecs="vp9"', 'video/mp4;codecs="vp8"', "text/plain", 'video/mp4; codecs="mp4a.40.2"', 'audio/mp4; codecs="avc1.42E01E"', 'video/mp4; codecs="avc1.42E01E, avc1.42E01E"', 'video/mp4; codecs="avc3.42E01E"', 'video/mp4; codecs="avc1.640040"', 'audio/mp4; codecs="mp4a.66"', 'audio/mp4; codecs="mp4a.67"', 'audio/mp4; codecs="mp4a.69"', 'audio/mp4; codecs="mp4a.40.29"', 'audio/mp4; codecs="mp3"', "video/ogg", 'VIDEO/MP4; CODECS="avc1.42E01E"']) print(type, "=>", MediaSource.isTypeSupported(type));
+  const m = new MediaSource; print(m.readyState, m.duration, m.sourceBuffers.length, m.activeSourceBuffers.length, m.sourceBuffers === m.sourceBuffers, String(m), String(m.sourceBuffers));
+  tries("closed add", () => m.addSourceBuffer(V)); tries("closed duration", () => m.duration = 3); tries("closed end", () => m.endOfStream()); tries("closed live", () => m.setLiveSeekableRange(0, 1));
+  {
+    const v = hears("", document.createElement("video"), EVENTS), m = hears("source ", new MediaSource, ["sourceopen", "sourceended", "sourceclose"]); v.muted = true;
+    v.src = URL.createObjectURL(m); print(m.readyState, state(v)); await till(m, "sourceopen"); print(m.readyState, m.duration, state(v)); tell("open");
+    tries("empty", () => m.addSourceBuffer("")); tries("unknown", () => m.addSourceBuffer("video/nonsense")); tries("bare", () => m.addSourceBuffer("video/mp4"));
+    hears("list ", m.sourceBuffers, ["addsourcebuffer", "removesourcebuffer"]); hears("active ", m.activeSourceBuffers, ["addsourcebuffer", "removesourcebuffer"]);
+    const b = hears("b ", m.addSourceBuffer(V), ["updatestart", "update", "updateend", "error", "abort"]);
+    print(b.updating, b.mode, b.timestampOffset, b.appendWindowStart, b.appendWindowEnd, span(b.buffered), m.sourceBuffers.length, m.activeSourceBuffers.length, m.sourceBuffers[0] === b); tell("sync"); await rest(20); tell("added");
+    b.appendBuffer(video[0]); print(b.updating, span(b.buffered)); tries("busy", () => b.appendBuffer(video[1])); tries("busy remove", () => b.remove(0, 1)); tries("busy mode", () => b.mode = "sequence"); tries("busy offset", () => b.timestampOffset = 1); tries("busy window", () => b.appendWindowStart = 1); tries("busy duration", () => m.duration = 4); tries("busy end", () => m.endOfStream());
+    await till(b, "updateend"); await rest(50); tell("init"); print(m.duration, m.activeSourceBuffers.length, state(v));
+    await put(b, video[1]); await rest(100); tell("first"); print(m.duration, span(b.buffered), state(v));
+    await put(b, video[3]); await rest(100); tell("third"); print(m.duration, span(b.buffered), state(v));
+    // How far Chrome's decoder is ahead of its picture is by chance.
+    document.body.append(v); v.play().then(() => log.push("played")); await rest(1500); tell("plays"); print(v.currentTime <= 1.2, v.paused, state(v));
+    await put(b, video[2]); await rest(300); log = [...new Set(log)].filter(name => name !== "waiting"); tell("second"); print(span(b.buffered), v.currentTime > .8, state(v));
+    await put(b, video[4]); m.endOfStream(); print(m.readyState, m.duration); await rest(50); tell("ends"); print(state(v));
+    await till(v, "ended"); await rest(20); tell("ended"); print(v.currentTime, state(v));
+    b.remove(1.5, 2.2); print(m.readyState, b.updating); await till(b, "updateend"); await rest(50); tell("removed"); print(span(b.buffered), m.duration, state(v));
+    v.currentTime = .5; await rest(100); tell("sought"); print(state(v)); v.currentTime = 1.7; await rest(100); tell("in a hole"); print(state(v), v.currentTime, v.seeking); await put(b, video[2]); await rest(100); tell("filled"); print(state(v));
+    tries("shorter", () => m.duration = 1); tries("less", () => m.duration = -1); tries("nan", () => m.duration = NaN); b.remove(2, Infinity); await till(b, "updateend"); tries("shorter", () => m.duration = 2); await rest(50); tell("cut"); print(m.duration, span(b.buffered), state(v)); m.duration = 9; await rest(50); tell("longer"); print(state(v));
+    b.appendBuffer(video[3]); b.abort(); print(b.updating); await rest(20); tell("aborted"); print(span(b.buffered)); b.timestampOffset = 5; await put(b, video[1]); print(span(b.buffered), b.timestampOffset); b.timestampOffset = 0; b.mode = "sequence"; await put(b, video[3]); print(b.timestampOffset, span(b.buffered)); await put(b, video[4]); print(b.timestampOffset, span(b.buffered));
+    tries("window", () => b.appendWindowEnd = 0); tries("window start", () => b.appendWindowStart = -1); tries("remove", () => b.remove(3, 3)); tries("remove", () => b.remove(-1, 3)); tries("mode", () => { b.mode = "nonsense"; return b.mode; }); tries("change", () => b.changeType("video/nonsense")); tries("change", () => b.changeType('video/mp4; codecs="avc1.42E01E"'));
+    m.removeSourceBuffer(b); print(m.sourceBuffers.length, state(v)); tries("gone", () => b.appendBuffer(video[1])); tries("gone", () => span(b.buffered)); tries("gone", () => b.timestampOffset = 1); tries("gone", () => m.removeSourceBuffer(b)); tries("gone", () => b.abort()); await rest(20); tell("gone");
+    v.src = ""; await rest(50); tell("left"); print(m.readyState, m.duration, state(v));
+  }
+  { const [v, m, b, c] = await open("both", V, A); await put(b, video[0]); await rest(50); tell("one"); print(state(v)); await put(c, sound[0]); await rest(50); tell("two"); print(state(v)); await put(b, video[1]); await rest(50); tell("pictures"); print(state(v)); await put(c, sound[1]); await rest(50); tell("tones"); print(state(v), span(b.buffered), span(c.buffered)); for (const at of [2, 3, 4]) { await put(b, video[at]); await put(c, sound[at]); } print(state(v), span(c.buffered)); m.endOfStream(); await rest(50); tell("end"); print(m.duration, state(v), span(b.buffered), span(c.buffered)); tries("third", () => m.addSourceBuffer(A)); tries("ended duration", () => m.duration = 12); await rest(1500); tell("late"); print(state(v)); }
+  { const [v, m, b, c] = await open("sync", V, A); await put(b, video[0]); await put(c, sound[0]); await rest(1000); tell("beginning"); await put(b, video[1]); await put(c, sound[1]); await rest(1000); tell("both there"); print(state(v)); }
+  { const [v, m, b] = await open("early", V); b.appendBuffer(video[1]); await rest(50); tell("no beginning"); print(m.readyState, m.duration, b.updating, state(v)); }
+  { const [v, m, b] = await open("nonsense", V); await put(b, video[0]); await rest(100); await put(b, video[1]); await rest(300); b.appendBuffer(new TextEncoder().encode("nonsense that is no box at all")); await rest(50); tell("nonsense"); print(m.readyState, b.updating, m.sourceBuffers.length, state(v)); }
+  { const [v, m, b] = await open("other", 'video/mp4; codecs="avc1.42E01E"'); await put(b, video[0]); await rest(20); tell("other profile"); print(m.readyState, state(v)); }
+  { const [v, m, b] = await open("wrong", A); b.appendBuffer(video[0]); await rest(50); tell("wrong kind"); print(m.readyState, state(v)); }
+  { const [v, m, b] = await open("network", V); m.endOfStream("network"); await rest(20); tell("network"); print(m.readyState, state(v)); const [w, n, c] = await open("decode", V); await put(c, video[0]); await rest(100); await put(c, video[1]); await rest(300); n.endOfStream("decode"); await rest(20); tell("decode"); print(n.readyState, state(w)); }
+  { const [v, m, b] = await open("bytes", V); const all = new Uint8Array(await (await fetch("pictures.mp4")).arrayBuffer()); for (let at = 0; at < all.length; at += 700) { await put(b, all.subarray(at, at + 700)); await rest(at === 1400 ? 0 : 150); if (at !== 1400) print(at, span(b.buffered), v.readyState); } b.abort(); await rest(20); log = []; m.setLiveSeekableRange(1, 3); print(state(v)); m.duration = Infinity; await rest(20); print(state(v)); m.clearLiveSeekableRange(); print(state(v)); tell("live"); }
+  { const [v, m, b] = await open("start", V); v.currentTime = 2.5; print(v.currentTime, v.seeking); await put(b, video[0]); await rest(20); print(v.currentTime, v.seeking); tell("asked"); await put(b, video[3]); await rest(50); tell("there"); print(v.currentTime, state(v)); }
+  for (const of of [MediaSource, SourceBuffer, SourceBufferList]) print(of.name, of.length, Object.getOwnPropertyNames(of.prototype).sort().join(), Object.getOwnPropertyNames(of).filter(name => name !== "canConstructInDedicatedWorker").sort().join());
+  tries("made", () => new SourceBuffer);
+});
+</script>

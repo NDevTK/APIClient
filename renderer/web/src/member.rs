@@ -334,6 +334,8 @@ pub struct Web {
     pub force_close: Machine,
     /// `player::run`.
     pub player: Machine,
+    /// `media_source::buffer::run`.
+    pub media_source: Machine,
     /// `image::updates`.
     pub image_updates: Machine,
     /// `svg_files::drawn`.
@@ -1478,6 +1480,12 @@ pub fn tables(is_asked: bool) -> Tables {
         crate::indexed_db::open::force_close,
     );
     let player = machine(&mut tables, "player", 2, crate::player::run);
+    let media_source = machine(
+        &mut tables,
+        "mediaSource",
+        1,
+        crate::media_source::buffer::run,
+    );
     let fill = machine(&mut tables, "fill", 4, crate::own_page::fill);
     let nears = machine(&mut tables, "nears", 2, crate::own_page::nears);
     let image_updates = machine(&mut tables, "image_updates", 0, crate::image::updates);
@@ -1751,6 +1759,7 @@ pub fn tables(is_asked: bool) -> Tables {
         range_insert,
         clone_node,
         player,
+        media_source,
         image_updates,
         drawn,
         fill,
