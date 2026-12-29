@@ -5,6 +5,7 @@ use apiclient_messages::timing::Timing;
 use apiclient_messages::visit::NavigationType;
 use apiclient_messages::{Credentials, Redirect};
 use apiclient_net::Header;
+use apiclient_net::address_space::Space;
 use apiclient_net_stack::json_object;
 use std::sync::Arc;
 use std::time::Instant;
@@ -74,6 +75,7 @@ pub fn request(to: To<'_>) -> FetchRequest {
     FetchRequest {
         is_upgradeable: false,
         budget: None,
+        target: None,
         asks_for_form: form.is_one,
         // Blink's DetermineCacheMode validates for a form that posts, which the same Chrome sends as `max-age=0`.
         cache_mode: match form.method.as_str() {
@@ -141,6 +143,7 @@ pub fn attackers_page() -> DocumentRecord {
         is_secure: true,
         prohibits_mixed: true,
         permissions: Arc::default(),
+        space: Space::Public,
     }
 }
 
@@ -337,6 +340,7 @@ pub fn document(
             is_secure,
             prohibits_mixed: own_url.scheme() == "https",
             permissions: Arc::new(permits),
+            space: response.space,
         },
         computed_type: response.computed_type,
         body: response.body,
@@ -426,6 +430,7 @@ mod tests {
                 fetch: None,
                 is_by_worker: false,
                 is_credentialed: false,
+                space: Space::Public,
                 timing: crate::fetch_timing::FetchTiming::now(),
                 length: 0,
             };

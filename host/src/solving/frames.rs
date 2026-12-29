@@ -323,6 +323,7 @@ impl Container<'_> {
             fetch: None,
             is_by_worker: false,
             is_credentialed: false,
+            space: by.space,
         };
         let base = if is_srcdoc || is_blank {
             by.url().to_owned()
@@ -430,6 +431,7 @@ impl Container<'_> {
                 is_secure,
                 prohibits_mixed: self.record.prohibits_mixed || address.scheme() == "https",
                 permissions: Arc::new(permits),
+                space: response.space,
             },
             computed_type: response.computed_type,
             body: response.body,

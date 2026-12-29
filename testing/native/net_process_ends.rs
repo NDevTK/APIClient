@@ -15,6 +15,7 @@ use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 
+use apiclient_net::address_space::Space;
 use apiclient_net::load_timing::LoadTiming;
 use apiclient_net::protocol::{ConnectCause, FromProcess, MessageReader, ToProcess, UploadBodies};
 use apiclient_net::{
@@ -97,6 +98,7 @@ fn stand_in(mode: &str) -> ! {
                         panic!("the broker's rows make no tunnel")
                     }
                     ToProcess::Cancel { .. } => panic!("the broker's rows give up no send"),
+                    ToProcess::GoesOn { .. } => panic!("the broker's rows go anywhere"),
                     ToProcess::ClosesIdle => panic!("the broker's rows lock no site"),
                     ToProcess::Taken { .. } => panic!("the broker's rows have no body streamed"),
                     ToProcess::Socket { .. } => panic!("the broker's rows open no WebSocket"),
@@ -223,6 +225,7 @@ fn stand_in(mode: &str) -> ! {
                     body,
                     timing: LoadTiming::default(),
                     encoded_length: 0,
+                    space: Space::Public,
                 };
                 chunks = 0;
                 (&chan)
