@@ -46,6 +46,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use apiclient_messages::caches::{self, Does, Of};
 use apiclient_messages::databases;
+use apiclient_messages::locks;
 use apiclient_messages::own::Own;
 use apiclient_messages::picture::{Frame, Wanted};
 use apiclient_messages::ports::Does as PortDoes;
@@ -637,6 +638,8 @@ pub enum Asks {
     Workers(service_workers::Does),
     /// The same of its databases: `Solving::databases_did`.
     Databases(databases::Does),
+    /// The same of its locks: `Solving::locks_did`.
+    Locks(locks::Does),
     /// A service worker asks for a script of its own at this address: `Solving::answered`, or `imports` first.
     Script(String),
 }
@@ -3362,6 +3365,7 @@ impl Solving {
                     Some(Own::Caches { does }) => Asks::Caches(page.with_heads(does)),
                     Some(Own::Workers { does }) => Asks::Workers(does.clone()),
                     Some(Own::Databases { does }) => Asks::Databases(does.clone()),
+                    Some(Own::Locks { does }) => Asks::Locks(does.clone()),
                     None => Asks::Script(asked.address.clone()),
                 };
                 let worker = match owed.who.is_visits {
@@ -3386,6 +3390,12 @@ impl Solving {
 
     /// This came of what a document did to its databases.
     pub fn databases_did(&mut self, owed: Owed, done: &databases::Done) {
+        let answer = Answer::of_kept(done.bytes());
+        self.keeps_did(owed, answer);
+    }
+
+    /// This came of what a document asked of its locks.
+    pub fn locks_did(&mut self, owed: Owed, done: &locks::Done) {
         let answer = Answer::of_kept(done.bytes());
         self.keeps_did(owed, answer);
     }
