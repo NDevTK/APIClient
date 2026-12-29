@@ -22,10 +22,13 @@ use winit::platform::macos::ActiveEventLoopExtMacOS;
 use winit::platform::wayland::WindowAttributesExtWayland;
 use winit::window::{CustomCursor, Fullscreen, Window, WindowId};
 
-use crate::files_over::{Does, FilesOver};
+use crate::drag_over::{self, DragOver};
+#[cfg(target_os = "macos")]
+use crate::drag_over::{Carried, Does, effect};
 use crate::input_method::{InputMethod, Makes, Said};
 #[cfg(not(windows))]
 use crate::keys::Keys;
+#[cfg(target_os = "macos")]
 use crate::pointer_place;
 #[cfg(not(windows))]
 use crate::way_of;
@@ -44,6 +47,21 @@ fn rect(at: PhysicalPosition<i32>, size: PhysicalSize<u32>, scale: f64) -> Rect 
         y: f64::from(at.y) / scale,
         width: f64::from(size.width) / scale,
         height: f64::from(size.height) / scale,
+    }
+}
+
+/// The window in its system's own terms: its number on X11, the address of its surface, or its handle on Windows.
+#[cfg(not(target_os = "macos"))]
+fn window_number(window: &Window) -> usize {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let handle = window.window_handle().expect("the window is open");
+    match handle.as_raw() {
+        RawWindowHandle::Xlib(of) => of.window as usize,
+        RawWindowHandle::Xcb(of) => of.window.get() as usize,
+        RawWindowHandle::Wayland(of) => of.surface.as_ptr() as usize,
+        RawWindowHandle::Win32(of) => of.hwnd.get() as usize,
+        _ => unreachable!("winit has no other system here"),
     }
 }
 
@@ -132,6 +150,9 @@ fn display_of(
 }
 
 struct Open<S> {
+    /// Before the window, which it is of.
+    #[cfg(windows)]
+    _drops: Option<crate::windows_drops::Drops>,
     /// Before the window, which it is around.
     #[cfg(target_os = "linux")]
     rim: Option<crate::wayland_rim::Rim>,
@@ -147,7 +168,7 @@ struct Open<S> {
     /// Where the method was told that the person writes, while it has the window's keys.
     writes: Option<Writes>,
     has_keys: bool,
-    files: FilesOver,
+    over: DragOver,
     /// X11 has the window, whose keys are said before a method sees them.
     is_x11: bool,
     /// How large it was before it had the whole screen.
@@ -205,7 +226,10 @@ impl<S: Shell> Open<S> {
         };
         // It is shown once its frame is the shell's.
         #[cfg(windows)]
-        let attributes = attributes.with_visible(false);
+        let attributes = {
+            use winit::platform::windows::WindowAttributesExtWindows;
+            attributes.with_visible(false).with_drag_and_drop(false)
+        };
         // With its shadow, which is let through.
         #[cfg(target_os = "linux")]
         let attributes = match crate::x11_frame::is_shells() {
@@ -266,7 +290,13 @@ impl<S: Shell> Open<S> {
             .unwrap_or_else(|e| panic!("the platform refused the window's surface: {e}"));
         // What the shell was handed before.
         shell.woken();
+        #[cfg(target_os = "linux")]
+        if is_x11(el) {
+            crate::x11_drops::takes(window_number(&window) as u32);
+        }
         Open {
+            #[cfg(windows)]
+            _drops: crate::windows_drops::Drops::on(window_number(&window)),
             #[cfg(target_os = "linux")]
             rim: None,
             #[cfg(target_os = "linux")]
@@ -279,7 +309,7 @@ impl<S: Shell> Open<S> {
             method: InputMethod::default(),
             writes: None,
             has_keys: false,
-            files: FilesOver::default(),
+            over: DragOver::default(),
             is_x11: is_x11(el),
             before: None,
             fills: None,
@@ -364,6 +394,9 @@ impl<S: Shell> Open<S> {
 
     /// The pointer looks as the shell says it does now.
     fn dress(&mut self, el: &ActiveEventLoop) {
+        if self.over.is_there() {
+            drag_over::says(self.shell.drag_does());
+        }
         let now = self.shell.cursor();
         if now == self.cursor {
             return;
@@ -573,12 +606,32 @@ impl<S: Shell> Open<S> {
         crate::windows_frame::has(&self.window, self.shell.frame_laid());
     }
 
+    /// The system says something of what is dragged over the window.
+    #[cfg(not(target_os = "macos"))]
+    fn is_over(&mut self, does: drag_over::Does) {
+        use drag_over::Does;
+
+        let [left, top] = self.shells().map_or([0.0; 2], |of| of.0.map(f64::from));
+        // Wayland has it in logical pixels.
+        let is_logical = cfg!(target_os = "linux") && !self.is_x11;
+        let scale = match is_logical {
+            true => self.window.scale_factor(),
+            false => 1.0,
+        };
+        self.over.hears(match does {
+            Does::Moves(x, y) => Does::Moves(x * scale - left, y * scale - top),
+            does => does,
+        });
+    }
+
     /// What the person has over the window out of another program goes on.
     fn carries(&mut self, el: &ActiveEventLoop, now: Instant) {
-        let (window, modifiers) = (&self.window, self.keys.modifiers());
-        let [left, top] = self.shells().map_or([0.0; 2], |of| of.0.map(f64::from));
-        let place = || pointer_place::of(window).map(|(x, y)| (x - left, y - top));
-        let inputs = self.files.goes_on(now, modifiers, place);
+        let modifiers = self.keys.modifiers();
+        #[cfg(target_os = "macos")]
+        let place = || pointer_place::of(&self.window);
+        #[cfg(not(target_os = "macos"))]
+        let place = || None;
+        let inputs = self.over.goes_on(now, modifiers, place);
         if inputs.is_empty() {
             return;
         }
@@ -748,9 +801,18 @@ impl<S: Shell> Open<S> {
                 self.settles();
                 return;
             }
-            WindowEvent::HoveredFile(path) => return self.files.hears(Does::Comes(vec![path])),
-            WindowEvent::HoveredFileCancelled => return self.files.hears(Does::Leaves),
-            WindowEvent::DroppedFile(_) => return self.files.hears(Does::Falls),
+            #[cfg(target_os = "macos")]
+            WindowEvent::HoveredFile(path) => {
+                return self.over.hears(Does::Comes(Carried {
+                    files: vec![path],
+                    allowed: effect::EVERY,
+                    ..Carried::default()
+                }));
+            }
+            #[cfg(target_os = "macos")]
+            WindowEvent::HoveredFileCancelled => return self.over.hears(Does::Leaves),
+            #[cfg(target_os = "macos")]
+            WindowEvent::DroppedFile(_) => return self.over.hears(Does::Falls),
             _ => return,
         };
         self.does(el, input);
@@ -792,16 +854,11 @@ impl<S: Shell + 'static> ApplicationHandler<Wake<S>> for App<S> {
                     open.told(el, told);
                 }
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(not(target_os = "macos"))]
             Wake::Over(said) => {
-                let is_its =
-                    |of: &&mut Open<S>| crate::wayland::surface(&of.window) == Some(said.surface);
+                let is_its = |of: &&mut Open<S>| window_number(&of.window) == said.window;
                 if let Some(open) = self.windows.values_mut().find(is_its) {
-                    let scale = open.window.scale_factor();
-                    open.files.hears(match said.does {
-                        Does::Moves(x, y) => Does::Moves(x * scale, y * scale),
-                        does => does,
-                    });
+                    open.is_over(said.does);
                 }
             }
         }
@@ -839,7 +896,7 @@ impl<S: Shell + 'static> ApplicationHandler<Wake<S>> for App<S> {
             open.follows(el);
         }
         let all = self.windows.values();
-        let due = all.flat_map(|of| [of.method.due(), of.files.due(), of.fills.map(|of| of.2)]);
+        let due = all.flat_map(|of| [of.method.due(), of.over.due(), of.fills.map(|of| of.2)]);
         let due = due.flatten().min();
         el.set_control_flow(due.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
@@ -857,17 +914,23 @@ pub fn run<S: Shell + Send + 'static>(begin: impl FnOnce(Windows<S>)) {
     let el = EventLoop::<Wake<S>>::with_user_event()
         .build()
         .unwrap_or_else(|e| panic!("the platform refused the host an event loop: {e}"));
+    #[cfg(not(target_os = "macos"))]
+    let over: drag_over::Tells = {
+        let proxy = Mutex::new(el.create_proxy());
+        Box::new(move |said| {
+            let proxy = proxy.lock().unwrap_or_else(PoisonError::into_inner);
+            // Where the loop is over nobody has anything over it.
+            let _ = proxy.send_event(Wake::Over(said));
+        })
+    };
+    #[cfg(windows)]
+    crate::windows_drops::follow(over);
     #[cfg(target_os = "linux")]
     if winit::platform::x11::EventLoopExtX11::is_x11(&el) {
         crate::x11_frame::follow();
+        crate::x11_drops::follow(over);
     } else {
-        let proxy = Mutex::new(el.create_proxy());
-        let tells = move |said| {
-            let proxy = proxy.lock().unwrap_or_else(PoisonError::into_inner);
-            // Where the loop is over nobody has files over it.
-            let _ = proxy.send_event(Wake::Over(said));
-        };
-        crate::wayland::follow(el.owned_display_handle(), Box::new(tells));
+        crate::wayland::follow(el.owned_display_handle(), over);
     }
     // Not each system's may be asked by two threads at once.
     let proxy: Mutex<EventLoopProxy<Wake<S>>> = Mutex::new(el.create_proxy());
