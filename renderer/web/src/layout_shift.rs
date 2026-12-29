@@ -17,6 +17,7 @@ use crate::timeline;
 use crate::view;
 use crate::vitals::{self, Kind, OWN};
 use crate::window;
+use renderer_base::dfail;
 use renderer_base::hash::Seeded;
 use renderer_css::style::Style;
 use renderer_css::transform::Flat;
@@ -81,6 +82,8 @@ struct Looked {
     own: Option<Place>,
     texts: Vec<(Ref<Node>, Option<Place>)>,
     placed: Vec<Ref<Node>>,
+    /// It is wholly transparent, so it stands nowhere, nor does what is in it.
+    is_gone: bool,
 }
 
 /// What a frame finds of an element: see `Fresh`.
@@ -191,7 +194,7 @@ impl Carriers {
         let mut next = carrier;
         while let Some(of) = next {
             let Some(of) = self.get(store, mem, of) else {
-                debug_assert!(false, "what carries a box is seen before it");
+                dfail!("what carries a box is seen before it");
                 break;
             };
             all.push((of, false));
@@ -473,7 +476,12 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
                 for of in own.map_or([Value::HOLE; 2], |by| by.map(Value::number)) {
                     Row::push(s.mem, row, of);
                 }
-                let left = leaves(store, s.mem, (known.places, of.r), &looked.placed);
+                let key = Value::object(of.r);
+                let left = match looked.is_gone {
+                    true if Map::find(store, s.mem, known.places, key).is_none() => Vec::new(),
+                    true => vec![key],
+                    false => leaves(store, s.mem, (known.places, of.r), &looked.placed),
+                };
                 debug_assert!(
                     left.is_empty() || !of.is_alike,
                     "what has its place in a box is another, and `Known::stands_as` does not say so"
@@ -550,15 +558,16 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
 fn looked(store: &Store, view: &View<'_>, advances: Advances<'_>, of: &Of) -> Looked {
     let (mem, r) = (view.mem(), of.r);
     let boxes = view.laid().boxes;
-    let is_there = |r: &Ref<Node>| !mem.get(*r).is_a(Node_::Element) || !is_clear(&view.style(*r));
-    let placed: Vec<Ref<Node>> = boxes.placed(r).filter(is_there).collect();
+    let placed: Vec<Ref<Node>> = boxes.placed(r).collect();
     let texts = placed.iter().copied();
     let texts = texts.filter(|r| mem.get(*r).is_a(Node_::Text));
-    let Some(own) = view.own(r) else {
+    let is_gone = is_clear(&view.style(r));
+    let Some(own) = view.own(r).filter(|_| !is_gone) else {
         return Looked {
             own: None,
             texts: texts.map(|text| (text, None)).collect(),
             placed,
+            is_gone,
         };
     };
     let style = view.style(r);
@@ -617,7 +626,12 @@ fn looked(store: &Store, view: &View<'_>, advances: Advances<'_>, of: &Of) -> Lo
     });
     let texts = texts.collect();
     let own = counts.then(|| place(r, (!is_apart, is_rtl(&style)), rest, own_area));
-    Looked { own, texts, placed }
+    Looked {
+        own,
+        texts,
+        placed,
+        is_gone,
+    }
 }
 
 fn is_clear(style: &Style) -> bool {
