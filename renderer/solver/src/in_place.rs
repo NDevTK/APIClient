@@ -352,6 +352,7 @@ impl Explorer<'_> {
         let Does::Call(called) = &act.does else {
             unreachable!("it calls a function")
         };
+        here.way.before = Rc::new(Some(self.world.fork()).into());
         let of = self.walks.find(&self.world, &called.closure);
         let source = called.source;
         if !of.is_some_and(|of| self.pages.call_in_place(&mut self.world, &of, source)) {
@@ -391,7 +392,9 @@ impl Explorer<'_> {
             return;
         }
         let is_wanted = |code: u32| self.is_unknown(code);
-        let (found, looked) = closures(&self.world, here.way.placed, is_wanted);
+        let before = here.way.before.borrow();
+        let (found, looked) = closures(&self.world, here.way.placed, before.as_ref(), is_wanted);
+        drop(before);
         self.walked += looked as u64;
         if found.is_empty() {
             return;
