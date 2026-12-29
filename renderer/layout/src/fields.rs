@@ -8,7 +8,7 @@ use crate::store::BoxId;
 use crate::style::{
     BoxStyle, ClipBox, ClipEdge, Collapse, Length, LineHeight, Overflow, TextStyle, word,
 };
-use crate::tree::Natural;
+use crate::tree::{Natural, Pictured};
 use crate::unit::LayoutUnit;
 use renderer_base::Text;
 use renderer_css::counter_style::Mark;
@@ -211,18 +211,24 @@ pub fn control(
     };
     let kind = attribute(store, mem, r, "type").unwrap_or_default();
     let kind = kind.to_ascii_lowercase();
-    let whole = |sides: [i32; 2]| Natural::of(sides.map(|side| Some(LayoutUnit::whole(side))));
+    // What a control has that the page gave a look of its own is drawn by nobody.
+    let whole = |sides: [i32; 2], what: &'static str| Natural {
+        shows: Pictured::Unbuilt(what),
+        ..Natural::of(sides.map(|side| Some(LayoutUnit::whole(side))))
+    };
     // Chrome 159 has these stand on the line without their margins.
-    let standing = |sides: [i32; 2], above: i32| Natural {
-        above: Some(LayoutUnit::whole(above)),
-        ..whole(sides)
+    let standing = |sides: [i32; 2], what: &'static str| Natural {
+        above: Some(LayoutUnit::ZERO),
+        ..whole(sides, what)
     };
     Some(match &store.text(name.local()).to_string()[..] {
         "input" => match &kind[..] {
             // Its size is that of an image, as an `img` has one.
             "image" => return None,
-            "checkbox" | "radio" => Control::Other(standing([13; 2], 0)),
-            "range" => Control::Other(standing([129, 16], 0)),
+            "checkbox" | "radio" => {
+                Control::Other(standing([13; 2], "a check box or a radio button"))
+            }
+            "range" => Control::Other(standing([129, 16], "a slider")),
             "file" => {
                 let is_several = attribute(store, mem, r, "multiple").is_some();
                 let label = if is_several {
@@ -293,7 +299,8 @@ pub fn control(
             }
             Control::Choice(all)
         }
-        "meter" | "progress" => Control::Other(whole([0; 2])),
+        "meter" => Control::Other(whole([0; 2], "a `meter`")),
+        "progress" => Control::Other(whole([0; 2], "a `progress` with a look of its own")),
         _ => return None,
     })
 }

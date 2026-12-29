@@ -19,7 +19,7 @@ use apiclient_window::{Buttons, Frames};
 /// the pixel between them. Each is as high as the strip.
 pub fn button(of: Buttons) -> f32 {
     match of {
-        Buttons::Own => 34.0,
+        Buttons::Own => 32.0,
         Buttons::Windows { .. } => 46.0,
     }
 }

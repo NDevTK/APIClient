@@ -1777,6 +1777,11 @@ fn a_document_is_opened_again_as_in_chrome() {
 }
 
 #[test]
+fn a_document_that_no_window_shows_is_written_as_in_chrome() {
+    check("write-apart");
+}
+
+#[test]
 fn a_page_loads_in_the_order_of_chrome() {
     check("load");
 }
@@ -2036,6 +2041,16 @@ fn a_pointer_finds_the_elements_of_a_drawing_as_in_chrome() {
 #[test]
 fn a_document_that_is_a_drawing_has_boxes_in_it() {
     check("svg-root");
+}
+
+#[test]
+fn an_image_that_a_policy_blocks_in_one_document_loads_in_another() {
+    check("images-beside-policies");
+}
+
+#[test]
+fn a_box_around_a_picture_that_is_a_share_of_it_is_as_wide_as_in_chrome() {
+    check("shares-of-pictures");
 }
 
 #[test]

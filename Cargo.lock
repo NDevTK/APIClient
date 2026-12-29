@@ -234,6 +234,8 @@ name = "apiclient-zone"
 version = "0.0.0"
 dependencies = [
  "apiclient-net-stack",
+ "apiclient-sandbox",
+ "apiclient-seal",
  "apiclient-view",
  "crypto",
  "fetch_metadata",

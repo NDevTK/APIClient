@@ -11,9 +11,9 @@ publish.workspace = true
 winit = { version = "=0.30.12", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
 softbuffer = { version = "=0.4.8", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
 
-# The X11 connection the clipboard is owned over (src/clipboard.rs): the version winit already locks.
+# The X11 connection the clipboard is owned over (src/clipboard.rs) and a window's frame is stated over (src/x11_frame.rs): the version winit already locks.
 [target.'cfg(target_os = "linux")'.dependencies]
-x11rb = { version = "=0.13.2", default-features = false, features = ["xfixes"] }
+x11rb = { version = "=0.13.2", default-features = false, features = ["shape", "xfixes"] }
 
 # The same on the connection of a Wayland session (src/wayland.rs), of the versions that winit locks.
 wayland-client = { version = "=0.31.15", features = ["system", "dlopen"] }
@@ -52,6 +52,11 @@ harness = false
 # A process of its own within a compositor of its own.
 [[test]]
 name = "wayland"
+harness = false
+
+# The same with an X server and a window manager.
+[[test]]
+name = "x11_frame"
 harness = false
 
 [lints]

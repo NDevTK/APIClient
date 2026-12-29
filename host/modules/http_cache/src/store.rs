@@ -67,6 +67,12 @@ impl Store {
         }
     }
 
+    /// Those go of whose keys this is true.
+    pub fn removes(&mut self, is_its: impl Fn(&Key) -> bool) {
+        let its: Vec<Key> = self.all.keys().filter(|key| is_its(key)).cloned().collect();
+        its.iter().for_each(|key| self.remove(key));
+    }
+
     /// Keeps it in the place of another, but not one that is more than an eighth of all.
     pub fn insert(&mut self, key: Key, entry: Entry) {
         self.remove(&key);

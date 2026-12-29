@@ -13,6 +13,7 @@ use crate::explorer::Item;
 use crate::in_place::Ground;
 use crate::kept::Visitor;
 use crate::tally::{Stage, Tally};
+use crate::warm::{Behind, Warm};
 use crate::way::Way;
 use renderer_base::hash::Seeded;
 use renderer_js::store::Name;
@@ -188,7 +189,7 @@ struct Lane {
     /// Each by the number that it came with.
     waiting: HashMap<u64, Item, Seeded>,
     /// Those of them that are no [`Item::Gone`].
-    warm: BTreeSet<u64>,
+    warm: Warm,
     /// Who came to something new in the last turn, by how often the arm had been served then, and by its place in the arm.
     fresh: BTreeSet<(u32, Place)>,
     /// Who is in what the page does at an act, by how many turns it had, as the number of its stage, and then by when it began. An act that is
@@ -255,7 +256,7 @@ impl Yield {
 }
 
 /// Among those of an arm: how far the path is from the first, or how often the attack had its turns, and the number.
-type Place = (u32, u64);
+pub(crate) type Place = (u32, u64);
 
 /// Those of a function: how far each is from the first, when it came, the last first, and its number.
 type Paths = BTreeSet<(u32, Reverse<u64>, u64)>;
@@ -302,6 +303,8 @@ pub(crate) struct Queue {
     /// Those whose worlds had gone and were made again: they go on before all others.
     owed: VecDeque<Item>,
     lanes: BTreeMap<Of, Lane>,
+    /// Where the sides are that went, by their questions. One that has had its turn since is still here.
+    sides: HashMap<*const bool, Vec<(Of, u64)>>,
     /// The one that had the last turn, and how much work it had before.
     last: Of,
     now: u64,
@@ -330,15 +333,16 @@ enum Next {
 }
 
 impl Lane {
-    fn waits(&mut self, number: u64, item: Item) {
+    /// `behind`: where it stands among those that are there for no arm.
+    fn waits(&mut self, number: u64, item: Item, behind: Behind) {
         if !matches!(item, Item::Gone(_)) {
-            self.warm.insert(number);
+            self.warm.other(number, behind);
         }
         self.waiting.insert(number, item);
     }
 
     fn leaves(&mut self, number: u64) -> Option<Item> {
-        self.warm.remove(&number);
+        self.warm.leaves(number);
         self.waiting.remove(&number)
     }
 
@@ -349,10 +353,11 @@ impl Lane {
         // Of those that were led to as many, that whose question was asked last: where a path threw, what it was asked just before says more of
         // that than what it was asked first.
         let came = Reverse(rank.came.expect("it was put here"));
+        let behind = (rank.led + rounds, u64::MAX - came.0, number);
         let place = (rank.led + rounds, came, number);
         let new = || (Stage::of(of.0, false, of.1), BTreeSet::new());
         self.by_call.entry(arm).or_insert_with(new).1.insert(place);
-        self.waits(number, item);
+        self.waits(number, item, behind);
         self.moves(arm, of);
     }
 
@@ -408,12 +413,14 @@ impl Lane {
             }
             let all = self.acting.entry(stage).or_default();
             all.insert((began, number));
-            self.waits(number, item);
+            self.waits(number, item, (stage, began, number));
             return;
         }
-        let least = rank.arms.iter().map(|arm| served[*arm as usize]).min();
+        let arms = rank.arms.iter().map(|arm| (served[*arm as usize], *arm));
+        let least = arms.min();
+        let turns = least.map_or(rank.turns, |(served, _)| served);
         if rank.brought && !item.is_attack() {
-            self.fresh.insert((least.unwrap_or(rank.turns), place));
+            self.fresh.insert((turns, place));
         }
         for arm in rank.arms.iter() {
             let all = self.by_arm.entry(*arm).or_default();
@@ -425,7 +432,13 @@ impl Lane {
         if rank.arms.is_empty() {
             self.others.insert((rank.turns, place));
         }
-        self.waits(number, item);
+        match least {
+            Some(arm) if !matches!(item, Item::Gone(_)) => {
+                self.warm.for_arm(arm, place);
+                self.waiting.insert(number, item);
+            }
+            _ => self.waits(number, item, (turns, number, number)),
+        }
     }
 
     /// The first of an arm that is still here.
@@ -688,6 +701,9 @@ impl Queue {
         }
         let number = if is_attack { came } else { self.count };
         let of = self.lane_of(&item);
+        if let Some(question) = item.question() {
+            self.sides.entry(question).or_default().push((of, number));
+        }
         let lane = self.lanes.entry(of).or_default();
         // One that had nothing waiting saved nothing up.
         if lane.waiting.is_empty() {
@@ -739,6 +755,7 @@ impl Queue {
         }
         let lane = self.lanes.get_mut(&self.last).expect("it was found");
         let (mut item, arm) = lane.take().expect("something waits there");
+        self.forgets(&item);
         let rank = item.rank_mut();
         // What the page does at an act is one turn, however long it is.
         if rank.goes_on {
@@ -761,7 +778,46 @@ impl Queue {
             if lane.arms.remove(&(*had - 1, arm)) {
                 lane.arms.insert((*had, arm));
             }
+            lane.warm.serves(arm, *had);
         }
+    }
+
+    /// The path that was asked this is made again, and comes by the question: those of its sides that went are there again, if one that has kept its
+    /// world stands behind them. `side` makes one of its place in the order.
+    pub fn comes_by(&mut self, question: *const bool, mut side: impl FnMut(&Rank) -> Item) {
+        for (of, number) in self.sides.remove(&question).into_iter().flatten() {
+            let lane = self.lanes.get_mut(&of).expect("it waited there");
+            let last = lane.warm.last();
+            match lane.waiting.get_mut(&number) {
+                Some(item @ Item::Gone(_)) if item.question() == Some(question) => {
+                    let rank = item.rank();
+                    let arm = rank
+                        .arms
+                        .first()
+                        .map(|arm| (self.served[*arm as usize], *arm));
+                    let place = (rank.asked + rank.led, number);
+                    if let Some(arm) = arm.filter(|(served, _)| last > Some((*served, place))) {
+                        *item = side(rank);
+                        lane.warm.for_arm(arm, place);
+                    } else {
+                        self.sides.entry(question).or_default().push((of, number));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// It has its turn.
+    fn forgets(&mut self, item: &Item) {
+        if let Some(question) = item.question() {
+            self.sides.remove(&question);
+        }
+    }
+
+    /// Whether [`Queue::comes_by`] has any to look at.
+    pub fn has_sides(&self, question: *const bool) -> bool {
+        self.sides.contains_key(&question)
     }
 
     pub fn says(&self) -> String {
@@ -770,17 +826,26 @@ impl Queue {
         format!("{n:?} of paths, sides, searches, attacks, gone; {} opened", OPENED.get())
     }
 
-    /// Lets the worlds go of those that wait, the ones with the most acts and the youngest first, until there is room.
+    /// Lets the worlds go of those that wait, those first that have their turn last, until there is room.
     pub fn let_go(&mut self, mut has_room: impl FnMut() -> bool) -> bool {
-        for lane in self.lanes.values_mut().rev() {
-            while let Some(number) = lane.warm.pop_last() {
-                let item = lane.waiting.get_mut(&number);
-                item.expect("it waits here").let_go();
-                if has_room() {
-                    return true;
-                }
+        // Each lane has its share of the work, so the last of the longest waits longest.
+        while let Some((of, lane)) = (self.lanes.iter_mut()).max_by_key(|(_, lane)| lane.warm.len())
+            && let Some(number) = lane.warm.pop_last()
+        {
+            let item = lane.waiting.get_mut(&number).expect("it waits here");
+            item.let_go();
+            if let Some(question) = item.question() {
+                self.sides.entry(question).or_default().push((*of, number));
+            }
+            if has_room() {
+                return true;
             }
         }
+        false
+    }
+
+    /// The same of those that go on before all others.
+    pub fn lets_owed_go(&mut self, mut has_room: impl FnMut() -> bool) -> bool {
         self.owed
             .iter_mut()
             .rev()

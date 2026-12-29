@@ -33,6 +33,8 @@ jobs:
       REF: ${{ inputs.ref || github.sha }}
       APP: ${{ inputs.app }}
       MILLIONS: ${{ inputs.millions || '500' }}
+      CARGO_PROFILE_CORPUS_STRIP: none
+      CARGO_PROFILE_CORPUS_DEBUG: 0
     steps:
       - uses: actions/checkout@v4
         with:
@@ -60,13 +62,15 @@ jobs:
             node testing/apps.mjs --explore target/corpus/examples/explore --dir "$RUNNER_TEMP/apps" --memory 10000 "$@" "$APP" 2>&1 | sed "s,$RUNNER_TEMP/,,g"
             return "${PIPESTATUS[0]}"
           }
-          said="$RUNNER_TEMP/apps/$APP/said.txt"
           { echo "# $APP at $(git rev-parse HEAD)"; echo; echo '```'; } > "$RUNNER_TEMP/table"
-          for w in 10000 1000 500 250; do
+          for w in 10000 1000 700 500; do
+            [ $w = 700 ] && export WEIGH=1 || unset WEIGH
             echo "MEMORY $w MB" >> "$RUNNER_TEMP/table"
             node testing/apps.mjs --explore target/corpus/examples/explore --dir "$RUNNER_TEMP/apps" --memory $w --seed 0 --at "40,$MILLIONS" "$APP" 2>&1 | grep "M:\|ended\|units" | cut -c1-210 >> "$RUNNER_TEMP/table" || rc=$?
+            [ $w = 700 ] && grep -a "^PROF" "$said" > "$RUNNER_TEMP/prof"
             grep -a "panicked\|to come back\|^MEMORY" -A1 "$said" | tail -6 | cut -c1-300 >> "$RUNNER_TEMP/table" || true
           done
+          cat "$RUNNER_TEMP/prof" | cut -c1-600 | head -300 >> "$RUNNER_TEMP/table"
           gzip -c "$said" > "$RUNNER_TEMP/said.txt.gz"
           echo '```' >> "$RUNNER_TEMP/table"
           mv "$RUNNER_TEMP/table" "$RUNNER_TEMP/result/apps-$APP.md"
@@ -83,5 +87,5 @@ jobs:
         if: always()
         with:
           name: apps-said
-          path: ${{ runner.temp }}/said.txt.gz
+          path: ${{ runner.temp }}/said.tar.gz
           retention-days: 7

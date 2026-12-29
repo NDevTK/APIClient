@@ -9,6 +9,9 @@ publish.workspace = true
 [dependencies]
 # net::RequestPriority, which a composed request carries to the network process.
 apiclient-net-stack.workspace = true
+# What the profile keeps of the hosts that are asked by `https:` alone.
+apiclient-sandbox.workspace = true
+apiclient-seal.workspace = true
 apiclient-view.workspace = true
 url.workspace = true
 crypto.workspace = true

@@ -224,6 +224,8 @@ pub fn begins_again(store: &Store, mem: &mut Mem, r: Ref<Loop>) {
     (of.times, of.ready, of.opened) = (times, Ready::Loading as u16, 0);
     (of.deferred, of.ordered) = (List::default(), List::default());
     (of.modules, of.import_map) = (Ref::NONE, Ref::NONE);
+    let frames = of.frames;
+    mem.edit(frames).images = Ref::NONE;
 }
 
 /// Milliseconds since the window's time began.
@@ -1018,6 +1020,7 @@ pub fn content_loaded(s: &mut Step<'_, '_>) -> Next {
         if frames::is_top(s.interpreter, s.mem) {
             visit::happened(s.interpreter, s.mem, || Happened::ContentLoaded);
         }
+        crate::service_workers::is_loaded(s.interpreter, s.mem);
         let given = [
             Value::HOLE,
             Value::int(crate::target::OUTSIDE),

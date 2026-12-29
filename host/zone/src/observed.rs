@@ -410,7 +410,7 @@ impl Endpoint {
 pub mod tests {
     use super::*;
     use apiclient_view::body::Encoding;
-    use apiclient_view::endpoint::template_text;
+    use apiclient_view::endpoint::{Answerer, template_text};
 
     /// `x` added to `e`, one of the endpoints it was sent to.
     fn add(e: &mut Endpoint, x: Exchange, document: Option<usize>) -> bool {
@@ -449,7 +449,7 @@ pub mod tests {
             cookies: Vec::new(),
             outcome: Outcome::Answered {
                 status: 200,
-                from_cache: false,
+                by: Answerer::Server,
                 mime: mime.to_owned(),
             },
         }

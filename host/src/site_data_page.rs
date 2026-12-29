@@ -1,5 +1,5 @@
-//! What the sites keep in the profile, in a tab: their cookies, their local storage and their caches, one row for each site, with "Remove" for all
-//! three (own_list.rs). It says how all that the profile keeps of the person is kept from who has the files.
+//! What the sites keep in the profile, in a tab: their cookies, their local storage, their caches and their service workers, one row for each site, with
+//! "Remove" for all of that (own_list.rs). It says how all that the profile keeps of the person is kept from who has the files.
 //!
 //! Residual. Not covered: a site that is locked is shown as such, and not unlocked from here. The next diff builds: the password of a locked site.
 //! Absence shows as: a site with the words "locked" of which nothing else is said.
@@ -97,10 +97,10 @@ fn size(bytes: u64) -> String {
 fn how(kept: Kept) -> &'static str {
     match kept {
         Kept::By(Keeper::System) if cfg!(target_os = "macos") => {
-            "What sites keep here, their cookies, their local storage and their caches, is sealed with a key that your Keychain keeps for you, and so are the pages that you visited, the tabs of the last session and what you set for sites. A copy of the browser's files signs nobody in. A program that you run can still ask the Keychain for the key, and a script in a site's own page still reads what that site keeps. After each update of this browser macOS asks you once more whether it may have the key, because the download has no signature by which macOS would know it again."
+            "What sites keep here, their cookies, their local storage, their caches and their service workers, is sealed with a key that your Keychain keeps for you, and so are the pages that you visited, the tabs of the last session and what you set for sites. A copy of the browser's files signs nobody in. A program that you run can still ask the Keychain for the key, and a script in a site's own page still reads what that site keeps. After each update of this browser macOS asks you once more whether it may have the key, because the download has no signature by which macOS would know it again."
         }
         Kept::By(Keeper::System) => {
-            "What sites keep here, their cookies, their local storage and their caches, is sealed with a key that your system keeps for you, and so are the pages that you visited, the tabs of the last session and what you set for sites. A copy of the browser's files signs nobody in. A program that you run can still ask your system for the key, and a script in a site's own page still reads what that site keeps."
+            "What sites keep here, their cookies, their local storage, their caches and their service workers, is sealed with a key that your system keeps for you, and so are the pages that you visited, the tabs of the last session and what you set for sites. A copy of the browser's files signs nobody in. A program that you run can still ask your system for the key, and a script in a site's own page still reads what that site keeps."
         }
         Kept::By(Keeper::File) => {
             "What sites keep here is sealed, and so are the pages that you visited, the tabs of the last session and what you set for sites, but this system has no keyring that would keep the key to it, so it is a file beside it. Whoever can read your files, a program that you run as well, can sign in as you."

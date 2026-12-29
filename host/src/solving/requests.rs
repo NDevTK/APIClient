@@ -5,8 +5,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use apiclient_messages::caches::{Head, Header as Kept, Kind};
+use apiclient_messages::service_workers;
 use apiclient_messages::streams::{Ends, Wants};
 use apiclient_messages::timing::Load;
+use apiclient_messages::visit::NavigationType;
 use apiclient_messages::{
     Cache, Client, Credentials, Destination, Filter, Mode, Policy, Redirect, Request, Str,
 };
@@ -139,15 +141,21 @@ pub fn request(
     // Its referrer is its own address, and Referrer Policy §8.4 has none of one with a local scheme.
     let is_itself = asked.client == Client::Itself;
     let referrer = namer.map_or(document.url(), |namer| &namer.address);
+    let is_own = |of: &&str| {
+        let url = Url::parse(of, None);
+        url.is_some_and(|url| origin_of_url(&url) == *document.origin())
+    };
+    let named = asked.referrer.as_deref().filter(is_own);
+    let named = named.filter(|_| asked.client != Client::Data);
     let client = DocumentRecord {
         place: match asked.client {
-            Client::Itself | Client::Blob => document.place.clone(),
+            Client::Itself | Client::Blob | Client::Frame => document.place.clone(),
             Client::Data => {
                 let alone = Origin::Opaque(opaque);
                 DocumentPlace::new(document.url().to_owned(), alone)
             }
         },
-        is_worker: document.is_worker || !is_itself,
+        is_worker: document.is_worker || matches!(asked.client, Client::Blob | Client::Data),
         ..document.clone()
     };
     let role = if own { Role::Person } else { Role::Solving };
@@ -170,7 +178,7 @@ pub fn request(
             Mode::WebSocket => fetch_metadata::Mode::Websocket,
         },
         credentials: asked.credentials.clone(),
-        referrer: is_itself.then(|| referrer.to_owned()),
+        referrer: named.or(is_itself.then_some(referrer)).map(str::to_owned),
         referrer_policy: match (stated(asked), namer) {
             (Some(policy), None) => policy,
             (None, None) => document.referrer_policy,
@@ -233,10 +241,23 @@ pub fn request(
         keepalive: asked.keepalive
             && is_visits
             && asked.body.as_ref().is_none_or(|of| of.len() <= KEPT),
+        asks_for_form: false,
         is_upgradeable: matches!(
             asked.destination,
             Destination::Image | Destination::Audio | Destination::Video
         ),
+        how: match asked.cache {
+            Cache::NoCache | Cache::Reload => NavigationType::Reloads,
+            Cache::ForceCache | Cache::OnlyIfCached => NavigationType::Traverses,
+            Cache::Default | Cache::NoStore => NavigationType::Navigates,
+        },
+        // The worker of a `data:` address is of an origin that no registration has.
+        by_worker: (is_visits && !is_socket && asked.client != Client::Data).then(|| {
+            match asked.mode {
+                Mode::Navigate => Redirect::Manual,
+                _ => asked.redirect.clone(),
+            }
+        }),
     })
 }
 
@@ -323,9 +344,10 @@ impl Namer {
         };
         let above = match asked.destination {
             Destination::Style => None,
-            Destination::Script | Destination::Worker | Destination::SharedWorker => {
-                by.and_then(|by| by.policy).or(stated(asked))
-            }
+            Destination::Script
+            | Destination::Worker
+            | Destination::SharedWorker
+            | Destination::ServiceWorker => by.and_then(|by| by.policy).or(stated(asked)),
             _ => return None,
         };
         // Chrome 159 has a classic script name others by its element's policy alone.
@@ -366,7 +388,10 @@ pub fn destination(of: &Destination) -> fetch_metadata::Destination {
         Destination::Report => To::Report,
         Destination::Audio => To::Audio,
         Destination::Video => To::Video,
-        Destination::Socket | Destination::Events | Destination::Kept => To::None,
+        Destination::ServiceWorker => To::ServiceWorker,
+        Destination::Socket | Destination::Events | Destination::Kept | Destination::Serves => {
+            To::None
+        }
     }
 }
 
@@ -378,6 +403,7 @@ pub fn answer(asked: &Asked, outcome: Outcome) -> Answer {
         Outcome::NetworkError { .. }
         | Outcome::Lost { .. }
         | Outcome::Walled(_)
+        | Outcome::Form(_)
         | Outcome::Mixed => Answer::Failed,
         Outcome::Forbidden(violates) => Answer::Forbidden(violates),
         Outcome::Redirect(paused) => {
@@ -392,6 +418,9 @@ pub fn answer(asked: &Asked, outcome: Outcome) -> Answer {
 
 /// Whether the request goes no further than this redirect, though it names no address: Fetch §4.4 has a network error too where none may
 /// come, and Chrome 159 the response itself.
+///
+/// Residual. Not covered: its body, which no script may read and a document shows that a service worker answers with it. The next diff builds: that body
+/// beside those of opaque replies. Absence shows as: nothing in a frame whose worker passed on a redirect of the server that names no address.
 fn stops_at(asked: &Asked, response: &Response) -> bool {
     asked.redirect == Redirect::Manual && matches!(response.status, 301 | 302 | 303 | 307 | 308)
 }
@@ -421,7 +450,7 @@ fn ends_at(asked: &Asked, response: &Response) -> (Comes, Option<u64>, Vec<u8>) 
 pub fn begins(asked: &Asked, outcome: Outcome) -> Option<Begun> {
     let (first, stream, body) = match outcome {
         Outcome::Declined(_) => return None,
-        Outcome::NetworkError { .. } | Outcome::Walled(_) | Outcome::Mixed => {
+        Outcome::NetworkError { .. } | Outcome::Walled(_) | Outcome::Form(_) | Outcome::Mixed => {
             (Comes::Ends(Ends::Refused, 0), None, Vec::new())
         }
         Outcome::Lost { .. } => (Comes::Ends(Ends::Failed, 0), None, Vec::new()),
@@ -472,7 +501,8 @@ pub fn kept_head(asked: &Asked, outcome: &Outcome) -> Option<Head> {
         Outcome::Response(of) => (of, Kind::Basic),
         _ => return None,
     };
-    if asked.destination != Destination::None {
+    let is_ahead = matches!(asked.serves, Some(service_workers::Does::Ahead { .. }));
+    if asked.destination != Destination::None && !is_ahead {
         return None;
     }
     let headers = match kind {
@@ -505,7 +535,7 @@ fn every_header(response: &Response) -> Vec<(String, Vec<u8>)> {
 /// Those that a script may read of a response that is not opaque.
 fn shown_headers(asked: &Asked, response: &Response) -> Vec<(String, Vec<u8>)> {
     let mut all = every_header(response);
-    if response.tainting == "cors" {
+    if response.tainting == "cors" && !response.is_by_worker {
         let is_list = |name: &str| name.eq_ignore_ascii_case("access-control-expose-headers");
         let listed = all.iter().filter(|(name, _)| is_list(name));
         let listed = exposed_names(listed.map(|(_, value)| &value[..]));
@@ -527,6 +557,7 @@ fn nothing() -> Reply {
         violates: Vec::new(),
         referrer: String::new(),
         load: Box::new(Load::none()),
+        served: None,
     }
 }
 
@@ -547,9 +578,14 @@ pub fn load(response: &Response, is_navigation: bool) -> Load {
             let timing = &response.timing;
             timing.told(&response.url_list, &response.headers, is_navigation)
         }),
+        worker: if is_kept { response.timing.worker() } else { 0 },
         kind: Str::cut(&kind.unwrap_or_default()),
         status: if is_opaque { 0 } else { response.status.into() },
-        length: if is_kept { 0 } else { response.length },
+        length: if response.timing.is_far() {
+            0
+        } else {
+            response.length
+        },
     }
 }
 
@@ -572,6 +608,7 @@ fn filtered(asked: &Asked, response: Response) -> Reply {
         body: response.body,
         violates: response.violates.into(),
         referrer: response.referrer.unwrap_or_default(),
+        served: response.served,
     };
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     let all = response.headers.iter();
@@ -583,6 +620,11 @@ fn filtered(asked: &Asked, response: Response) -> Reply {
         },
         "opaque" if asked.destination == Destination::None => Reply {
             violates: whole.violates,
+            // A link that asked for the next page hears whether it came.
+            status: match asked.is_prefetch && (200..300).contains(&whole.status) {
+                true => 200,
+                false => 0,
+            },
             ..nothing()
         },
         "opaque" => Reply {
@@ -593,10 +635,15 @@ fn filtered(asked: &Asked, response: Response) -> Reply {
             },
             redirected: false,
             filter: Filter::Opaque,
-            // Whether a text is a script or a style sheet, and in what encoding, and whether an image is a drawing.
+            // Whether a text is a script or a style sheet, and in what encoding, and whether an image is a drawing, and one that another
+            // document may have without asking.
             headers: match asked.destination {
                 Destination::Script | Destination::Style | Destination::Image => all
-                    .filter(|of| of.name.eq_ignore_ascii_case(b"content-type"))
+                    .filter(|of| {
+                        let is_image = asked.destination == Destination::Image;
+                        of.name.eq_ignore_ascii_case(b"content-type")
+                            || is_image && of.name.eq_ignore_ascii_case(b"cache-control")
+                    })
                     .map(|of| (text(&of.name), of.value.clone()))
                     .collect(),
                 _ => Vec::new(),
@@ -630,7 +677,7 @@ pub mod tests {
         assert_eq!(is.map(is_served), [true, true, false, false]);
     }
 
-    fn document() -> DocumentRecord {
+    pub fn document() -> DocumentRecord {
         let address = "https://a.test/p";
         DocumentRecord {
             name: "d1".to_owned(),
@@ -673,6 +720,7 @@ pub mod tests {
             redirect: Redirect::Follow,
             destination: Destination::None,
             by: None,
+            referrer: None,
             policy: Policy::Unstated,
             is_prefetch: false,
             keepalive: false,
@@ -682,6 +730,7 @@ pub mod tests {
             headers: vec![("X-A".to_owned(), b"1".to_vec())],
             body: Some(b"{}".to_vec()),
             kept: None,
+            serves: None,
             wants: Wants::Whole,
         }
     }
@@ -714,6 +763,10 @@ pub mod tests {
             came_back: None,
             is_posted: false,
             is_for_own_site: false,
+            served: None,
+            fetch: None,
+            is_by_worker: false,
+            is_credentialed: false,
             timing: crate::fetch_timing::FetchTiming::now(),
             length: 0,
         }
@@ -832,7 +885,8 @@ pub mod tests {
         };
         let origin = document().origin().clone();
         assert_eq!(of(Client::Itself), (true, origin.clone(), false));
-        assert_eq!(of(Client::Blob), (false, origin, true));
+        assert_eq!(of(Client::Blob), (false, origin.clone(), true));
+        assert_eq!(of(Client::Frame), (false, origin, false));
         assert_eq!(of(Client::Data), (false, Origin::Opaque(7), true));
     }
 
@@ -945,6 +999,15 @@ pub mod tests {
         assert_eq!(names(&cors), ["Content-Type"]);
         assert_eq!(cors.body, b"body");
         assert_eq!(sent(&asked(), "opaque"), nothing());
+        let ahead = Asked {
+            is_prefetch: true,
+            ..asked()
+        };
+        let came = Reply {
+            status: 200,
+            ..nothing()
+        };
+        assert_eq!(sent(&ahead, "opaque"), came);
         let script = Asked {
             destination: Destination::Script,
             ..asked()

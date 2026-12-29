@@ -36,6 +36,7 @@ mod tally;
 mod trail;
 mod uncalled;
 mod units;
+mod warm;
 mod way;
 
 pub use attack::{Finding, Sink};
@@ -50,6 +51,7 @@ pub use renderer_heap::{Counting, taken};
 pub use renderer_page::caches;
 pub use renderer_page::own_lines::Line as OwnLine;
 pub use renderer_page::picture::{Further, Picture, ScrollArea};
+pub use renderer_page::service_workers;
 pub use renderer_page::shared_worker;
 pub use renderer_page::{
     Act, Aim, Answer, Area, Around, Asks, Became, Bounds, Browser, Choice, Client, Clip, Comes,

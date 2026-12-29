@@ -14,6 +14,7 @@ use apiclient_net_stack::base::auth::AuthChallengeInfo;
 use apiclient_zone::request_referrer::url_potentially_trustworthy;
 use fetch_metadata::Origin;
 use raster::path::{Area, Rect};
+use url::Url;
 
 use crate::confirmation::PROTECTION;
 use crate::edit_line::{self, EditLine};
@@ -110,6 +111,8 @@ pub enum By {
     Leave,
     /// The zone, whether a form is sent once more: see `sends_again`.
     Resend,
+    /// The zone, whether a form goes out in the clear: see `sends_plainly`.
+    Form,
     /// The person themselves, who look at what they allowed a site: see `of_site`.
     Site,
     /// A server or a proxy, for credentials.
@@ -139,6 +142,7 @@ impl By {
             By::Page(asker) => Some(asker),
             By::Leave
             | By::Resend
+            | By::Form
             | By::Site
             | By::SignIn(_)
             | By::Files(_)
@@ -306,6 +310,25 @@ pub fn sends_again() -> Shown {
         ok: "Continue".into(),
         cancel: Some(CANCEL.into()),
         is_question: false,
+        on: None,
+        fields: Vec::new(),
+        at: 0,
+        rows: None,
+        covers: false,
+    }
+}
+
+/// The box before a form of a page that came by `https:` goes to this address by plain HTTP. Chrome 159 says so on a page of its own.
+pub fn sends_plainly(to: &Url) -> Shown {
+    let host = to.host_str().unwrap_or_default();
+    Shown {
+        title: "This form is not secure".to_owned(),
+        said: format!(
+            "The information you're about to submit goes to {host} by a connection that's not secure, so it will be visible to others."
+        ),
+        ok: "Send anyway".into(),
+        cancel: Some("Go back".into()),
+        is_question: true,
         on: None,
         fields: Vec::new(),
         at: 0,

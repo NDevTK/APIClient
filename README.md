@@ -91,7 +91,7 @@ xattr -dr com.apple.quarantine .
 
 The profile is kept in `~/.local/share/apiclient`, `%LOCALAPPDATA%\APIClient` or `~/Library/Application Support/APIClient`; `APICLIENT_DATA`
 moves it. Behind a proxy that reads TLS, `APICLIENT_CA_BUNDLE` names a PEM file with its CA, which is added as Chrome's enterprise policy
-would. The logins in it (what the sites keep: cookies, local storage, caches), the history, the last tabs and what you set for sites are sealed with a key that your system keeps, so a copied profile does not sign anybody in; on a Linux
+would. The logins in it (what the sites keep: cookies, local storage, caches, service workers), the history, the last tabs and what you set for sites are sealed with a key that your system keeps, so a copied profile does not sign anybody in; on a Linux
 without a keyring that key is a file beside them, which only you can read. The file `REVISION` says what it was built from, and `apiclient-host --sandbox-selftest` whether the sandbox holds here. Each build presents
 itself as Chrome 159 on the system it runs on; on a system with no measured Chrome, such as an Intel Mac or Windows on Arm, it refuses to
 start and says what is missing.

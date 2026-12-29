@@ -164,6 +164,11 @@ impl<'s> Interpreter<'s> {
         }
     }
 
+    /// Whether the module, or a hole for one that is none, awaits something at its top level.
+    pub fn awaits(&self, mem: &Mem, module: Value) -> bool {
+        module != Value::HOLE && has_await(self, mem, module_of(module))
+    }
+
     /// Says which module a request came to.
     pub fn answer_request(&self, mem: &mut Mem, module: Value, request: u32, with: Value) {
         let requests = mem.get(module_of(module)).requests;
