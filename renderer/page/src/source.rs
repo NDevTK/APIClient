@@ -1,6 +1,7 @@
 //! What a script reads from outside of its page: who says what it holds, and which texts it can hold.
 
 pub use renderer_web::filling::{CHOSEN, TYPED};
+use renderer_web::{notification, push};
 
 /// Whether a cross-origin page sets it (docs/spec/attacker-sources.md).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -81,13 +82,16 @@ pub fn replied_to(name: &str) -> Option<(u32, &str)> {
     Some((number.parse().ok()?, request))
 }
 
-/// The name of what a page or a service worker hears one after another, without its number: a message, or a request that is made up.
+/// The name of what a page or a service worker hears one after another, without its number: a message, a request that is made up, what a
+/// server pushes or a notification.
 pub fn unnumbered(name: &str) -> Option<String> {
-    ["message", "posted", "request"].iter().find_map(|kind| {
-        let rest = name.strip_prefix(kind)?.strip_prefix(' ')?;
-        let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
-        Some(format!("{kind}{rest}"))
-    })
+    ["message", "posted", "request", "pushed", "shown"]
+        .iter()
+        .find_map(|kind| {
+            let rest = name.strip_prefix(kind)?.strip_prefix(' ')?;
+            let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+            Some(format!("{kind}{rest}"))
+        })
 }
 
 /// Whether a source of this name is an item of one of the areas of HTML §12.2 "The API", by its key.
@@ -128,6 +132,14 @@ pub fn source(name: &str) -> Source {
             true => (Class::Address, Some("^(?:\\?[!$-&(-;=?-~]+)?$")),
             false => (Class::Address, Some(BELOW)),
         },
+        // Notifications §3.4 NotificationPermission. An answer is what the person says, or that they say nothing.
+        notification::PERMISSION | notification::ANSWER => {
+            (Class::Other, Some("^(?:default|granted|denied)$"))
+        }
+        push::HAS => (Class::Other, Some("^(?:true|false)$")),
+        // Push API §8.1: 65 bytes and 16, in the alphabet of RFC 4648 §5.
+        name if name == push::PARTS[1] => (Class::Other, Some("^B[\\w\\-]{86}$")),
+        name if name == push::PARTS[2] => (Class::Other, Some("^[\\w\\-]{22}$")),
         // HTML §8.9.1 Simple dialogs: whether a person says OK, and what they write is any text.
         name if name.starts_with("answer ") => (Class::Other, Some("^(?:true|false)$")),
         // The read says which texts pass the field's own validation.

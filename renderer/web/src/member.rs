@@ -307,6 +307,8 @@ pub struct Web {
     pub broadcast: Machine,
     /// `notification::permission_asked`.
     pub permission_asked: Machine,
+    /// `notification::state`.
+    pub notification_state: Machine,
     /// `scheduler::posted`.
     pub posted: Machine,
     /// Those of `locks`.
@@ -1202,7 +1204,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let service_ran = service("service ran", 0, service_workers::scope::ran);
     let service_waited = service("service waited", 2, service_workers::scope::waited);
     let service_done = service("service done", 0, service_workers::scope::done);
-    let service_makes = service("service makes", 2, service_workers::made::made);
+    let service_makes = service("service makes", 6, service_workers::made::made);
     let url_pattern = service("URL pattern", 6, crate::url_pattern::makes);
     let service_answers = service("service answers", 0, service_workers::scope::answers);
     let service_reads = service("service reads", 0, crate::streams::body::sends_on);
@@ -1389,6 +1391,12 @@ pub fn tables(is_asked: bool) -> Tables {
         "permission_asked",
         1,
         crate::notification::permission_asked,
+    );
+    let notification_state = machine(
+        &mut tables,
+        "notification_state",
+        1,
+        crate::notification::state,
     );
     let posted = machine(&mut tables, "posted", 1, crate::scheduler::posted);
     let lock_granted = machine(&mut tables, "lock_granted", 2, crate::locks::granted);
@@ -1763,6 +1771,7 @@ pub fn tables(is_asked: bool) -> Tables {
         calls_back,
         broadcast,
         permission_asked,
+        notification_state,
         posted,
         lock_granted,
         lock_released,

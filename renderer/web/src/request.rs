@@ -165,6 +165,8 @@ pub enum Use {
     StyleModule,
     /// HTML §7.4.2 Navigating: another document for the page's place. Nothing of this one hears of the answer.
     Navigation,
+    /// The same of a window that a service worker opens, of which nothing comes back.
+    Window,
     /// The same for the place of a document in a frame, which is the request's element.
     Frame,
     /// No request: a document that another renderer shows in a frame, of which who runs the page says when it is loaded.
@@ -259,7 +261,7 @@ impl Use {
     }
 }
 
-const USES: [Use; 39] = [
+const USES: [Use; 40] = [
     Use::Blocks,
     Use::Deferred,
     Use::Async,
@@ -274,6 +276,7 @@ const USES: [Use; 39] = [
     Use::TextModule,
     Use::StyleModule,
     Use::Navigation,
+    Use::Window,
     Use::Frame,
     Use::FrameLoads,
     Use::Fetch,
@@ -1006,7 +1009,7 @@ pub fn is_of_owner(mem: &mut Mem, r: Ref<Request>, document: u32) {
 fn is_heard(mem: &Mem, r: Ref<Request>) -> bool {
     !matches!(
         mem.get(r).purpose(),
-        Use::Navigation | Use::Beacon | Use::Report | Use::Says
+        Use::Navigation | Use::Window | Use::Beacon | Use::Report | Use::Says
     )
 }
 
@@ -1036,8 +1039,8 @@ fn here(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Option
     let (is_blob, is_data) = (address.starts_with("blob:"), address.starts_with("data:"));
     // The document of a `data:` address has an origin of its own, and so is none for a frame here. Nor is one that goes with its bytes.
     let is_far = is_data || has_body && is_get;
-    let is_away =
-        matches!(purpose, Use::Navigation | Use::FrameLoads) || purpose == Use::Frame && is_far;
+    let is_away = matches!(purpose, Use::Navigation | Use::Window | Use::FrameLoads)
+        || purpose == Use::Frame && is_far;
     let is_image = matches!(purpose, Use::Image | Use::LazyImage);
     let own = is_image.then(|| picture_document::reply(interpreter, mem, r));
     let own = own.flatten();
@@ -1522,7 +1525,13 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
             let fetched = web(interpreter.store).fetched;
             tasks::queue(interpreter, mem, fetched, [me, answer]);
         }
-        Use::Navigation | Use::Beacon | Use::Report | Use::Shown | Use::Says | Use::Socket => {
+        Use::Navigation
+        | Use::Window
+        | Use::Beacon
+        | Use::Report
+        | Use::Shown
+        | Use::Says
+        | Use::Socket => {
             unreachable!("nothing waits for its answer")
         }
         Use::Events => {
@@ -1974,7 +1983,7 @@ impl Sent {
                 | Use::StyleModule => Destination::Style,
                 Use::JsonModule => Destination::Json,
                 Use::TextModule => Destination::Text,
-                Use::Navigation => Destination::Document,
+                Use::Navigation | Use::Window => Destination::Document,
                 Use::Frame | Use::FrameLoads => Destination::Frame,
                 Use::Media if player::is_video(mem, of.element) => Destination::Video,
                 Use::Media => Destination::Audio,
@@ -2005,7 +2014,10 @@ pub struct Parts {
 impl Parts {
     pub fn of(mem: &Mem, r: Ref<Request>) -> Parts {
         let of = mem.get(r);
-        let is_page = of.purpose() == Use::Navigation && !Aim::is_of_form(mem, r);
+        let is_page = match of.purpose() {
+            Use::Navigation => !Aim::is_of_form(mem, r),
+            purpose => purpose == Use::Window,
+        };
         Parts {
             method: of.method,
             address: of.address,
