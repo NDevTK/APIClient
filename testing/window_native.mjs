@@ -120,8 +120,8 @@ const visits = first.asked.filter((r) => !r.startsWith('GET /width'));
 const widths = first.asked.filter((r) => r.startsWith('GET /width')).map((r) => r.slice(11));
 report([
   ['the first session ends with status 0', first.code === 0, `status ${first.code}`],
-  ['the server was asked what the acts lead to', JSON.stringify(visits) === JSON.stringify(['GET /', 'GET /second', 'GET /', 'GET /', 'GET /hidden?by=1', 'GET /tall', 'GET /pixel.png', 'GET /parts', 'GET /sized']), visits.join(', ')],
-  ['the reload alone asks past the cache', JSON.stringify(first.caches.slice(0, 4)) === JSON.stringify(['', '', '', 'max-age=0']), JSON.stringify(first.caches)],
+  ['the server was asked what the acts lead to', JSON.stringify(visits) === JSON.stringify(['GET /', 'GET /second', 'GET /', 'GET /hidden?by=1', 'GET /tall', 'GET /pixel.png', 'GET /parts', 'GET /sized']), visits.join(', ')],
+  ['the reload alone asks past the cache', JSON.stringify(first.caches.slice(0, 3)) === JSON.stringify(['', '', 'max-age=0']), JSON.stringify(first.caches)],
   ['the window shows the page, and the wheel scrolls it to its end', bands === [BANDS[0], BANDS[1], BANDS[2]].join(', '), bands],
   ['a link goes to a part of the page, and Back to where it was', parts === [BANDS[2], BANDS[0]].join(', '), parts],
   ['the page has the window that the closed panel leaves it', sized === '0000c8, 00c800, c80000', sized],
