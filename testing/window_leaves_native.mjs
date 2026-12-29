@@ -7,6 +7,7 @@
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { createServer as createMute } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hostArguments, hostSession, report } from './host_session.mjs';
@@ -18,7 +19,7 @@ const says = (name, more = '') => `addEventListener('pagehide', (e) => { navigat
   document.addEventListener('visibilitychange', () => navigator.sendBeacon('/hidden ${name}'));`;
 const goes = (to) => `onload = () => setTimeout(() => { location = '${to}'; }, ${GOES});`;
 const PAGES = {
-  '/': `<script>${goes('/two')} ${says('one', `fetch('/kept', { keepalive: true, method: 'POST', body: 'x' }); fetch('/plain'); document.cookie = 'left=1'; localStorage.left = 'yes'; sessionStorage.left = 'too';
+  '/': `<script>${goes('/two')} ${says('one', `fetch('/kept', { keepalive: true, method: 'POST', body: 'x' }); fetch('/plain'); fetch('https://127.0.0.1:MUTE/mute').catch(() => {}); document.cookie = 'left=1'; localStorage.left = 'yes'; sessionStorage.left = 'too';
     setTimeout(() => navigator.sendBeacon('/late'), 0); Promise.resolve().then(() => navigator.sendBeacon('/job'));`)} fetch('/slow', { keepalive: true }); </script>`,
   '/two': `<script>navigator.sendBeacon('/found ' + [document.cookie, localStorage.left, sessionStorage.left]); ${goes('/three')}</script>`,
   '/three': `<iframe src="http://localhost:PORT/frame"></iframe><script>${goes('/four')} ${says('three')}</script>`,
@@ -35,14 +36,19 @@ async function heard(run) {
   const server = createServer((req, res) => {
     const url = decodeURIComponent(req.url), page = PAGES[url];
     if (url === '/slow') { all.push(url); return void setTimeout(() => res.end(), 700); }
-    if (page) { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(`<!doctype html>${page.replace('PORT', server.address().port)}`); }
+    if (page) { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(`<!doctype html>${page.replace('PORT', server.address().port).replace('MUTE', mute.address().port)}`); }
     if (url !== '/favicon.ico') all.push(url);
     res.end();
   });
+  // It takes a connection and never says a word, so that no request is written to it.
+  const held = new Set(), mute = createMute((socket) => { held.add(socket); socket.on('error', () => {}); });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  await new Promise((r) => mute.listen(0, '127.0.0.1', r));
   const last = await run(`http://127.0.0.1:${server.address().port}/`, all);
   server.close();
   server.closeAllConnections();
+  mute.close();
+  held.forEach((socket) => socket.destroy());
   return [all, last];
 }
 
@@ -54,6 +60,9 @@ const compare = (who, all, wanted) => {
   seen.push([`${who}: what the pages sent as they were left`, [...all].sort().join() === [...wanted].sort().join(), all.join(', ')]);
 };
 compare('this browser', ours, wanted);
+const observed = (name) => last.text.split('\n').findIndex((line) => line.includes('@OBSERVED') && line.includes(name));
+const [given, there] = [observed('/mute'), observed('/there')];
+seen.push(['what no server takes is given up while the browser goes on', given >= 0 && given < there, `line ${given}, before ${there}`]);
 seen.push(['the host ends', /@PROFILERELEASED/.test(last.text) && last.code === '0', `status ${last.code}`]);
 if (args.chrome) {
   const [chrome] = await heard(async (address, all) => {

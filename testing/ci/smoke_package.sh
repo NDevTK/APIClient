@@ -65,7 +65,6 @@ step "a start with no arguments" ${display[@]+"${display[@]}"} node testing/ci/w
 [ "$red" -ne 0 ] || touch "$(dirname "$out")/opens"
 # Its window was closed, or it was asked to end by SIGTERM.
 step "that start ends as it is asked to" bash -c 'cat "$1" && grep -qx 0 "$1"' - "$data/ended"
-[ "${RUNNER_OS:-}" != macOS ] || report_close
 if [ -n "$exe" ]; then
   step "its name and icon" powershell -NoProfile -Command "Add-Type -AssemblyName System.Drawing; \$of = (Get-Item '$(cygpath -w "$pkg/apiclient-host.exe")'); \
     \$of.VersionInfo | Format-List FileDescription, ProductName, ProductVersion; \$icon = [System.Drawing.Icon]::ExtractAssociatedIcon(\$of.FullName).ToBitmap(); \

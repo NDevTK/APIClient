@@ -32,6 +32,18 @@ const RUN_BITS: u32 = 21;
 const MAY_WRITE: u64 = 1;
 const PACKED: u64 = 2;
 const ONE_RUN: u64 = 4;
+/// How many runs the tags tell apart.
+const RUNS: u64 = 1 << (RUN_BITS - ONE_RUN.trailing_zeros());
+
+/// Which one is made next.
+static MEMS: AtomicU64 = AtomicU64::new(1);
+
+/// The run of a world, and of which `Mem`: none of any by itself.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Seen {
+    number: u64,
+    run: u64,
+}
 
 /// The kinds of the head of a run, above those of records.
 pub(crate) const RUN_VALUES: u8 = 255;
@@ -90,7 +102,14 @@ pub struct Mem {
     /// Those of `load` and `store`. Where both rows remember a block a write puts the new address into both.
     near_bytes: Box<[Cell<Near>; BYTE_WAYS]>,
     copies: Copies,
-    /// The run number above `MAY_WRITE`: the tag of a writable block without its number.
+    /// Which of all it is.
+    number: u64,
+    /// The run of a world that is on, and the last one of all. A world that comes back has its own again: see [`Seen`].
+    this_run: u64,
+    runs: u64,
+    /// The least run whose addresses are still those that it remembered.
+    since: u64,
+    /// `this_run` above `MAY_WRITE`, as far as it has room: the tag of a writable block without its number.
     run: u64,
     /// The next place handed out, its address, and the places left behind it in its block, which are zero. The address
     /// is null while the block may be shared.
@@ -153,6 +172,10 @@ impl Mem {
             near: Box::new([const { Cell::new(NONE) }; WAYS]),
             near_bytes: Box::new([const { Cell::new(NONE) }; BYTE_WAYS]),
             copies: Copies::default(),
+            number: MEMS.fetch_add(1, Relaxed),
+            this_run: 1,
+            runs: 1,
+            since: 1,
             run: ONE_RUN | MAY_WRITE,
             next: PLACES,
             at: null(),
@@ -171,16 +194,43 @@ impl Mem {
 
     /// Forgets every remembered address and every right to write in place: before the table is shared, replaced or swept.
     pub(crate) fn forget(&mut self) {
-        self.run += ONE_RUN;
         self.copies.used.set(0);
-        if self.run >> RUN_BITS != 0 {
-            self.run = ONE_RUN | MAY_WRITE;
+        self.begin_run();
+        self.since = self.this_run;
+    }
+
+    /// What is remembered from here on is of a run of its own.
+    fn begin_run(&mut self) {
+        self.runs += 1;
+        if self.runs.is_multiple_of(RUNS) {
             self.near.fill(Cell::new(NONE));
             self.near_bytes.fill(Cell::new(NONE));
+            // The tag of none has the number 0.
+            self.runs += 1;
+            self.since = self.runs;
         }
+        self.goes_on(self.runs);
+    }
+
+    fn goes_on(&mut self, run: u64) {
+        self.this_run = run;
+        self.run = (run % RUNS * ONE_RUN) | MAY_WRITE;
         self.at = null();
         self.left = 0;
         self.leaf = None;
+    }
+
+    /// Has the world with this table run, which was `seen` so where it ran here before. Until a trace, a fork or too many copies end that its
+    /// blocks are where they were, since nothing touches those of a world that nobody runs: a world that is on by turns finds them again.
+    pub(crate) fn take_over(&mut self, table: Table, seen: Seen) {
+        self.table = table;
+        if seen.number == self.number && seen.run >= self.since {
+            self.goes_on(seen.run);
+        } else if self.copies.used.get() > COPIES / 2 {
+            self.forget();
+        } else {
+            self.begin_run();
+        }
     }
 
     #[inline(always)]
@@ -695,10 +745,13 @@ impl Mem {
         self.heap.held() - self.units.spare()
     }
 
-    /// Lets go of the table, for a root that takes it over.
-    pub(crate) fn hand_over(&mut self) -> Table {
-        self.forget();
-        std::mem::take(&mut self.table)
+    /// Lets go of the table, for a root that takes it over until another `take_over`.
+    pub(crate) fn hand_over(&mut self) -> (Table, Seen) {
+        let seen = Seen {
+            number: self.number,
+            run: self.this_run,
+        };
+        (std::mem::take(&mut self.table), seen)
     }
 }
 

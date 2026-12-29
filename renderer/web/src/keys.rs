@@ -67,10 +67,39 @@ fn written(store: &Store, mem: &mut Mem, what: &Key<'_>) -> Value {
         .into_iter()
         .chain(numbers)
         .chain(is)
-        .chain([act])
+        .chain([act, Value::int(Part::All as i32)])
         .collect();
     let cells = List::default().extend(mem, cells);
     Row::value(Row::of(mem, cells))
+}
+
+/// What of a key `types` does. One that a dead key before it made no letter with has more than one character, each of which is typed by itself
+/// (kRawKeyDown and kChar of WebInputEvent).
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    All,
+    /// What its press does before any of its characters.
+    Press,
+    /// One of its characters.
+    Character,
+}
+
+/// The same key with this alone of it.
+fn part(s: &mut Step<'_, '_>, part: Part, text: &str) -> Value {
+    let cells = *s.mem.get(s.row(A)).cells;
+    let mut cells: Vec<Value> = cells.iter(s.mem).collect();
+    let store: &Store = s.interpreter.store;
+    let key = match text {
+        "\r" => "Enter",
+        of => of,
+    };
+    if part == Part::Character {
+        cells[0] = Value::name(store.name(key).0);
+    }
+    cells[2] = Value::name(store.name(text).0);
+    cells[12] = Value::int(part as i32);
+    let cells = List::default().extend(s.mem, cells);
+    Row::value(Row::of(s.mem, cells))
 }
 
 /// The key Enter, for `types`.
@@ -100,6 +129,7 @@ struct Given {
     repeats: bool,
     keys: Keys,
     act: u32,
+    part: Part,
 }
 
 fn given(s: &Step<'_, '_>) -> Given {
@@ -123,6 +153,11 @@ fn given(s: &Step<'_, '_>) -> Given {
             shift: is(10),
         },
         act: cell(11).as_number().expect("a number") as u32,
+        part: match number(12) {
+            0 => Part::All,
+            1 => Part::Press,
+            _ => Part::Character,
+        },
     }
 }
 
@@ -141,10 +176,17 @@ impl Given {
             "keypress" => (character, character),
             _ => (self.number, 0),
         };
+        // That of a character has the character's own name.
+        let key = match (kind, &self.text[..]) {
+            ("keypress", "\r") => "Enter",
+            ("keypress", "\t") => "Tab",
+            ("keypress", of) => of,
+            _ => &self.key,
+        };
         let is_composing = composition::found(s.interpreter, s.mem).is_some();
         let given = [
             ("view", Value::object(global)),
-            ("key", name(&self.key)),
+            ("key", name(key)),
             ("code", name(&self.code)),
             ("location", Value::int(self.location)),
             ("repeat", Value::boolean(self.repeats)),
@@ -239,11 +281,34 @@ pub fn clicks(s: &mut Step<'_, '_>, r: Ref<Node>, into: usize, then: i32) -> Nex
 
 /// The task of a key: `A` has it, as `written` has it, and `B` the realm that it was given to, which who gives the page its keys hears of when the
 /// page is through with one. The picker that had it may be gone by then.
+///
+/// Where it has more than one character, the first is lost if the press itself did something or a listener took it, as `suppress_next_keypress_event_`
+/// of Chromium's WebFrameWidgetImpl has it. Each of the others is typed, wherever the focus is by then.
 pub fn hears_key(s: &mut Step<'_, '_>) -> Next {
-    if s.stage() == 0 {
-        return s.run(web(s.interpreter.store).types, [s.at(A)], OWN, 1);
-    }
     let of = given(s);
+    let characters: Vec<char> = of.text.chars().collect();
+    let types = web(s.interpreter.store).types;
+    let at = s.stage() as usize;
+    if characters.len() < 2 && at == 0 {
+        return s.run(types, [s.at(A)], OWN, 1);
+    }
+    if characters.len() > 1 {
+        // Tab and Backspace do what they do as they are pressed.
+        let is_own = characters
+            .last()
+            .is_some_and(|of| of.is_control() && *of != '\r');
+        if at == 0 {
+            let what = if is_own { Part::All } else { Part::Press };
+            let given = [part(s, what, "")];
+            return s.run(types, given, OWN, 1);
+        }
+        let is_lost = at == 1 && (is_own || s.at(OWN) == Value::FALSE);
+        let at = at - 1 + usize::from(is_lost);
+        if let Some(character) = characters.get(at) {
+            let given = [part(s, Part::Character, &character.to_string())];
+            return s.run(types, given, OWN, at as i32 + 2);
+        }
+    }
     if of.is_down {
         let realm = s.at(B).as_handle::<{ tag::STATE }, Realm>();
         let realm = realm.expect("`queue` gave it");
@@ -290,9 +355,15 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
     let is_choice = is_date || select_type::is_select(states, at) && !states.is_disabled(at);
     match s.stage() {
         0 if picker::is_own(s.interpreter, s.mem) && !picker::passes(s) => match of.is_down {
+            true if of.part == Part::Press => Next::Return(Value::UNDEFINED),
             true => picker::types(s, (&of.key, &of.text), of.keys),
             false => Next::Return(Value::UNDEFINED),
         },
+        0 if of.part == Part::Character => {
+            let event = of.event(s, "keypress");
+            let given = [event, Value::object(at), Value::int(OUTSIDE)];
+            s.run(dispatch, given, GOT, PRESSED)
+        }
         0 => {
             match picker::hears(s, &of.key, of.keys, of.is_down) {
                 (_, Some(given)) => return s.run(web(store).picker_suggests, given, GOT, 0),
@@ -327,7 +398,13 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
                 then,
             )
         }
-        DOWN | PRESSED if s.at(GOT) == Value::FALSE => Next::Return(Value::UNDEFINED),
+        DOWN | PRESSED if s.at(GOT) == Value::FALSE => Next::Return(Value::FALSE),
+        DOWN if of.part == Part::Press => Next::Return(Value::UNDEFINED),
+        // A tab is written as a letter is, and no other control character is.
+        PRESSED if of.part == Part::Character && of.text == "\t" => s.to(WRITES),
+        PRESSED if of.part == Part::Character && of.text != "\r" && *of.text < *" " => {
+            Next::Return(Value::UNDEFINED)
+        }
         DOWN if of.is_of_menu() => s.run_last(web(store).menu_by_key, []),
         // §6.10.1 "close request".
         DOWN if of.key == "Escape" => {
@@ -453,7 +530,7 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
                 _ => of.is_left(s),
             }
         }
-        WRITES if s.at(GOT) == Value::FALSE => Next::Return(Value::UNDEFINED),
+        WRITES if of.text != "\t" && s.at(GOT) == Value::FALSE => Next::Return(Value::UNDEFINED),
         WRITES => {
             // The listener may have changed the field, or taken the focus from it.
             let (key, keys) = key_bindings::bound(&of.key, of.keys);

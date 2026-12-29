@@ -54,7 +54,7 @@ click([890, TOP + 20]);
 holds('the list has rows', await until(async () => !await isBare([780, TOP + 120, 1380, TOP + 340])));
 click([950, TOP + 66]);
 put(...type('pay'));
-holds('the filter leaves the request alone', await until(() => isBare([780, TOP + 220, 1380, TOP + 520])));
+holds('the filter leaves the request alone', await until(async () => await isBare([780, TOP + 220, 1380, TOP + 520]) && !await isBare([780, TOP + 130, 1380, TOP + 170])));
 click([950, TOP + 151]);
 const button = [762, TOP + 100, 1384, TOP + 145];
 const opens = await first(BLUE, 20, button);

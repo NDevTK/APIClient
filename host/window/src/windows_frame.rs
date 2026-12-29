@@ -68,7 +68,7 @@ static HIDDEN: Mutex<BTreeMap<isize, u32>> = Mutex::new(BTreeMap::new());
 
 const STAYS: u32 = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
 
-fn handle(window: &Window) -> HWND {
+pub(crate) fn handle(window: &Window) -> HWND {
     let handle = window.window_handle().expect("the window stands");
     match handle.as_raw() {
         RawWindowHandle::Win32(of) => of.hwnd.get() as HWND,
@@ -374,6 +374,7 @@ unsafe extern "system" fn hears(hwnd: HWND, what: u32, w: WPARAM, l: LPARAM) -> 
         WM_NCDESTROY => {
             let result = passes();
             FRAMED.with_borrow_mut(|all| all.remove(&(hwnd as isize)));
+            crate::windows_keys::forgets(hwnd);
             result
         }
         WM_NCCALCSIZE => {
@@ -456,6 +457,6 @@ unsafe extern "system" fn hears(hwnd: HWND, what: u32, w: WPARAM, l: LPARAM) -> 
             }
             result
         }
-        _ => passes(),
+        _ => crate::windows_keys::hears(hwnd, what, w, l).unwrap_or_else(passes),
     }
 }
