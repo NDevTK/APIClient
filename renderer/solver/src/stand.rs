@@ -93,6 +93,9 @@ pub(crate) struct Stand {
     /// `None` where a page has to run again with the path's texts, from the last station on its way that stands or from the start, and is told its
     /// answers.
     pub root: Option<Root>,
+    /// The answer of the path's last question, where its world was not told it yet: writing it takes more than all else that a side which waits for
+    /// its first turn has for itself.
+    pub tells: Option<bool>,
     pub way: Way,
     /// The answers, as long as the page is on its way there.
     pub replay: Option<Rc<Replay>>,
@@ -105,9 +108,18 @@ impl Stand {
     pub fn at(root: Root, way: Way) -> Stand {
         Stand {
             root: Some(root),
+            tells: None,
             way,
             replay: None,
             owed: 0,
+        }
+    }
+
+    /// The side of a question that a path which goes on did not take: `root` is where it was asked.
+    pub fn beside(root: Root, way: Way, answer: bool) -> Stand {
+        Stand {
+            tells: Some(answer),
+            ..Stand::at(root, way)
         }
     }
 
@@ -117,6 +129,7 @@ impl Stand {
         start.due = of.all_acts(0);
         Stand {
             root: None,
+            tells: None,
             way: start,
             replay: Some(Replay::of(way)),
             owed: 0,
@@ -127,6 +140,7 @@ impl Stand {
     pub fn gone(way: Way) -> Stand {
         Stand {
             root: None,
+            tells: None,
             replay: Some(Replay::of(&way)),
             way: way.start(way.all_texts()),
             owed: 0,
@@ -139,6 +153,7 @@ impl Stand {
         if self.root.take().is_none() {
             return;
         }
+        self.tells = None;
         let replay = self.replay.take();
         self.owed = 0;
         self.replay = Some(replay.unwrap_or_else(|| Replay::of(&self.way)));

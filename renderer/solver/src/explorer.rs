@@ -194,7 +194,7 @@ pub(crate) struct Seek {
 
 /// The other side of a question, as it is until its first turn: what the rest is made of again. Most of them wait for long.
 pub(crate) struct Side {
-    /// The path that was asked, as it was then, and its world with the other answer.
+    /// The path that was asked, as it was then, and its world there.
     from: Rc<Way>,
     root: Option<Root>,
     printed: Vec<String>,
@@ -1114,6 +1114,7 @@ impl<'s> Explorer<'s> {
         });
         Stand {
             root,
+            tells: stand.tells,
             way: stand.way.clone(),
             replay: stand.replay.clone(),
             owed: stand.owed,
@@ -1244,8 +1245,7 @@ impl<'s> Explorer<'s> {
                         break false;
                     };
                     here.way = here.way.with(answer, likely, None);
-                    let path = Pages::path(&self.world);
-                    self.world.mem.edit(path).answer(answer);
+                    self.tells(answer);
                 }
                 Rest::Write { .. }
                 | Rest::Goes { .. }
@@ -1332,6 +1332,9 @@ impl<'s> Explorer<'s> {
             }
         };
         self.enter(root);
+        if let Some(answer) = stand.tells {
+            self.tells(answer);
+        }
         Here {
             way,
             replay: stand.replay,
@@ -2056,8 +2059,7 @@ impl<'s> Explorer<'s> {
             let Some(answer) = self.answers_again(here, likely, of) else {
                 return Forked::Stops;
             };
-            let path = Pages::path(&self.world);
-            self.world.mem.edit(path).answer(answer);
+            self.tells(answer);
             return Forked::Settled;
         }
         if let Some(replay) = &here.replay {
@@ -2067,8 +2069,7 @@ impl<'s> Explorer<'s> {
             }
             if let Some(answer) = replay.next(&here.way) {
                 here.way = here.way.with(answer, likely, fact(answer));
-                let path = Pages::path(&self.world);
-                self.world.mem.edit(path).answer(answer);
+                self.tells(answer);
                 return Forked::Settled;
             }
             here.replay = None;
@@ -2083,8 +2084,7 @@ impl<'s> Explorer<'s> {
         if matches!(&other, Some(Learned::Text(fact)) if fact.is_refuted()) {
             self.counts.proven += 1;
             here.way = here.way.with(answer, likely, mine);
-            let path = Pages::path(&self.world);
-            self.world.mem.edit(path).answer(answer);
+            self.tells(answer);
             return Forked::Settled;
         }
         // The first plan of the other side asks it.
@@ -2141,14 +2141,14 @@ impl<'s> Explorer<'s> {
                 way.lacks.set(member.0, ());
             }
             way.printed = self.pages.interpreter.printed.clone();
-            let stand = Stand::at(self.other_world(!answer), way);
+            let stand = Stand::beside(self.world.fork(), way, !answer);
             let aim = Self::arm(&from, stand, !answer, rank);
             self.kept.put(aim.arm.expect("just made"));
         } else if number >= here.from {
             let rank = here.rank.behind(arm_of(!answer), &arm);
             let side = Side {
                 from,
-                root: Some(self.other_world(!answer)),
+                root: Some(self.world.fork()),
                 printed: self.pages.interpreter.printed.clone(),
                 answer: !answer,
                 likely,
@@ -2158,21 +2158,17 @@ impl<'s> Explorer<'s> {
             self.queue.put(Item::Side(side.into()));
         }
         here.way = here.way.with(answer, likely, mine);
-        let path = Pages::path(&self.world);
-        self.world.mem.edit(path).answer(answer);
+        self.tells(answer);
         match number >= here.from {
             true => Forked::Parted,
             false => Forked::Settled,
         }
     }
 
-    /// The world where the page is told the answer that the path which was asked does not take.
-    fn other_world(&mut self, answer: bool) -> Root {
-        let other = self.world.fork();
-        let mine = self.world.switch(other);
+    /// Tells the page the answer that the path goes on with.
+    fn tells(&mut self, answer: bool) {
         let path = Pages::path(&self.world);
         self.world.mem.edit(path).answer(answer);
-        self.world.switch(mine)
     }
 
     /// What has the first turn of a side: the search for a text that leads there, or the side itself with its answer given.
@@ -2190,7 +2186,7 @@ impl<'s> Explorer<'s> {
         let mut way = (*arm).clone();
         way.printed = printed;
         let stand = match root {
-            Some(root) => Stand::at(root, way),
+            Some(root) => Stand::beside(root, way, answer),
             None => Stand::gone(way),
         };
         let mut aim = Self::arm(&from, stand, answer, rank.clone());
