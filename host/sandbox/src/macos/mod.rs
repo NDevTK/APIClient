@@ -92,8 +92,9 @@ fn shared_memory<T>(
     Ok((object, also?))
 }
 
-/// A shared memory object without a name that has these bytes, by a descriptor that was opened for reading alone: XNU maps none of such a one to be
-/// written, and the only other one is closed here.
+/// A shared memory object without a name that has these bytes, by a descriptor that was opened for reading alone, while the only other one is closed
+/// here. XNU maps such a one with a largest protection that has no writing (`pshm_mmap` of bsd/kern/posix_shm.c), which mprotect and vm_protect do
+/// not go beyond; /dev/fd gives no more than a descriptor has, and without a name nobody opens the object again.
 pub(crate) fn frozen_memory(bytes: &[u8]) -> std::io::Result<OwnedFd> {
     let len = bytes.len();
     let (object, reads) = shared_memory(len, |name| {

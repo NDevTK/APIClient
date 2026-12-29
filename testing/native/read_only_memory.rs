@@ -38,6 +38,7 @@ fn write_at(start: *mut u8) -> Outcome {
 #[cfg(unix)]
 mod acts {
     use super::{LEN, Outcome, bytes, last_error, write_at};
+    use std::ffi::CString;
     use std::os::fd::{IntoRawFd, RawFd};
 
     pub type Raw = RawFd;
@@ -59,12 +60,14 @@ mod acts {
         ("a view of it for writing", |of, _| {
             write_at(mapped(of, true)?)
         }),
-        ("a write by its descriptor", |of, _| {
-            // SAFETY: a live byte, and a descriptor or none.
-            match unsafe { libc::pwrite(of, [0u8].as_ptr().cast(), 1, 0) } {
-                1 => Ok(()),
-                _ => Err(last_error()),
-            }
+        ("a write by its descriptor", |of, _| write_by(of)),
+        ("a descriptor of it that may write", |of, _| {
+            write_by(opened_again(of)?)
+        }),
+        ("whoever may use it written anew", |of, _| {
+            // SAFETY: integer arguments. What refuses this may let the next through all the same.
+            unsafe { libc::fchmod(of, 0o777) };
+            write_by(opened_again(of)?)
         }),
         ("cut to nothing", |of, _| {
             // SAFETY: integer arguments.
@@ -74,6 +77,28 @@ mod acts {
             }
         }),
     ];
+
+    fn write_by(of: Raw) -> Outcome {
+        // SAFETY: a live byte, and a descriptor or none.
+        match unsafe { libc::pwrite(of, [0u8].as_ptr().cast(), 1, 0) } {
+            1 => Ok(()),
+            _ => Err(last_error()),
+        }
+    }
+
+    /// Another descriptor of the same, by the path that the system has for each.
+    fn opened_again(of: Raw) -> Result<Raw, String> {
+        let all = match cfg!(target_os = "linux") {
+            true => "/proc/self/fd",
+            false => "/dev/fd",
+        };
+        let at = CString::new(format!("{all}/{of}")).expect("a path");
+        // SAFETY: a NUL-terminated path.
+        match unsafe { libc::open(at.as_ptr(), libc::O_RDWR | libc::O_CLOEXEC) } {
+            fd @ 0.. => Ok(fd),
+            _ => Err(last_error()),
+        }
+    }
 
     fn mapped(of: Raw, may_write: bool) -> Result<*mut u8, String> {
         let write = if may_write { libc::PROT_WRITE } else { 0 };

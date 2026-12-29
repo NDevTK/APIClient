@@ -64,7 +64,8 @@ pub(crate) fn nameless_memory(len: usize) -> OwnedFd {
     object
 }
 
-/// A file without a name that has these bytes, sealed: no descriptor of it writes, cuts or grows it, and none is mapped to be written.
+/// A file without a name that has these bytes, sealed: no descriptor of it writes, cuts or grows it, and none is mapped to be written. The seals are the
+/// file's, so one that is opened anew by /proc/self/fd writes no more than this, and F_SEAL_SEAL has none of them changed (mm/memfd.c).
 pub(crate) fn frozen_memory(bytes: &[u8]) -> std::io::Result<OwnedFd> {
     let flags = libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING;
     // SAFETY: a NUL-terminated name.
