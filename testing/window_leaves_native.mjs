@@ -21,7 +21,7 @@ const goes = (to) => `onload = () => setTimeout(() => { location = '${to}'; }, $
 const PAGES = {
   '/': `<script>${goes('/two')} ${says('one', `fetch('/kept', { keepalive: true, method: 'POST', body: 'x' }); fetch('/plain'); fetch('https://127.0.0.1:MUTE/mute').catch(() => {}); document.cookie = 'left=1'; localStorage.left = 'yes'; sessionStorage.left = 'too';
     setTimeout(() => navigator.sendBeacon('/late'), 0); Promise.resolve().then(() => navigator.sendBeacon('/job'));`)} fetch('/slow', { keepalive: true }); </script>`,
-  '/two': `<script>navigator.sendBeacon('/found ' + [document.cookie, localStorage.left, sessionStorage.left]); ${goes('/three')}</script>`,
+  '/two': `<script>navigator.sendBeacon('/found ' + [document.cookie, localStorage.left, sessionStorage.left]); ${goes('/three')} addEventListener('pagehide', () => { fetch('https://127.0.0.1:MUTE/last').catch(() => {}); });</script>`,
   '/three': `<iframe src="http://localhost:PORT/frame"></iframe><script>${goes('/four')} ${says('three')}</script>`,
   '/frame': `<script>${says('frame')}</script>`,
   '/four': `<script>${goes('/five')} ${says('four', 'for (;;) {}')}</script>`,
@@ -61,8 +61,9 @@ const compare = (who, all, wanted) => {
 };
 compare('this browser', ours, wanted);
 const observed = (name) => last.text.split('\n').findIndex((line) => line.includes('@OBSERVED') && line.includes(name));
-const [given, there] = [observed('/mute'), observed('/there')];
-seen.push(['what no server takes is given up while the browser goes on', given >= 0 && given < there, `line ${given}, before ${there}`]);
+const there = observed('/there');
+// The browser hears of the last in one breath with the end of its page.
+for (const name of ['/mute', '/last']) seen.push([`what no server takes is given up while the browser goes on: ${name}`, observed(name) >= 0 && observed(name) < there, `line ${observed(name)}, before ${there}`]);
 seen.push(['the host ends', /@PROFILERELEASED/.test(last.text) && last.code === '0', `status ${last.code}`]);
 if (args.chrome) {
   const [chrome] = await heard(async (address, all) => {
