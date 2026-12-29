@@ -417,5 +417,6 @@ fn main() {
     }
     println!("it ended as {end}");
     let again = explorer.counts.again;
-    println!("{count} records, {done} work, {again} of it to come back to a world that had gone");
+    println!("{again} units of work to come back to worlds that had gone");
+    println!("{count} records, {done} work");
 }
