@@ -10,6 +10,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launchChrome } from './chrome_launch.mjs';
+import { desktop } from './windows_pointer.mjs';
 import { hostArguments, hostSession, killsLate, report } from './host_session.mjs';
 import { TOP } from './window_places.mjs';
 
@@ -148,6 +149,7 @@ const goes = async (click) => {
 };
 
 const devtools = 9300 + (process.pid % 500);
+const leaves = process.platform === 'win32' ? await desktop() : () => {};
 const c = launchChrome(args.chrome, seed, ['--no-proxy-server', '--host-resolver-rules=MAP * 127.0.0.1', '--site-per-process', `--remote-debugging-port=${devtools}`,
   // A window of Windows that another one covers is hidden to its page, and no two of the test's stand side by side.
   '--disable-features=CalculateNativeWinOcclusion']);
@@ -169,6 +171,7 @@ await goes(async (x, y) => {
 const chrome = all();
 socket.close();
 await c.stop();
+leaves();
 if (!args.host) { for (const of of chrome) console.log(JSON.stringify(of)); process.exit(); }
 
 said = new Map();

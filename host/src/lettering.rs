@@ -179,6 +179,10 @@ impl Sheet {
         self.put(Shape::Path(path, Rule::NonZero), Paint::Color(pixel(color)));
     }
 
+    pub fn fill_path(&mut self, path: Path, color: u32) {
+        self.put(Shape::Path(path, Rule::NonZero), Paint::Color(pixel(color)));
+    }
+
     /// A line inside of the edge of such an area.
     pub fn frame_round(&mut self, area: Rect, radius: f32, width: f32, color: u32) {
         let half = width / 2.0;

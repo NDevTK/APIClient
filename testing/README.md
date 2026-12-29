@@ -69,7 +69,8 @@ the next request, the open page and the next start find nothing.
 says over it and what ends it.
 
 `testing/window_clipboard_native.mjs` copies and pastes beside the system's own programs, under X11 on Linux. `cargo test -p apiclient-window --test wayland`
-has another program beside a window in a session of Wayland, whose compositor, a `sway` without a screen, it starts itself.
+has another program beside a window in a session of Wayland, whose compositor, a `sway` without a screen, it starts itself. `--test x11_frame`
+has a window manager beside one on an X server of its own, for the shadow, the edges and what the manager is asked for.
 
 `testing/window_dialogs_native.mjs` answers what pages ask with `alert()`, `confirm()` and `prompt()`, and leaves a page that asks without end by
 another tab, by closing its own, by a reload and by an address, each without an answer. It leaves a page that wants the person to be asked before
@@ -111,13 +112,14 @@ when each part of its loads was done and how large they were. `wire_websocket_na
 `wire_events_native` its event streams, its cache modes and the requests that it gives up, `wire_pieces_native` what it sees of itself and of
 replies as they come, `wire_reports_native` what its documents report of themselves and when, `wire_scripts_native` what its modules and its workers ask for and see, `wire_frames_native` what documents of
 other origins in its frames find and ask for, `wire_frame_goes_native` where such documents go and have others go, `wire_clusters_native` how
-those of one origin reach each other, `wire_ports_native` what comes to the MessagePorts that they send each other, `frame_acts_native`
+those of one origin reach each other, `wire_images_native` which of them has an image that both ask for, `wire_ports_native` what comes to the MessagePorts that they send each other, `frame_acts_native`
 where the focus and the keys go among them, and of those of the window, which `testing/window_tests.mjs` runs, `window_openers_native` what a page and the windows that it opens find of each other, by clicks in a
 window without a screen, `window_history_native` where Back and Forward lead in a page with frames and what each document finds of the one history,
-and on Linux `frame_pictures_native` the pixels of the window that shows them and what each hears of
+`frame_pictures_native` the pixels of the window that shows them and what each hears of
 the pointer, `pickers_native` the lists that selects drop down, `window_keys_native` what the browser's own keys do and what a page hears of
 them, `window_typing_native` what they type and paste into fields, `window_composing_native` a letter of two keys and what an input method has under
 way, `window_lines_native` the browser's own lines with texts that a renderer draws for it, and `window_zoom_native` what a page has of the zoom that the person gives it.
+In Chrome's window they press and type as a person's hand does, by `testing/x11_pointer.mjs` and `testing/windows_pointer.mjs`.
 `wire_partitioned_native` compares which cookies a page has under which others.
 `wire_mixed_native` compares what an `https:` page and its frames ask plain HTTP for.
 `wire_opaque_native` compares what elements have of blocked answers of another origin, straight, by a service worker and by its cache.

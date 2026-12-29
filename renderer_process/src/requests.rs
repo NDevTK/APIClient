@@ -16,6 +16,7 @@ use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, End, Filter, FrameOf, Mode, Policy,
     Redirect, Request, Str, ToHost, ToRenderer, Way,
 };
+use renderer_page::ImageFile;
 use renderer_solver::caches::Does;
 use renderer_solver::service_workers::Registration as Known;
 use renderer_solver::{
@@ -466,8 +467,11 @@ impl Requests {
                     End::Failed => Answer::Failed,
                     End::Whole if let Some(fragment) = &open.image => {
                         let drawn = open.reply.is_drawing().then_some(&**fragment);
+                        let is_alone = open.reply.is_alone();
                         let file = self.files.read(open.reply.body, drawn);
-                        file.map_or(Answer::Failed, Answer::Image)
+                        file.map_or(Answer::Failed, |file| {
+                            Answer::Image(ImageFile { is_alone, ..file })
+                        })
                     }
                     End::Whole if open.is_media => played(&open.reply),
                     End::Whole if open.is_kept => {

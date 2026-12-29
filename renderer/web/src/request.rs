@@ -625,6 +625,15 @@ pub struct Reply {
 }
 
 impl Reply {
+    /// Whether RFC 9111 §5.2.2.5 "no-store" is said of it.
+    pub fn is_alone(&self) -> bool {
+        self.headers.iter().any(|(name, value)| {
+            let mut words = value.split(',').map(str::trim);
+            name.eq_ignore_ascii_case("cache-control")
+                && words.any(|word| word.eq_ignore_ascii_case("no-store"))
+        })
+    }
+
     /// Fetch §3.5 "extract a MIME type", of one Content-Type alone, or an empty text.
     pub fn kind_of_content(&self) -> String {
         let mut kinds = self.headers.iter();
@@ -901,7 +910,7 @@ pub fn send(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, is_bl
     let is_shared = is_image && !is_blocked;
     let out = out.or_else(|| is_shared.then(|| image::asked_by(interpreter, mem, r))?);
     if is_image {
-        image::begins(interpreter, mem, r, out.is_none());
+        image::begins(interpreter, mem, r, out.is_none() && !is_blocked);
     }
     let mut is_joined = false;
     mem.edit(r).out = out.map_or(id, |out| mem.get(out).out);
@@ -1946,6 +1955,8 @@ pub struct ImageFile {
     /// By which who draws the page knows it.
     pub name: u32,
     pub bytes: u64,
+    /// Its answer says `no-store`: another document asks for itself.
+    pub is_alone: bool,
     /// Of one that is drawn in any size.
     pub sides: Option<Sides>,
 }
@@ -1963,6 +1974,7 @@ impl ImageFile {
             size: size.map(f64::from),
             name,
             bytes: 0,
+            is_alone: false,
             sides: None,
         }
     }
@@ -1987,9 +1999,10 @@ impl ImageFile {
             size: [0, 1].map(|i| number(i).expect("an image has a size")),
             name: number(2).expect("an image has a name") as u32,
             bytes: number(3).expect("its file has a length") as u64,
-            sides: (cells.len() > 5).then(|| Sides {
-                size: [said(5), said(6)],
-                ratio: said(7),
+            is_alone: cells.get(mem, 5) == Some(Value::TRUE),
+            sides: (cells.len() > 6).then(|| Sides {
+                size: [said(6), said(7)],
+                ratio: said(8),
             }),
         }
     }
@@ -2007,6 +2020,7 @@ impl ImageFile {
             size: [side(0)?, side(1)?],
             name: 0,
             bytes: 0,
+            is_alone: false,
             sides: None,
         })
     }
@@ -2018,17 +2032,19 @@ impl ImageFile {
     }
 }
 
-/// The value of an image as `answer` takes it: its size, its name, how many bytes its file has and when it came, and of a drawing its natural
-/// dimensions, null for one that it has not.
+/// The value of an image as `answer` takes it: its size, its name, how many bytes its file has, when it came and whether it is `alone`, and of
+/// a drawing its natural dimensions, null for one that it has not.
 pub fn image(mem: &mut Mem, file: &ImageFile, loaded: f64) -> Value {
     let ImageFile {
         size: [width, height],
         name,
         bytes,
+        is_alone,
         sides,
     } = *file;
     let all = [width, height, name.into(), bytes as f64, loaded];
     let mut all = all.map(Value::number).to_vec();
+    all.push(Value::boolean(is_alone));
     if let Some(Sides {
         size: [width, height],
         ratio,

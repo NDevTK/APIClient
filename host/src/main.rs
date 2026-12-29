@@ -77,6 +77,7 @@ mod send_form;
 mod service_workers;
 mod session;
 mod session_store;
+mod signs;
 mod site;
 mod site_data_page;
 mod site_settings_page;

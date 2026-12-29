@@ -415,7 +415,7 @@ impl Layouter {
                     own.size[axis] = Size::Of(Length::Of(room[axis] - less));
                 }
             }
-            let size = replaced_size(&own, *natural, space, &edges);
+            let size = replaced_size(&own, *natural, (space, Some(space.width)), &edges);
             space.sets = size.map(Set::To);
             return Some(space);
         }
