@@ -10,7 +10,6 @@ use crate::attack::{Attack, Finding, Sites};
 use crate::attacked::{Attacked, Attacks};
 use crate::compose::{Composed, Recipe};
 use crate::fact::{Fact, Held, Learned, Outside, Said, Step, Wanted, said};
-use crate::filled::Filled;
 use crate::gone::{Gone, Laned};
 use crate::kept::{Kept, Visitor};
 use crate::network::{Given, Left, MADE, Made, Marks, Network, Requests, Then};
@@ -594,7 +593,6 @@ pub struct Explorer<'s> {
     /// What may stand better in the holes of records that were said before.
     pub better: Vec<Better>,
     pub(crate) examples: Examples,
-    pub(crate) filled: Filled,
     /// What each record was made of, by its number.
     pub(crate) recipes: HashMap<u32, Rc<Recipe>>,
     /// The paths that make a request again, which a person waits for: see [`Explorer::next_composing`].
@@ -746,7 +744,6 @@ impl<'s> Explorer<'s> {
             offers: HashMap::new(),
             better: Vec::new(),
             examples: Examples::default(),
-            filled: Filled::default(),
             questions: Vec::new(),
             did: Vec::new(),
             recorder: Recorder::default(),
