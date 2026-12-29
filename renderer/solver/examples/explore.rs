@@ -369,9 +369,9 @@ fn main() {
                 ask.sent.destination,
                 Destination::Script | Destination::Worker | Destination::SharedWorker
             );
-            // As the product has it, which sends what a script only asks a server for, whoever runs that, and begins no document of a forced path.
+            // As the product has it, which sends what a script only asks a server for, whoever runs that, and begins neither a document nor a socket of a forced path.
             let is_safe = matches!(&ask.sent.method[..], "GET" | "HEAD" | "OPTIONS")
-                && ask.sent.mode != "navigate";
+                && !matches!(&ask.sent.mode[..], "navigate" | "websocket");
             let is_sent = !ask.marks.forced && !ask.marks.pinned
                 || (is_safe || file.is_some()) && (is_script || !is_visits_alone);
             let answer = match file {
