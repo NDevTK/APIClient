@@ -2,7 +2,7 @@
 // one in a frame of b.test. The pointer opens them, goes over them, chooses in them, leaves them and presses beside them, and keys do, and
 // the pixels of the screen behind each act are compared with those of Chrome's window with its list over it, and the events that each document
 // heard. No list here reaches beyond the window, where Chrome's may go and the host's does not. `--pictures <dir>` keeps the two pictures of
-// each step that differs, as PPM files. A `wait` lets the page's own timers come. The suggestions of a `datalist` are a window of Chrome's own, with looks of its own: of these the events
+// each step that differs, as PPM files. A `wait` lets the page's own timers come, and `holds` has a key come so many times at once. The suggestions of a `datalist` are a window of Chrome's own, with looks of its own: of these the events
 // are compared alone, and Chrome gets the keys from the X server, since those of the DevTools protocol pass by that window.
 //
 //   node testing/pickers_native.mjs --chrome <binary> --host <apiclient-host> [--pictures <dir>] [--of page|dates|slides|colours|choices|changes|suggestions]
@@ -135,6 +135,8 @@ const SUITES = { page: [
   // Each step ends where nothing moves any more: a held button turns after 600 ms and then every 300, and the thumb pulls the years to their end.
   ['slides', []],
   ['a calendar', ['move 119 30', 'press', 'release', 'opens']],
+  ['a key held', ['holds ArrowRight 150', 'wait 3000']],
+  ['and back', ['holds ArrowLeft 150', 'wait 3000']],
   ['a button held', ['move 212 64', 'press', 'wait 750', 'release', 'move 300 500']],
   ['the years', ['move 60 64', 'press', 'release', 'move 300 500']],
   ['the thumb down', ['move 218 300', 'press', 'wait 1500', 'move 300 500']],
@@ -263,11 +265,11 @@ const isApart = APART.includes(page);
 const asksChrome = async () => {
 said = new Map();
 const { send, pointer, corner, stop } = await chromeWindow(args.chrome, SIZE, FLAGS);
-const key = async (name) => {
+const key = async (name, held = 40) => {
   if (isApart) { for (const isDown of [true, false]) { await pointer.key(CODES[name], isDown); await nap(40); } return; }
   const typed = { key: name === 'Space' ? ' ' : name, code: codeOf(name), windowsVirtualKeyCode: KEYS[name] ?? 81 };
   await send('Input.dispatchKeyEvent', { type: TEXTS[name] ? 'keyDown' : 'rawKeyDown', ...typed, text: TEXTS[name] });
-  await nap(40);
+  await nap(held);
   await send('Input.dispatchKeyEvent', { type: 'keyUp', ...typed });
 };
 await pointer.move(0, 0);
@@ -299,6 +301,7 @@ for (const [name, acts] of steps) {
     if (kind === 'press' || kind === 'release') await pointer.button(1, kind === 'press');
     if (kind === 'wheel') { const of = Number(b) < 0 ? 4 : 5; await pointer.button(of, true); await pointer.button(of, false); }
     if (kind === 'key') await key(a);
+    if (kind === 'holds') for (let i = 0; i < Number(b); i++) { await key(a, 0); }
     if (kind === 'wait') await nap(Number(a));
     await nap(300);
   }
@@ -326,6 +329,7 @@ const dir = mkdtempSync(join(tmpdir(), 'pickers-')), script = join(dir, 'script'
 const moved = (act) => {
   const [kind, a, b] = act.split(' ');
   if (kind === 'move') return `move ${a} ${Number(b) + TOP}`;
+  if (kind === 'holds') return Array(Number(b)).fill(moved(`key ${a}`)).join('\n');
   if (kind !== 'key') return act;
   const text = { Enter: '\\r', Space: '\\s' }[a] ?? TEXTS[a] ?? '';
   return `key ${a === 'Space' ? '\\s' : a} ${codeOf(a)} ${KEYS[a]} ${text}`.trim();
