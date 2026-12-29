@@ -4,12 +4,14 @@
 //! The document has a list box with the options, and what a person does to that is what `select_type` does. What is another here: the pointer
 //! selects as it goes, a release chooses, and the keys go to it while it is open, wherever the focus is.
 //!
-//! Residual. Not covered: a select of several that drops down; and the options of a date. The next diffs build those. Absence shows as: a
-//! control with a `list` that shows a calendar.
+//! Residual. Not covered: a select of several that drops down, whose list is a part of the page in Chrome 159, as `appearance: base-select` has it. The
+//! next diff builds: `::picker(select)`, which both have. Absence shows as: such a select without a list.
 
+mod choices;
 mod colours;
 mod dates;
 pub mod suggestions;
+pub use self::choices::Choices;
 pub use self::colours::Colours;
 pub use self::dates::Dates;
 pub use self::suggestions::Suggested;
@@ -76,6 +78,7 @@ record! {
         dates: Ref<Dates>,
         colours: Ref<Colours>,
         suggested: Ref<Suggested>,
+        choices: Ref<Choices>,
         /// How large the window was asked to be.
         size: [u32; 2],
         before: Value,
@@ -95,6 +98,8 @@ pub enum Then {
     Closes,
     /// The same picker shows something else, of another size.
     Resizes,
+    /// The picker that the control has without its suggestions takes their place.
+    Others,
     /// It is an act in a field, which does with it what one in a page does.
     Passes,
 }
@@ -105,6 +110,7 @@ enum Panel {
     Dates(Ref<Dates>),
     Colours(Ref<Colours>),
     Suggested(Ref<Suggested>),
+    Choices(Ref<Choices>),
 }
 
 /// The numbers of the windows of pickers begin here, behind those of all others: see `others`.
@@ -236,9 +242,19 @@ pub fn opens(s: &mut Step<'_, '_>) -> Next {
     let states = states_of(s.interpreter, s.mem);
     let (is_date, is_colour) = (states.temporal(select).is_some(), is_colour(states, select));
     let (mut dates, mut colours, mut suggested) = (Ref::NONE, Ref::NONE, Ref::NONE);
+    let mut choices = Ref::NONE;
     let mut list = [Value::HOLE; 2];
     let mut first = Value::HOLE;
-    let markup = if is_date {
+    let kind = states.temporal(select);
+    let choosable = kind.map_or(Vec::new(), |kind| choices::of(states, select, kind));
+    let markup = if !choosable.is_empty() {
+        let all = choices::cells(s.mem, &choosable);
+        choices = s.mem.make::<Choices>(0).0;
+        let wide = (area[2] - area[0]).round() as u32;
+        s.mem.edit(choices).begins(all, wide);
+        let markup = s.mem.get(choices).markup(s.interpreter.store, s.mem);
+        framed(is_dark, &format!("{}{}", dates::SHEET, choices::SHEET)) + &markup
+    } else if is_date {
         dates = dated(s, select);
         framed(is_dark, dates::SHEET)
     } else if is_colour {
@@ -278,6 +294,7 @@ pub fn opens(s: &mut Step<'_, '_>) -> Next {
     (new.frame, new.of, new.goes_to) = (frame, select, Value::HOLE);
     (new.number, new.is_focused) = (number, is_focused.into());
     (new.dates, new.colours, new.suggested) = (dates, colours, suggested);
+    new.choices = choices;
     (new.before, new.at) = (before, [-1.0; 2]);
     ([new.styles, new.items], new.first, new.area) = (list, first, area);
     s.mem.edit(site).picker = picker;
@@ -687,17 +704,28 @@ pub fn fits(s: &mut Step<'_, '_>) -> Next {
 fn fitting(s: &mut Step<'_, '_>, panel: Panel) -> Early<[u32; 2]> {
     let zoom = window::sizes(s.interpreter, s.mem).zoom;
     let of = |size: [u32; 2]| size.map(|side| (f64::from(side) * zoom).ceil() as u32);
-    let suggested = match panel {
+    match panel {
         Panel::Dates(r) => return Ok(of(s.mem.get(r).size())),
         Panel::Colours(r) => return Ok(of(s.mem.get(r).size())),
-        Panel::Suggested(r) => r,
-    };
+        Panel::Suggested(_) | Panel::Choices(_) => {}
+    }
     let document = window::document(s.interpreter, s.mem);
     let all = by_id(states_of(s.interpreter, s.mem), document, "all");
     let all = all.expect("the markup has it");
     let [_, _, width, height] = view::rect_of(s, all)?.unwrap_or_default();
-    let [width, height] = [width, height].map(|side| ((side + 2.0 * BORDER) * zoom).ceil() as u32);
-    Ok([width.max(s.mem.get(suggested).wide), height])
+    // The border of the first is around the list, and that of the others is the list's.
+    let (border, least) = match panel {
+        Panel::Suggested(r) => (2.0 * BORDER, s.mem.get(r).wide),
+        Panel::Choices(r) => (0.0, s.mem.get(r).wide),
+        Panel::Dates(_) | Panel::Colours(_) => unreachable!("they are done"),
+    };
+    // A list that scrolls has its bar beside what is as wide as the field.
+    let bar = match panel {
+        Panel::Choices(r) if s.mem.get(r).is_long() => bar(s) as u32,
+        _ => 0,
+    };
+    let [width, height] = [width, height].map(|side| ((side + border) * zoom).ceil() as u32);
+    Ok([width.max(least + bar), height])
 }
 
 /// Asks who runs the page for a window of this size by the field. `bar`: how much narrower the list is where it is not cut.
@@ -1085,6 +1113,15 @@ pub fn types(s: &mut Step<'_, '_>, (key, text): (&str, &str), keys: Keys) -> Nex
             Panel::Dates(r) => s.mem.edit(r).key(key, keys),
             Panel::Colours(r) => s.mem.edit(r).key(key, keys, s.work),
             Panel::Suggested(_) => Then::Nothing,
+            Panel::Choices(r) => {
+                if matches!(key, "PageUp" | "PageDown") {
+                    return turns(s, r, key == "PageDown");
+                }
+                match key {
+                    "Enter" => s.mem.get(r).takes(s.mem, s.interpreter.store),
+                    _ => s.mem.edit(r).key(key, keys),
+                }
+            }
         };
         return happens(s, does, web(s.interpreter.store).types);
     }
@@ -1180,7 +1217,8 @@ fn panel(s: &Step<'_, '_>) -> Option<Panel> {
     let dates = picker.dates.some().map(Panel::Dates);
     let colours = picker.colours.some().map(Panel::Colours);
     let suggested = picker.suggested.some().map(Panel::Suggested);
-    dates.or(colours).or(suggested)
+    let choices = picker.choices.some().map(Panel::Choices);
+    dates.or(colours).or(suggested).or(choices)
 }
 
 /// What of a picker an element is in, by the attribute that its markup gives it.
@@ -1229,6 +1267,20 @@ fn points_at(s: &mut Step<'_, '_>, panel: Panel, act: &Pointer) -> Next {
         (Panel::Colours(r), Act::Release(0, _)) => {
             let swatch = s.mem.get(r).swatch(clicked, s.mem);
             s.mem.edit(r).goes_up(clicked, swatch)
+        }
+        (Panel::Choices(r), Act::Move | Act::Leave) => {
+            let over = u32::try_from(dates::parted(&name).1).ok();
+            s.mem.edit(r).moves(over.filter(|over| *over != 0))
+        }
+        (Panel::Choices(r), Act::Release(0, _)) => {
+            let at = dates::parted(clicked.unwrap_or_default()).1;
+            match at > 0 {
+                true => {
+                    s.mem.edit(r).focus = at as u32;
+                    s.mem.get(r).takes(s.mem, store)
+                }
+                false => Then::Nothing,
+            }
         }
         (Panel::Suggested(r), Act::Move | Act::Leave) => {
             let over = dates::parted(&name).1.max(0) as u32;
@@ -1405,6 +1457,22 @@ fn happens(s: &mut Step<'_, '_>, does: Then, machine: Machine) -> Next {
             );
             return Next::Return(Value::UNDEFINED);
         }
+        Then::Others => {
+            let picker = open(s.interpreter, s.mem).expect("its window is there");
+            let field = s.mem.get(picker).of;
+            let dates = dated(s, field);
+            let [wide, _] = window::sizes(s.interpreter, s.mem).viewport();
+            s.mem.edit(dates).is_second(wide);
+            let picker = s.mem.edit(picker);
+            (picker.dates, picker.choices) = (dates, Ref::NONE);
+            tasks::queue(
+                s.interpreter,
+                s.mem,
+                web(store).picker_fits,
+                [Value::int(0)],
+            );
+            return s.run_last(web(store).picker_draws, []);
+        }
         Then::Passes => {
             let Some(Panel::Colours(r)) = panel(s) else {
                 unreachable!("it has a field");
@@ -1535,6 +1603,15 @@ pub fn draws(s: &mut Step<'_, '_>) -> Next {
                 s.mem.get(r).markup(s.mem)
             }
             Panel::Suggested(r) => s.mem.get(r).markup(store, s.mem),
+            // It is written once, and what has the focus looks so by that.
+            Panel::Choices(r) => {
+                let all = by_id(states_of(s.interpreter, s.mem), document, "all");
+                let class = text::of_str(s.mem, s.mem.get(r).class());
+                let name = QName::plain(store.name("class"));
+                let all = all.expect("the markup has it");
+                crate::element::change_of(s.interpreter, s.mem, all, name, Some(class));
+                return s.to(DRAWN);
+            }
         };
         s.work.charge(markup.len() as u64 / 16);
         let new = markup::of_browser(s.interpreter, s.mem, body, &markup);
@@ -1580,6 +1657,7 @@ pub fn draws(s: &mut Step<'_, '_>) -> Next {
                 of.focus != colours::part::OTHER,
             )
         }
+        Panel::Choices(r) => (s.mem.get(r).focus, false, true),
         Panel::Suggested(_) => unreachable!("they have no focus"),
     };
     let found = by_id(
@@ -1598,7 +1676,25 @@ pub fn draws(s: &mut Step<'_, '_>) -> Next {
             frame_selection::choose(s.interpreter, s.mem, r, (0, length), false);
         }
     }
+    if let (Panel::Choices(r), Some(line)) = (panel, found)
+        && s.mem.get(r).is_by_key()
+    {
+        return s.run(web(store).picker_chosen, [Value::object(line)], GOT, LOOKS);
+    }
     s.to(LOOKS)
+}
+
+/// A key turns the pages of the suggestions of a date.
+fn turns(s: &mut Step<'_, '_>, choices: Ref<Choices>, is_on: bool) -> Next {
+    let document = window::document(s.interpreter, s.mem);
+    let all = by_id(states_of(s.interpreter, s.mem), document, "all").expect("the markup has it");
+    let port = need!(view::asked(s, all, |view| view.scroller(all))).flatten();
+    if let Some(port) = port {
+        let [at, seen] = [port.at[1], port.size[1]].map(|of| of.pixels() / port.own);
+        let to = s.mem.edit(choices).turns(is_on, [at, seen]);
+        need!(view::scroll_on(s, all, |port| [None, Some(to * port.own)]));
+    }
+    s.run_last(web(s.interpreter.store).picker_draws, [])
 }
 
 /// MultipleFieldsTemporalInputTypeView::PickerIndicatorChooseValue: the control in `A` has the value in `B`, and the page hears `input`.
@@ -1681,6 +1777,7 @@ fn ends(interpreter: &mut Interpreter<'_>, mem: &mut Mem, at: Option<u32>, end: 
         dates,
         colours,
         suggested,
+        choices,
         before,
         ..
     } = *mem.get(picker);
@@ -1708,7 +1805,7 @@ fn ends(interpreter: &mut Interpreter<'_>, mem: &mut Mem, at: Option<u32>, end: 
         }
         pointed::set_active(interpreter.store, mem, document, None);
         let web = web(interpreter.store);
-        if dates.is_none() && colours.is_none() {
+        if dates.is_none() && colours.is_none() && choices.is_none() {
             tasks::queue_of_person(interpreter, mem, web.picker_chose, given);
         } else {
             tasks::queue_of_person(interpreter, mem, web.picker_closed, [given[0], before]);

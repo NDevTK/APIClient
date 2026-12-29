@@ -2,9 +2,8 @@
 //! time_picker.js and datetimelocal_picker.js have them: what a person sees of them, and what the keys and the pointer do there.
 //!
 //! Residual. Not covered: how the days and the years slide where another month or year comes; the thumb beside the years, which only shows;
-//! a button that is held down; and the suggestions of a `list`. The next diffs build: the slide by the clock of the frames, a drag and a press
-//! that repeats with it, and the page of suggestions. Absence shows as: a month that is there at once, and a control with a `list` that shows a
-//! calendar.
+//! and a button that is held down. The next diffs build: the slide by the clock of the frames, and a drag and a press that repeats with it. Absence
+//! shows as: a month that is there at once.
 
 use super::Then as Does;
 use crate::moment;
@@ -117,7 +116,8 @@ record! {
         today: i32,
         /// How far the days are scrolled from the top of the month.
         slid: i32,
-        gap: u32,
+        /// The title has three letters of the month.
+        is_short: u32,
         /// HTML §4.10.5.3.8 "allowed value step" and "step base" of the control.
         step: f64,
         base: f64,
@@ -258,6 +258,14 @@ impl Dates {
         if matches!(kind, Kind::Time | Kind::Both) {
             self.columns(given, given.step.unwrap_or((60_000.0, 0.0)));
         }
+    }
+
+    /// It takes the place of the suggestions, in a window that is so wide: MonthPopupButton looks for the room of its longest title before the window
+    /// is as large as a calendar. In one that nobody saw yet every title fits.
+    pub fn is_second(&mut self, wide: f64) {
+        const ROOM: f64 = 102.0;
+        let is_short = matches!(self.kind(), Kind::Date | Kind::Both) && wide > ROOM;
+        self.is_short = is_short.into();
     }
 
     /// The TimeColumns.
@@ -1003,6 +1011,7 @@ impl Dates {
 
     fn header(&self) -> String {
         let name = MONTHS[self.month.rem_euclid(12) as usize];
+        let name = if self.is_short != 0 { &name[..3] } else { name };
         let title = format!(
             "<span>{name} {}</span><span class=triangle><svg width=7 height=5><polygon points='0,1 7,1 3.5,5'/></svg></span>",
             year_of(self.month)
