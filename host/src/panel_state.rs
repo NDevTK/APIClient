@@ -111,6 +111,8 @@ pub struct Field {
     /// Where it is known to have several values, the first of them, and how many more there are.
     pub values: Vec<String>,
     pub more: usize,
+    /// Each request may have several of them at once.
+    pub is_list: bool,
     pub is_attackers: bool,
     /// Nobody has that value: see `unknown::Why::Made`.
     pub is_made: bool,

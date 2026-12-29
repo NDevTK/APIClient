@@ -72,6 +72,10 @@ jobs:
         run: |
           [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ] \
             || sudo bash host/sandbox/apparmor/install.sh "$PWD/target/debug/**"
+      # The compositor of host/window/tests/wayland.rs.
+      - name: A compositor
+        if: runner.os == 'Linux' && !cancelled()
+        run: sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq sway
       - name: Tests
         if: "!cancelled()"
         run: cargo test --locked --workspace --no-fail-fast

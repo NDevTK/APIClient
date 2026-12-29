@@ -526,11 +526,6 @@ impl View {
     fn is_through(&mut self, solving: &Solving) {
         let is_ready = self.panel_page.own.is_ready(solving);
         if let Some(given) = self.given.take_if(|_| is_ready) {
-            eprintln!(
-                "ZZ {:.0} through after {:.1}",
-                zz_now(),
-                given.elapsed().as_secs_f64() * 1e3
-            );
             self.took = given.elapsed();
         }
     }
@@ -547,16 +542,8 @@ impl View {
         let areas = (self.areas[1], self.scale());
         let is_due = self.is_panel_due && self.is_panel_open && !self.is_held;
         if is_due && self.panel_page.is_ready((pump, &mut *solving), areas) {
-            let zz = Instant::now();
             let state = self.panel.state(store, zone, speakers);
-            let zs = zz.elapsed();
             self.panel_page.show(solving, state);
-            eprintln!(
-                "ZZ {:.0} shows: state {:.1} show {:.1}",
-                zz_now(),
-                zs.as_secs_f64() * 1e3,
-                (zz.elapsed() - zs).as_secs_f64() * 1e3
-            );
             self.is_panel_due = false;
             self.given = Some(Instant::now());
         }
@@ -868,7 +855,7 @@ impl Session {
     }
 
     /// Each start another process handed this host on its profile: the window comes to the front and opens the start's address as
-    /// one the person entered. A host with no window takes none.
+    /// one the person entered, and for a start without one a new window opens. A host with no window takes none.
     fn take_second_starts(&mut self) {
         while let Some(start) = self.singleton.as_ref().and_then(ProcessSingleton::next) {
             let at = self.tabs.front();
@@ -877,7 +864,9 @@ impl Session {
                 start.refused("another host is running on this user data directory");
                 continue;
             };
-            (view.link.raise)();
+            if start.start.seed.is_some() {
+                (view.link.raise)();
+            }
             match start.start.seed.as_deref().map(omnibox::classify) {
                 Some(Typed::Refused(why)) => {
                     start.refused(&why);
@@ -888,21 +877,24 @@ impl Session {
                     continue;
                 }
                 Some(Typed::Navigate(url)) => self.navigate(self.tabs.active(at), url.as_str()),
-                None => {}
+                None => self.opens_window_empty(),
             }
             start.opened();
         }
     }
 
-    /// The first page, which loads once the window has its size: what a page reads of that as it loads stays with it.
+    /// The first page, which loads once the window has its size: what a page reads of that as it loads stays with it. A window without one waits
+    /// for the address that the person writes.
     ///
     /// Residual. Not covered: a window manager that makes the window as large as the screen only after it was painted.
     /// The next diff builds: a wait for the size that a window opened maximised is told of last.
     /// Absence shows as: a first page that is laid out twice on X11, first for another size.
-    pub fn starts(&mut self, address: String) {
-        match self.views.is_empty() {
-            true => self.navigate(self.tabs.active(self.tabs.front()), &address),
-            false => self.first = Some(address),
+    pub fn starts(&mut self, address: Option<String>) {
+        let tab = self.tabs.active(self.tabs.front());
+        match address {
+            None => self.names_address(tab),
+            Some(address) if self.views.is_empty() => self.navigate(tab, &address),
+            Some(address) => self.first = Some(address),
         }
     }
 
@@ -3719,6 +3711,13 @@ impl Session {
         tab
     }
 
+    /// The same in a window of its own.
+    fn opens_window_empty(&mut self) {
+        let tab = Tab::new(self.solving.tab());
+        let tab = self.opens_beside(tab);
+        self.names_address(tab);
+    }
+
     /// The person is to name what stands in a new tab.
     fn names_address(&mut self, tab: TabId) {
         self.tabs[tab].editing = Some(Omnibox::of(TextEdit::default()));
@@ -4936,15 +4935,9 @@ impl Session {
                 InPanel::Key(key) => {
                     view.changed = true;
                     // One that the panel has no use for scrolls its document.
-                    let zz = Instant::now();
-                    let zk = key.pressed && view.panel.key(&key);
-                    eprintln!(
-                        "ZZ {:.0} key {} took {:.1}",
-                        zz_now(),
-                        key.key,
-                        zz.elapsed().as_secs_f64() * 1e3
-                    );
-                    if !zk && let (Some(page), Some(given)) = (page, keyed(&key)) {
+                    if !(key.pressed && view.panel.key(&key))
+                        && let (Some(page), Some(given)) = (page, keyed(&key))
+                    {
                         if is_enter(&key) {
                             view.is_acted(page);
                         }
@@ -4964,11 +4957,7 @@ impl Session {
                 self.opens_empty(at);
                 return;
             }
-            Command::NewWindow => {
-                let tab = Tab::new(self.solving.tab());
-                let tab = self.opens_beside(tab);
-                return self.names_address(tab);
-            }
+            Command::NewWindow => return self.opens_window_empty(),
             Command::CloseTab => return self.closes(tab, true),
             Command::CloseWindow => return self.window_closes(at),
             Command::RestoreTab => return self.restores_tab(at),
@@ -5591,9 +5580,4 @@ fn sender(sender: &SentBy) -> Option<Speaker> {
         top_level_site: sender.top_level_site.clone()?,
         place: "the page".to_owned(),
     })
-}
-
-fn zz_now() -> f64 {
-    static BEGAN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-    BEGAN.get_or_init(Instant::now).elapsed().as_secs_f64() * 1e3
 }

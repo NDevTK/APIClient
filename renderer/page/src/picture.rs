@@ -242,12 +242,7 @@ impl One {
         mem: &mut Mem,
         (faces, parts, work): (&Shared, &mut Parts, &mut Work),
     ) -> Poll<There> {
-        let _zs = renderer_base::zz::scope(4);
-        let zc = renderer_base::zz::cpu();
-        let zstep = boxes::for_picture(interpreter, mem, work);
-        renderer_base::zz::add(10, renderer_base::zz::cpu() - zc);
-        let zc = renderer_base::zz::cpu();
-        match zstep {
+        match boxes::for_picture(interpreter, mem, work) {
             Poll::Ready(There::Yes) => {}
             step => return step,
         }
@@ -412,8 +407,6 @@ impl One {
                 })
         });
         member::thread(interpreter).images = reads;
-        renderer_base::zz::add(11, renderer_base::zz::cpu() - zc);
-        let zc = renderer_base::zz::cpu();
         if let Some(shows) = self.shows.as_mut().filter(|_| step.is_ready()) {
             let next = moving::next(interpreter, mem, &styled, &mut faces.clone());
             let (next, seen) = next.unzip();
@@ -438,43 +431,6 @@ impl One {
                 count: 0,
                 scrolled: 0,
             });
-        }
-        renderer_base::zz::add(12, renderer_base::zz::cpu() - zc);
-        if step.is_ready() {
-            use renderer_base::zz;
-            zz::totals();
-            zz::ops();
-            let all = zz::dearest(false);
-            let sum = |is: &dyn Fn(usize) -> bool| -> f64 {
-                all.iter().filter(|of| is(of.0)).map(|of| of.2).sum()
-            };
-            let name = |at: usize| match at >= 1 << 15 {
-                true => format!("machine{}", at - (1 << 15)),
-                false => {
-                    let native = store.tables.native(at as u32);
-                    format!("{:?}.{}", native.home, native.name)
-                }
-            };
-            zz::say(&format!(
-                "M at {:.0} script {:.1} natives {:.1} machines {:.1} | {}",
-                zz::now(),
-                zz::script() as f64 / 1e6,
-                sum(&|at| at < 1 << 15),
-                sum(&|at| at >= 1 << 15),
-                all.iter()
-                    .take(45)
-                    .map(|(at, count, ms)| format!("{}:{count}:{ms:.1}", name(*at)))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            ));
-            zz::say(&format!(
-                "P at {:.0} doc {:?} boxes {:.2} paint {:.2} moving {:.2}",
-                zz::now(),
-                self.document,
-                zz::take(10),
-                zz::take(11),
-                zz::take(12)
-            ));
         }
         step
     }

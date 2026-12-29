@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=APIClient
+GenericName=Web Browser
+Comment=A browser that finds the requests a page can make
+Exec="@DIR@/run.sh" %u
+Icon=apiclient
+Terminal=false
+StartupNotify=true
+StartupWMClass=apiclient
+Categories=Network;WebBrowser;
+MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;

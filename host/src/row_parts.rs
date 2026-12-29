@@ -53,6 +53,7 @@ pub fn with_values(mut fields: Vec<Field>, values: &[FieldValues]) -> Vec<Field>
             let texts = of.values.iter().map(|of| of.text.clone());
             field.values = texts.take(SAID).collect();
             field.more = of.values.len() - field.values.len();
+            field.is_list = of.is_list;
         }
     }
     fields
@@ -73,6 +74,7 @@ fn shown((fields, fixed): (Vec<send_form::Field>, Vec<String>)) -> impl Iterator
         is_left_out: field.is_left_out,
         values: Vec::new(),
         more: 0,
+        is_list: false,
     });
     filled.chain(fixed.into_iter().map(|name| Field {
         part: "body",
@@ -84,6 +86,7 @@ fn shown((fields, fixed): (Vec<send_form::Field>, Vec<String>)) -> impl Iterator
         is_left_out: false,
         values: Vec::new(),
         more: 0,
+        is_list: false,
     }))
 }
 
@@ -114,6 +117,7 @@ fn marked(mut fields: Vec<Field>, records: &[&ApiRow]) -> Vec<Field> {
             is_left_out: false,
             values: Vec::new(),
             more: 0,
+            is_list: false,
         };
         fields.insert(0, whole);
     }
@@ -131,6 +135,7 @@ fn marked(mut fields: Vec<Field>, records: &[&ApiRow]) -> Vec<Field> {
             is_left_out: false,
             values: Vec::new(),
             more: 0,
+            is_list: false,
         };
         fields.insert(
             at.unwrap_or(if part == "body" { fields.len() } else { 0 }),
@@ -184,6 +189,7 @@ pub fn endpoint(
             is_left_out: false,
             values: Vec::new(),
             more: 0,
+            is_list: false,
         }
     });
     let path: Vec<Field> = path.collect();
