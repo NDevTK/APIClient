@@ -390,6 +390,34 @@ const USAGE: &str = "usage: apiclient-host --user-data-dir <dir> [--seed <url>] 
 /// What opens another window, and when the zone's thread rests.
 type Windowed = (apiclient_window::Windows<ui::Ui>, Arc<quit_watch::Rests>);
 
+/// The cookies of the profile. `says` gives the window words to stand in place of a page.
+///
+/// Residual. Not covered: the window while the system asks the person for a key once more, for a process that started in place of one that ended. The
+/// next diff builds: questions that wait for the key beside the zone's loop. Absence shows as: a window that stands still while that dialog is open.
+fn saved_cookies(profile: &profile::Profile, says: Option<&ui::Says>) -> CookieStore {
+    let files = (profile.cookies(), profile.cookie_key());
+    // The system asks nobody for a key where nobody sits before a window.
+    let asks = says.is_some() && !has(SCRIPT);
+    let start = || CookieStore::start(files, has("--restore-last-session"), asks);
+    let Some(says) = says else {
+        return start();
+    };
+    let (ends, ended) = std::sync::mpsc::channel();
+    std::thread::scope(|threads| {
+        threads.spawn(move || {
+            // Longer than a system needs that asks nobody.
+            let waited = ended.recv_timeout(std::time::Duration::from_millis(500));
+            if waited == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                says("Waiting for your system to give the key of the saved cookies...");
+            }
+        });
+        let store = start();
+        // It ends the wait, where that is not over yet.
+        let _ = ends.send(());
+        store
+    })
+}
+
 /// `link`: the zone's end of the host's window; None headless. `held`: this process's hold on the profile, where it has it
 /// already.
 fn host_main(
@@ -430,9 +458,8 @@ fn host_main(
     let net = net.unwrap_or_else(|r| refused(&r));
     // The person's egress grants, which the zone states before any request is judged.
     let grants = grant_store::GrantStore::open(&profile.egress_grants());
-    // The system asks nobody for a key where there is no window.
-    let cookies = (profile.cookies(), profile.cookie_key());
-    let cookies = CookieStore::start(cookies, has("--restore-last-session"), link.is_some());
+    let says = link.as_ref().map(|((link, _), _)| &link.say);
+    let cookies = saved_cookies(&profile, says);
     let zone = fetch::ZoneFetch::new(grants, cookies);
     let fonts = font_service::FontService::start(profile.font_list(), pump.waker());
     // `--download-dir`, a test switch, names where files go in place of the person's own directory for them.

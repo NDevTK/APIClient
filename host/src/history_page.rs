@@ -171,7 +171,7 @@ fn body(history: &HistoryStore, (first, is_asking): (usize, bool), now: u64) -> 
         ));
     } else if is_asking {
         body.push_str(&format!(
-            "<div class=ask><p>Remove all {count} pages with their visits, and the tabs of the last session? Cookies and what sites keep stay, as does the zoom of each site.</p><div class=pages><a href='#{MARK}-clear'>Remove all</a><a href='#{MARK}-keep'>Keep them</a></div></div>"
+            "<div class=ask><p>Remove all {count} pages with their visits, and the tabs of the last session? Cookies, site data and the zoom of each site stay.</p><div class=pages><a href='#{MARK}-clear'>Remove all</a><a href='#{MARK}-keep'>Keep them</a></div></div>"
         ));
     } else {
         body.push_str(&format!(
@@ -273,7 +273,7 @@ mod tests {
         assert_eq!(asked(&mut page, "2-all"), Some(Asked::Turns));
         assert_eq!(asked(&mut page, "2-clear"), None, "nobody was asked yet");
         let third = given(&mut page, 150);
-        assert!(third.contains("Cookies and what sites keep stay") && third.contains("-keep'"));
+        assert!(third.contains("Cookies, site data and") && third.contains("-keep'"));
         assert_eq!(asked(&mut page, "3-clear"), Some(Asked::Clears));
     }
 }
