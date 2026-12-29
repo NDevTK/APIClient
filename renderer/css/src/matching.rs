@@ -84,7 +84,15 @@ impl Matching<'_> {
             let units: Vec<u16> = units.iter().map(|unit| lower(*unit)).collect();
             return self.store.intern(Text::from_units(&units));
         }
-        self.store.intern(Text::from_units(units))
+        self.store.name_of(units)
+    }
+
+    /// The same of the text of an attribute.
+    pub(crate) fn name_in(self, v: Value) -> Name {
+        match self.quirks {
+            true => self.name(&text::units(self.store, self.mem, v)),
+            false => text::name(self.store, self.mem, v),
+        }
     }
 
     pub(crate) fn element(self, r: Ref<Node>) -> Option<Ref<Node>> {
