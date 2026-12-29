@@ -14,6 +14,7 @@ mod composing;
 mod exchange;
 mod fit;
 mod frames;
+mod history;
 mod left;
 mod opaque_bodies;
 mod pickers;
@@ -86,6 +87,8 @@ use apiclient_zone::chrome_request::CacheMode;
 pub use composing::Composed;
 pub use frames::Framed;
 use frames::{Around, Container, Far, Going};
+use history::Coming;
+pub use history::Shows;
 use opaque_bodies::{Has as Opaque, OpaqueBodies};
 use pickers::Picker;
 pub use pointing::Passed;
@@ -99,8 +102,8 @@ use sockets::{Socket, Sockets};
 pub use standing::Begins;
 use standing::Workers;
 use streams::Streams;
-pub use windows::Id as WindowId;
 use windows::{Goes, Windows};
+pub use windows::{Id as WindowId, Steps};
 
 /// The page's own document in each of its renderers.
 pub const DOCUMENT: Document = Document(1);
@@ -518,6 +521,9 @@ struct Visited {
     dropped: Vec<u64>,
     /// Where documents of other renderers have its frames go, by the windows of these.
     goes: BTreeMap<Navigable, Going>,
+    /// What is to come of each request for the document of a frame, and what came of those whose tabs were not told yet.
+    coming: BTreeMap<Request, Coming>,
+    went: Vec<(Navigable, Shows)>,
     /// What the requests of its visit led to for whose frame another renderer has the document, or none does.
     far: BTreeMap<Request, Far>,
 }
@@ -549,6 +555,10 @@ impl Owed {
     /// Whether it goes on when its document is left.
     pub fn is_keepalive(&self) -> bool {
         self.asked.keepalive
+    }
+
+    pub fn is_socket(&self) -> bool {
+        self.asked.destination == Destination::Socket
     }
 
     /// The document of a visit that asked it, where one did.
@@ -633,6 +643,8 @@ pub struct Solving {
     acted: Option<Instant>,
     picker: Option<Picker>,
     keys: VecDeque<GivenKey>,
+    /// The tabs in whose pages the person did something that their histories were not told of.
+    touched: BTreeSet<WindowId>,
 }
 
 /// What hears the keys that the person presses in the tab of this document: the page, and there a window or a picker's document.
@@ -733,6 +745,21 @@ fn size(did: &Did) -> usize {
 /// How many milliseconds have gone by since then.
 fn took(since: Instant) -> u32 {
     u32::try_from(since.elapsed().as_millis()).unwrap_or(u32::MAX)
+}
+
+/// Whether the person means the page by this, as Chrome counts it for the entries that a page makes ([`NavigationController::is_acted_in`]): not a key
+/// that goes with others alone, nor one with Alt, by which the browser goes back itself.
+///
+/// [`NavigationController::is_acted_in`]: crate::navigation_controller::NavigationController::is_acted_in
+fn is_act(input: &Input) -> bool {
+    match input {
+        Input::Pointer { pointer } => matches!(pointer.act, OfPointer::Press { .. }),
+        Input::Key { key } => {
+            let own = ["Alt", "Control", "Meta", "Shift", "Escape"];
+            key.is_down && !key.keys.alt && !own.contains(&&key.key[..])
+        }
+        _ => false,
+    }
 }
 
 /// Whether this asks for a page's menu, and whether as a key: UI Events §3.5.8 "contextmenu". For the button in Chrome for Mac, the first one
@@ -1546,6 +1573,8 @@ impl Solving {
             among: BTreeMap::new(),
             dropped: Vec::new(),
             goes: BTreeMap::new(),
+            coming: BTreeMap::new(),
+            went: Vec::new(),
             far: BTreeMap::new(),
         };
         self.pages.insert(id, new);
@@ -1674,15 +1703,18 @@ impl Solving {
         pages.any(|(_, page)| page.hides.is_some() && page.is_heard())
     }
 
-    /// Ends the visits that were left and have heard it, or had their time.
-    pub fn ends_hidden(&mut self, now: Instant) {
-        for page in self.pages.values_mut() {
+    /// Ends the visits that were left and have heard it, or had their time: those of these pages.
+    pub fn ends_hidden(&mut self, now: Instant) -> Vec<PageId> {
+        let mut ended = Vec::new();
+        for (id, page) in &mut self.pages {
             let is_over =
                 |of: &Hides| of.until <= now || page.visit.as_ref().is_none_or(Worker::has_taken);
-            if page.hides.as_ref().is_some_and(is_over) {
+            if page.is_heard() && page.hides.as_ref().is_some_and(is_over) {
                 page.visit.iter_mut().for_each(Worker::end);
+                ended.push(*id);
             }
         }
+        ended
     }
 
     /// No renderer shows the documents of the page any more.
@@ -2123,6 +2155,8 @@ impl Solving {
         };
         let way = self.windows.around(id, window).into_iter().chain([id]);
         let way = way.filter(|_| is_press);
+        let tab = self.windows.keyed(id, window).filter(|_| is_act(&input));
+        self.touched.extend(tab.map(|(tab, _)| tab));
         for of in way.collect::<BTreeSet<_>>() {
             if let Some(page) = self.pages.get_mut(&of) {
                 page.pressed = Some(Instant::now());
@@ -2291,21 +2325,31 @@ impl Solving {
         let is_left = who.is_visits && worker.state == State::Ends;
         let is_hidden = who.is_visits && page.hides.is_some();
         let mut events = events.into_iter();
-        while let Some(event) = events.next() {
+        while let Some(mut event) = events.next() {
             if is_hidden && !is_heard_of_hidden(&event) {
                 continue;
             }
+            if let Event::Asked(asked) = &mut event
+                && is_hidden
+            {
+                // Chromium's ImageLoader, whose requests outlive a document that asks for them as it goes: what pages count their visits by.
+                asked.keepalive |= asked.destination == Destination::Image;
+            }
             // Behind what broke it, nothing that it says is done.
             let is_heard = !is_left && heard.gone.is_none();
-            if let Event::Asked(asked) = &event
+            if let Event::Asked(asked) = &mut event
                 && is_heard
                 && who.is_visits
-                && let Some(frame) = &asked.frame
+                && let Some(frame) = asked.frame.clone()
             {
                 let Some(among) = self.among(who.page, frame.window) else {
                     self.stays(who.page, asked);
                     continue;
                 };
+                if !self.comes_again(who.page, asked) {
+                    self.stays(who.page, asked);
+                    continue;
+                }
                 if let Some(far) = self.stands_at(who.page, asked) {
                     self.moves(who.page, far, asked);
                     continue;
@@ -2404,7 +2448,11 @@ impl Solving {
                     popup,
                 });
             }
-            change => self.windows.changes(by.0, change),
+            change => {
+                if let Some((window, place)) = self.windows.changes(by.0, change) {
+                    self.stood(by.0, window, &place);
+                }
+            }
         }
     }
 
@@ -2794,13 +2842,19 @@ impl Solving {
             to,
             by: by.clone(),
             is_reload,
+            back: None,
         };
         let page = self
             .pages
             .get_mut(&shown)
             .expect("a page that shows a window");
         page.goes.insert(window, going);
-        self.has(shown, Input::FrameGoes { window, number });
+        let goes = Input::FrameGoes {
+            window,
+            number,
+            is_first: false,
+        };
+        self.has(shown, goes);
         Leads::Done
     }
 
@@ -3151,9 +3205,20 @@ impl Solving {
             let opaque = zone.opaque();
             let among = page.among.remove(&owed.asked.request);
             let container = page.container(owed.who, &owed.asked, among.as_ref());
+            let address = history::address(&owed.asked, &outcome);
+            // A renderer that asked by a number has no address to take the fragment from.
+            if let Outcome::Response(response) = &mut outcome
+                && owed.asked.frame.as_ref().is_some_and(|of| of.goes != 0)
+            {
+                let last = response.url_list.last_mut().expect("it has one");
+                last.clone_from(&address);
+            }
             let came = container.map(|of| of.answered(&owed.asked, outcome, opaque));
             match came.unwrap_or(frames::Came::Nothing) {
-                frames::Came::Near(near) => outcome = near,
+                frames::Came::Near(near) => {
+                    page.has_come(owed.asked.request, address);
+                    outcome = near;
+                }
                 came => {
                     let came = match came {
                         frames::Came::File(response) => {
@@ -3163,7 +3228,8 @@ impl Solving {
                         came => came,
                     };
                     let took = took(owed.since);
-                    return page.shows_far(owed.who, (&owed.asked, place), came, took);
+                    let asked = (&*owed.asked, place, address);
+                    return page.shows_far(owed.who, asked, came, took);
                 }
             }
         }
@@ -3450,7 +3516,8 @@ impl Solving {
 }
 
 /// Whether what a visit says counts whose last document is left: what it asks for, and what it writes where others read. That it wants no answer any
-/// more is no reason to give up what is on its way: Chrome 159 has sent by then what a page asks for as it goes, `keepalive` or not.
+/// more is no reason to give up what it asks for as it goes, which Chrome 159 has sent by then, `keepalive` or not: what of that has no answer once
+/// its renderer is through is given up then.
 fn is_heard_of_hidden(event: &Event) -> bool {
     match event {
         Event::Said(said) => matches!(
@@ -3515,10 +3582,20 @@ impl Visited {
     fn shows_far(
         &mut self,
         who: Who,
-        (asked, place): (&Asked, usize),
-        came: frames::Came,
+        (asked, place, address): (&Asked, usize, String),
+        mut came: frames::Came,
         took: u32,
     ) {
+        if let frames::Came::Far(framed) = &mut came {
+            let back = self.coming.get(&asked.request);
+            let back = back.and_then(|of| of.back.as_ref());
+            let back = back.filter(|of| of.address == address);
+            framed.state = back.map_or(Arc::default(), |of| of.state.clone());
+        }
+        match came {
+            frames::Came::Stays => _ = self.coming.remove(&asked.request),
+            _ => self.has_come(asked.request, address),
+        }
         let (answer, far) = match came {
             frames::Came::Far(framed) => (Answer::Elsewhere, Some(Far::Comes(framed))),
             frames::Came::Nothing => (Answer::Failed, None),
@@ -4000,6 +4077,20 @@ impl Visited {
                     heard.windows.push((document, change));
                     return None;
                 }
+                Long::Did {
+                    did:
+                        Did::FrameStands {
+                            window,
+                            address,
+                            text,
+                            replaces,
+                        },
+                    ..
+                } => {
+                    let made = (window, address.to_string(), text.to_vec());
+                    let done = self.has_made(document, made, replaces);
+                    return done.err().and_then(|why| self.breaks(is_visits, &why));
+                }
                 // Nor do the pieces of a file, which goes on when the page is left.
                 Long::Did {
                     did: Did::Saves { file },
@@ -4111,13 +4202,6 @@ impl Visited {
             }
         }
         let record = record.clone();
-        // Residual. Not covered: an entry of a frame's document is none of the session history, and neither is one that a frame went to.
-        // The next diff builds: the entries of each navigable under those of the page. Absence shows as: a person who goes back and
-        // leaves the page, where Chrome has the frame go back.
-        let is_root = self.roots.contains_key(&document);
-        if !is_root && matches!(did, Did::Entry { .. }) {
-            return Ok(());
-        }
         if let Did::Cursor { name } = &did
             && cursor(name).is_none()
         {
@@ -4154,6 +4238,8 @@ impl Visited {
         }
         let frame = asked.frame.as_ref().filter(|_| who.is_visits);
         let goes = frame.map(|of| (of.window, of.goes)).filter(|of| of.1 != 0);
+        let is_frames = frame.is_some();
+        let mut how = (frame.is_some_and(|of| of.replaces), None);
         let mut by = None;
         if let Some((window, number)) = goes {
             let going = self.goes.remove(&window);
@@ -4163,7 +4249,15 @@ impl Visited {
                 self.answers(true, &asked, requests::stays(&asked), 0);
                 return Ok(None);
             };
+            how.0 |= going.to.replaces || going.is_reload;
+            how.1 = going.back.clone();
             by = Some(going.asks(&mut asked));
+        }
+        if is_frames {
+            let own = self.visit.as_ref().expect("it asks");
+            let own = own.record(asked.document, &self.document);
+            let coming = Coming::of(&asked, by.as_ref().unwrap_or(own).clone(), how);
+            self.coming.insert(asked.request, coming);
         }
         let of = format!("{:?} {}", asked.destination, asked.address);
         self.fates
@@ -4257,7 +4351,8 @@ impl Visited {
             };
             let came = container.has_itself(&asked, opaque);
             let place = place.expect("the visit's own");
-            self.shows_far(who, (&asked, place), came, 0);
+            let address = asked.address.clone();
+            self.shows_far(who, (&*asked, place, address), came, 0);
             return Ok(None);
         }
         // The visit asked by the person's clock. So what came of it has the moment that it came at, as the bytes of a document do, and the page hears

@@ -535,7 +535,7 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
                 return Next::More;
             }
             if frames::is_container(s.mem, next) {
-                if !frames::enters(s.interpreter, s.mem, next) {
+                if !frames::enters(s.interpreter, s.mem, next, false) {
                     return Next::More;
                 }
                 let kind = Value::name(s.interpreter.store.name("load").0);

@@ -2,7 +2,7 @@
 
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::Did;
-use apiclient_messages::windows::{Change, Navigable};
+use apiclient_messages::windows::{Change, Entered, Navigable};
 use apiclient_messages::{Bytes, Document, Str, ToHost};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
@@ -426,6 +426,7 @@ pub fn enters(document: Document, window: Navigable) -> ToHost {
         around,
         place,
         name,
+        entered: Entered::Asks,
     };
     let did = Did::Windows { change };
     let bytes = Long::Did { at: 0, did }.bytes().expect("it is short");

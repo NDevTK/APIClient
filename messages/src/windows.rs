@@ -37,11 +37,23 @@ impl Field for Navigable {
 pub type Name = Str<4096>;
 
 choice! {
+    /// How a window of a frame came to be there, as its renderer says it. The zone says `Script` of all.
+    #[derive(Copy)]
+    pub enum Entered {
+        /// A script ran: the frame is no other's that was there before, also where its document is loaded again.
+        Script = 1,
+        /// The parser came to it, and a request for its document follows, or none does.
+        Asks = 2,
+        Rests = 3,
+    }
+}
+
+choice! {
     /// What became of a window. A renderer says it of those whose containers it has, or that its documents opened, and of the names of those
     /// whose documents it has; and hears it of the others, with the origin of what each shows.
     pub enum Change {
         /// It is there, in the document that `around` shows, with so many windows before it.
-        Enters { window: Navigable, around: Navigable, place: u32, name: Name, } = 1,
+        Enters { window: Navigable, around: Navigable, place: u32, name: Name, entered: Entered, } = 1,
         Named { window: Navigable, name: Name, } = 2,
         /// It is gone, with all that is in it. Of a tab's own a renderer asks for that: HTML §7.2.2.1 "close".
         Leaves { window: Navigable, } = 3,

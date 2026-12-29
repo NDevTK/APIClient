@@ -8,7 +8,7 @@
 //! listeners, and the use-URL-credentials flag. The next diff builds: the first flag as a part of `ToHost::Ask`. Absence shows as: no `OPTIONS`
 //! before such a request, where Chrome 159 sends one.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -1089,8 +1089,8 @@ pub struct ZoneFetch {
     early: BTreeMap<(Instant, u64), Parked>,
     early_next: u64,
     leaves: Leaves,
-    /// Fetches that ended since `take_finished`.
-    finished: Vec<(FetchId, Outcome)>,
+    /// Fetches that ended that `next_finished` has yet to say.
+    finished: VecDeque<(FetchId, Outcome)>,
     /// The WebSockets that were asked for and not answered, by the network process's id, and those not told by `take_sockets` yet.
     handshakes: HashMap<u64, (Fetch, Vec<String>)>,
     sockets: Vec<(FetchId, u64)>,
@@ -1130,7 +1130,7 @@ impl ZoneFetch {
             early: BTreeMap::new(),
             early_next: 0,
             leaves: Leaves::Every,
-            finished: Vec::new(),
+            finished: VecDeque::new(),
             handshakes: HashMap::new(),
             sockets: Vec::new(),
             server_auth: ServerAuth::default(),
@@ -1196,7 +1196,7 @@ impl ZoneFetch {
         let challenge = self.challenges.remove(&id);
         let (f, outcome) = challenge.expect("a fetch that is challenged is answered once");
         let Some(credentials) = credentials else {
-            return self.finished.push((id, outcome));
+            return self.finished.push_back((id, outcome));
         };
         if let Outcome::Response(Response {
             stream: Some(send), ..
@@ -1211,7 +1211,7 @@ impl ZoneFetch {
 
     /// Fetch §4 Fetching: begins fetching `r` in the network partition of the top-level site `top_level` (None
     /// while a typed navigation has not settled one, when each hop's own site is its top-level site) and
-    /// answers its id at once; its outcome is one of `take_finished`'s, after this call or after the answer
+    /// answers its id at once; its outcome is one of `next_finished`'s, after this call or after the answer
     /// (`on_answer`) of a send it waits on.
     pub fn begin(
         &mut self,
@@ -1223,7 +1223,7 @@ impl ZoneFetch {
         self.next += 1;
         let Some(first) = Url::parse(&r.url, None) else {
             let why = format!("the request URL {:?} does not parse", r.url);
-            self.finished.push((id, Outcome::NetworkError { why }));
+            self.finished.push_back((id, Outcome::NetworkError { why }));
             return id;
         };
         let is_served = match r.mode {
@@ -1237,7 +1237,7 @@ impl ZoneFetch {
                 first.scheme()
             ));
             let why = format!("no scheme fetch for {}:", first.scheme());
-            self.finished.push((id, Outcome::NetworkError { why }));
+            self.finished.push_back((id, Outcome::NetworkError { why }));
             return id;
         }
         let f = Fetch::new(r, top_level, first);
@@ -1290,7 +1290,7 @@ impl ZoneFetch {
     }
 
     /// Requests the target of the redirect `p` stopped at, as a fetch of its own; its outcome is one of
-    /// `take_finished`'s, as `begin`'s is. The hop is judged by the egress decision as every hop is.
+    /// `next_finished`'s, as `begin`'s is. The hop is judged by the egress decision as every hop is.
     pub fn resume(&mut self, net: &mut NetProcess, p: Paused) -> FetchId {
         assert!(p.resumable, "a redirect to {} was resumed", p.target);
         let id = FetchId(self.next);
@@ -1300,12 +1300,15 @@ impl ZoneFetch {
         id
     }
 
-    /// The fetches that ended since the last call, each with its outcome, in the order they ended.
-    pub fn take_finished(&mut self) -> Vec<(FetchId, Outcome)> {
-        for (id, _) in &self.finished {
-            self.server_auth.ends(id.0);
-        }
-        std::mem::take(&mut self.finished)
+    /// A fetch that ended, with its outcome, in the order they ended: one, as what comes of it may have others given up.
+    pub fn next_finished(&mut self) -> Option<(FetchId, Outcome)> {
+        let (id, outcome) = self.finished.pop_front()?;
+        self.server_auth.ends(id.0);
+        Some((id, outcome))
+    }
+
+    pub fn has_finished(&self) -> bool {
+        !self.finished.is_empty()
     }
 
     /// The WebSockets whose handshakes left since the last call, each with the network process's id, which stand for the outcomes of
@@ -1820,13 +1823,20 @@ impl ZoneFetch {
         (1 << 32) + self.opaque
     }
 
-    /// Refuses those of these fetches that are the visit's and have not left, as the page is gone that would have sent them.
-    pub fn withdraw(&mut self, net: &mut NetProcess, fetches: &BTreeSet<FetchId>) {
+    /// Whether a request of this fetch is on its way.
+    pub fn is_out(&self, id: FetchId) -> bool {
+        self.sends.values().any(|of| of.fetch == id)
+    }
+
+    /// Refuses those of these fetches that are the visit's and have not left, as the page is gone that would have sent them. The others stay
+    /// in the set.
+    pub fn withdraw(&mut self, net: &mut NetProcess, fetches: &mut BTreeSet<FetchId>) {
         let is_gone = |p: &Parked| p.x.answerer == Answerer::Person && fetches.contains(&p.fetch);
         let gone: Vec<_> = self.early.extract_if(.., |_, p| is_gone(p)).collect();
         for (_, p) in gone {
             self.release_behind(net, &p.x.act);
             let why = "its page was left before its moment came".to_owned();
+            fetches.remove(&p.fetch);
             self.answered(net, p.fetch, p.leg, Err(Stop::Declined(why)));
         }
     }
@@ -1849,8 +1859,8 @@ impl ZoneFetch {
     /// Fetch §4 "terminate" of a fetch controller: whoever asked for this wants no answer any more, and is given none. What is on the
     /// wire is given up.
     pub fn cancel(&mut self, net: &mut NetProcess, id: FetchId) {
-        let is_it = |(of, _): &mut (FetchId, Outcome)| *of == id;
-        let ended = self.finished.extract_if(.., is_it);
+        let ended = self.finished.iter().position(|(of, _)| *of == id);
+        let ended = ended.and_then(|at| self.finished.remove(at));
         let stream = |(_, outcome): (_, Outcome)| match outcome {
             Outcome::Response(response) => response.stream,
             _ => None,
@@ -1861,7 +1871,11 @@ impl ZoneFetch {
             .map(|(_, outcome)| (id, outcome));
         self.challenged.retain(|(of, _)| *of != id);
         self.server_auth.ends(id.0);
-        let streams: Vec<u64> = ended.chain(challenged).filter_map(stream).collect();
+        let streams: Vec<u64> = ended
+            .into_iter()
+            .chain(challenged)
+            .filter_map(stream)
+            .collect();
         for send in streams {
             self.drop_stream(net, send);
         }
@@ -2198,7 +2212,7 @@ impl ZoneFetch {
                         self.passive.push(passive_send(&f, Vec::new(), failed));
                     }
                     let outcome = s.outcome();
-                    self.finished.push((id, outcome));
+                    self.finished.push_back((id, outcome));
                 }
             },
             Leg::Actual => {
@@ -2234,7 +2248,7 @@ impl ZoneFetch {
                                 self.challenges.insert(id, (before, outcome));
                                 self.challenged.push((id, info));
                             }
-                            _ => self.finished.push((id, outcome)),
+                            _ => self.finished.push_back((id, outcome)),
                         }
                     }
                 }
@@ -2281,7 +2295,7 @@ impl ZoneFetch {
     fn end(&mut self, id: FetchId, s: Stop) {
         let f = self.fetches.remove(&id);
         assert!(f.is_some(), "a fetch ends while it is being made");
-        self.finished.push((id, s.outcome()));
+        self.finished.push_back((id, s.outcome()));
     }
 
     /// One hop of fetch `id` begun: its facts computed, then its CORS-preflight fetch where §4.4 HTTP fetch asks
@@ -2294,7 +2308,7 @@ impl ZoneFetch {
         match self.hop_facts(&mut f) {
             Err(s) => {
                 let outcome = s.outcome();
-                self.finished.push((id, outcome));
+                self.finished.push_back((id, outcome));
             }
             Ok((hop, preflight)) => {
                 f.hop = Some(hop);
