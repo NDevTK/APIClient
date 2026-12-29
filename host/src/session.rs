@@ -144,7 +144,7 @@ enum Then {
         origin: Origin,
     },
     /// The icon at this address, for a tab.
-    Icon(TabId, String),
+    Icon(TabId, String, Option<Root>),
     /// A script that a job of the service workers asked for.
     WorkerScript(Box<service_workers::Asks>),
     /// One that a new service worker imports.
@@ -2144,6 +2144,7 @@ impl Session {
                 length: document.length,
                 is_anew: self.tabs[tab].is_anew,
                 is_for_own_site: document.is_for_own_site,
+                is_unstored: document.is_unstored,
                 reached: document.reached,
             };
             let area = self.view(tab).map_or([0; 2], |view| view.areas[0]);
@@ -4064,7 +4065,8 @@ impl Session {
         let request = tab_icon::request(&address, document);
         let site = Some(Site::of_origin(document.origin()));
         let fetch = self.zone.begin(&mut self.net, request, site);
-        self.waiting.insert(fetch, Then::Icon(tab, address));
+        let of = self.tabs[tab].solved;
+        self.waiting.insert(fetch, Then::Icon(tab, address, of));
     }
 
     /// The page asks for another document in its place (HTML §7.4.2.2 Beginning navigation).
@@ -4949,7 +4951,12 @@ impl Session {
                     suggested,
                     origin,
                 } => self.keeps_answer(&address, &suggested, &origin, outcome),
-                Then::Icon(tab, address) => {
+                Then::Icon(tab, address, of) => {
+                    if let (Outcome::Response(icon), Some(of)) = (&outcome, of)
+                        && visit::is_unstored(&icon.headers)
+                    {
+                        self.solving.had_unstored(of);
+                    }
                     if let Some(tab) = self.tabs.get_mut(tab) {
                         tab.icon.came(address, &outcome);
                     }
