@@ -19,13 +19,13 @@ def chain(again,end):
     return out[::-1]
 A,B=chain(False,target),chain(True,replay)
 for n,c in (('A',A),('B',B)): print(n,len(c),'runs from',c[0]['a'] if c else None,[ (r['a'],r['b'],r['rest'],r['q']) for r in c][:4])
-skip=re.compile(r'renderer/js/src/interpret\.rs|renderer/compile|regexp/src/(syntax|emit|program|parse)|string_domain|renderer/solver')
+skip=re.compile(r'renderer/js/src/interpret\.rs|renderer/compile|regexp/src/(syntax|emit|program|parse|class)|css/src/(tokenizer|selector_parser)|string_domain|renderer/solver')
 def all_of(c): return [w for r in c for w in r['w'] if not skip.search(w[2]) and w[1]>0]
 a,b=all_of(A),all_of(B)
 lo=max(A[0]['a'],B[0]['a']); a=[w for w in a if w[0]>=lo]; b=[w for w in b if w[0]>=lo]
 i=j=0; d=0; n=0
 import itertools
-while i<len(a) and j<len(b) and n<12:
+while i<len(a) and j<len(b) and n<40:
     x,y=a[i],b[j]
     if x[1:]==y[1:]:
         if x[0]-y[0]!=d:
