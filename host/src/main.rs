@@ -69,6 +69,7 @@ mod row_parts;
 mod screen;
 mod search_engine;
 mod send_form;
+mod service_workers;
 mod session;
 mod session_store;
 mod site;

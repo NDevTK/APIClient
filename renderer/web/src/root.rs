@@ -66,7 +66,8 @@ record! {
     /// lies in it is made when it is first asked for.
     pub struct Partition = 159 {
         gap: u16,
-        gap2: u32,
+        /// The greatest number of a `service_workers::Done::Has` that came to one of its realms.
+        pub answered: u32,
         /// The site of the outermost documents around those of another site, or nothing for one that no document of another site is around.
         around: Value,
         /// Its `localStorage`, once one was made.
@@ -78,6 +79,8 @@ record! {
         pub locks: Ref<Row>,
         /// The channels of `broadcast` that are open.
         pub channels: List<Value>,
+        /// Those of `service_workers`, one of each realm that has one.
+        pub containers: List<Value>,
         pub caches: Ref<Caches>,
         /// See `indexed_db`.
         pub databases: Ref<Factory>,

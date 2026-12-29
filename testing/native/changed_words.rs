@@ -14,9 +14,11 @@
 #[path = "hosts.rs"]
 mod hosts;
 
+use apiclient_messages::caches::{Head, Kind};
 use apiclient_messages::fonts::File;
 use apiclient_messages::ports::{Does, Goes, Port};
 use apiclient_messages::records::Long;
+use apiclient_messages::service_workers;
 use apiclient_messages::sockets::Says;
 use apiclient_messages::standing::{self, Connects, Stands};
 use apiclient_messages::visit::{
@@ -275,6 +277,67 @@ fn other_byte<T: Field + Clone + PartialEq>(message: &T, how: u64) -> T {
     message.clone()
 }
 
+/// What a service worker says that none said, or a page that is none.
+fn of_service(chance: &mut Chance) -> service_workers::Says {
+    use service_workers::{Handles, Of, Says};
+    let (number, is) = (chance.one(&[0, 1, 2, 3, u32::MAX]), chance.below(2) == 0);
+    let head = Head {
+        kind: chance.one(&[
+            Kind::Basic,
+            Kind::Cors,
+            Kind::Default,
+            Kind::Error,
+            Kind::Opaque,
+        ]),
+        address: Str::new(chance.one(&["", "http://localhost/a", "a"])).expect("short"),
+        redirected: is,
+        status: chance.one(&[0, 200, 204, 301, 999, u32::MAX]),
+        status_text: Bytes::new(*b"a\r\n").expect("short"),
+        headers: List::new(Vec::new()).expect("it is short"),
+    };
+    match chance.below(10) {
+        0 => Says::Runs {
+            is_good: is,
+            handles: Handles {
+                install: is,
+                activate: !is,
+                fetch: true,
+                is_empty: false,
+                message: true,
+            },
+        },
+        1 => Says::Fails,
+        2 | 3 => Says::Ends {
+            number,
+            is_good: is,
+        },
+        4 => Says::Passes {
+            number,
+            is_prevented: is,
+        },
+        5 => Says::Body {
+            number,
+            bytes: Bytes::new(*b"abc").expect("short"),
+        },
+        6 => Says::Whole {
+            number,
+            is_good: is,
+        },
+        7 => Says::FailsFor { number },
+        _ => Says::Answers {
+            number,
+            of: match chance.below(3) {
+                0 => Of::Reply {
+                    request: Request(number),
+                },
+                1 => Of::Entry { entry: number },
+                _ => Of::Made { head },
+            },
+            has_body: is,
+        },
+    }
+}
+
 /// What a visit did that no page did.
 fn did(chance: &mut Chance) -> Did {
     let mut text = |of: &[&str]| Text::new(chance.one(of)).expect("short");
@@ -305,7 +368,10 @@ fn did(chance: &mut Chance) -> Did {
         width: chance.one(&[0, 1, 300, u32::MAX]),
         height: chance.one(&[0, 1, 300, u32::MAX]),
     };
-    match chance.below(16) {
+    match chance.below(18) {
+        16 | 17 => Did::Service {
+            says: of_service(chance),
+        },
         0 => Did::Title { title: words },
         1..=3 => Did::Entry {
             address,
@@ -500,7 +566,18 @@ fn made(last: u32, how: u64) -> ToHost {
                 heard: chance.one(&[0, 1, u32::MAX]),
             });
             let ports = List::new(ports.collect()).expect("short");
-            let to = match chance.below(3) {
+            let to = match chance.below(6) {
+                3 => To::Worker {
+                    from: window(&mut chance),
+                    worker: chance.one(&[0, 1, 2, 3, u32::MAX]),
+                },
+                4 => To::Client {
+                    client: Str::new(chance.one(&["", "a"])).expect("short"),
+                },
+                5 => To::Channel {
+                    from: window(&mut chance),
+                    name: Str::new(chance.one(&["", "one"])).expect("short"),
+                },
                 0 => To::Port {
                     port: port(&mut chance),
                 },
@@ -698,6 +775,11 @@ does("frames speak", async () => { addEventListener("message", (e) => { if (e.so
   const of = document.createElement("iframe"); of.sandbox = "allow-scripts"; of.name = "speaks";
   of.srcdoc = "<iframe></iframe><script>name = 'a'; parent.postMessage(1, '*'); onmessage = (e) => parent.postMessage(new Uint8Array(3), e.origin); document.querySelector('iframe').remove()</scr" + "ipt>";
   document.body.append(of); });
+does("service worker", async () => {
+  const own = navigator.serviceWorker, heard = new Promise((done) => { own.onmessage = done; }), r = await own.register("/service.js", { scope: "/" });
+  await own.ready; r.active.postMessage(new Uint8Array(3)); new BroadcastChannel("one").postMessage(1); await heard;
+  for (const path of ["/text?made", "/text?far", "/slow?kept"]) await (await fetch(path)).text().catch(() => 0);
+  await r.update(); await r.unregister(); });
 does("frame moves", async () => { const of = document.querySelector("iframe"); of.src = "http://far.test:PORT/frame"; of.src = "/frame"; });
 Promise.all(all).then(() => { NEXT });
 </script>"#;
@@ -737,6 +819,14 @@ fn server(changes: &str, asked: &Asked) -> Sends {
         "/worker.js" => is_plain(
             "text/javascript",
             r#"fetch("/slow").catch(() => 0); fetch("/text").then((of) => of.text()).then(postMessage); new Worker("/script.js");"#,
+        ),
+        "/service.js" => is_plain(
+            "text/javascript",
+            r#"importScripts("/script.js"); oninstall = (e) => { skipWaiting(); e.waitUntil(caches.open("a").then((of) => of.add("/text"))); }; onactivate = (e) => e.waitUntil(clients.claim());
+            const one = new BroadcastChannel("one"); one.onmessage = () => one.postMessage(2);
+            onmessage = (e) => { e.source.postMessage(1); e.waitUntil(clients.matchAll({ includeUncontrolled: true, type: "all" }).then((all) => all.forEach((of) => of.postMessage(of.url)))); };
+            onfetch = (e) => { const url = e.request.url; if (url.endsWith("made")) e.respondWith(new Response(new Blob(["a"]).stream()));
+              if (url.endsWith("far")) e.respondWith(fetch(e.request)); if (url.endsWith("kept")) e.respondWith(caches.match("/text")); };"#,
         ),
         "/style.css" => is_plain("text/css", r#"@import "/more.css"; p { background: url(/image?style) }"#),
         "/frame" => is_plain("text/html", r#"<script>document.cookie = "c=d"; history.replaceState(1, "", "/frame?b"); fetch("/text")</script>"#),

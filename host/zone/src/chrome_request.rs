@@ -83,6 +83,8 @@ pub struct Composition<'a> {
     pub is_prefetch: bool,
     /// Its mode is "navigate" and its destination empty: HTML §4.6.6 "download the hyperlink", within an origin.
     pub is_file: bool,
+    /// The navigation that a service worker was asked for and asks for itself: its `Accept` is among the page's headers.
+    pub is_passed: bool,
     /// Of a worker other than the script that it begins with: Chrome 159.0.8154.112 has no client hints on it.
     pub is_workers: bool,
     /// A navigation request (Fetch §2.2.5 Requests: its destination is document, embed, frame, iframe or
@@ -155,7 +157,7 @@ pub fn compose(c: &Composition<'_>) -> Composed {
     };
     // A redirected fetch's `Origin` follows its Fetch Metadata fields.
     let origin_after_metadata =
-        !c.navigation && (c.destination == Destination::None) && c.redirected;
+        !(c.navigation || c.is_passed) && (c.destination == Destination::None) && c.redirected;
     // User-Agent Client Hints are sent over a secure transport only.
     let is_workers = c.is_workers || c.destination == Destination::Worker;
     let hints = url_potentially_trustworthy(c.url) && !is_workers;
@@ -198,6 +200,49 @@ pub fn compose(c: &Composition<'_>) -> Composed {
         page(&mut put);
         if !page_has("accept") {
             put("Accept", accept.as_bytes());
+        }
+    } else if c.is_passed {
+        if let Some(n) = c.body_length {
+            put("Content-Length", n.to_string().as_bytes());
+        }
+        mode(&mut put);
+        if let Some(o) = c.origin {
+            put("Origin", o.as_bytes());
+        }
+        if hints {
+            put("sec-ch-ua-platform", id.sec_ch_ua_platform.as_bytes());
+        }
+        // Chrome 159.0.8154.112 has them as they lie in its table, which has another size behind so many.
+        let own = [
+            ("User-Agent", Some(id.user_agent.as_bytes())),
+            ("Accept", None),
+            ("Content-Type", None),
+        ];
+        let hinted = [
+            ("sec-ch-ua", hints.then_some(id.sec_ch_ua.as_bytes())),
+            ("Upgrade-Insecure-Requests", None),
+            (
+                "sec-ch-ua-mobile",
+                hints.then_some(id.sec_ch_ua_mobile.as_bytes()),
+            ),
+        ];
+        let all = match c.body_length.is_none() {
+            true => own.into_iter().chain(hinted),
+            false => hinted.into_iter().chain(own),
+        };
+        for (n, v) in all {
+            let mut its = c.page_headers.iter();
+            let its = its.find(|(of, _)| of.eq_ignore_ascii_case(n.as_bytes()));
+            if let Some(v) = v.or(its.map(|(_, v)| &v[..])) {
+                put(n, v);
+            }
+        }
+        let is_rest = |of: &[u8]| {
+            let named = ["accept", "content-type", "upgrade-insecure-requests"];
+            !named.iter().any(|n| of.eq_ignore_ascii_case(n.as_bytes())) && !is_modes(of)
+        };
+        for (n, v) in c.page_headers.iter().filter(|(n, _)| is_rest(n)) {
+            put(&String::from_utf8_lossy(n), v);
         }
     } else if c.is_file {
         // Measured, Chrome 159.0.8154.112: no hints, no `Accept`, and the user agent behind the Referer.
@@ -412,6 +457,7 @@ mod tests {
             destination: Destination::Document,
             is_prefetch: false,
             is_file: false,
+            is_passed: false,
             is_workers: false,
             navigation: true,
             page_headers: &[],
@@ -444,6 +490,7 @@ mod tests {
             destination: Destination::Script,
             is_prefetch: false,
             is_file: false,
+            is_passed: false,
             is_workers: false,
             navigation: false,
             page_headers: &[],
@@ -472,6 +519,7 @@ mod tests {
             destination: Destination::Video,
             is_prefetch: false,
             is_file: false,
+            is_passed: false,
             is_workers: false,
             navigation: false,
             page_headers: &[],
@@ -517,6 +565,7 @@ mod tests {
             destination: Destination::Document,
             is_prefetch: false,
             is_file: false,
+            is_passed: false,
             is_workers: false,
             navigation: true,
             page_headers: &[],
@@ -543,6 +592,7 @@ mod tests {
             destination: Destination::Document,
             is_prefetch: false,
             is_file: false,
+            is_passed: false,
             is_workers: false,
             navigation: true,
             page_headers: &[],
@@ -579,6 +629,7 @@ mod tests {
                 destination: Destination::None,
                 is_prefetch: true,
                 is_file: false,
+                is_passed: false,
                 is_workers: false,
                 navigation: false,
                 page_headers: &[],
@@ -642,6 +693,7 @@ mod tests {
                 destination,
                 is_prefetch: false,
                 is_file: false,
+                is_passed: false,
                 is_workers: false,
                 navigation: false,
                 page_headers: page,
@@ -803,6 +855,7 @@ mod tests {
                 destination: Destination::None,
                 is_prefetch: false,
                 is_file: false,
+                is_passed: false,
                 is_workers: false,
                 navigation: false,
                 page_headers: &page.collect::<Vec<_>>(),
