@@ -2779,3 +2779,8 @@ fn commands_write_in_a_field_as_in_chrome() {
 fn a_line_of_a_field_is_deleted_as_in_chrome() {
     check("field-lines");
 }
+
+#[test]
+fn patterns_of_addresses_are_those_of_chrome() {
+    check("url-patterns");
+}
