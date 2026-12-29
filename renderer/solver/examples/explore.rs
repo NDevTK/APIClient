@@ -358,8 +358,10 @@ fn main() {
                 ask.sent.destination,
                 Destination::Script | Destination::Worker | Destination::SharedWorker
             );
+            // As the product has it, which sends what only asks a server for something, whoever asks.
+            let is_safe = matches!(&ask.sent.method[..], "GET" | "HEAD" | "OPTIONS");
             let is_sent = !ask.marks.forced && !ask.marks.pinned
-                || file.is_some() && (is_script || !is_visits_alone);
+                || (is_safe || file.is_some()) && (is_script || !is_visits_alone);
             let answer = match file {
                 _ if is_shown => Answer::Failed,
                 Some(file) => {
