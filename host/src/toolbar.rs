@@ -161,6 +161,8 @@ const BOTH: Sign = &[
         [0.35, 0.35],
     ],
 ];
+/// How wide the sign of the button for the page's site is, with the room behind it.
+const SITE_SIGN: f32 = 20.0;
 /// Two sliders.
 const SITE: Sign = &[
     &[[-1.0, -0.55], [0.1, -0.55]],
@@ -798,7 +800,19 @@ impl Bar<'_> {
             return;
         }
         let own = self.of(13.0);
+        let begins = area.left;
+        let sign = if shown.has_site { SITE_SIGN } else { 0.0 };
+        let area = Rect {
+            left: (area.left + sign * self.scale).min(area.right),
+            ..area
+        };
         let area = self.warns(shown, own, area);
+        if shown.has_site {
+            self.site_sign(shown, [12.0 + 6.0, (bottom - 1.0) / 2.0]);
+            let words = (area.left - begins) / self.scale;
+            let sides = [6.0, 4.0, 12.0 + words, bottom - 5.0];
+            self.act(sides, Act::Site);
+        }
         let parts = parts(shown.front_tab().address.as_ref());
         let host: f32 = parts[..2].iter().map(|(part, _)| own.width(part)).sum();
         let area = self.marker(shown, host, area);
@@ -810,6 +824,14 @@ impl Bar<'_> {
                 .text(own, [x, own.baseline(area.top, area.bottom)], part, ink);
         }
         self.sheet.keep_in(None);
+    }
+
+    /// The sign of the button for what holds for the page's site.
+    fn site_sign(&mut self, shown: &Shown, middle: [f32; 2]) {
+        match shown.is_isolated {
+            true => self.sign(middle, 6.5, WALLED, 1.8, BLUE),
+            false => self.sign(middle, 5.5, SITE, 1.5, MUTED),
+        }
     }
 
     fn address(&mut self, shown: &Shown, [left, right]: [f32; 2]) {
@@ -829,14 +851,10 @@ impl Bar<'_> {
             .fill_round(area, [radius; 2], if has_keys { PAPER } else { FIELD });
         let has_site = shown.has_site && !is_edited && area.right - area.left > 80.0 * self.scale;
         if has_site {
-            let middle = f32::midpoint(sides[1], sides[3]);
-            match shown.is_isolated {
-                true => self.sign([left + 20.0, middle], 6.5, WALLED, 1.8, BLUE),
-                false => self.sign([left + 20.0, middle], 5.5, SITE, 1.5, MUTED),
-            }
+            self.site_sign(shown, [left + 20.0, f32::midpoint(sides[1], sides[3])]);
         }
         let within = Rect {
-            left: area.left + if has_site { 34.0 } else { 14.0 } * self.scale,
+            left: area.left + (14.0 + if has_site { SITE_SIGN } else { 0.0 }) * self.scale,
             right: area.right - 14.0 * self.scale,
             ..area
         };

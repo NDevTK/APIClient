@@ -7,12 +7,14 @@
 use std::collections::{BTreeSet, HashMap};
 
 use apiclient_view::endpoint::GroupKey;
+use apiclient_view::identity::Identity;
 use apiclient_view::surface::{
-    ApiRow, Construct, Feed, FindingRow, GapRow, PartKind, RecordClass, RefusedRow, Row, RowKey,
-    SentHere,
+    ApiRow, Attacked, Body, BodyContent, Construct, Feed, FindingRow, GapRow, RefusedRow, Row,
+    RowKey, SentHere,
 };
 
 use crate::groups::{self, Groups, Moved};
+use crate::json_fields::{self, Way};
 use crate::observed::{self, Endpoint, Exchange, Kept};
 use crate::splits::{self, Splits};
 
@@ -30,6 +32,8 @@ pub struct RecordStore {
     groups: Groups,
     /// The endpoints the person's page sent requests to.
     observed: HashMap<GroupKey, Endpoint>,
+    /// Which lists of the bodies sent to an address are read by their places (json_fields.rs), by the address, its method and no operation.
+    laid: HashMap<GroupKey, BTreeSet<Way>>,
     /// The documents each API record was seen in, by the session's numbers for the zone's records of them.
     seen_in: HashMap<RowKey, Vec<usize>>,
 }
@@ -44,6 +48,7 @@ impl RecordStore {
             has_split: false,
             groups: Groups::default(),
             observed: HashMap::new(),
+            laid: HashMap::new(),
             seen_in: HashMap::new(),
         }
     }
@@ -113,9 +118,10 @@ impl RecordStore {
     fn sent(&mut self, sent: &Kept, to: impl Fn(&GroupKey) -> bool) -> Vec<GroupKey> {
         let parts = observed::read(&sent.exchange, &self.splits);
         let mut new = Vec::new();
-        for part in parts.into_iter().filter(|p| to(&p.key)) {
+        for mut part in parts.into_iter().filter(|p| to(&p.key)) {
             let key = part.key;
             let split = self.splits.of(&key);
+            let own = self.lays(&self.address(&key), part.body.as_mut());
             let e = self
                 .observed
                 .entry(key.clone())
@@ -126,9 +132,93 @@ impl RecordStore {
             self.feed.upsert(Row::Observed(Box::new(e.row.clone())));
             let moved = self.groups.observe(&key, &self.splits);
             self.regroup(moved);
+            self.agrees(&self.address(&key), &own);
             self.tell_records(&key);
         }
         new
+    }
+
+    /// That of the endpoint which takes what the page sent to this one.
+    fn address(&self, key: &GroupKey) -> GroupKey {
+        let endpoint = self.observed.get(key);
+        let taken = endpoint.and_then(|of| of.row.group.as_ref());
+        GroupKey {
+            operation: None,
+            ..taken.unwrap_or(key).clone()
+        }
+    }
+
+    /// Reads the lists of a body to the address as those before it were. Which lists of it are read by their places then.
+    fn lays(&self, address: &GroupKey, body: Option<&mut Body>) -> BTreeSet<Way> {
+        let Some(BodyContent::Composed(body)) = body.map(|of| &mut of.content) else {
+            return BTreeSet::new();
+        };
+        if let Some(known) = self.laid.get(address) {
+            json_fields::lays(body, known);
+        }
+        json_fields::laid(&body.nodes)
+    }
+
+    /// Where a body to the address has other lists that are read by their places than those before it, all of them are read so.
+    fn agrees(&mut self, address: &GroupKey, own: &BTreeSet<Way>) {
+        let known = self.laid.get(address);
+        if own
+            .iter()
+            .all(|way| known.is_some_and(|all| all.contains(way)))
+        {
+            return;
+        }
+        let mut all = known.cloned().unwrap_or_default();
+        all.extend(own.iter().cloned());
+        let is_its = |key: &RowKey| match self.feed.get(key) {
+            Some(Row::Api(a)) => groups::key_of(a, &self.splits).0 == *address,
+            _ => false,
+        };
+        let records = self.groups.alike(address).into_iter();
+        let records = records.map(|(partition, identity)| RowKey::Record(partition, identity));
+        let records: Vec<RowKey> = records.filter(is_its).collect();
+        let sent = self.observed.keys();
+        let sent = sent.filter(|key| self.address(key) == *address);
+        let sent: Vec<GroupKey> = sent.cloned().collect();
+        let mut changed = BTreeSet::new();
+        // What stands in a list that is read otherwise now may be one of these too.
+        loop {
+            let before = all.len();
+            for (at, key) in records.iter().enumerate() {
+                self.feed.edit(key, |row| {
+                    let Row::Api(a) = row else {
+                        unreachable!("just seen")
+                    };
+                    if let Some(BodyContent::Composed(body)) =
+                        a.body.as_mut().map(|of| &mut of.content)
+                    {
+                        if json_fields::lays(body, &all) {
+                            changed.insert(at);
+                        }
+                        all.extend(json_fields::laid(&body.nodes));
+                    }
+                });
+            }
+            for key in &sent {
+                let endpoint = self.observed.get_mut(key).expect("just seen");
+                all.extend(endpoint.lays(&all));
+            }
+            if all.len() == before {
+                break;
+            }
+        }
+        self.laid.insert(address.clone(), all);
+        for at in changed {
+            let Some(Row::Api(a)) = self.feed.get(&records[at]) else {
+                unreachable!("just seen")
+            };
+            let moved = self.groups.put(a, &self.splits);
+            self.regroup(moved);
+        }
+        for key in sent {
+            let row = self.observed[&key].row.clone();
+            self.feed.upsert(Row::Observed(Box::new(row)));
+        }
     }
 
     /// What the page itself sent to the addresses of `key`'s template, by whatever method and for whatever operation: each
@@ -174,7 +264,6 @@ impl RecordStore {
                 self.feed.edit(&at, |row| {
                     if let Row::Api(a) = row {
                         a.sent_here = here.clone();
-                        judge(a);
                     }
                 });
             }
@@ -189,14 +278,50 @@ impl RecordStore {
             if was.rests_on() < a.rests_on() {
                 return;
             }
-            // The run of an attacker's comes behind the record, and another page that tells of the record has none yet.
+            // Who asks for it is told behind the record, and another page that tells of the record knows nothing of that yet.
             a.attacked = a.attacked.or_else(|| was.attacked.clone());
+            a.is_default |= was.is_default;
+            a.is_persons |= was.is_persons;
         }
-        a.sent_here = self.sent_here(&groups::key_of(&a, &self.splits).0);
-        judge(&mut a);
+        let address = groups::key_of(&a, &self.splits).0;
+        a.sent_here = self.sent_here(&address);
+        let laid = self.lays(&address, a.body.as_mut());
         let moved = self.groups.put(&a, &self.splits);
-        self.regroup(moved);
+        let member = (a.partition.clone(), a.identity);
+        let own = moved.reachable.iter().find(|(of, _)| *of == member);
+        a.is_reachable = own.is_some_and(|(_, is)| *is);
         self.feed.upsert(Row::Api(Box::new(a)));
+        self.regroup(moved);
+        self.agrees(&address, &laid);
+    }
+
+    /// The page asks for that of this record with nothing of an attacker's: by itself as it is opened, or as the person does something there.
+    pub fn unled(&mut self, partition: &str, record: Identity, by_person: bool) {
+        self.tells(partition, record, |row| match by_person {
+            true => row.is_persons = true,
+            false => row.is_default = true,
+        });
+    }
+
+    /// An attacker had the page ask for that of this record. Of two runs one that the person does nothing for says more.
+    pub fn attacked(&mut self, partition: &str, record: Identity, run: Attacked) {
+        self.tells(partition, record, |row| {
+            let was = row.attacked.take();
+            row.attacked = Some(run);
+            if was.is_some() && row.needs_person() {
+                row.attacked = was;
+            }
+        });
+    }
+
+    fn tells(&mut self, partition: &str, record: Identity, change: impl FnOnce(&mut ApiRow)) {
+        let at = RowKey::Record(partition.to_owned(), record);
+        let Some(Row::Api(of)) = self.feed.get(&at) else {
+            return;
+        };
+        let mut row = (**of).clone();
+        change(&mut row);
+        self.api_row(row);
     }
 
     /// Segment `segment` of endpoint `key`, which a guess groups, split into its values for this and every later session,
@@ -265,6 +390,18 @@ impl RecordStore {
                 None => self.feed.remove(&RowKey::Group(key)),
             }
         }
+        for ((partition, identity), is_reachable) in moved.reachable {
+            let at = RowKey::Record(partition, identity);
+            let is_new =
+                matches!(self.feed.get(&at), Some(Row::Api(a)) if a.is_reachable != is_reachable);
+            if is_new {
+                self.feed.edit(&at, |row| {
+                    if let Row::Api(a) = row {
+                        a.is_reachable = is_reachable;
+                    }
+                });
+            }
+        }
     }
 
     /// A request the zone's egress decision refused (fetch.rs's RefusedRequest), recorded beside the solver's
@@ -304,23 +441,13 @@ impl RecordStore {
     }
 }
 
-/// A request that an attacker has the page send, with no part of theirs in it, is a plain one where the page sends it by itself too: docs/spec/tool-output.md,
-/// "Reachable is not relevant".
-fn judge(a: &mut ApiRow) {
-    if a.part.part == PartKind::Triggered {
-        a.class = match a.sent_here.method.as_deref() == Some(&a.method.spelled()) {
-            true => RecordClass::PlainApi,
-            false => RecordClass::SecurityApi,
-        };
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use apiclient_view::attack;
     use apiclient_view::endpoint::{Operation, RequestKind, template_text};
-    use apiclient_view::identity::{Identity, Kind};
-    use apiclient_view::surface::{AttackerPart, PartKind, Provenance, RecordClass, UrlAuthority};
+    use apiclient_view::identity::Kind;
+    use apiclient_view::surface::{Example, Location, Param, Provenance, UrlAuthority};
     use apiclient_view::unknown::{How, Read, Span, Unknown};
     use fetch_metadata::Destination;
 
@@ -369,7 +496,6 @@ mod tests {
                 kind: Kind::Endpoint,
                 digest,
             },
-            class: RecordClass::PlainApi,
             kind: RequestKind::Call,
             method: Span::own("GET"),
             address: spans.collect(),
@@ -386,14 +512,13 @@ mod tests {
             made: None,
             replies: Vec::new(),
             door: "fetch".to_owned(),
+            is_default: false,
+            is_persons: false,
+            is_reachable: false,
             attacker: None,
             credentials: Vec::new(),
             destinations: Vec::new(),
             url_authority: UrlAuthority::Unknown,
-            part: AttackerPart {
-                part: PartKind::None,
-                victim_act: None,
-            },
             safe_method: true,
             input_class: None,
             params: Vec::new(),
@@ -423,6 +548,189 @@ mod tests {
         };
         assert_eq!((o.exchanges, o.requests.len()), (2, 1));
         assert_eq!(s.sent_by(&o.key, 0), [4, 2]);
+    }
+
+    /// A request of the page's to `/log`: its query, each value one that the page's code has as a constant (`=`), one that it put together (`~`) or what
+    /// an attacker's `?x=` says (`<`), and who has the page make it.
+    type Asks = (&'static [(&'static str, char, &'static str)], (bool, bool));
+
+    /// What of these is an attacker's, in whatever order it is told.
+    fn reachable(of: &[Asks]) -> Vec<bool> {
+        let mut all = Vec::new();
+        for turned in 0..of.len() {
+            let mut s = store();
+            let id = |at: usize| record(at as u128, &["https://a.test/log"]).identity;
+            for (at, (query, _)) in of.iter().enumerate() {
+                let mut row = record(at as u128, &["https://a.test/log"]);
+                let theirs = Unknown {
+                    reads: vec![Read {
+                        source: "location.search".to_owned(),
+                        is_attackers: true,
+                        path: vec!["x".to_owned()],
+                        how: How::Same,
+                    }],
+                };
+                let param = |(name, how, text): &(&str, char, &str)| Param {
+                    name: (*name).to_owned(),
+                    location: Location::Query,
+                    unknown: (*how == '<').then(|| theirs.clone()),
+                    examples: vec![Example {
+                        text: (*text).to_owned(),
+                        provenance: Provenance::Derived,
+                    }],
+                    stands: None,
+                    is_optional: false,
+                    domain: Default::default(),
+                };
+                row.params = query.iter().map(param).collect();
+                let written = query.iter().filter(|(_, how, _)| *how == '=');
+                row.written = written.map(|(.., text)| (*text).to_owned()).collect();
+                s.solved(row, 0);
+            }
+            for k in 0..of.len() {
+                let at = (k + turned) % of.len();
+                let (is_default, is_led) = of[at].1;
+                if is_default {
+                    s.unled(PAGE, id(at), false);
+                }
+                if is_led {
+                    s.attacked(PAGE, id(at), run());
+                }
+            }
+            let is = |at: usize| match s.feed().get(&RowKey::Record(PAGE.to_owned(), id(at))) {
+                Some(Row::Api(a)) => a.is_reachable,
+                _ => panic!("a record has a row"),
+            };
+            let is: Vec<bool> = (0..of.len()).map(is).collect();
+            assert!(all.is_empty() || all == is, "in another order: {is:?}");
+            all = is;
+        }
+        all
+    }
+
+    const OWN: (bool, bool) = (true, false);
+    const THEIRS: (bool, bool) = (false, true);
+
+    #[test]
+    fn a_form_that_the_page_does_not_ask_for_is_an_attackers() {
+        const A: &[(&str, char, &str)] = &[("a", '=', "x")];
+        assert_eq!(reachable(&[(A, THEIRS)]), [true]);
+        assert_eq!(reachable(&[(A, OWN)]), [false]);
+        assert_eq!(reachable(&[(A, (true, true))]), [false]);
+        assert_eq!(reachable(&[(A, (false, false))]), [false]);
+        const B: Asks = (&[("a", '=', "x"), ("b", '~', "1")], OWN);
+        const C: Asks = (&[("c", '~', "x")], THEIRS);
+        assert_eq!(reachable(&[B, (A, THEIRS), C]), [false, false, true]);
+    }
+
+    /// What the person's own act sends is the attacker's only where they need no act for it.
+    #[test]
+    fn what_the_person_does_alone_is_no_attackers() {
+        let of = |needs_person: bool| {
+            let mut s = store();
+            let row = record(A, &["https://a.test/archive"]);
+            let id = row.identity;
+            s.solved(row, 0);
+            s.unled(PAGE, id, true);
+            let mut led = run();
+            if needs_person {
+                let act = attack::Act {
+                    gesture: attack::Gesture::Click,
+                    on: None,
+                    frames: Vec::new(),
+                };
+                led.steps.push(attack::Step::Act(act));
+            }
+            s.attacked(PAGE, id, led);
+            match s.feed().get(&RowKey::Record(PAGE.to_owned(), id)) {
+                Some(Row::Api(a)) => a.is_reachable,
+                _ => panic!("a record has a row"),
+            }
+        };
+        assert_eq!([of(true), of(false)], [false, true]);
+    }
+
+    /// A page loads what it shows, and removes it where its address says so.
+    #[test]
+    fn a_word_of_the_page_that_an_attacker_alone_has_it_say() {
+        const LOADS: Asks = (&[("action", '=', "load"), ("id", '~', "7")], OWN);
+        const DELETES: Asks = (&[("action", '=', "delete"), ("id", '~', "8")], THEIRS);
+        assert_eq!(reachable(&[LOADS, DELETES]), [false, true]);
+        // What they write themselves is theirs as well, where the page by itself has a word of its own.
+        const ANY: Asks = (&[("action", '<', "a"), ("id", '~', "8")], THEIRS);
+        assert_eq!(reachable(&[LOADS, ANY]), [false, true]);
+        // The page says it too, a while after.
+        const REMOVES: Asks = (&[("action", '~', "delete"), ("id", '~', "7")], OWN);
+        assert_eq!(reachable(&[LOADS, DELETES, REMOVES]), [false; 3]);
+    }
+
+    /// A time, a random number and a count are others in each run, and none of them is a word of the page's.
+    #[test]
+    fn what_a_beacon_counts_makes_it_no_attackers() {
+        const OPENED: Asks = (
+            &[
+                ("t", '~', "1767000000000"),
+                ("id", '~', "k3x"),
+                ("n", '=', "1"),
+            ],
+            OWN,
+        );
+        const AGAIN: Asks = (
+            &[
+                ("t", '~', "1767000000412"),
+                ("id", '~', "p0q"),
+                ("n", '=', "2"),
+            ],
+            THEIRS,
+        );
+        assert_eq!(reachable(&[OPENED, AGAIN]), [false, false]);
+    }
+
+    fn run() -> Attacked {
+        use apiclient_view::surface::{Cookies, Reached};
+        Attacked {
+            through: vec![("location.hash".to_owned(), "#x".to_owned())],
+            steps: Vec::new(),
+            method: "GET".to_owned(),
+            url: "https://a.test/log".to_owned(),
+            body: None,
+            length: 0,
+            cookies: Cookies::None,
+            reached: Reached::default(),
+        }
+    }
+
+    /// One request has too few items to tell that they are fields by their places, and another of the endpoint tells it of both.
+    #[test]
+    fn two_requests_that_disagree_are_read_by_their_places() {
+        let url = "https://a.test/list";
+        let texts = [r#"[[1],"a"]"#, r#"[[1,"b"],"a"]"#];
+        for turned in [false, true] {
+            let mut s = store();
+            let mut texts = texts;
+            if turned {
+                texts.reverse();
+            }
+            let mut row = record(A, &[url]);
+            (row.method, row.body) = (
+                Span::own("POST"),
+                Some(crate::sent_body::read(None, texts[0].as_bytes())),
+            );
+            s.solved(row, 0);
+            let mut x = observed::tests::exchange("POST", url, Destination::None, "");
+            x.body = Some(texts[1].into());
+            s.observed(x, None);
+            let bodies = s.feed().rows().filter_map(|row| match row {
+                Row::Api(a) => a.body.clone(),
+                Row::Observed(o) => o.requests[0].body.clone(),
+                _ => None,
+            });
+            let laid = bodies.map(|body| match body.content {
+                BodyContent::Composed(of) => json_fields::laid(&of.nodes).len(),
+                BodyContent::Sent(_) => panic!("it is JSON"),
+            });
+            assert_eq!(laid.collect::<Vec<_>>(), [2, 2], "{turned}");
+        }
     }
 
     /// The endpoint of the records that takes what the page sent to `url`, with every observed address its row names.

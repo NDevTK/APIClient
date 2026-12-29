@@ -61,8 +61,9 @@ const opens = await first(BLUE, 20, button);
 holds('its detail can be sent', opens);
 if (opens) click(opens);
 // The headers, and then the body: its amount is the first of that.
-const fields = await until(async () => { const all = await places(FIELD, 8); return all.length >= 6 && all; });
-holds('the form has a field for each value', fields);
+let seen = [];
+const fields = await until(async () => { seen = await places(FIELD, 8); return seen.length >= 6 && seen; });
+holds('the form has a field for each value', fields, `${JSON.stringify(seen)}, and the button that is meant first is at ${JSON.stringify(await first(BLUE, 20, button))}, pressed at ${JSON.stringify(opens)}`);
 if (fields) {
   click(fields[3]);
   put('key End End 35', ...Array(8).fill('key Backspace Backspace 8'), ...type('25'), 'key Enter Enter 13');
@@ -70,8 +71,9 @@ if (fields) {
 await nap(1000);
 if (args.picture) put(`picture ${args.picture}`);
 /** Sends what the form has, over the window's question. What the server heard. */
-async function sends([x, y]) {
-  const before = heard.length;
+async function sends(at) {
+  if (!at) return null;
+  const [x, y] = at, before = heard.length;
   click([x, y]);
   const confirms = await first(BLUE, 40, [200, 300, 1200, 800]);
   // What is pressed as the question comes up is not meant for it.
@@ -81,10 +83,10 @@ async function sends([x, y]) {
 }
 const composes = await first(BLUE, 20, button);
 holds('Compose is meant first once a value is another', composes?.[0] > 805, JSON.stringify(composes));
-const byHand = await sends([composes[0] + 70, composes[1]]);
+const byHand = await sends(composes && [composes[0] + 70, composes[1]]);
 holds('the server refuses what was changed by hand', byHand?.amount === '25' && byHand.wrong.includes('signature'), JSON.stringify(byHand));
 const again = await first(BLUE, 20, button);
-click(again);
+if (again) click(again);
 await nap(3000);
 if (args.picture) put(`picture ${args.picture}.2`);
 const made = await sends(await first(BLUE, 20, button));

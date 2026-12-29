@@ -2,7 +2,7 @@
 //! Each text and each question stands once, and the conversation judged that none is named that was not said.
 
 use apiclient_messages::List;
-use apiclient_messages::records::{self, Attacked, Class, Hole, Kept, Named, Record, Why};
+use apiclient_messages::records::{self, Hole, Kept, Named, Record, Why};
 use apiclient_view::asked::{At, From, Question, Trail, What, Words};
 use apiclient_view::identity::Identity;
 use apiclient_view::unknown::How;
@@ -19,9 +19,8 @@ pub struct Told {
     texts: Vec<Arc<str>>,
     /// Up to each question, by its number.
     trails: Vec<Trail>,
-    /// The records of which more may be said, by their numbers: something better in the place of what stands there, or a run of an attacker's.
+    /// The records of which something better may be said in the place of what stands there, by their numbers.
     records: HashMap<u32, Record>,
-    runs: HashMap<u32, Attacked>,
     /// What each record is known as.
     rows: HashMap<u32, Identity>,
 }
@@ -29,10 +28,7 @@ pub struct Told {
 impl Told {
     pub fn record(&mut self, of: &Record) {
         let mut holes = of.holes.iter();
-        let is_open = holes.any(|hole| !matches!(hole.why, Why::Elsewhere { .. }));
-        let mut sources = of.sources.iter();
-        let has_attackers = sources.any(|of| matches!(of.class, Class::Attacker | Class::Address));
-        if is_open || of.given == 0 && has_attackers {
+        if holes.any(|hole| !matches!(hole.why, Why::Elsewhere { .. })) {
             self.records.insert(of.number, of.clone());
         }
     }
@@ -53,17 +49,6 @@ impl Told {
         all[at] = hole;
         of.holes = List::new(all)?;
         Some(of)
-    }
-
-    /// The record of which this is a run.
-    pub fn attacked(&mut self, record: u32, run: Attacked) -> Option<&Record> {
-        let of = self.records.get(&record)?;
-        self.runs.insert(record, run);
-        Some(of)
-    }
-
-    pub fn run_of(&self, record: u32) -> Option<&Attacked> {
-        self.runs.get(&record)
     }
 
     pub fn text(&mut self, of: &Named) {

@@ -3311,12 +3311,11 @@ impl ZoneFetch {
             && !is_by_worker
             && destination != Destination::None
             && f.r.client.as_ref().is_some_and(is_far)
+            && let Some(why) = blocked_as_opaque(reply.status, &headers, &reply.body)
         {
-            if let Some(why) = blocked_as_opaque(reply.status, &headers, &reply.body) {
-                return Outcome::NetworkError {
-                    why: format!("{current} is blocked as an opaque response: {why}"),
-                };
-            }
+            return Outcome::NetworkError {
+                why: format!("{current} is blocked as an opaque response: {why}"),
+            };
         }
         // HTML §7.1.4.2 "check a global object's embedder policy", which asks nothing of the other kinds of worker: each has its script's own, and that
         // alone.

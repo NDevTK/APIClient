@@ -19,3 +19,6 @@ a { color: inherit; text-decoration: none; outline: none }
 .how { margin: 16px 0; padding: 10px 16px; border-radius: 8px; background: #f6f8fc; color: #3c4043 }
 .wrong { background: #fdf6f5; color: #b3261e }
 .pages + .row { margin-top: 14px }
+.beside { position: fixed; inset: 0 }
+.asked { position: relative; background: #fdf6f5 }
+.asked .page span, .asked .gone { color: #b3261e }

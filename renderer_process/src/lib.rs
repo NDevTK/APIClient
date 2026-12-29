@@ -529,6 +529,9 @@ fn solves(
                     of.texts.before(long).for_each(&mut say_long);
                 }
                 // Behind the records, which they name.
+                for (record, by_person) in of.unled() {
+                    say_long(Some(Long::Unled { record, by_person }));
+                }
                 let attacked = of.attacked();
                 attacked
                     .iter()

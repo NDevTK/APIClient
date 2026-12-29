@@ -1,12 +1,14 @@
 //! The style rules of some sheets that stand in a row, by what an element must have for them to match: Blink's RuleSet. It does not change once
 //! it is made, so documents and worlds that have the same sheets in a row share it.
 
+use crate::block::Of;
 use crate::cascade::NO_LAYER;
 use crate::containers;
 use crate::counter_style::CounterStyle;
 use crate::invalidation::{Ask, Invalidation};
 use crate::media::Machine;
 use crate::motion;
+use crate::properties::{Property, longhand};
 use crate::pseudo::{self, State};
 use crate::registered::Registered;
 use crate::rules::{Around, InLayer, Key, Placed, Used, around, once_each};
@@ -362,6 +364,7 @@ impl RuleSet {
         let mut keyed = Keyed::default();
         let mut layers = Layers::default();
         let counts = Counts::of(sheets);
+        let content = Of::Property(Property(longhand("content")));
         for (number, used) in sheets.iter().enumerate() {
             let Used {
                 origin,
@@ -392,12 +395,15 @@ impl RuleSet {
                 let goes_in = match &rule.kind {
                     RuleKind::Style(list) | RuleKind::NestedDeclarations(list) => {
                         let order = rules.rules.len() as u32;
+                        let own = &rule.declarations;
+                        let own = &sheet.declarations[own.start as usize..own.end as usize];
                         rules.rules.push(Placed {
                             sheet: number as u32,
                             rule: at,
                             origin: *origin,
                             layer: layers.open.last().map_or(NO_LAYER, |(_, node)| *node),
                             within: around,
+                            has_content: own.iter().any(|own| own.of == content),
                         });
                         if !rule.declarations.is_empty() {
                             let of = (&lists[..], &counts);

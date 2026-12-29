@@ -12,6 +12,7 @@ fn members(n: &Node) -> usize {
         | NodeValue::Fields(k)
         | NodeValue::Message(k)
         | NodeValue::Frames(k) => k,
+        NodeValue::Quoted => 1,
         NodeValue::Leaf(_) | NodeValue::Bytes(_) => 0,
     }
 }

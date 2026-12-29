@@ -4,8 +4,9 @@
 use apiclient_messages::records::Kind;
 use apiclient_view::body::LeafKind;
 use apiclient_view::identity::Identity;
-use apiclient_view::surface::{ApiRow, MadeBy, RequestOf};
+use apiclient_view::surface::{ApiRow, BodyContent, MadeBy, RequestOf};
 use apiclient_view::unknown::{How, Read, Unknown};
+use apiclient_zone::json_fields;
 
 use super::{Field, LineAct, Place, Reply, Request, SendForm, SendView, TYPED, typed_kind};
 use crate::plain_words;
@@ -99,7 +100,12 @@ impl SendForm {
                 name: name
                     .unwrap_or_else(|| plain_words::short_source(&read.source, &row.partition)),
                 from: plain_words::read(&read.source, &read.path, How::Same, &row.partition),
-                attacker: read.is_attackers,
+                attacker: plain_words::attackers(
+                    &Unknown {
+                        reads: vec![read.clone()],
+                    },
+                    &row.partition,
+                ),
                 reads: vec![read.clone()],
                 is_read: true,
                 ..Field::default()
@@ -162,6 +168,12 @@ impl SendForm {
             (row.made, row.identity) = (of.made, of.identity);
             if row.replies.is_empty() {
                 row.replies.clone_from(&of.replies);
+            }
+            if let (Some(BodyContent::Composed(new)), Some(BodyContent::Composed(old))) = (
+                row.body.as_mut().map(|of| &mut of.content),
+                of.body.as_ref().map(|of| &of.content),
+            ) {
+                json_fields::lays(new, &json_fields::laid(&old.nodes));
             }
         }
         let mut new = SendForm::new(&row)?;

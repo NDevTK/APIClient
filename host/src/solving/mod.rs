@@ -68,7 +68,8 @@ use apiclient_net_stack::json_object;
 use apiclient_renderer::{Answer, Asked, Event, Renderer};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_sandbox::{Exit, Refused, platform};
-use apiclient_view::surface::{ApiRow, Construct, FindingRow, Reached};
+use apiclient_view::identity::Identity;
+use apiclient_view::surface::{ApiRow, Attacked, Construct, FindingRow, Reached};
 use apiclient_window::Cursor;
 use apiclient_window::clipboard::{self, Selection, Stamp};
 use csp::permissions::{Inherited, Policy as Permissions, To};
@@ -259,6 +260,10 @@ pub enum Standing {
 pub enum Said {
     Found(Box<FindingRow>),
     Record(Box<ApiRow>),
+    /// The page asks for that of a record with nothing of an attacker's: as it is opened, or, where that is said, as the person does something there.
+    Unled(Identity, bool),
+    /// An attacker had it ask for that of a record.
+    Attacked(Identity, Box<Attacked>),
     Gap(Construct, On),
     /// A script threw this and nothing caught it.
     Threw(String, On),
@@ -4272,13 +4277,12 @@ impl Visited {
                     Said::Record(self.said_by(who, document, &record, row))
                 }
                 Long::Attacked { record, run } => {
-                    let told = worker.told.get_mut(&document);
-                    let record = told.and_then(|told| told.attacked(record, run).cloned())?;
-                    let asked = record.asked.and_then(|number| self.asked.get(&number));
-                    let worker = if is_visits { &self.visit } else { &self.solver };
-                    let told = &worker.as_ref().expect("just seen").told[&document];
-                    let row = self.solved(|of| rows::record(of, &record, asked, told));
-                    Said::Record(self.said_by(who, document, &record, row))
+                    let row = worker.told.get(&document)?.row_of(record)?;
+                    let run = self.solved(|of| rows::attacked(of, &run))?;
+                    Said::Attacked(row, Box::new(run))
+                }
+                Long::Unled { record, by_person } => {
+                    Said::Unled(worker.told.get(&document)?.row_of(record)?, by_person)
                 }
                 Long::Composed { number, end } => match self.composed(document, number, &end) {
                     Some(composed) => Said::Composed(number, composed),

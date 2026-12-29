@@ -506,6 +506,7 @@ pub struct Thread {
     pub listens: Vec<Name>,
     /// The curves of easing functions by their texts.
     pub curves: HashMap<Text, Curve, Seeded>,
+    pub addresses: crate::address::Addresses,
     pub html: Html,
     /// What the sounds of a page are made with.
     pub audio: crate::audio::Made,
@@ -544,6 +545,22 @@ pub struct Thread {
 pub fn thread<'a>(interpreter: &'a mut Interpreter<'_>) -> &'a mut Thread {
     let thread = interpreter.thread.downcast_mut();
     thread.expect("an interpreter of a store with this crate's tables")
+}
+
+/// Lets go of all that the thread made of what it read, and of what is derived from this world: a path goes on as it would have gone with
+/// that, which is for a test to see.
+#[cfg(debug_assertions)]
+pub fn lets_go(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    sheets::forget(mem);
+    let of = thread(interpreter);
+    (of.curves, of.queries) = (HashMap::default(), Queries::default());
+    (of.xpaths, of.styles) = (Default::default(), Blocks::default());
+    (of.sheets, of.canvases) = (sheets::Read::default(), canvas::Canvases::default());
+    (of.policies, of.looks) = (RefCell::default(), Default::default());
+    of.sized.clear();
+    of.addresses.clear();
+    crate::animation::keyframes::lets_go();
+    interpreter.lets_go();
 }
 
 /// Who decodes the images of a page, of which the same bytes are the same at any time.
@@ -1846,6 +1863,7 @@ pub fn tables(is_asked: bool) -> Tables {
             missed: Vec::new(),
             listens: Vec::new(),
             curves: HashMap::default(),
+            addresses: HashMap::default(),
             notes: false,
             has_person: false,
             has_frame: false,

@@ -1079,9 +1079,7 @@ impl Explorer<'_> {
             store.is_written(&text.as_str().into())
                 || number.is_some_and(|number| store.is_written_number(number))
         };
-        record.written = { record.own_values().into_iter() }
-            .filter(is_written)
-            .collect();
+        record.written = record.written_values(is_written).into_iter().collect();
         let knows = |run: &Run| knows(&named, run);
         let better = (self.examples).says(&mut record, knows, learns);
         self.better.extend(better);
