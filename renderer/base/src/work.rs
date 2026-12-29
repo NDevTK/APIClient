@@ -94,3 +94,8 @@ mod tests {
         assert_eq!(work.charged(), 109);
     }
 }
+
+#[track_caller]
+pub fn says(units: u64) {
+    if LOGS.get() { let at = std::panic::Location::caller(); LOG.with(|log| { let mut log = log.borrow_mut(); let c = log.last().map_or(0, |of| of.0); log.push((c, units, at)); }); }
+}

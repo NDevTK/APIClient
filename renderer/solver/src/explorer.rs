@@ -1651,7 +1651,7 @@ impl<'s> Explorer<'s> {
                     let all = renderer_base::LOG.with(|log| std::mem::take(&mut *log.borrow_mut()));
                     if end >= lo && here.way.work <= hi {
                         println!("WRUN again {} of {} q {} {} to {end} {rest:?}", here.is_made_again(), here.way.acts.len(), here.way.questions(), here.way.work);
-                        for (c, units, at) in all { let cum = (here.way.work + c).saturating_sub(counted); if cum >= lo && cum <= hi { println!("W {cum} {units} {}:{}", at.file(), at.line()); } }
+                        for (c, units, at) in all { let cum = here.way.work + c.saturating_sub(counted); if cum >= lo && cum <= hi { println!("W {cum} {units} {}:{}", at.file(), at.line()); } }
                     }
                 }
                 renderer_base::LOGS.set(hi > 0);

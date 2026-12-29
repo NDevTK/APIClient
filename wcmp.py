@@ -35,7 +35,9 @@ while i<len(a) and j<len(b) and n<40:
     k=next((k for k in range(1,3000) if a[i+k:i+k+4] and [w[1:] for w in a[i+k:i+k+4]]==[w[1:] for w in b[j:j+4]]),None)
     m=next((k for k in range(1,3000) if b[j+k:j+k+4] and [w[1:] for w in b[j+k:j+k+4]]==[w[1:] for w in a[i:i+4]]),None)
     n+=1
-    if k: print('A has more',k,a[i:i+min(k,4)],'| before',a[i-3:i]); i+=k
-    elif m: print('B has more',m,b[j:j+min(m,4)],'| before',b[j-3:j]); j+=m
+    own=lambda c:[w for w in c if not re.search('css/src|layout/src',w[2])][:40]
+    if k: print('A has more',k,a[i:i+min(k,4)],'| before',a[i-3:i],'| own',own(a[i:i+k])); i+=k
+    elif m: print('B has more',m,b[j:j+min(m,4)],'| before',b[j-3:j],'| own',own(b[j:j+m])); j+=m
     else: print('lost',x,y); break
+print('A then',a[max(0,i-12):i+70]); print('B then',b[max(0,j-12):j+70])
 print('ends',i,len(a),j,len(b),'d',d)
