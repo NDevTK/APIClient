@@ -914,7 +914,8 @@ impl<'s> Explorer<'s> {
             self.counts.again += spent;
             self.others = self.others.saturating_sub(1);
         } else if !self.had_visit {
-            self.queue.charge(spent + BESIDE, asked);
+            let kinds = self.queue.charge(spent + BESIDE, asked);
+            self.uncalled.readers.stand(&kinds, &self.queue.tally);
         } else if let Some(had) = &mut self.idles {
             *had += spent + BESIDE;
         }
