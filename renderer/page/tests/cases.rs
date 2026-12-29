@@ -1462,6 +1462,12 @@ fn shadow_trees_and_frames_animate_as_in_chrome() {
 }
 
 #[test]
+fn a_wheel_scrolls_the_box_that_chrome_does() {
+    check("wheels");
+    check("wheels-body");
+}
+
+#[test]
 fn animations_are_listed_by_their_elements_in_all_trees() {
     check("animations-in-order");
 }
