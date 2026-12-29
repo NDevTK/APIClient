@@ -49,6 +49,7 @@ use renderer_compile::compiler::{Compiler, Step};
 use renderer_content::source::{self, Entry};
 use renderer_heap::{Heap, Kind, List, Value, World};
 use std::sync::Arc;
+use std::task::Poll;
 
 /// The records of this crate.
 pub const KINDS: &[Kind] = &[
@@ -157,23 +158,50 @@ pub fn read(
     entry: Entry,
     quantum: u32,
 ) -> Result<(), &'static str> {
-    let mut compiler = Compiler::text(Arc::clone(&text), entry);
-    let made = loop {
-        match compiler.step(store, &mut Work::new(quantum)) {
-            Step::More => {}
-            Step::Done(code) => break Value::int(code as i32),
-            Step::Gap(gap) => return Err(gap.what),
+    let mut reading = Reading::of(text, entry);
+    loop {
+        if let Poll::Ready(read) = reading.goes_on(store, world, &mut Work::new(quantum)) {
+            return read;
+        }
+    }
+}
+
+/// A text that is read, which rests between two pieces.
+pub struct Reading {
+    text: Arc<Text>,
+    compiler: Compiler,
+}
+
+impl Reading {
+    pub fn of(text: Arc<Text>, entry: Entry) -> Reading {
+        Reading {
+            compiler: Compiler::text(Arc::clone(&text), entry),
+            text,
+        }
+    }
+
+    /// Goes on for as much work, and at its end gives the machine that rests on the path what came of the text: see [`read`].
+    pub fn goes_on(
+        &mut self,
+        store: &store::Store,
+        world: &mut World,
+        work: &mut Work,
+    ) -> Poll<Result<(), &'static str>> {
+        let made = match self.compiler.step(store, work) {
+            Step::More => return Poll::Pending,
+            Step::Done(code) => Value::int(code as i32),
+            Step::Gap(gap) => return Poll::Ready(Err(gap.what)),
             Step::Wrong(error) => {
-                let (line, column) = source::position(&source::lines(&text), error.at as u32);
+                let (line, column) = source::position(&source::lines(&self.text), error.at as u32);
                 let reason = text::of_str(&mut world.mem, &error.reason);
                 let place = [line, column].map(|of| Value::int(of as i32));
                 let made = List::default().extend(&mut world.mem, [reason, place[0], place[1]]);
-                break Row::value(Row::of(&mut world.mem, made));
+                Row::value(Row::of(&mut world.mem, made))
             }
-        }
-    };
-    machine::give_code(&mut world.stack, made);
-    Ok(())
+        };
+        machine::give_code(&mut world.stack, made);
+        Poll::Ready(Ok(()))
+    }
 }
 
 /// Makes the code of a function, which its text was read for, or names what of it is not built.
