@@ -19,6 +19,7 @@ use crate::unit::LayoutUnit;
 use crate::visual::{self, Levels, Order, Part};
 use fonts::Face;
 use renderer_base::Work;
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::Arc;
 use std::task::Poll;
@@ -111,19 +112,23 @@ pub trait Faces {
         false
     }
 
-    /// Which face of the page's own, by its number there, a character waits for: none where one that is there has it, and nothing where
-    /// that is not known yet and was asked for.
-    fn wants(&mut self, style: &TextStyle, c: char) -> Option<Option<u32>> {
-        let mut own = style.font.families.iter().flat_map(|family| match family {
-            Family::Page(faces) => &faces[..],
-            _ => &[],
-        });
-        let first = own.find(|face| face.is_for(c));
-        Some(
-            first
-                .filter(|face| face.file.is_none())
-                .map(|face| face.number),
-        )
+    /// Adds the faces of the page's own, by their numbers there, that characters wait for, each once: none for one that a face that is there has.
+    /// False where that is not known of one yet and was asked for.
+    fn wants(&mut self, style: &TextStyle, all: &BTreeSet<char>, to: &mut Vec<u32>) -> bool {
+        for c in all {
+            let mut own = style.font.families.iter().flat_map(|family| match family {
+                Family::Page(faces) => &faces[..],
+                _ => &[],
+            });
+            let first = own.find(|face| face.is_for(*c));
+            let first = first.filter(|face| face.file.is_none());
+            to.extend(
+                first
+                    .map(|face| face.number)
+                    .filter(|face| !to.contains(face)),
+            );
+        }
+        true
     }
 }
 
