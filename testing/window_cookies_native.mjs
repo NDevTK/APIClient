@@ -130,8 +130,9 @@ await comes(told, (of) => of.startsWith('again '));
 const list = ['down Shift ShiftLeft 16', ...command('key Delete Delete 46'), 'up Shift ShiftLeft 16'];
 removes.acts(list);
 await nap(2500);
-/* The first link takes all away, once it asked, and the second what the first site has. That is taken first. */
-removes.acts(['key Tab Tab 9', 'key Tab Tab 9', 'key Enter Enter 13']);
+/* Behind the ways to the other two lists a link takes all away, once it asked, and the next what the first site has. That is taken first. */
+const TABS = ['key Tab Tab 9', 'key Tab Tab 9', 'key Tab Tab 9'], ENTER = 'key Enter Enter 13';
+removes.acts([...TABS, 'key Tab Tab 9', ENTER]);
 holds('the open page hears that all of its site is gone', 'heard null {}', await comes(told, (of) => of.startsWith('heard ')));
 await nap(1000);
 /* Another site, which the list has not. */
@@ -141,7 +142,7 @@ await comes(told, (of) => of === 'late is written');
 for (const end = Date.now() + 15000; late() < 2 && Date.now() < end;) await nap(100);
 holds('a site writes in another window behind the list', 2, late());
 removes.acts(['window 1']);
-removes.acts(['key Tab Tab 9', 'key Enter Enter 13', 'wait 1500', 'key Tab Tab 9', 'key Enter Enter 13', 'wait 500']);
+removes.acts([...TABS, ENTER, 'wait 1500', ...TABS, ENTER, 'wait 500']);
 told.length = asked.length = 0;
 removes.acts(go(`http://a.shop.test:${server.address().port}/again`));
 holds('its next request has no cookie', '/again ', await comes(asked, (of) => of.startsWith('/again')));

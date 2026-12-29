@@ -45,9 +45,9 @@ impl Profile {
         Profile { dir }
     }
 
-    /// The trusted zone's record store (apiclient_zone::record_store).
-    pub fn record_store(&self) -> PathBuf {
-        self.dir.join("Record Store")
+    /// Which guesses of the solver's list the person split (apiclient_zone::splits).
+    pub fn splits(&self) -> PathBuf {
+        self.dir.join("Record Store").join("profile.splits")
     }
 
     /// The person's per-origin egress grants (grant_store.rs).

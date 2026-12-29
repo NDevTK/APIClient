@@ -43,6 +43,7 @@ mod local_storage;
 mod marker;
 mod navigation_controller;
 mod opener_policy;
+mod own_list;
 mod own_page;
 mod own_text;
 mod page_dialog;
@@ -75,11 +76,14 @@ mod session;
 mod session_store;
 mod site;
 mod site_data_page;
+mod site_settings_page;
 mod site_store;
 mod solving;
 mod suggestions;
 mod tab_icon;
 mod tab_strip_model;
+#[cfg(test)]
+mod test_sessions;
 mod text_edit;
 mod text_filter;
 mod toolbar;
@@ -100,7 +104,9 @@ use apiclient_net::NetProcess;
 use apiclient_sandbox::os_crypt::{self, Keys, NoKey};
 use apiclient_sandbox::pump::Pump;
 use apiclient_sandbox::{Refused, platform};
+use apiclient_seal::profile_files::{ProfileFiles, StoreFile};
 use apiclient_zone::record_store::RecordStore;
+use apiclient_zone::splits::Splits;
 
 use command_line::{has, option};
 use history_store::HistoryStore;
@@ -445,7 +451,6 @@ fn host_main(
     assert!(seed.is_some() || link.is_some(), "{}", command_line::USAGE);
     let dir = command_line::user_data_dir();
     let profile = profile::Profile::open(&dir);
-    let store = RecordStore::open(&profile.record_store());
     // The zone's one event loop over its sandboxed processes.
     let pump = Pump::new();
     // `--host-resolver-rules`, a test switch of Chromium's name, maps hosts in the zone's resolver, so a test server's names
@@ -463,24 +468,28 @@ fn host_main(
     };
     let net = net.unwrap_or_else(|r| refused(&r));
     // The person's egress grants, which the zone states before any request is judged.
-    let grants = grant_store::GrantStore::open(&profile.egress_grants());
     let says = link.as_ref().map(|((link, _), _)| &link.say);
     let keys = profile_keys(&profile, says);
+    let files = ProfileFiles::start();
+    let with = (&files, &keys);
+    let grants = grant_store::GrantStore::at(profile.egress_grants(), with);
+    let (splits_file, splits) = StoreFile::open(profile.splits(), with, Splits::read);
+    let store = RecordStore::with(splits.unwrap_or_default());
     let key = os_crypt::key_of(&keys, cookie_process::STORE);
     let cookies = CookieStore::start(profile.cookies(), key, has("--restore-last-session"));
     let mut zone = fetch::ZoneFetch::new(grants, cookies);
-    zone.isolation = isolation::Isolation::at(&profile.isolated_sites());
+    zone.isolation = isolation::Isolation::at(profile.isolated_sites(), with);
     let fonts = font_service::FontService::start(profile.font_list(), pump.waker());
     // `--download-dir`, a test switch, names where files go in place of the person's own directory for them.
     let downloads = option("--download-dir").map(PathBuf::from);
     let downloads = downloads.or_else(platform::downloads);
     let downloads = downloads.unwrap_or_else(|| dir.join("Downloads"));
-    let zooms = zoom_levels::ZoomLevels::at(&profile.zoom_levels());
-    let visited = HistoryStore::at(&profile.history(), history_store::now());
-    let windows = SessionStore::at(&profile.session());
+    let zooms = zoom_levels::ZoomLevels::at(profile.zoom_levels(), with);
+    let visited = HistoryStore::at(profile.history(), with, history_store::now());
+    let windows = SessionStore::at(profile.session(), with);
     let engine = SearchEngine::at(&profile.search_engine());
-    let permissions = permission_store::PermissionStore::at(&profile.permissions());
-    let markers = marker::MarkerStore::at(&profile.markers());
+    let permissions = permission_store::PermissionStore::at(profile.permissions(), with);
+    let markers = marker::MarkerStore::at(profile.markers(), with);
     let kept = (zooms, visited, windows, engine, permissions, markers);
     let key = os_crypt::key_of(&keys, site_store::STORE).ok();
     let sites = site_store::SiteStore::start(profile.site_storage(), key, pump.waker());
@@ -488,7 +497,7 @@ fn host_main(
     let local = local_storage::LocalStorage::at(profile.local_storage(), key, pump.waker());
     // The key of all of them is overwritten.
     drop(keys);
-    let own = (fonts, sites, local, profile.key());
+    let own = (fonts, sites, local, (profile.key(), files, splits_file));
     let mut session = Session::new(pump, net, zone, store, own, downloads, kept);
     // A test switch: pages run as the person has them and nothing solves them (testing/wpt).
     if has("--disable-solver") {

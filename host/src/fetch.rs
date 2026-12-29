@@ -36,7 +36,7 @@ use apiclient_zone::cors::cors_check;
 use apiclient_zone::cors_preflight::{self, Asked, Matched, PreflightCache};
 use apiclient_zone::egress_policy::{
     ALL_SIGNALS, Actor, Admission, Answerer, Asker, Body, Bytes, Decision, DocRecord, Driven,
-    Facts, Pinned, Reach, Signal, Vector, Zone, method_is_safe, signal_name, signal_usable,
+    Facts, Pinned, Reach, Signal, Table, Vector, Zone, method_is_safe, signal_name, signal_usable,
     signal_value_name,
 };
 use apiclient_zone::egress_url::{NoAddress, origin_serialization, widenable};
@@ -48,6 +48,9 @@ use crate::answer_record::AnswerRecord;
 use crate::document_place::DocumentPlace;
 use crate::embedder_policy;
 use crate::fetch_timing::FetchTiming;
+use apiclient_sandbox::os_crypt::{Keys, NoKey};
+use apiclient_seal::profile_files::Standing;
+
 use crate::grant_store::GrantStore;
 use crate::isolation::{Isolation, Stopped, Travels, Way};
 use crate::opener_policy::{self, SentOn};
@@ -1114,14 +1117,14 @@ pub struct ZoneFetch {
 
 impl ZoneFetch {
     /// The zone over the profile's grant store `grants`, whose table it states before any question reads it.
-    pub fn new(grants: GrantStore, cookies: CookieStore) -> ZoneFetch {
+    pub fn new(mut grants: GrantStore, cookies: CookieStore) -> ZoneFetch {
         let mut policy = Zone::new();
         grants.state(&mut policy);
         ZoneFetch {
             policy,
             grants,
             cookies,
-            isolation: Isolation::default(),
+            isolation: Isolation::none(),
             opaque: 0,
             cache: HttpCache::new(platform::machine_memory()),
             preflights: PreflightCache::new(),
@@ -1462,6 +1465,23 @@ impl ZoneFetch {
             self.policy.permit(origin, s, v, true);
         }
         self.grants.save(&self.policy);
+    }
+
+    /// The person takes back what they permitted at this origin.
+    pub fn revokes(&mut self, origin: &str) {
+        self.policy.revokes(Some(origin));
+        self.grants.save(&self.policy);
+    }
+
+    /// The same at all, with what the file has that did not open.
+    pub fn revokes_all(&mut self, keys: &Result<Keys, NoKey>) {
+        self.policy.revokes(None);
+        self.grants.clears(keys);
+    }
+
+    /// The table of what is permitted, and how it is kept.
+    pub fn granted(&self) -> (Table, Standing) {
+        (self.policy.table(), self.grants.standing())
     }
 
     /// The refused request the zone numbered `seq`.
@@ -3111,22 +3131,9 @@ pub(crate) mod tests {
         cookie_place(at, &cookie_partition(&Site::of_url(at), false)).expect("it is short")
     }
 
-    /// A zone over a grant store of its own, which holds nothing yet.
+    /// A zone that keeps nothing.
     pub(crate) fn zone_fetch() -> ZoneFetch {
-        let dir = std::env::temp_dir().join(format!(
-            "apiclient-fetch-test-{}-{}",
-            std::process::id(),
-            std::thread::current()
-                .name()
-                .unwrap_or("t")
-                .replace("::", "-")
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        ZoneFetch::new(
-            GrantStore::open(&dir.join("Egress Grants")),
-            CookieStore::in_memory(),
-        )
+        ZoneFetch::new(GrantStore::none(), CookieStore::in_memory())
     }
 
     /// A grant no registry row lets name is answered with the registry's reason, and there is none for a value

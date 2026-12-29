@@ -54,6 +54,15 @@ pub struct StoreKey {
 }
 
 impl Keys {
+    /// Those of a session that nobody keeps.
+    pub fn of_session() -> Keys {
+        Keys {
+            key: drawn(),
+            keeper: Keeper::File,
+            before: None,
+        }
+    }
+
     /// That of the store of this name, which no other name gives: HKDF (RFC 5869) with the name as its info.
     pub fn of(&self, store: &str) -> StoreKey {
         let info = format!("APIClient {store}/1");
@@ -79,11 +88,7 @@ pub fn key_of(keys: &Result<Keys, NoKey>, store: &str) -> Result<StoreKey, NoKey
 impl StoreKey {
     /// One that nobody keeps, for what is gone with the session.
     pub fn of_session() -> StoreKey {
-        StoreKey {
-            key: Secret::of(&mut drawn()),
-            keeper: Keeper::File,
-            before: None,
-        }
+        Keys::of_session().of("nothing")
     }
 }
 

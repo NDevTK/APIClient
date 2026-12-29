@@ -1,5 +1,5 @@
 //! What the sites keep in the profile, in a tab: their cookies, their local storage and their caches, one row for each site, with "Remove" for all
-//! three. It is a document of the browser's own (own_page.rs), as the list of the visits is, and says how the cookies are kept from who has the files.
+//! three (own_list.rs). It says how all that the profile keeps of the person is kept from who has the files.
 //!
 //! Residual. Not covered: a site that is locked is shown as such, and not unlocked from here. The next diff builds: the password of a locked site.
 //! Absence shows as: a site with the words "locked" of which nothing else is said.
@@ -9,21 +9,12 @@ use std::collections::BTreeMap;
 use apiclient_cookies::Kept;
 use apiclient_messages::cookies::OfSite;
 use apiclient_sandbox::os_crypt::Keeper;
-use apiclient_sandbox::pump::Pump;
 use url::Url;
 
-use crate::history_page::ago;
-use crate::own_page::{OwnPage, Plain, Written};
+use crate::own_list::{Given, MARK, OwnList, Turned, ago};
+use crate::own_page::Plain;
 use crate::site;
 use crate::site_store::Listed;
-use crate::solving::Solving;
-
-const ADDRESS: &str = "https://site-data.invalid/";
-const DOCUMENT: &str = concat!(
-    "<!doctype html><meta charset=utf-8><title>Cookies and site data</title><style>",
-    include_str!("own_page/list.css"),
-    "</style><body></body>"
-);
 
 /// How many sites are shown, those that were used last.
 const MOST: usize = 500;
@@ -94,113 +85,6 @@ impl SiteData {
     }
 }
 
-pub struct SiteDataPage {
-    pub own: OwnPage,
-    /// It asks whether all of it is to go.
-    is_asking: bool,
-    /// What it was given last, and by how many lists before. The links name its rows, whose sites are kept with it.
-    given: Given,
-    count: u64,
-    late: Option<Given>,
-}
-
-#[derive(Default, PartialEq, Eq)]
-struct Given {
-    rows: Vec<String>,
-    body: String,
-    is_question: bool,
-}
-
-/// What the person asks of it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Asked {
-    /// All that this site keeps goes, or that every one does.
-    Removes(Option<String>),
-    /// Whether all goes is asked, or not any more.
-    Turns,
-}
-
-impl Default for SiteDataPage {
-    fn default() -> SiteDataPage {
-        SiteDataPage {
-            own: OwnPage::of(Written {
-                name: "site data",
-                address: ADDRESS,
-                document: DOCUMENT,
-            }),
-            is_asking: false,
-            given: Given::default(),
-            count: 0,
-            late: None,
-        }
-    }
-}
-
-impl SiteDataPage {
-    /// Its process ended.
-    pub fn ended(&mut self) {
-        self.own.ended();
-        self.given = Given::default();
-    }
-
-    /// No tab before the person has it.
-    pub fn leaves(&mut self, solving: &mut Solving) {
-        if self.own.leaves(solving) {
-            (self.is_asking, self.late) = (false, None);
-            self.given = Given::default();
-        }
-    }
-
-    /// Has it show what there is in an area of this size. `data`: none until the stores have said it.
-    pub fn show(
-        &mut self,
-        (pump, solving): (&Pump, &mut Solving),
-        data: Option<&SiteData>,
-        size: ([u32; 2], f64),
-        now: u64,
-    ) {
-        if self.own.stands((pump, solving), size) {
-            let new = data.map(|data| body(data, self.is_asking, now));
-            self.late = new.filter(|new| *new != self.given);
-            self.goes_on(solving);
-        }
-    }
-
-    /// Gives it the list that waits, once it is through with the one before.
-    pub fn goes_on(&mut self, solving: &mut Solving) {
-        if self.late.is_some() && self.own.is_ready(solving) {
-            self.given = self.late.take().expect("just seen");
-            self.count += 1;
-            let markup = self.given.body.replace(MARK, &self.count.to_string());
-            self.own.fill_whole(solving, &markup);
-        }
-    }
-
-    /// What the words of a link ask. None for those of no link of the list that is there.
-    pub fn asked(&mut self, words: &str) -> Option<Asked> {
-        let (count, word) = words.split_once('-')?;
-        if count.parse() != Ok(self.count) {
-            return None;
-        }
-        match word {
-            "all" => self.is_asking = true,
-            "keep" => self.is_asking = false,
-            "clear" if self.given.is_question => {
-                self.is_asking = false;
-                return Some(Asked::Removes(None));
-            }
-            _ => {
-                let at = word.strip_prefix("no")?.parse::<usize>().ok()?;
-                return Some(Asked::Removes(Some(self.given.rows.get(at)?.clone())));
-            }
-        }
-        Some(Asked::Turns)
-    }
-}
-
-/// What stands for the number of the list in its links until it is given.
-const MARK: &str = "\u{1}";
-
 fn size(bytes: u64) -> String {
     match bytes {
         0..1024 => format!("{bytes} bytes"),
@@ -213,13 +97,13 @@ fn size(bytes: u64) -> String {
 fn how(kept: Kept) -> &'static str {
     match kept {
         Kept::By(Keeper::System) if cfg!(target_os = "macos") => {
-            "What sites keep here, their cookies, their local storage and their caches, is sealed with a key that your Keychain keeps for you. A copy of the browser's files signs nobody in. A program that you run can still ask the Keychain for the key, and a script in a site's own page still reads what that site keeps. After each update of this browser macOS asks you once more whether it may have the key, because the download has no signature by which macOS would know it again."
+            "What sites keep here, their cookies, their local storage and their caches, is sealed with a key that your Keychain keeps for you, and so are the pages that you visited, the tabs of the last session and what you set for sites. A copy of the browser's files signs nobody in. A program that you run can still ask the Keychain for the key, and a script in a site's own page still reads what that site keeps. After each update of this browser macOS asks you once more whether it may have the key, because the download has no signature by which macOS would know it again."
         }
         Kept::By(Keeper::System) => {
-            "What sites keep here, their cookies, their local storage and their caches, is sealed with a key that your system keeps for you. A copy of the browser's files signs nobody in. A program that you run can still ask your system for the key, and a script in a site's own page still reads what that site keeps."
+            "What sites keep here, their cookies, their local storage and their caches, is sealed with a key that your system keeps for you, and so are the pages that you visited, the tabs of the last session and what you set for sites. A copy of the browser's files signs nobody in. A program that you run can still ask your system for the key, and a script in a site's own page still reads what that site keeps."
         }
         Kept::By(Keeper::File) => {
-            "What sites keep here is sealed, but this system has no keyring that would keep the key to it, so it is a file beside it. Whoever can read your files, a program that you run as well, can sign in as you."
+            "What sites keep here is sealed, and so are the pages that you visited, the tabs of the last session and what you set for sites, but this system has no keyring that would keep the key to it, so it is a file beside it. Whoever can read your files, a program that you run as well, can sign in as you."
         }
         Kept::Not => {
             "What sites keep is not saved now: what you sign in to is forgotten when the browser closes."
@@ -227,10 +111,10 @@ fn how(kept: Kept) -> &'static str {
     }
 }
 
-fn body(data: &SiteData, is_asking: bool, now: u64) -> Given {
+pub fn body(data: &SiteData, Turned { is_asking, .. }: Turned, now: u64) -> Given {
     let mut all: Vec<_> = data.sites.iter().collect();
     all.sort_by_key(|(_, row)| std::cmp::Reverse(row.used));
-    let mut body = "<h1>Cookies and site data</h1>".to_owned();
+    let mut body = OwnList::SiteData.head();
     body.push_str(&format!("<div class=how>{}</div>", how(data.how.kept)));
     for why in &data.how.troubles {
         body.push_str(&format!("<div class='how wrong'>{}</div>", Plain(why)));
@@ -288,6 +172,7 @@ fn body(data: &SiteData, is_asking: bool, now: u64) -> Given {
         rows: all.into_iter().map(|(site, _)| site.clone()).collect(),
         body,
         is_question: is_asking,
+        ..Given::default()
     }
 }
 
@@ -295,6 +180,17 @@ fn body(data: &SiteData, is_asking: bool, now: u64) -> Given {
 mod tests {
     use super::*;
     use apiclient_messages::Str;
+
+    fn body(data: &SiteData, is_asking: bool, now: u64) -> Given {
+        super::body(
+            data,
+            Turned {
+                first: 0,
+                is_asking,
+            },
+            now,
+        )
+    }
 
     fn cookies(site: &str, count: u32, used: u64) -> OfSite {
         OfSite {
@@ -347,25 +243,6 @@ mod tests {
         assert!(is_of("https://www.shop.test", Some("shop.test")));
         assert!(!is_of("https://www.shop.test", Some("ads.test")));
         assert!(is_of("https://a.test", None));
-    }
-
-    #[test]
-    fn a_row_is_asked_for_by_its_number_alone_and_all_by_a_second_press() {
-        let mut page = SiteDataPage::default();
-        let given = |page: &mut SiteDataPage| {
-            page.given = body(&data(), page.is_asking, 7400);
-            page.count += 1;
-        };
-        given(&mut page);
-        let shop = Some(Asked::Removes(Some("shop.test".to_owned())));
-        assert_eq!(page.asked("1-no0"), shop);
-        for word in ["2-no0", "1-no4", "1-no", "1-clear", "no0", "1-"] {
-            assert_eq!(page.asked(word), None, "{word}");
-        }
-        assert_eq!(page.asked("1-all"), Some(Asked::Turns));
-        assert_eq!(page.asked("1-clear"), None, "nobody was asked yet");
-        given(&mut page);
-        assert_eq!(page.asked("2-clear"), Some(Asked::Removes(None)));
     }
 
     #[test]
