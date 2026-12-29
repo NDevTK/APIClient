@@ -1866,6 +1866,11 @@ fn what_a_page_fetches_is_what_chrome_gives_it() {
 }
 
 #[test]
+fn a_request_names_the_address_space_of_its_target_as_in_chrome() {
+    check("address-space");
+}
+
+#[test]
 fn inserted_scripts_run_in_the_order_of_chrome() {
     check("inserted");
 }
