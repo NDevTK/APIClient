@@ -82,6 +82,8 @@ const WORKER = `const at = (name, to) => 'http://' + name + '.localhost:' + loca
   onmessage = (e) => { const { does, c } = e.data; e.waitUntil(does === 'fetch' ? later(300).then(() => asks(c)) : e.source.navigate(bank(c)).catch(() => 0)); };`;
 
 const link = (to, more = '') => `<a href="${to}" ${more} style="position:absolute;left:0;top:0;width:300px;height:100px;background:#0f0"></a>`;
+/* The box by the button at the address, whose second row it is: host/src/site_box.rs. */
+const ISOLATES = [...click(134, MIDDLE), 'wait 900', 'key ArrowDown ArrowDown 40', 'key \\s Space 32 \\s', 'wait 300', 'key Enter Enter 13'];
 /* Not so soon behind the press before that it is a second click. */
 const go = (address) => ['wait 600', ...goes(address)];
 const A = 'key a KeyA 65 a', LINK = click(150, TOP + 50), WAIT = 'wait 700';
@@ -208,12 +210,12 @@ await table(false);
 /* What a stranger opened there before is gone once the site is isolated, and so is what its worker had of others. */
 const HEARS = 'its worker hears evil';
 await step('a stranger has a way to the worker of the site', ['key Escape Escape 27', ...go(at('evil', '/?c=port&key=port')), WAIT, A], ['own port mine', HEARS, 'evil hears the worker']);
-await step('the site is isolated', [...click(134, 58), 'wait 900', 'key \\s Space 32 \\s', 'wait 300', 'key Enter Enter 13', WAIT, WAIT, 'says parted'], ['ran  signed=in alone', '[window] @SAYS parted']);
+await step('the site is isolated', [...ISOLATES, WAIT, WAIT, 'says parted'], ['ran  signed=in alone', '[window] @SAYS parted']);
 await step('and its worker hears nobody', ['wait 500', 'says quiet'], ['[window] @SAYS quiet'], [HEARS]);
 await step('but serves the site', go(at('bank', '/own/page?c=since')), ['own since mine']);
-await step('it is isolated no more', [...click(134, 58), 'wait 900', 'key \\s Space 32 \\s', 'wait 300', 'key Enter Enter 13', WAIT, 'says free'], ['[window] @SAYS free']);
+await step('it is isolated no more', [...ISOLATES, WAIT, 'says free'], ['[window] @SAYS free']);
 await step('the window closes', command('key w KeyW 87'), []);
 await step('a stranger opens the site, which is isolated then', ['key Escape Escape 27', ...go(at('evil', '/?c=late&run=get'))], ['ran late signed=in alone']);
-await step('and it begins anew at its first page', [...click(134, MIDDLE), 'wait 900', 'key \\s Space 32 \\s', 'wait 300', 'key Enter Enter 13', WAIT, 'says anew'], ['ran  signed=in alone', '[window] @SAYS anew'], ['ran late signed=in alone']);
+await step('and it begins anew at its first page', [...ISOLATES, WAIT, 'says anew'], ['ran  signed=in alone', '[window] @SAYS anew'], ['ran late signed=in alone']);
 await table(true);
 await ends();

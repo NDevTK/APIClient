@@ -208,6 +208,35 @@ pub fn sources(names: &[String], origin: &str) -> String {
     all.join(", and ")
 }
 
+/// What an attacker put into the source of this name, in a word or two and as they wrote it: a part of an address says by itself where it stands.
+pub fn put_in(name: &str, text: &str, origin: &str) -> String {
+    /// How much of it is read at a glance.
+    const SAID: usize = 80;
+    let is_long = text.chars().count() > SAID;
+    let end = if is_long { "\u{2026}" } else { "" };
+    let text: String = text.chars().take(SAID).collect();
+    match name {
+        "location.search" | "location.hash" => format!("{text}{end}"),
+        _ => format!("{} {text}{end}", short_source(name, origin)),
+    }
+}
+
+/// The sources of an attacker's that a value is made of, in a word or two each, with the parameter or the field of it. None where it has nothing of theirs.
+pub fn attackers(of: &Unknown, origin: &str) -> Option<String> {
+    let mut all: Vec<String> = Vec::new();
+    for read in of.reads.iter().filter(|read| read.is_attackers) {
+        let said = match (&read.source[..], &read.path[..]) {
+            ("location.search", [parameter]) => format!("?{parameter}="),
+            (name, []) => short_source(name, origin),
+            (name, path) => format!("{} {}", short_source(name, origin), path.join(".")),
+        };
+        if !all.contains(&said) {
+            all.push(said);
+        }
+    }
+    (!all.is_empty()).then(|| all.join(", "))
+}
+
 /// What was read from the source of this name, at this way into it where it is JSON.
 pub fn read(name: &str, path: &[String], how: How, origin: &str) -> String {
     let from = source(name, origin);

@@ -602,7 +602,9 @@ impl Ui {
                 ..
             } => {
                 let shown = self.shown.as_ref().filter(|_| self.writes.is_none());
-                if let Some(act) = shown.and_then(|(_, screen)| screen.at(self.pointer)) {
+                let beside = || shown.filter(|_| self.has_dialog()).map(|_| Act::Beside);
+                let act = shown.and_then(|(_, screen)| screen.at(self.pointer));
+                if let Some(act) = act.or_else(beside) {
                     if let Act::Tab(tab) = act {
                         self.takes(tab);
                     }

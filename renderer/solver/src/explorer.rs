@@ -553,6 +553,8 @@ pub struct Explorer<'s> {
     pub(crate) sites: Sites,
     /// The requests that an attacker has a part in, each once.
     pub attacked: Vec<Attacked>,
+    /// The records that the page asks for with nothing of an attacker's: as it is opened, or as the person does something there, which is said of each.
+    pub unled: Vec<(u32, bool)>,
     pub(crate) attacks_on: Attacks,
     /// The address of the page on the visit.
     pub(crate) address: String,
@@ -700,6 +702,7 @@ impl<'s> Explorer<'s> {
             attacks: 0,
             sites: Sites::default(),
             attacked: Vec::new(),
+            unled: Vec::new(),
             attacks_on: Attacks::default(),
             address,
             listens: HashSet::new(),
@@ -1305,7 +1308,11 @@ impl<'s> Explorer<'s> {
                         Next::Lost => true,
                         Next::Nothing => {
                             here.way.stood += 1;
-                            matches!(self.waits(&mut here, time), Then::Rests(..))
+                            // A path with a call ends where that is over, as it does where it goes on by itself.
+                            let has_more = self.is_behind_call(&mut here);
+                            let time = time.filter(|_| has_more.is_none());
+                            has_more == Some(false)
+                                || matches!(self.waits(&mut here, time), Then::Rests(..))
                         }
                     };
                     if is_lost {

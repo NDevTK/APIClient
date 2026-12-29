@@ -19,7 +19,8 @@ use apiclient_window::Key;
 
 use crate::download_name::kind_of;
 use crate::downloads::size;
-use crate::page_dialog::{CANCEL, Field, Row, Rows, Shown, Sign};
+use crate::own_text::Writer;
+use crate::page_dialog::{CANCEL, End, Field, Row, Rows, Shown, Sign};
 use crate::solving::{self, Root};
 use crate::text_edit::{Points, TextEdit};
 
@@ -180,7 +181,8 @@ impl FileChooser {
     pub fn shown(&self) -> Shown {
         let above = self.has_above().then(|| Row {
             name: "..".to_owned(),
-            note: String::new(),
+            writer: Writer::Page,
+            end: End::Note(String::new()),
             sign: Some(Sign::Dir),
             mark: None,
         });
@@ -188,10 +190,11 @@ impl FileChooser {
             let entry = &self.all[at];
             Row {
                 name: entry.name.clone(),
-                note: match entry.is_dir {
+                writer: Writer::Page,
+                end: End::Note(match entry.is_dir {
                     true => String::new(),
                     false => size(entry.bytes),
-                },
+                }),
                 sign: Some(if entry.is_dir { Sign::Dir } else { Sign::File }),
                 mark: (self.is_several && !entry.is_dir).then_some(entry.is_on),
             }

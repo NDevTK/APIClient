@@ -3,14 +3,39 @@
 
 use apiclient_view::body::{ByteSpan, Composed, Node, NodeValue, Wire, WireKind};
 
-/// What a node of a message is called where another has its name: its field's number, and the member the page read its value
-/// from. None for any other node.
+/// What a node adds to the name of what holds it: a field of a message its number, with the member the page read its value from, and any other its own
+/// name. None for one that has none.
 pub fn label(n: &Node) -> Option<String> {
     match (n.wire, &n.member) {
-        (Some(Wire::Field { number, .. }), Some(m)) => Some(format!("{number} {m}")),
-        (Some(Wire::Field { number, .. }), None) => Some(number.to_string()),
-        _ => None,
+        (Some(Wire::Field { number, .. } | Wire::Place { number }), Some(m)) => {
+            Some(format!("{FIELD}{number} {m}"))
+        }
+        (Some(Wire::Field { number, .. } | Wire::Place { number }), None) => {
+            Some(format!("{FIELD}{number}"))
+        }
+        (Some(Wire::Within), _) => None,
+        _ => n.name.as_ref().map(|name| name.text.clone()),
     }
+}
+
+/// Before the number of a field, which nothing else would say that it is.
+const FIELD: &str = "field ";
+
+/// The labels on the way to a field as one name: `user.name`, `field 6.1`, `f.req field 2.1`.
+pub fn joined<'l>(labels: impl Iterator<Item = &'l str>) -> String {
+    let mut out = String::new();
+    let mut is_field = false;
+    for label in labels.filter(|label| !label.is_empty()) {
+        let number = label.strip_prefix(FIELD);
+        match (out.is_empty(), number) {
+            (true, _) => out.push_str(label),
+            (false, Some(number)) if is_field => out.extend([".", number]),
+            (false, Some(_)) => out.extend([" ", label]),
+            (false, None) => out.extend([".", label]),
+        }
+        is_field = number.is_some();
+    }
+    out
 }
 
 fn varint(out: &mut Vec<u8>, mut v: u64) {
@@ -110,6 +135,8 @@ fn placed(out: &mut Vec<u8>, wire: Wire, value: &[u8]) -> Option<()> {
             return Some(());
         }
         Wire::Field { number, kind } => (u64::from(number) << 3, kind),
+        // JSON has them, and no bytes.
+        Wire::Place { .. } | Wire::Within => return None,
     };
     let code = match kind {
         WireKind::Varint => 0,
