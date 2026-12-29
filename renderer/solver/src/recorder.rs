@@ -809,11 +809,13 @@ impl Explorer<'_> {
     /// before, and the page asked for it. That is another example of the one that was said. One is said again of a path that needed less for it.
     /// `number` is that of the `Ask`. Whether it goes where none went, or has a name that none had there.
     ///
+    /// Nothing is said where the person's visit is the one path: who runs that sees each request go, and the renderer that solves the page says them.
+    ///
     /// Residual: a script's place in the code is not said. It comes with the interpreter's own knowledge of where a call stands;
     /// until then `Record::at` is none.
     pub(crate) fn record(&mut self, here: &Here, asked: Asked, number: Option<u32>) -> bool {
-        if here.attack().is_some() {
-            // Its texts are markup, and what they lead to was asked for before.
+        if here.attack().is_some() || self.person.is_some() {
+            // The texts of an attack are markup, and what they lead to was asked for before.
             return false;
         }
         let (way, parts, made) = self.reads_request(here, asked);
