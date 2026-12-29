@@ -65,7 +65,7 @@ const more = (a, b) => { const rest = [...b]; return a.filter((of) => { const i 
 
 /* The rows of `report` of both, and the records of the solver: at least so many lines are said. `pages`: `name` of the profiles, the names of the `first`
    and the `last` page, the `headers` that are compared, `answers`, which has the name of what is asked for, and `solves`, a text that
-   the solver is to say, however long that takes the machine. `races`: whether a request may be missing, as it is in Chrome at times. */
+   the solver is to say, however long that takes the machine. */
 export async function pagesBeside(args, pages, least) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^https?_proxy$/i.test(k)));
   const maps = 'MAP * 127.0.0.1', stdio = ['ignore', 'ignore', 'pipe'];
@@ -89,9 +89,8 @@ export async function pagesBeside(args, pages, least) {
     return [what, want === got, want === got ? want : `Chrome ${want}, host ${got}`];
   });
   rows.push(['Chrome said something', chrome.size > least, `${chrome.size} lines, ${wanted.length} requests`]);
-  const races = (of) => pages.races?.(of) ?? false;
-  for (const of of more(wanted, asked)) rows.push(['a request of Chrome\'s', races(of), of]);
-  for (const of of more(asked, wanted)) rows.push(['a request that Chrome does not make', races(of), of]);
+  for (const of of more(wanted, asked)) rows.push(['a request of Chrome\'s', false, of]);
+  for (const of of more(asked, wanted)) rows.push(['a request that Chrome does not make', false, of]);
   const broke = said.split('\n').filter((line) => /@(SOLVER|PAGE|WORKER|FRAME)GONE/.test(line));
   rows.push(['no renderer ended', broke.length === 0, broke.join(' ')]);
   rows.push(['the host ran to its end', end === '0', end]);

@@ -49,7 +49,6 @@ pub fn lie(asked: &Asked, sandbox: Flags) -> Option<&'static str> {
         | Destination::Events
         | Destination::Kept
         | Destination::Serves
-        | Destination::Databases
         | Destination::Report => false,
     };
     if asked.by.is_some() && !is_named {
@@ -62,7 +61,6 @@ pub fn lie(asked: &Asked, sandbox: Flags) -> Option<&'static str> {
         // It never leaves.
         Destination::Kept => asked.kept.is_some(),
         Destination::Serves => asked.serves.is_some(),
-        Destination::Databases => asked.databases.is_some(),
         Destination::Report => {
             let is_its = |(name, value): &(String, Vec<u8>)| {
                 let kind = match asked.mode {

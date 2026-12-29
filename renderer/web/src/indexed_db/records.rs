@@ -104,17 +104,6 @@ impl Records {
         (whole + to.1).saturating_sub(from.1)
     }
 
-    /// All of them, in their order.
-    pub fn all(mem: &Mem, r: Ref<Records>) -> Vec<Entry> {
-        let pieces = 0..mem.get(r).pieces.len();
-        let places = pieces.flat_map(|i| {
-            let piece = Records::piece(mem, r, i).expect("inside the list");
-            (0..Records::length(mem, piece)).map(move |at| Place(i, at))
-        });
-        let get = |at| Records::get(mem, r, at).expect("inside the records");
-        places.map(get).collect()
-    }
-
     /// The place of the record with this key, and in an index of this one beside it, or where it would be.
     pub fn find(
         store: &Store,

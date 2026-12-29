@@ -2,8 +2,6 @@
 //! is one by its way in the query or the body, whatever format that is in. Whether they are all that there are is said where the page's own code
 //! or its control says so, and never by how many were seen.
 
-pub mod apart;
-
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 

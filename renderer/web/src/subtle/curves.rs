@@ -112,8 +112,6 @@ fn bits<'a>(from: &mut Cbs<'a>) -> Option<Cbs<'a>> {
 }
 
 impl Curve {
-    pub const COUNT: usize = ALL.len();
-
     pub fn numbered(number: i32) -> Curve {
         ALL[number as usize]
     }

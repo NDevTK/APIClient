@@ -136,23 +136,16 @@ fn stood_at(v: Value) -> Ref<Stood> {
     r.expect("a worker")
 }
 
-/// What the document of this window knows of service workers, once it asked or was served by one.
-fn known_of(mem: &Mem, window: Ref<window::Window>) -> Option<Ref<Container>> {
-    let root = mem.get(window).root.some()?;
-    let containers = &mem.get(mem.get(root).partition).containers;
-    let mut all = containers.iter(mem).map(container_at);
-    all.find(|r| window::of_realm(mem, mem.get(*r).realm) == window)
-}
-
 /// That of the realm that runs. The document of an `srcdoc` is served by who serves the one that it is of, and one at `about:blank` by nobody: Chrome 159.
 fn container_of(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Container> {
     let own = window::window(interpreter, mem);
-    if let Some(known) = known_of(mem, own) {
+    if let Some(known) = mem.get(own).services.some() {
         return known;
     }
     let (r, new) = mem.make::<Container>(0);
     (new.realm, new.ready) = (interpreter.realm, Value::HOLE);
     (new.serves, new.controller) = (Ref::NONE, Ref::NONE);
+    mem.edit(own).services = r;
     let of = root::partition(interpreter, mem);
     let all = std::mem::take(&mut mem.edit(of).containers).push(mem, value(r));
     mem.edit(of).containers = all;
@@ -167,7 +160,7 @@ fn container_of(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Container> 
     };
     let mut above = std::iter::successors(next(&own), next);
     // One between them that no script asked of its workers has no record, and is served by the same.
-    let serves = above.find_map(|above| known_of(mem, above));
+    let serves = above.find_map(|above| mem.get(above).services.some());
     let serves = serves.map(|above| mem.get(above).serves);
     if let Some(serves) = serves.and_then(Ref::some) {
         let told = told(interpreter, mem, serves);
@@ -408,7 +401,7 @@ fn hears(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Container>) {
 /// HTML §13.2.7 "The end", step 6: DOMContentLoaded was fired at the document whose realm runs.
 pub fn is_loaded(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     let own = window::window(interpreter, mem);
-    if let Some(r) = known_of(mem, own) {
+    if let Some(r) = mem.get(own).services.some() {
         hears(interpreter, mem, r);
     }
 }
@@ -426,7 +419,7 @@ pub fn number_of(mem: &Mem, state: Value) -> Value {
 
 /// The document or the worker of this realm is no more.
 pub fn is_left(interpreter: &mut Interpreter<'_>, mem: &mut Mem, realm: Ref<Realm>) {
-    let Some(r) = known_of(mem, window::of_realm(mem, realm)) else {
+    let Some(r) = mem.get(window::of_realm(mem, realm)).services.some() else {
         return;
     };
     let of = frames::within(interpreter, mem, realm, |interpreter, mem| {

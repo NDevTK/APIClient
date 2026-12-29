@@ -178,8 +178,6 @@ choice! {
         Serves = 18,
         /// Of the script of a service worker and of the modules that it imports. The zone has them, and asks no server where it does.
         ServiceWorker = 19,
-        /// Of no resource, as `Kept`: what a page does to its databases, a `databases::Does`.
-        Databases = 21,
     }
 }
 

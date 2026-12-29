@@ -13,7 +13,6 @@ use crate::file_chooser;
 use crate::frames::{self, Frame};
 use crate::fullscreen;
 use crate::history::{self, Steps};
-use crate::indexed_db::{self, keeping};
 use crate::kept;
 use crate::keys;
 use crate::load_timing;
@@ -755,11 +754,6 @@ pub enum Changed<'a> {
         window: u32,
         change: &'a Change,
     },
-    /// The same of its databases.
-    Databases {
-        window: u32,
-        change: &'a indexed_db::does::Change,
-    },
     /// This became of a registration of service workers of the storage key of the document in this window.
     Workers {
         window: u32,
@@ -889,11 +883,6 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
         Changed::Caches { window, change } => {
             at_root(interpreter, mem, window, |interpreter, mem| {
                 caches::changed(interpreter, mem, change);
-            })
-        }
-        Changed::Databases { window, change } => {
-            at_root(interpreter, mem, window, |interpreter, mem| {
-                keeping::changed(interpreter, mem, change);
             })
         }
         Changed::Workers { window, change } => {

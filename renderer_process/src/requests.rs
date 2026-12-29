@@ -1,13 +1,11 @@
 //! What the documents of this renderer ask of the zone, and its answers as they come.
 
 use crate::caches;
-use crate::databases;
 use crate::images::Files;
 use crate::service_workers;
 use crate::sockets::Socket;
 use crate::visit::timing;
 use apiclient_messages::caches::Done;
-use apiclient_messages::databases::Done as DatabaseDone;
 use apiclient_messages::service_workers::{Done as Serves, Registration};
 use apiclient_messages::streams::{Comes as Told, Ends as Ended, Wants as How};
 use apiclient_messages::visit::{Owner, Size, Zoom};
@@ -38,10 +36,9 @@ struct Open {
     image: Option<String>,
     is_frames: bool,
     is_media: bool,
-    /// Whether its answer is a `caches::Done`, a `service_workers::Done` or a `databases::Done`.
+    /// Whether its answer is a `caches::Done`, and a `service_workers::Done`.
     is_kept: bool,
     is_served: bool,
-    is_database: bool,
     /// The answer as far as it came, and what `Violates` said of it.
     reply: Reply,
     violates: Vec<u32>,
@@ -138,14 +135,11 @@ impl Requests {
         let serves = ask.sent.serves.as_ref().map(service_workers::does);
         let ahead = ask.sent.ahead_of.map(service_workers::goes_ahead);
         let serves = serves.or(ahead.map(Some));
-        let database = ask.sent.databases.as_ref().map(databases::does);
-        let own = kept.map(|does| does.map(|does| does.bytes()));
-        let own = own.or(serves.map(|does| does.map(|does| does.bytes())));
-        let own = own.or(database.map(|does| does.map(|does| does.bytes())));
-        let body = match own {
-            Some(None) => return Asks::Unsaid,
-            Some(own) => own,
-            None => ask.sent.body.clone(),
+        let body = match (kept, serves) {
+            (Some(None), _) | (_, Some(None)) => return Asks::Unsaid,
+            (Some(Some(kept)), _) => Some(kept.bytes()),
+            (_, Some(Some(serves))) => Some(serves.bytes()),
+            (None, None) => ask.sent.body.clone(),
         };
         let Some(messages) = asking(document, (request, by), ask, body.as_deref()) else {
             return Asks::Unsaid;
@@ -162,7 +156,6 @@ impl Requests {
             is_media: matches!(ask.sent.destination, For::Audio | For::Video),
             is_kept: matches!(&ask.sent.kept, Some(does) if !matches!(does, Does::Reads(_))),
             is_served: ask.sent.serves.is_some(),
-            is_database: ask.sent.databases.is_some(),
             served: Vec::new(),
             registration: None,
             reply: Reply::default(),
@@ -478,11 +471,6 @@ impl Requests {
                         let done = Done::of(&open.reply.body);
                         Answer::Kept(caches::done(done.expect("the zone says what came of it")))
                     }
-                    End::Whole if open.is_database => {
-                        let done = DatabaseDone::of(&open.reply.body);
-                        let done = done.expect("the zone says what came of it");
-                        Answer::Databases(databases::done(&done))
-                    }
                     End::Whole if open.is_served => {
                         let done = Serves::of(&open.reply.body);
                         let done = done.expect("the zone says what came of it");
@@ -571,7 +559,6 @@ fn asking(
         says: _,
         kept: _,
         serves: _,
-        databases: _,
         ahead_of: _,
         referrer,
         wants,
@@ -662,7 +649,6 @@ fn asking(
             For::Serves => Destination::Serves,
             For::Report => Destination::Report,
             For::Kept => Destination::Kept,
-            For::Databases => Destination::Databases,
             For::Document => unreachable!("a page leaves for a document"),
         },
         by,

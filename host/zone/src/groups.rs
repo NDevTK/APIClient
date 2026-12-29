@@ -368,19 +368,6 @@ impl Groups {
             .cloned()
     }
 
-    /// Those that take requests to the address: one, or one for each operation there that a record states.
-    pub fn at(&self, address: &GroupKey) -> Vec<GroupKey> {
-        if let Some(of) = self.closest(address) {
-            return vec![of];
-        }
-        let is_at = |of: &&GroupKey| {
-            let is_there = shape(of) == shape(address);
-            let own = &of.template;
-            is_there && (*own == address.template || template::takes(own, &address.template))
-        };
-        self.groups.keys().filter(is_at).cloned().collect()
-    }
-
     /// `address` taken by `group` from now on.
     fn join(
         &mut self,

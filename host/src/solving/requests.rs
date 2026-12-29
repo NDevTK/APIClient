@@ -389,11 +389,9 @@ pub fn destination(of: &Destination) -> fetch_metadata::Destination {
         Destination::Audio => To::Audio,
         Destination::Video => To::Video,
         Destination::ServiceWorker => To::ServiceWorker,
-        Destination::Socket
-        | Destination::Events
-        | Destination::Kept
-        | Destination::Serves
-        | Destination::Databases => To::None,
+        Destination::Socket | Destination::Events | Destination::Kept | Destination::Serves => {
+            To::None
+        }
     }
 }
 
@@ -733,7 +731,6 @@ pub mod tests {
             body: Some(b"{}".to_vec()),
             kept: None,
             serves: None,
-            databases: None,
             wants: Wants::Whole,
         }
     }

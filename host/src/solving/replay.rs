@@ -103,7 +103,6 @@ pub fn summed(asked: &Asked) -> Asked {
     let sum = |body: &[u8]| EvpMd::Sha256.digest(body);
     Asked {
         kept: asked.kept.as_ref().map(|does| does.with_bodies(sum)),
-        databases: asked.databases.as_ref().map(|does| does.summed(sum)),
         ..asked.clone()
     }
 }

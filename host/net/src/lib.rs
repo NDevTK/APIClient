@@ -687,8 +687,6 @@ impl NetProcess {
 
     /// Gives up send `id`, which is out: the process ends it as it stands and no answer of it is handed on.
     pub fn cancel(&mut self, id: u64) {
-        // What was made for it by now goes first, so that its request leaves as if the zone had looked in time.
-        self.connected();
         let out = self
             .out
             .get_mut(&id)

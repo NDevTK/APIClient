@@ -129,17 +129,10 @@ fn a_request_is_right_for_what_is_set() {
             fetch('/pay', { method: 'POST', headers: { sign: btoa(body), key, xsrf: document.cookie.split('=')[1] }, body }) } })";
     let store = renderer_page::asked_store();
     let mut explorer = explored(&store, script);
-    // The one of a path on which the person wrote in the box and the page had its cookie.
-    let is_it = |of: &&Record| {
-        let all = whole(of);
-        ["xsrf: old", r#"{"amount":"text","at":1700000"#].map(|own| all.contains(own)) == [true; 2]
-    };
-    let record = explorer
-        .records
-        .iter()
-        .find(is_it)
-        .expect("it is found")
-        .number;
+    let record = of(&explorer, "/pay");
+    let before = explorer.records.iter().find(|of| of.number == record);
+    let before = whole(before.expect("just found"));
+    assert!(before.contains("\"at\":1700000"), "{before}");
     let inputs = [input("typed in amount", None, "42")];
     let Composed::Same { record, changed } = compose(&mut explorer, record, &inputs) else {
         panic!("it comes there")

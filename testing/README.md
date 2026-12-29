@@ -125,7 +125,6 @@ In Chrome's window they press and type as a person's hand does, by `testing/x11_
 `wire_opaque_native` compares what elements have of blocked answers of another origin, straight, by a service worker and by its cache.
 `wire_strict_native` compares which hosts are never asked by plain HTTP.
 `wire_clear_site_data_native` compares what a server has the browser take away of its site.
-`wire_databases_native` compares what a page has kept in its databases, which a worker of its site has open too, and once the browser was started again.
 `wire_caches_native` compares what a page has kept in its caches, in frames and once the browser was started again, and `wire_shared_workers_native` the
 workers that several documents have together, with a solver beside them that asks the server nothing. `wire_service_workers_native` compares what a page hears of
 its service workers, what these answer, post and ask for, `wire_workers_kept_native` what the profile has of them once the browser was killed or closed in

@@ -12,7 +12,6 @@ use crate::address::{self, Resolved};
 use crate::body;
 use crate::given::Given;
 use crate::member::{Built, NEW, attribute, does, thread, web};
-use crate::picker;
 use crate::request::{self, How, Request, Use};
 use crate::{event, exception, platform, sheets, target, tasks, window, worker};
 use crypto::digest::EvpMd;
@@ -25,7 +24,7 @@ use renderer_css::serialize;
 use renderer_css::token::Source;
 use renderer_css::tokenizer::unicode_range;
 use renderer_css::value::Item;
-use renderer_dom::node::{Changes, Node};
+use renderer_dom::node::Changes;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
@@ -734,24 +733,9 @@ fn unquoted(given: &str) -> String {
     }
 }
 
-/// How many faces of a document's set are there.
-pub fn faces_there(mem: &Mem, document: Ref<Node>) -> u32 {
-    let window = window::showing(mem, document).map(|window| mem.get(window));
-    let Some(set) = window.and_then(|window| window.fonts.some()) else {
-        return 0;
-    };
-    let faces = mem.get(set).faces.iter(mem).map(face_of);
-    faces
-        .filter(|r| mem.get(*r).status == Status::Loaded as u16)
-        .count() as u32
-}
-
-/// The faces of the set as layout has them. One that is not there and will not be is none of them. The document of a picker's list has those of its field's
-/// that are there, as Blink's PopupMenuCSSFontSelector gives them, and asks for none.
+/// The faces of the set as layout has them. One that is not there and will not be is none of them.
 pub fn of_page(interpreter: &mut Interpreter<'_>, mem: &Mem) -> Arc<PageFaces> {
-    let lender = picker::lender(interpreter, mem);
-    let lent = lender.and_then(|document| window::showing(mem, document));
-    let window = lent.unwrap_or_else(|| window::window(interpreter, mem));
+    let window = window::window(interpreter, mem);
     let Some(set) = mem.get(window).fonts.some() else {
         return Arc::default();
     };
@@ -760,14 +744,14 @@ pub fn of_page(interpreter: &mut Interpreter<'_>, mem: &Mem) -> Arc<PageFaces> {
     let mut table = thread(interpreter).faces.take();
     for (i, r) in (0..).zip(mem.get(set).faces.iter(mem).map(face_of)) {
         let of = mem.get(r);
-        let is_there = of.status == Status::Loaded as u16;
-        if of.status == Status::Error as u16 || lent.is_some() && !is_there {
+        if of.status == Status::Error as u16 {
             continue;
         }
         let says = |name: &str| {
             let text = of.texts.get(mem, place(name) as u32);
             text::whole(store, mem, text.expect("a text for each")).to_string()
         };
+        let is_there = of.status == Status::Loaded as u16;
         let [low, high] = of.number.map(u64::from);
         let file = is_there.then_some(high << 32 | low);
         if let Some(file) = file {

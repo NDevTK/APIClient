@@ -1,7 +1,6 @@
 //! What a page finds, from the zone's message to the solver's terms, and what it did on the visit, from those to the zone's.
 
 use crate::caches;
-use crate::databases;
 use crate::service_workers;
 use crate::standing;
 use apiclient_messages::ports::{self, Port};
@@ -591,10 +590,6 @@ pub fn stored(window: u32, stores: Stores, files: &mut Vec<File>) -> Input {
         Stores::Caches { change } => Input::Caches {
             window,
             change: caches::change(&change),
-        },
-        Stores::Databases { change } => Input::Databases {
-            window,
-            change: databases::change(&change),
         },
         Stores::Workers { change } => Input::Workers {
             window,

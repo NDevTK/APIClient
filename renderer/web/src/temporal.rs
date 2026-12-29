@@ -4,8 +4,10 @@
 //! What the person wrote stands in the control's `Edit`, and the value is made of that. Where a script or an attribute said the value, the
 //! fields are read from it.
 //!
-//! The order of the fields, their placeholders and the names of the months are those of the browser's language, which is English of the United States,
-//! whatever that of the page is, as in Chrome 159.
+//! Residual. Not covered: another language than English of the United States, by which the order of the fields goes, their placeholders and
+//! the names of the months; and an `input` event where leaving a field alone is what makes its value whole. The next diffs build: the
+//! formats of `renderer-locale` for the language of the element; and that event before the one for `change`. Absence shows as: a German
+//! page's dates with the month first, and a listener for `input` that hears nothing of a month of `0` that becomes January.
 
 use crate::control::writes_value;
 use crate::moment;

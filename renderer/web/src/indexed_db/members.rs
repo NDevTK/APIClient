@@ -1,13 +1,13 @@
 //! Indexed Database API 3.0 §4 API: what the members of its interfaces do before a task goes on.
 
-use super::keeping;
 use super::key::{self, Range};
 use super::operations::{Change, Op, note, source_of};
 use super::records::Records;
 use super::{
     Connection, Cursor, DIRECTIONS, Database, Direction, Index, Mode, ObjectStore, Request, State,
-    StoreHandle, Transaction, flag, index_named, is_same, names_of_indexes, names_of_stores,
-    numbered, of_value, open, state, store_named, this_handle, transaction, value_of, without,
+    StoreHandle, Transaction, factory, flag, index_named, is_same, names_of_indexes,
+    names_of_stores, of_value, open, state, store_named, this_handle, transaction, value_of,
+    without,
 };
 use crate::exception;
 use crate::given::Given;
@@ -18,9 +18,11 @@ use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, Next, OWN, Step};
+use renderer_js::machine::{A, Machine, Next, OWN, Step};
 use renderer_js::object::{Class, ObjectValue, Row};
-use renderer_js::store::Store;
+use renderer_js::property::Key;
+use renderer_js::realm::Intrinsic;
+use renderer_js::store::{PLAIN, Store};
 use renderer_js::text;
 use std::cmp::Ordering;
 
@@ -188,8 +190,32 @@ pub const FACTORY: &[Built] = &[
         ))
     }),
     does("databases", |call| {
+        let all = factory(call.interpreter, call.mem);
+        let all: Vec<Value> = call.mem.get(all).databases.iter(call.mem).collect();
+        let mut infos = List::default();
+        for one in all {
+            let of = call.mem.get(of_value::<Database>(one));
+            let (name, version) = (of.name, of.told);
+            if version == 0 {
+                continue;
+            }
+            let above = call
+                .interpreter
+                .intrinsic(call.mem, Intrinsic::ObjectPrototype);
+            let info = call
+                .interpreter
+                .object_of(call.mem, Class::Ordinary, above, &[]);
+            for (key, value) in [("name", name), ("version", Value::number(version as f64))] {
+                let key = Key::Name(call.interpreter.store.name(key));
+                call.interpreter
+                    .define_own(call.mem, info, key, value, PLAIN);
+            }
+            infos = infos.push(call.mem, Value::object(info));
+        }
+        let infos = call.interpreter.array(call.mem, infos);
         let promise = call.interpreter.new_promise(call.mem);
-        keeping::lists(call.interpreter, call.mem, promise);
+        let given = [promise, infos, Value::FALSE];
+        crate::tasks::queue(call.interpreter, call.mem, Machine::Settle, given);
         Ok(promise)
     }),
     steps("cmp", 2, |s| {
@@ -420,7 +446,7 @@ fn make_transaction(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let durability = call.given_field(2, 0);
     let (interpreter, mem) = (&mut *call.interpreter, &mut *call.mem);
     let r = transaction::make(interpreter, mem, this, mode, scope, durability);
-    let all = super::factory(interpreter, mem);
+    let all = factory(interpreter, mem);
     let fresh = std::mem::take(&mut mem.edit(all).fresh).push(mem, value_of(r));
     mem.edit(all).fresh = fresh;
     transaction::start(interpreter, mem, database);
@@ -461,9 +487,7 @@ fn make_store(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
         return Err(refuse(call, ("InvalidAccessError", why)));
     }
     let records = Records::new(call.mem);
-    let number = numbered(call.mem, database);
     let (r, of) = call.mem.make::<ObjectStore>(0);
-    of.number = number;
     of.flags = if counts { flag::COUNTS } else { 0 };
     (of.name, of.path, of.next) = (name, path, 1.0);
     (of.records, of.database) = (records, database);
@@ -815,7 +839,7 @@ pub const STORE: &[Built] = &[
 
 /// A request about an index that no script sees.
 fn ask_quietly(
-    interpreter: &mut Interpreter<'_>,
+    interpreter: &Interpreter<'_>,
     mem: &mut Mem,
     by: Ref<Transaction>,
     op: Op,
@@ -847,9 +871,7 @@ fn make_index(s: &mut Step<'_, '_>) -> Next {
         return refused(s, ("InvalidAccessError", why));
     }
     let records = Records::new(s.mem);
-    let number = numbered(s.mem, s.mem.get(of).database);
     let (index, new) = s.mem.make::<Index>(0);
-    new.number = number;
     new.flags = if is_multi { flag::MULTI } else { 0 } | if is_unique { flag::UNIQUE } else { 0 };
     (new.name, new.path, new.records, new.store) = (name, path, records, of);
     let indexes = std::mem::take(&mut s.mem.edit(of).indexes).push(s.mem, value_of(index));

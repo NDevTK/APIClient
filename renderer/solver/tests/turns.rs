@@ -125,49 +125,6 @@ fn a_layout_costs_as_much_as_the_page_is_large() {
     assert!(large > 8 * small, "{small} and {large}");
 }
 
-/// A path costs what it does, wherever its turns end.
-#[test]
-fn a_path_costs_the_same_in_other_turns() {
-    let rows: String = (0..900)
-        .map(|i| format!("<div class=row title=t{i}><b>one</b> two &amp; <i>th<!-- -->ree</i><svg><path d='M0 0h{i}z'/></svg></div>"))
-        .collect();
-    let rules: String = (0..300)
-        .map(|i| {
-            format!(
-                ".a{i} > .row:nth-child(2n+{i}), #p{i} {{ width: calc({i}px + 1em); --v{i}: {i} }}"
-            )
-        })
-        .collect();
-    let page = format!(
-        "<!doctype html><style>{rules}</style><p id=p></p>{rows}<table>x<tr><td>y</table><script>
-        const p = document.getElementById('p');
-        const all = JSON.parse(JSON.stringify([...document.querySelectorAll('.row')].map((r, i) => ({{ i, of: r.title.repeat(9) }}))));
-        all.sort((a, b) => a.of < b.of ? -1 : 1);
-        p.innerHTML = all.map(a => a.of.replace(/t+(\\d*)/g, '<u>$1</u>')).join('');
-        p.className = 'a' + document.body.offsetHeight + getComputedStyle(p).width;
-        </script>{rows}<script>
-        const style = document.createElement('style');
-        style.textContent = '.row {{ padding: 1px }}'.repeat(400);
-        document.head.append(style);
-        document.title = document.body.offsetHeight + encodeURIComponent(p.innerHTML).length;
-        </script>"
-    );
-    let work = |quantum: u32| {
-        let store = renderer_page::store();
-        let mut explorer = Explorer::new(&store, &page, &Visit::of(&[]));
-        explorer.measures_with(Box::new(Ahem::read()));
-        let mut work = 0;
-        loop {
-            let waits = explorer.turn(quantum);
-            work += explorer.spent();
-            if waits != Waits::New {
-                return work;
-            }
-        }
-    };
-    assert_eq!([1000, 777, 150].map(work), [work(100_000); 3]);
-}
-
 #[test]
 fn no_turn_tells_what_the_thread_keeps() {
     let rows = "<div class=row><b>one</b> two <i>three</i></div>".repeat(1500);

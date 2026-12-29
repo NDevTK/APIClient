@@ -150,8 +150,7 @@ fn sheet(random: &mut Random, of: usize) -> String {
         return css;
     }
     css + "html.a { font-size: 20px } li { order: sibling-index() } ::before { content: attr(title) }\n\
-           p { width: inherit; color: currentcolor } .c { color: red } .b { all: unset }\n\
-           .a { display: flex } .a.c { justify-items: legacy left; zoom: 2 } * { justify-items: legacy } .b.c { color-scheme: dark }"
+           p { width: inherit; color: currentcolor } .c { color: red } .b { all: unset }"
 }
 
 /// The style of an element and of its `::before`, or of none.
@@ -278,88 +277,6 @@ fn styles_follow_changes() {
             }
         }
     }
-}
-
-/// css-cascade-5 §7.2: of the style around it an element goes by what is inherited, and by the rest of it where one of its rules tells it so.
-#[test]
-fn a_style_goes_by_what_it_inherits() {
-    const CSS: &[u8] = b"@property --own { syntax: '<integer>'; inherits: false; initial-value: 0 }\n\
-                         p { --own: inherit; left: calc(var(--own) * 1px) } u { width: inherit } b { bottom: 3px } i { width: 1rem }";
-    let html = "<!doctype html><body><div><p>x</p><u><b>x</b></u><b><i>x</i></b></div>";
-    let mut page = Page::parse(html);
-    let read = Reader::new(false).step(CSS, &page.store, &mut Work::new(u32::MAX));
-    let Poll::Ready(sheet) = read else {
-        unreachable!("it rests with work left");
-    };
-    let sheets = vec![Used::whole(Origin::Author, Arc::new(sheet), None)];
-    let rules = Scopes::new(Arc::new(Rules::new(&sheets, &Machine::default())));
-    let mut maker = Maker::new(&page.store, rules.document(), Environment::default());
-    let mut resolver = Resolver::new(&page.heap, &page.store);
-    let elements = page.elements();
-    let all = |maker: &mut Maker, resolver: &mut Resolver, page: &Page| {
-        styles(page, &rules, (maker, resolver), &elements, u32::MAX)
-    };
-    let mut old = all(&mut maker, &mut resolver, &page);
-    let [html, _, _, div, p, u, _, b, i] = elements[..] else {
-        unreachable!("nine elements");
-    };
-    let style = QName::plain(page.store.name("style"));
-    // What is set, and who else than its element has another style by it.
-    for (r, value, others) in [
-        (div, "top: 1px", &[][..]),
-        (div, "width: 7px", &[u][..]),
-        (div, "--own: 4; width: 7px", &[p][..]),
-        (html, "overflow: hidden", &[][..]),
-        (b, "position: absolute", &[][..]),
-        (html, "font-size: 9px", &elements[..]),
-        (i, "top: 1px", &[][..]),
-    ] {
-        let mem = &mut page.world.mem;
-        let value = text::of_str(mem, value);
-        attributes::set(&page.store, mem, r, style, value);
-        resolver.changed([r]);
-        let new = all(&mut maker, &mut resolver, &page);
-        for (at, other) in elements.iter().enumerate() {
-            let is_other = !Arc::ptr_eq(&old[at][0], &new[at][0]);
-            let is_told = *other == r || others.contains(other);
-            assert_eq!(is_other, is_told, "{at}");
-            old[at] = new[at].clone();
-        }
-    }
-    assert_eq!(old[4][0].named("left").number().map(|n| n.0), Some(4.0));
-    assert_eq!(old[5][0].named("width").number().map(|n| n.0), Some(7.0));
-    assert_eq!(old[8][0].named("width").number().map(|n| n.0), Some(9.0));
-}
-
-/// css-conditional-5 §5: a container of another size has others made that go by it, by a unit in a rule or in a custom property, and nobody
-/// else that is in it.
-#[test]
-fn a_container_reaches_who_asks_for_it() {
-    const CSS: &[u8] = b"div { display: block; container-type: inline-size } ::before { color: red; width: var(--w) } i { width: 10cqw }\n\
-                         u { --w: 10cqw } b::after { --o: 1cqh } @container (width > 5px) { s { top: 1px } }";
-    let html = "<!doctype html><body><p>x</p><div><i>x</i><u>x</u><b>x</b><s>x</s><p>x</p><p><q>x</q></p></div>";
-    let page = Page::parse(html);
-    let read = Reader::new(false).step(CSS, &page.store, &mut Work::new(u32::MAX));
-    let Poll::Ready(sheet) = read else {
-        unreachable!("it rests with work left");
-    };
-    let sheets = vec![Used::whole(Origin::Author, Arc::new(sheet), None)];
-    let rules = Scopes::new(Arc::new(Rules::new(&sheets, &Machine::default())));
-    let mut maker = Maker::new(&page.store, rules.document(), Environment::default());
-    let mut resolver = Resolver::new(&page.heap, &page.store);
-    let elements = page.elements();
-    let row = (&mut maker, &mut resolver);
-    styles(&page, &rules, row, &elements, u32::MAX);
-    resolver.take_told();
-    resolver.resize(elements[4], Some([Some(100.0), None]));
-    let row = (&mut maker, &mut resolver);
-    let new = styles(&page, &rules, row, &elements, u32::MAX);
-    let told = resolver.take_told().expect("few");
-    let is_told: Vec<bool> = elements.iter().map(|r| told.contains(r)).collect();
-    let is_one = |at: usize| (5..9).contains(&at);
-    assert_eq!(is_told, (0..elements.len()).map(is_one).collect::<Vec<_>>());
-    let width = |at: usize, part: usize| new[at][part].named("width").number().map(|n| n.0);
-    assert_eq!([width(5, 0), width(6, 1)], [Some(10.0); 2]);
 }
 
 /// A class that no rule asks beside its own element is followed up without a look at the rest of the page.

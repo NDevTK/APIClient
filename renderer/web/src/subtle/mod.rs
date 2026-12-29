@@ -11,7 +11,7 @@ mod curves;
 mod derives;
 mod forms;
 mod jwk;
-pub mod key;
+mod key;
 mod makes;
 mod params;
 mod rsa;

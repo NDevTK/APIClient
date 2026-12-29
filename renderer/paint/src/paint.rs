@@ -2433,8 +2433,7 @@ impl Drawing {
             }
             (Shows::Text(..), OfText::Mark(mark, text)) => {
                 let of = lists::place(*mark, faces.metrics(text), text.font.size.get());
-                // PhysicalBoxRect: a line of text begins at a whole pixel of the screen.
-                let place = [at[0] + of[0][0], at[1].round() + of[0][1]];
+                let place = [0, 1].map(|axis: usize| at[axis] + of[0][axis]);
                 if let Some(color) = color(style, "color") {
                     let shape = marks::shape(*mark, place, of[1], text.is_rtl);
                     self.put(place_in, shape, color);

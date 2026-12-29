@@ -1,12 +1,10 @@
 //! Indexed Database API 3.0 §2.7.1 Transaction lifecycle and §2.7.2 Transaction scheduling, and of §5 Algorithms those about a
 //! transaction and its requests.
 
-use super::keeping::{self, Known};
 use super::operations;
 use super::{
     Connection, Database, Mode, Request, State, StoreHandle, Transaction, error, fire, flag,
-    names_of_indexes, names_of_stores, of_value, open, queue_in, realm_of, threw, value_of,
-    without,
+    names_of_indexes, names_of_stores, of_value, open, threw, value_of, without,
 };
 use crate::event::flag as event_flag;
 use crate::member::web;
@@ -17,38 +15,18 @@ use renderer_js::machine::{A, B, Next, OWN, Step};
 use renderer_js::object::ObjectValue;
 use renderer_js::store::Store;
 
-/// How far a transaction is with who runs the page, of a database that others may have open.
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[repr(u32)]
-pub enum Lock {
-    /// Nothing is said of it: it did not come to its turn here, or upgrades, or is over.
-    None,
-    /// It waits for the transactions of other pages.
-    Asked,
-    Held,
-    /// What it changed is on its way, and then it is kept.
-    Commits,
-    Kept,
-}
-
-impl Transaction {
-    fn is_at(&self, lock: Lock) -> bool {
-        self.lock == lock as u32
-    }
-}
-
 /// Has the task that sees to the next request of a transaction wait, if there is one and none waits yet.
-fn queue(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Transaction>) {
+fn queue(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Transaction>) {
     let of = mem.edit(r);
     if of.is_started != 0 && of.is_queued == 0 && of.has_work() && !of.is_over() {
         of.is_queued = 1;
         let perform = web(interpreter.store).perform;
-        queue_in(interpreter, mem, realm_of(mem, r), perform, value_of(r));
+        tasks::queue(interpreter, mem, perform, [value_of(r)]);
     }
 }
 
 /// §5.6 "asynchronously execute a request": it is put behind the others of its transaction.
-pub fn ask(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     let of = mem.get(r).transaction;
     let requests = std::mem::take(&mut mem.edit(of).requests).push(mem, value_of(r));
     mem.edit(of).requests = requests;
@@ -77,22 +55,10 @@ pub fn start(interpreter: &mut Interpreter<'_>, mem: &mut Mem, of: Ref<Database>
         }
     }
     for r in ready {
-        // While one upgrades no other page has a connection.
-        if keeping::is_shared(mem, of) && !mem.get(r).is(Mode::Upgrade) {
-            if mem.get(r).is_at(Lock::None) {
-                keeping::locks(interpreter, mem, r);
-            }
-        } else {
-            begins(interpreter, mem, r);
-        }
+        mem.edit(r).is_started = 1;
+        queue(interpreter, mem, r);
+        rest(interpreter, mem, r);
     }
-}
-
-/// No other transaction keeps this one waiting.
-pub fn begins(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Transaction>) {
-    mem.edit(r).is_started = 1;
-    queue(interpreter, mem, r);
-    rest(interpreter, mem, r);
 }
 
 /// §2.7.1 "a transaction can no longer become active": one that rests and has nothing to do is committed, and one that is committed
@@ -109,7 +75,7 @@ pub fn rest(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Transaction
         // Nothing else is queued for it any more.
         of.is_queued = 1;
         let finish = web(interpreter.store).finish_transaction;
-        queue_in(interpreter, mem, realm_of(mem, r), finish, value_of(r));
+        tasks::queue(interpreter, mem, finish, [value_of(r)]);
     }
 }
 
@@ -257,21 +223,8 @@ fn leave(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Transaction>) 
     let live = without(mem, live, value_of(r));
     mem.edit(database).live = live;
     mem.edit(r).undo = List::default();
-    if keeping::is_shared(mem, database)
-        && (mem.get(r).is_at(Lock::Asked) || mem.get(r).is_at(Lock::Held))
-    {
-        keeping::unlocks(interpreter, mem, r);
-    }
     open::leaves(interpreter, mem, connection);
     start(interpreter, mem, database);
-}
-
-/// Whether who runs the page is to keep what the transaction did before it is told to have ended.
-fn is_to_be_kept(mem: &Mem, r: Ref<Transaction>) -> bool {
-    let of = mem.get(r);
-    let database = mem.get(of.connection).database;
-    let has_changes = of.is(Mode::Upgrade) || !of.undo.is_empty();
-    mem.get(database).known == Known::Is as u32 && has_changes && !of.is_at(Lock::Kept)
 }
 
 /// §5.4 "commit a transaction", what is done once nothing of the one in `A` waits.
@@ -281,13 +234,8 @@ pub fn finish(s: &mut Step<'_, '_>) -> Next {
     const TOLD: i32 = 1;
     let r = of_value::<Transaction>(s.at(A));
     if s.stage() == 0 {
-        if s.mem.get(r).is_over() || s.mem.get(r).is_at(Lock::Commits) {
+        if s.mem.get(r).is_over() {
             return Next::Return(Value::UNDEFINED);
-        }
-        if is_to_be_kept(s.mem, r) {
-            // This has its turn once more as that is done.
-            s.mem.edit(r).lock = Lock::Commits as u32;
-            return s.run_last(web(s.interpreter.store).keeps_commit, [value_of(r)]);
         }
         s.mem.edit(r).state = State::Finished as u32;
         if s.mem.get(r).is(Mode::Upgrade) {
@@ -313,27 +261,12 @@ fn ends_upgrade(mem: &mut Mem, r: Ref<Transaction>) {
 }
 
 /// The request that opens the database goes on without its transaction.
-fn leaves_open(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Transaction>) {
+fn leaves_open(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Transaction>) {
     if let Some(request) = mem.get(r).opens.some() {
         mem.edit(request).transaction = Ref::NONE;
         let database = mem.get(mem.get(r).connection).database;
         open::queue(interpreter, mem, database);
     }
-}
-
-/// The realm of the transaction is no more. What it has asked to be kept is; else nothing of it holds, and nobody hears of that.
-pub fn is_left(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Transaction>) {
-    let is_kept = mem.get(r).is_at(Lock::Commits) || mem.get(r).is_at(Lock::Kept);
-    while !is_kept && operations::undo(interpreter.store, mem, r) {}
-    let of = mem.edit(r);
-    of.state = if is_kept {
-        State::Finished
-    } else {
-        State::Aborted
-    } as u32;
-    (of.requests, of.next) = (List::default(), 0);
-    ends_upgrade(mem, r);
-    leave(interpreter, mem, r);
 }
 
 /// Changes that one step takes back.
@@ -420,13 +353,8 @@ pub fn make(
     scope: List<Value>,
     durability: Value,
 ) -> Ref<Transaction> {
-    let all = super::factory(interpreter, mem);
-    let number = mem.edit(all);
-    number.last += 1;
-    let number = number.last;
     let (r, of) = mem.make::<Transaction>(0);
     (of.mode, of.connection, of.scope) = (mode as u16, connection, scope);
-    of.number = number;
     (of.durability, of.error) = (durability, Value::NULL);
     let home = renderer_idl::Home::IDBTransaction;
     let object = crate::platform::make(interpreter, mem, home, value_of(r));

@@ -496,11 +496,7 @@ impl Source for Sized<'_> {
             None if states.is_input(element, &["color"]) => {
                 fields::swatch(&states.input_value(element))
             }
-            None if suggestions::may_take(states, element) => {
-                let is_one = suggestions::takes(states, element);
-                self.styled.has_arrow(element, is_one);
-                if is_one { fields::arrow() } else { Vec::new() }
-            }
+            None if suggestions::takes(states, element) => fields::arrow(),
             None => Vec::new(),
         }
     }
@@ -670,10 +666,13 @@ fn made_ready(s: &mut Step<'_, '_>, until: Until) -> Result<Arc<Styled>, Next> {
     if !styled.boxes.is_done() && fonts::follow(s.interpreter, s.mem, styled.rules()) {
         styled = sheets::styled(s.interpreter, s.mem);
     }
-    if let Some(changes) = Changes::come(s.mem, document, true) {
+    let count = Changes::count(s.mem, document);
+    let changes = u64::from(count.wrapping_sub(node::laid(s.mem, document)));
+    if changes != 0 {
+        node::set_laid(s.mem, document, count);
         pointed::is_laid(s.mem, document);
         s.work
-            .charge(u64::from(changes) * CHANGE + nodes(s.mem, document) * NODE);
+            .charge(changes * CHANGE + nodes(s.mem, document) * NODE);
     }
     if styled.boxes.took_examples() {
         sheets::forget(s.mem);

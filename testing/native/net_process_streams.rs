@@ -1,8 +1,7 @@
 //! Replies whose bodies the zone wants as they come, through the sealed network process over loopback: the head is there before the
 //! body, each piece as the server sends it, decoded; what the zone does not take holds the server up; one that is given up has its
-//! connection closed, or kept where little is left of it, and its request leaves where it had its connection by then; and a body that
-//! is cut says so behind its bytes. Any number that a server writes for its status is one, of which the zone has the low 16 bits, as a
-//! page has in Chrome 159.
+//! connection closed, or kept where little is left of it; and a body that is cut says so behind its bytes. Any number that a server writes
+//! for its status is one, of which the zone has the low 16 bits, as a page has in Chrome 159.
 //!
 //!   cargo test -p apiclient-net-process --test net_process_streams
 
@@ -212,30 +211,6 @@ fn main() {
         assert_eq!(zone.next(id, LONG), Some(FromStream::Ended(Ok(0))));
     }
     serves.join().expect("each was answered");
-
-    // One that is given up as soon as it was asked has its connection there, so its request leaves, and then the connection closes. The
-    // two messages come together at some times and not at others.
-    for _ in 0..10 {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
-        let server = listener.try_clone().expect("a listener");
-        let serves = std::thread::spawn(move || {
-            let mut connection = server.accept().expect("a connection").0;
-            let long = connection.set_read_timeout(Some(LONG));
-            long.expect("a time to wait");
-            asked(&mut connection);
-            let reply = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
-            connection.write_all(reply).expect("the reply");
-            asked(&mut connection);
-            assert_eq!(connection.read(&mut [0]).unwrap_or(0), 0);
-        });
-        let id = zone.issue(&listener);
-        zone.head(id);
-        assert_eq!(zone.next(id, LONG), Some(FromStream::Ended(Ok(0))));
-        let id = zone.issue(&listener);
-        zone.net.cancel(id);
-        assert_eq!(zone.next(id, Duration::from_millis(5)), None);
-        serves.join().expect("the request came");
-    }
 
     // One without an end holds its server up while nobody takes it, and its connection closes as it is given up.
     let server = listener.try_clone().expect("a listener");

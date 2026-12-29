@@ -232,12 +232,11 @@ fn a_larger_page_is_drawn_as_in_chrome() {
         ("front", 0, 76),
         ("gauges", 28, 0),
         ("layers", 0, 0),
-        ("listed", 14, 0),
+        ("listed", 14, 360),
         ("made-faces", 7, 2498),
         ("parts", 14, 40),
         ("schemes", 5, 42),
         ("selected", 1, 32),
-        ("suggested", 14, 0),
     ];
     let mut others = String::new();
     for (name, most, count) in all {
@@ -661,8 +660,6 @@ fn what_is_composed_has_a_line_below_it() {
 fn a_field_with_suggestions_has_its_arrow() {
     let markup = include_str!("pictures/listed.html");
     check(markup, include_str!("pictures/listed.txt"), 14);
-    let markup = include_str!("pictures/suggested.html");
-    check(markup, include_str!("pictures/suggested.txt"), 14);
 }
 
 /// The lines of a tile's pixels that show something else than those of another, by their edges, and the first colour.
