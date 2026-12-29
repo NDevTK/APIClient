@@ -234,8 +234,8 @@ impl Edge {
         };
         for i in [0, 1] {
             let [a, b, c, d] = p.map(|p| i64::from(p[i]));
-            let linear = 3 * (b - a) << up;
-            let square = 3 * (a - 2 * b + c) << up;
+            let linear = (3 * (b - a)) << up;
+            let square = (3 * (a - 2 * b + c)) << up;
             let cube = (d + 3 * (b - c) - a) << up;
             let third = (3 * cube) >> (shift - 1);
             let first = linear + (square >> shift) + (cube >> (2 * shift));
