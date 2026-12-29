@@ -49,6 +49,7 @@ use crate::document_place::DocumentPlace;
 use crate::embedder_policy;
 use crate::fetch_timing::FetchTiming;
 use crate::grant_store::GrantStore;
+use crate::opener_policy::{self, SentOn};
 use crate::site::Site;
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_origin_header, request_referrer};
 use cookie_jar::{Host, Jar, Partition, Place, Retrieval, Source, Uri};
@@ -183,7 +184,7 @@ pub struct Response {
     pub status: u16,
     pub status_text: Vec<u8>,
     pub headers: Vec<Header>,
-    pub url_list: Vec<String>,
+    pub url_list: Box<[String]>,
     pub body: Vec<u8>,
     /// The send whose reply it is, where the request says that it `streams`: the body comes as NetProcess::take_stream_events tells it, and
     /// `body` is empty.
@@ -194,6 +195,8 @@ pub struct Response {
     pub referrer: Option<String>,
     /// Those of the request's guards that an address behind a redirect did not match.
     pub violates: Box<[u32]>,
+    /// Those of the URL list before the last, each with what its response stated for a navigation.
+    pub sent_on: Box<[SentOn]>,
     /// The request that it answers had a body, which a redirect may have taken from it.
     pub is_posted: bool,
     /// Whether the request had what one of another site's page has not and the server may have answered by: a cookie of SameSite=Strict, or
@@ -808,6 +811,8 @@ struct Fetch {
     stream: Option<u64>,
     /// See `Response::violates`.
     violates: Vec<u32>,
+    /// See `Response::sent_on`.
+    sent_on: Vec<SentOn>,
     /// A request of it had a cookie that one of another site's page has not.
     has_strict_cookies: bool,
     timing: Box<FetchTiming>,
@@ -876,6 +881,7 @@ impl Fetch {
             hop: None,
             stream: None,
             violates: Vec::new(),
+            sent_on: Vec::new(),
             has_strict_cookies: false,
             timing: FetchTiming::now(),
             r,
@@ -2751,6 +2757,7 @@ impl ZoneFetch {
                     computed_type: String::new(),
                     referrer: None,
                     violates: Box::default(),
+                    sent_on: Box::default(),
                     timing: f.timing.clone(),
                     length: 0,
                 });
@@ -2801,6 +2808,14 @@ impl ZoneFetch {
                 if let Some(policy) = stated_policy(&reply.headers) {
                     f.policy = policy;
                 }
+                let origin = origin_of_url(current);
+                f.sent_on.push(SentOn {
+                    policy: match f.r.destination {
+                        Destination::Document => opener_policy::stated(&reply.headers, &origin),
+                        _ => opener_policy::Policy::UnsafeNone,
+                    },
+                    origin,
+                });
                 let target = next.to_string();
                 f.url_list.push(next);
                 f.timing.redirects();
@@ -2915,6 +2930,7 @@ impl ZoneFetch {
             computed_type,
             referrer: h.referer,
             violates: std::mem::take(&mut f.violates).into(),
+            sent_on: std::mem::take(&mut f.sent_on).into(),
             timing: f.timing.clone(),
             length,
         }))
@@ -3063,6 +3079,7 @@ pub(crate) mod tests {
             has_strict_cookies: false,
             stream: None,
             violates: Vec::new(),
+            sent_on: Vec::new(),
             timing: FetchTiming::now(),
             r,
         };
@@ -3076,13 +3093,14 @@ pub(crate) mod tests {
                 headers: Vec::new(),
                 is_posted: false,
                 is_for_own_site: false,
-                url_list: vec!["https://a.test/".to_owned()],
+                url_list: ["https://a.test/".to_owned()].into(),
                 body: Vec::new(),
                 stream: None,
                 tainting: "basic",
                 computed_type: String::new(),
                 referrer: None,
                 violates: Box::default(),
+                sent_on: Box::default(),
                 timing: FetchTiming::now(),
                 length: 0,
             },
