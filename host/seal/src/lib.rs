@@ -7,6 +7,8 @@
 //! Residual. Not covered: a whole file that is put back as it was earlier, and records that are cut off at the end, which look like a crash. The next
 //! diff builds: a count that the system keeps beside the key. Absence shows as: a login of last week is there again, and nothing says so.
 
+pub mod profile_files;
+
 use std::fs::File;
 use std::io::{Error, ErrorKind, Read as _};
 use std::path::Path;
@@ -25,7 +27,7 @@ use crypto::mem::openssl_cleanse;
 type Own = [u8; 16];
 const TAG: usize = 16;
 /// Of a record beside its text.
-const MORE: usize = 4 + size_of::<Own>() + TAG;
+pub const MORE: usize = 4 + size_of::<Own>() + TAG;
 
 /// Where the next record of a file goes.
 #[derive(Clone, Debug, PartialEq, Eq)]

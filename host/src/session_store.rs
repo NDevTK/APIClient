@@ -1,6 +1,6 @@
 //! The tabs of the windows with the addresses that each has been at, as Chromium's SessionService keeps them: so that the ones of the last
 //! session are there again, by the person's key or by `--restore-last-session`. The profile has two files, that of this session and that of the
-//! one before, each written over by rename.
+//! one before (apiclient_seal::profile_files).
 //!
 //! Residual. Not covered: the forms and the session storage of the entries. The next diff builds: both beside the state of an entry, the form with
 //! the question that a reload of it asks. Absence shows as: a restored page that came of a form, and asks its server for the address alone.
@@ -8,8 +8,11 @@
 //! Residual. Not covered: where each window stood and how large it was. The next diff builds: `messages::Display` of a window beside its tabs.
 //! Absence shows as: windows of the last session that stand where the system puts them.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
+
+use apiclient_sandbox::os_crypt::{Keys, NoKey};
+use apiclient_seal::profile_files::{Standing, StoreFile, With};
 
 const MAGIC: &str = "apiclient-session/3";
 
@@ -99,16 +102,14 @@ fn written(windows: &[Window]) -> String {
 }
 
 /// The windows of such a file, or none where it is another.
-fn read(text: &str) -> Vec<Window> {
-    let Some(mut all) = parts(text) else {
-        return Vec::new();
-    };
+fn read(text: &str) -> Option<Vec<Window>> {
+    let mut all = parts(text)?;
     for window in &mut all {
         window.tabs.retain(|tab| tab.current < tab.entries.len());
         window.active = window.active.min(window.tabs.len().saturating_sub(1));
     }
     all.retain(|window| !window.tabs.is_empty());
-    all
+    Some(all)
 }
 
 impl Window {
@@ -193,7 +194,8 @@ fn parts(text: &str) -> Option<Vec<Window>> {
 }
 
 pub struct SessionStore {
-    path: PathBuf,
+    file: StoreFile,
+    last_file: StoreFile,
     last: Vec<Window>,
     /// What the file has, and when it is to be written.
     written: Vec<Window>,
@@ -201,20 +203,27 @@ pub struct SessionStore {
 }
 
 impl SessionStore {
-    /// The file of this session at `path`, which the profile names, and that of the one before beside it. What this host did not write says
-    /// nothing of a session.
-    pub fn at(path: &Path) -> SessionStore {
-        let last = path.with_extension("last");
-        match std::fs::rename(path, &last) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                panic!("{} cannot be kept: {e}", path.display())
-            }
-            _ => {}
+    /// The file of this session at `path`, which need not exist yet, and that of the one before beside it. Where one of the two does not open the
+    /// other is not written either: each session puts the first in the place of the second.
+    pub fn at(path: PathBuf, with: With<'_>) -> SessionStore {
+        let before = path.with_extension("last");
+        let (mut file, of) = StoreFile::open(path, with, read);
+        let (mut last_file, last) = StoreFile::open(before, with, read);
+        if [&file, &last_file]
+            .map(StoreFile::standing)
+            .contains(&Standing::Unopened)
+        {
+            file.stays();
+            last_file.stays();
         }
-        let text = std::fs::read_to_string(&last);
+        if let Some(windows) = &of {
+            last_file.is(written(windows));
+            file.goes();
+        }
         SessionStore {
-            path: path.to_owned(),
-            last: text.map_or(Vec::new(), |text| read(&text)),
+            file,
+            last_file,
+            last: of.or(last).unwrap_or_default(),
             written: Vec::new(),
             due: None,
         }
@@ -225,15 +234,18 @@ impl SessionStore {
         std::mem::take(&mut self.last)
     }
 
-    /// Nothing is left of the session before.
-    pub fn forgets_last(&mut self) {
+    /// Nothing is left of the session before, nor of what did not open.
+    pub fn forgets_last(&mut self, keys: &Result<Keys, NoKey>) {
         self.last = Vec::new();
-        match std::fs::remove_file(self.path.with_extension("last")) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                panic!("{} cannot be removed: {e}", self.path.display())
-            }
-            _ => {}
+        if self.file.standing() != Standing::Kept {
+            self.file.clears(keys);
+            self.written = Vec::new();
         }
+        self.last_file.clears(keys);
+    }
+
+    pub fn standing(&self) -> Standing {
+        self.file.standing()
     }
 
     /// Something of a window is another.
@@ -251,10 +263,7 @@ impl SessionStore {
         let Some(windows) = windows.filter(|of| *of != self.written) else {
             return;
         };
-        let new = self.path.with_extension("new");
-        std::fs::write(&new, written(&windows))
-            .and_then(|()| std::fs::rename(&new, &self.path))
-            .unwrap_or_else(|e| panic!("{} cannot be written: {e}", self.path.display()));
+        self.file.is(written(&windows));
         self.written = windows;
     }
 }
@@ -262,6 +271,7 @@ impl SessionStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_sessions::Sessions;
 
     #[test]
     fn a_tab_has_only_so_much_kept() {
@@ -285,7 +295,7 @@ mod tests {
 
     #[test]
     fn the_windows_are_there_in_the_next_session() {
-        let path = std::env::temp_dir().join(format!("session-{}", std::process::id()));
+        let mut sessions = Sessions::new("session");
         let entry = |address: &str, title: &str, state: &[u8]| Entry {
             address: address.to_owned(),
             title: title.to_owned(),
@@ -315,15 +325,32 @@ mod tests {
             window(vec![first.clone(), first.clone()], 1),
             window(vec![first], 0),
         ];
-        assert_eq!(SessionStore::at(&path).take_last(), []);
-        SessionStore::at(&path).writes(Some(all.clone()));
-        let mut next = SessionStore::at(&path);
+        assert_eq!(sessions.next(SessionStore::at).take_last(), []);
+        sessions.next(SessionStore::at).writes(Some(all.clone()));
+        let mut next = sessions.next(SessionStore::at);
         assert_eq!(next.take_last(), all);
         assert_eq!(next.take_last(), []);
         // One that never wrote leaves the one before it.
-        assert_eq!(SessionStore::at(&path).take_last(), all);
-        std::fs::write(&path, "another").expect("a file");
-        assert_eq!(SessionStore::at(&path).take_last(), []);
-        std::fs::remove_file(path.with_extension("last")).expect("it was written");
+        assert_eq!(sessions.next(SessionStore::at).take_last(), all);
+        // By another key neither opens, and both stay.
+        let keys = sessions.has_keys(Ok(Keys::of_session()));
+        let mut other = sessions.next(SessionStore::at);
+        assert_eq!(
+            (other.take_last(), other.standing()),
+            (Vec::new(), Standing::Unopened)
+        );
+        other.writes(Some(all[1..].to_vec()));
+        let other = sessions.has_keys(keys);
+        let mut own = sessions.next(SessionStore::at);
+        assert_eq!(
+            (own.take_last(), own.standing()),
+            (all.clone(), Standing::Kept)
+        );
+        let _own = sessions.has_keys(other);
+        let mut anew = sessions.next(SessionStore::at);
+        anew.forgets_last(&Ok(Keys::of_session()));
+        assert_eq!(anew.standing(), Standing::Kept);
+        sessions.ends();
+        assert!(!sessions.file().with_extension("last").exists());
     }
 }

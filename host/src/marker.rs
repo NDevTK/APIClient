@@ -8,8 +8,10 @@
 //! marker that its address has.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
+use apiclient_sandbox::os_crypt::{Keys, NoKey};
+use apiclient_seal::profile_files::{Standing, StoreFile, With};
 use raster::path::{Area, Rect};
 
 use crate::lettering::Sheet;
@@ -68,22 +70,15 @@ impl Marker {
 
 const MAGIC: &str = "apiclient-markers/1";
 
-/// Those of the profile, in one file, a line for each, written over by rename so a crash leaves the old ones or the new ones.
+/// Those of the profile, in one file (apiclient_seal::profile_files), a line for each.
 pub struct MarkerStore {
-    path: PathBuf,
+    file: StoreFile,
     all: BTreeMap<PermittedOrigin, Marker>,
 }
 
 impl MarkerStore {
-    /// Those kept at `path`, which need not exist yet. A file that this host did not write in this format is a corrupt profile, which the host
-    /// refuses to start on.
-    pub fn at(path: &Path) -> MarkerStore {
-        let text = match std::fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => format!("{MAGIC}\n"),
-            Err(e) => panic!("{} cannot be read: {e}", path.display()),
-        };
-        let mut lines = text.lines();
+    /// Those kept at `path`, which need not exist yet.
+    pub fn at(path: PathBuf, with: With<'_>) -> MarkerStore {
         let one = |line: &str| {
             let fields: Vec<&str> = line.split('\t').collect();
             let [origin, colour, text] = fields[..] else {
@@ -93,13 +88,30 @@ impl MarkerStore {
             let marker = Marker::new(text, Colour(colour)).filter(|of| of.text == text)?;
             Some((PermittedOrigin::read(origin)?, marker))
         };
-        let is_own = lines.next() == Some(MAGIC);
-        let all: Option<BTreeMap<_, _>> = lines.map(one).collect();
-        let all = all.filter(|_| is_own);
+        let reads = |text: &str| {
+            let mut lines = text.lines();
+            lines.next().filter(|first| *first == MAGIC)?;
+            lines.map(one).collect::<Option<_>>()
+        };
+        let (file, all) = StoreFile::open(path, with, reads);
         MarkerStore {
-            path: path.to_owned(),
-            all: all.unwrap_or_else(|| panic!("{} holds no markers of this host", path.display())),
+            file,
+            all: all.unwrap_or_default(),
         }
+    }
+
+    pub fn all(&self) -> impl Iterator<Item = (&PermittedOrigin, &Marker)> {
+        self.all.iter()
+    }
+
+    /// No origin has one any more.
+    pub fn clears(&mut self, keys: &Result<Keys, NoKey>) {
+        self.all.clear();
+        self.file.clears(keys);
+    }
+
+    pub fn standing(&self) -> Standing {
+        self.file.standing()
     }
 
     pub fn of(&self, origin: &PermittedOrigin) -> Option<&Marker> {
@@ -107,7 +119,7 @@ impl MarkerStore {
     }
 
     /// The person has written this for an origin, or nothing, by which it has none any more.
-    fn marks(&mut self, origin: PermittedOrigin, marker: Option<Marker>) {
+    pub fn marks(&mut self, origin: PermittedOrigin, marker: Option<Marker>) {
         let is_same = self.all.get(&origin) == marker.as_ref();
         match marker {
             Some(marker) => _ = self.all.insert(origin, marker),
@@ -124,10 +136,7 @@ impl MarkerStore {
             let (colour, ..) = COLOURS[of.colour.0];
             text += &format!("{origin}\t{colour}\t{}\n", of.text);
         }
-        let beside = self.path.with_extension("new");
-        std::fs::write(&beside, text)
-            .and_then(|()| std::fs::rename(&beside, &self.path))
-            .unwrap_or_else(|e| panic!("{} cannot be written: {e}", self.path.display()));
+        self.file.is(text);
     }
 }
 
@@ -261,6 +270,7 @@ fn holds(area: &Rect, (x, y): (f64, f64)) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_sessions::Sessions;
 
     fn origin(text: &str) -> PermittedOrigin {
         PermittedOrigin::read(text).expect("an origin")
@@ -268,9 +278,8 @@ mod tests {
 
     #[test]
     fn what_was_written_is_there_again_for_that_origin_alone() {
-        let path = std::env::temp_dir().join(format!("markers-{}", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        let mut store = MarkerStore::at(&path);
+        let mut sessions = Sessions::new("markers");
+        let mut store = sessions.next(MarkerStore::at);
         let own = origin("https://a.test");
         let write = |store: &mut MarkerStore, text: &str| {
             let mut of = Marking::of(store, own.clone());
@@ -279,7 +288,7 @@ mod tests {
             of.ends(store);
         };
         write(&mut store, " my\tbank \u{202E}1\n");
-        let store_again = MarkerStore::at(&path);
+        let mut store_again = sessions.next(MarkerStore::at);
         let marker = Marker {
             text: "my bank \u{202E}1".to_owned(),
             colour: Colour(3),
@@ -289,8 +298,7 @@ mod tests {
             assert_eq!(store_again.of(&origin(other)), None, "{other}");
         }
         assert_eq!(Marking::of(&store_again, own.clone()).colour, Colour(3));
-        write(&mut store, " \u{0}");
-        assert_eq!(MarkerStore::at(&path).of(&own), None);
-        std::fs::remove_file(&path).expect("it is ours");
+        write(&mut store_again, " \u{0}");
+        assert_eq!(sessions.next(MarkerStore::at).of(&own), None);
     }
 }

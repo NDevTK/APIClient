@@ -40,6 +40,7 @@ pub mod devices;
 mod dialog;
 mod direction;
 pub mod document;
+mod drag;
 pub mod editing;
 pub mod element;
 pub mod encoding;
@@ -261,6 +262,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<security_policy::Container>(),
     Kind::of::<simple_dialog::Dialog>(),
     Kind::of::<editing::clipboard_promise::Leave>(),
+    Kind::of::<drag::Drag>(),
     Kind::of::<storage::Area>(),
     Kind::of::<streams::readable::Readable>(),
     Kind::of::<streams::readable::Reader>(),

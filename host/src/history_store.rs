@@ -1,12 +1,14 @@
 //! The pages that the person visited, which the address bar proposes and the list of them shows: Chromium's HistoryBackend. The profile keeps
-//! them in one file that grows by a line for each visit, and is written anew without what is of no use any more. Nothing of it leaves the machine,
+//! them in one file (apiclient_seal::profile_files) that grows by a line for each visit, and is written anew without what is of no use any more. Nothing of it leaves the machine,
 //! and no renderer is told of it. How much a page may have it keep is in `Budget`.
 
 use std::collections::BTreeMap;
-use std::fs::{File, OpenOptions};
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
+
+use apiclient_sandbox::os_crypt::{Keys, NoKey};
+use apiclient_seal::MORE;
+use apiclient_seal::profile_files::{Standing, StoreFile, With};
 
 const MAGIC: &str = "apiclient-history/1";
 
@@ -92,10 +94,8 @@ impl Page {
 }
 
 pub struct HistoryStore {
-    path: PathBuf,
-    all: BTreeMap<String, Page>,
-    /// The end of the file, once something was added to it.
-    file: Option<File>,
+    file: StoreFile,
+    all: Pages,
     /// How many bytes that has, and with how many it is written anew.
     size: u64,
     most: u64,
@@ -136,57 +136,66 @@ impl Line<'_> {
     }
 }
 
-impl HistoryStore {
-    /// That kept at `path`, a file the profile names; it need not exist yet. One that this host did not write in this format is a corrupt
-    /// profile, which the host refuses to start on, but for its last line, which a crash may have cut off.
-    pub fn at(path: &Path, now: u64) -> HistoryStore {
-        let text = match std::fs::read(path) {
-            Ok(text) => String::from_utf8_lossy(&text).into_owned(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => format!("{MAGIC}\n"),
-            Err(e) => panic!("{} cannot be read: {e}", path.display()),
-        };
-        let mut store = HistoryStore {
-            path: path.to_owned(),
-            all: BTreeMap::new(),
-            file: None,
-            size: text.len() as u64,
-            most: ROOM.max(2 * text.len() as u64),
-        };
-        let whole = text.rsplit_once('\n').map_or("", |(whole, _)| whole);
-        let mut lines = whole.lines();
-        let is_own = lines.next() == Some(MAGIC);
-        let first = now.saturating_sub(KEPT);
-        let mut count = 0;
-        for line in lines.filter(|_| is_own) {
-            let line = Line::read(line);
-            let line =
-                line.unwrap_or_else(|| panic!("{} holds a line of no history", path.display()));
-            count += 1;
-            store.takes(&line, first);
+type Pages = BTreeMap<String, Page>;
+
+fn takes(all: &mut Pages, line: &Line<'_>, first: u64) {
+    match line {
+        Line::Visit(time, ..) if *time < first => {}
+        Line::Visit(time, is_typed, address) => {
+            let page = all.entry((*address).to_owned()).or_default();
+            page.visits.push((*time, *is_typed));
         }
-        assert!(is_own, "{} holds no history of this host", path.display());
-        store.all.retain(|_, page| !page.visits.is_empty());
-        let kept: usize = store.all.values().map(|page| page.visits.len() + 1).sum();
-        // Each time a little less than half of it is of no use any more.
-        if count > 2 * kept || text.len() > whole.len() + 1 {
+        Line::Title(address, title) => {
+            if let Some(page) = all.get_mut(*address) {
+                (*title).clone_into(&mut page.title);
+            }
+        }
+        Line::Gone(address) => _ = all.remove(*address),
+    }
+}
+
+/// The pages of a text, how long that is, and whether it has much that is of no use any more. A last line without its end was cut off.
+fn read(text: &str, first: u64) -> Option<(Pages, u64, bool)> {
+    let whole = text.rsplit_once('\n').map_or("", |(whole, _)| whole);
+    let mut lines = whole.lines();
+    lines.next().filter(|line| *line == MAGIC)?;
+    let (mut all, mut count) = (Pages::new(), 0);
+    for line in lines {
+        takes(&mut all, &Line::read(line)?, first);
+        count += 1;
+    }
+    all.retain(|_, page| !page.visits.is_empty());
+    let kept: usize = all.values().map(|page| page.visits.len() + 1).sum();
+    let is_long = count > 2 * kept || text.len() > whole.len() + 1;
+    Some((all, text.len() as u64, is_long))
+}
+
+impl HistoryStore {
+    /// That kept at `path`, which need not exist yet.
+    pub fn at(path: PathBuf, with: With<'_>, now: u64) -> HistoryStore {
+        let first = now.saturating_sub(KEPT);
+        let (file, found) = StoreFile::open(path, with, |text| read(text, first));
+        let (all, size, is_long) = found.unwrap_or_default();
+        let mut store = HistoryStore {
+            file,
+            all,
+            size,
+            most: ROOM.max(2 * size),
+        };
+        if is_long {
             store.writes_anew();
         }
         store
     }
 
-    fn takes(&mut self, line: &Line<'_>, first: u64) {
-        match line {
-            Line::Visit(time, ..) if *time < first => {}
-            Line::Visit(time, is_typed, address) => {
-                let page = self.all.entry((*address).to_owned()).or_default();
-                page.visits.push((*time, *is_typed));
-            }
-            Line::Title(address, title) => {
-                if let Some(page) = self.all.get_mut(*address) {
-                    (*title).clone_into(&mut page.title);
-                }
-            }
-            Line::Gone(address) => _ = self.all.remove(*address),
+    /// One that has nothing and keeps nothing.
+    #[cfg(test)]
+    pub fn none() -> HistoryStore {
+        HistoryStore {
+            file: StoreFile::nowhere(),
+            all: Pages::new(),
+            size: 0,
+            most: 0,
         }
     }
 
@@ -200,31 +209,19 @@ impl HistoryStore {
         }
         self.size = text.len() as u64;
         self.most = ROOM.max(2 * self.size);
-        let new = self.path.with_extension("new");
-        std::fs::write(&new, text)
-            .and_then(|()| std::fs::rename(&new, &self.path))
-            .unwrap_or_else(|e| panic!("{} cannot be written: {e}", self.path.display()));
-        self.file = None;
+        self.file.is(text);
     }
 
     fn adds(&mut self, line: &Line<'_>) {
-        self.takes(line, 0);
-        if self.size > self.most {
+        takes(&mut self.all, line, 0);
+        // The first line stands in a file that was written whole, and one that the disk did not take is written so again.
+        if self.size == 0 || self.size > self.most || self.file.standing() == Standing::Failing {
             return self.writes_anew();
         }
         let mut text = String::new();
-        if !self.path.exists() {
-            text = format!("{MAGIC}\n");
-        }
         line.write(&mut text);
-        self.size += text.len() as u64;
-        let path = &self.path;
-        let file = self.file.get_or_insert_with(|| {
-            let file = OpenOptions::new().append(true).create(true).open(path);
-            file.unwrap_or_else(|e| panic!("{} cannot be opened: {e}", path.display()))
-        });
-        file.write_all(text.as_bytes())
-            .unwrap_or_else(|e| panic!("{} cannot be written: {e}", path.display()));
+        self.size += (text.len() + MORE) as u64;
+        self.file.adds(text);
     }
 
     /// The person came to a page. HistoryTabHelper and CanAddURLToHistory: only what they can ask a server for once more is kept, and one that
@@ -261,9 +258,14 @@ impl HistoryStore {
     }
 
     /// Nothing of any page is kept.
-    pub fn clears(&mut self) {
+    pub fn clears(&mut self, keys: &Result<Keys, NoKey>) {
         self.all.clear();
-        self.writes_anew();
+        self.size = 0;
+        self.file.clears(keys);
+    }
+
+    pub fn standing(&self) -> Standing {
+        self.file.standing()
     }
 
     pub fn pages(&self) -> impl Iterator<Item = (&str, &Page)> {
@@ -274,6 +276,7 @@ impl HistoryStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_sessions::Sessions;
 
     #[test]
     fn a_page_has_only_so_much_kept() {
@@ -296,8 +299,8 @@ mod tests {
 
     #[test]
     fn the_file_is_written_anew_while_it_grows() {
-        let path = std::env::temp_dir().join(format!("history-anew-{}", std::process::id()));
-        let mut store = HistoryStore::at(&path, 0);
+        let mut sessions = Sessions::new("history-anew");
+        let mut store = sessions.next(|path, with| HistoryStore::at(path, with, 0));
         store.visits("https://a.test/", true, 5);
         store.visits(
             &format!("https://a.test/{}", "a".repeat(LONGEST_ADDRESS)),
@@ -307,26 +310,26 @@ mod tests {
         for i in 0..2000 {
             store.is_titled("https://a.test/", &format!("{i}{}", "x".repeat(1000)));
         }
-        let size = std::fs::metadata(&path).expect("it was written").len();
-        assert!(size <= ROOM + 2000, "{size}");
-        let again = HistoryStore::at(&path, 6);
+        sessions.ends();
+        let size = std::fs::metadata(sessions.file()).expect("it was written");
+        assert!(size.len() <= ROOM + 2000, "{size:?}");
+        let again = sessions.next(|path, with| HistoryStore::at(path, with, 6));
         assert!(again.pages().eq(store.pages()));
         assert_eq!(again.pages().count(), 1);
-        std::fs::remove_file(&path).expect("it was written");
     }
 
     #[test]
     fn what_was_visited_is_there_again() {
-        let path = std::env::temp_dir().join(format!("history-{}", std::process::id()));
+        let mut sessions = Sessions::new("history");
         let day = 24 * 60 * 60;
-        let mut store = HistoryStore::at(&path, 0);
+        let mut store = sessions.next(|path, with| HistoryStore::at(path, with, 0));
         store.visits("https://a.test/", true, 5);
         store.visits("https://a.test/", false, 80 * day);
         store.is_titled("https://a.test/", "one\ttwo ");
         store.visits("https://b.test/", false, 6);
         store.visits("https://c.test/", false, 81 * day);
         store.forgets("https://c.test/");
-        store.clears();
+        store.clears(&Ok(Keys::of_session()));
         store.visits("https://a.test/", true, 5);
         store.visits("https://a.test/", false, 80 * day);
         store.is_titled("https://a.test/", "one\ttwo ");
@@ -343,20 +346,28 @@ mod tests {
             80 * day
         );
         assert_eq!(seen(&store), [&a[..], "https://b.test/ \"\" [(6, false)]"]);
-        assert_eq!(seen(&HistoryStore::at(&path, 80 * day)), seen(&store));
-        // What is old goes, and the line that a crash cut off.
-        let mut text = std::fs::read(&path).expect("it was written");
-        text.extend(b"visit\t99");
-        std::fs::write(&path, text).expect("the same file");
-        let later = seen(&HistoryStore::at(&path, 91 * day));
-        assert_eq!(
-            later,
-            [format!(
-                "https://a.test/ \"one two\" [({}, false)]",
-                80 * day
-            )]
-        );
-        assert_eq!(seen(&HistoryStore::at(&path, 91 * day)), later);
-        std::fs::remove_file(&path).expect("it was written");
+        let mut at = |now| seen(&sessions.next(|path, with| HistoryStore::at(path, with, now)));
+        assert_eq!(at(80 * day), seen(&store));
+        // What is old goes.
+        let last = format!("https://a.test/ \"one two\" [({}, false)]", 80 * day);
+        for _ in 0..2 {
+            assert_eq!(at(91 * day), [&last[..]]);
+        }
+    }
+
+    #[test]
+    fn the_open_file_of_a_version_before_is_taken_as_it_is() {
+        let mut sessions = Sessions::new("history-before");
+        let text = format!("{MAGIC}\nvisit\t5\thttps://a.test/\nvisit\t99");
+        std::fs::write(sessions.file(), text).expect("a file");
+        for _ in 0..2 {
+            let mut store = sessions.next(|path, with| HistoryStore::at(path, with, 6));
+            let all: Vec<_> = store.pages().map(|(address, _)| address).collect();
+            assert_eq!(all, ["https://a.test/"]);
+            store.visits("https://a.test/", false, 6);
+        }
+        sessions.ends();
+        let bytes = std::fs::read(sessions.file()).expect("it was written");
+        assert!(!bytes.windows(6).any(|of| of == b"a.test"));
     }
 }

@@ -706,7 +706,7 @@ this list in the commit that brings it back.
 | What the person had | Its file there | Comes back with |
 |---|---|---|
 | The page for a load that failed as a document of its own (its words stand in the page's area) | `error_page.rs` | a renderer for the zone's own documents |
-| Drags in a page, the text of an input method, and a page's own image as the pointer | `page_cursor.rs` | input and `Took` |
+| A page's own image as the pointer | `page_cursor.rs` | input and `Took` |
 | X11's selection, that the middle button pastes | `clipboard_access.rs` | the window's part for each |
 | The scroll place of an entry whose document loads again, windows that a page opens | `session.rs`, `navigation_controller.rs` | input and navigation |
 | "Leave site?" and a page's last requests as it ends | `confirmation.rs`, `quit_watch.rs` | leaving a page |
