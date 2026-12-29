@@ -105,8 +105,7 @@ pub(crate) struct Rank {
     pub turns: u32,
     /// When it was put here first.
     came: Option<u64>,
-    /// It is in what the page does at an act of others, or in the making of what is derived from its world: when that began, and how many
-    /// turns it had.
+    /// It is in what the page does at an act of others: when that began, and how many turns it had.
     pub goes_on: bool,
     began: Option<u64>,
     acted: u32,
@@ -820,12 +819,6 @@ impl Queue {
         self.sides.contains_key(&question)
     }
 
-    pub fn says(&self) -> String {
-        let mut n = [0; 5];
-        for item in self.lanes.values().flat_map(|lane| lane.waiting.values()) { n[match item { Item::World(_) => 0, Item::Side(_) => 1, Item::Seek(_) => 2, Item::Attack(_) => 3, _ => 4 }] += 1; }
-        format!("{n:?} of paths, sides, searches, attacks, gone; {} opened", OPENED.get())
-    }
-
     /// Lets the worlds go of those that wait, those first that have their turn last, until there is room.
     pub fn let_go(&mut self, mut has_room: impl FnMut() -> bool) -> bool {
         // Each lane has its share of the work, so the last of the longest waits longest.
@@ -856,5 +849,3 @@ impl Queue {
             })
     }
 }
-
-thread_local! { pub(crate) static OPENED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
