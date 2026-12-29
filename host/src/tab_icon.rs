@@ -17,6 +17,7 @@ use fetch_metadata::{Destination, Mode};
 use url::Url;
 
 use crate::fetch::{DocumentRecord, FetchRequest, Outcome};
+use crate::site;
 
 #[derive(Default)]
 pub struct TabIcon {
@@ -43,6 +44,11 @@ impl TabIcon {
     pub fn loaded(&mut self) -> Option<String> {
         self.is_loaded = true;
         self.due()
+    }
+
+    /// The site of this host locks.
+    pub fn forgets(&mut self, host: &str) {
+        self.gone.retain(|address| !site::is_at(address, host));
     }
 
     fn due(&mut self) -> Option<String> {
