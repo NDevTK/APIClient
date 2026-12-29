@@ -50,10 +50,5 @@ harness = false
 name = "idle_renderer"
 path = "../testing/native/idle_renderer.rs"
 
-# What keeps all that a visit hears and runs it again, for testing/heard.mjs.
-[[example]]
-name = "heard_renderer"
-path = "../testing/native/heard_renderer.rs"
-
 [lints.rust]
 unsafe_code = "forbid"
