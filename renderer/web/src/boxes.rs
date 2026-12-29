@@ -494,7 +494,11 @@ impl Source for Sized<'_> {
             None if states.is_input(element, &["color"]) => {
                 fields::swatch(&states.input_value(element))
             }
-            None if suggestions::takes(states, element) => fields::arrow(),
+            None if suggestions::may_take(states, element) => {
+                let is_one = suggestions::takes(states, element);
+                self.styled.has_arrow(element, is_one);
+                if is_one { fields::arrow() } else { Vec::new() }
+            }
             None => Vec::new(),
         }
     }

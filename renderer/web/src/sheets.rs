@@ -8,6 +8,7 @@
 use crate::boxes::{Layouts, Making};
 use crate::frames;
 use crate::member::thread;
+use crate::picker::suggestions;
 use crate::request::{self, How, Request, Use, request};
 use crate::select::Answers;
 use crate::state::States;
@@ -132,6 +133,8 @@ pub struct Styled {
     ids: Mutex<Ids>,
     /// Its canvas elements, those of its shadow trees among them.
     canvases: Arc<OnceLock<Vec<Ref<Node>>>>,
+    /// Its fields that name a `datalist`, each with whether that had an option as its boxes were made, by which it has an arrow or none.
+    arrows: Mutex<Vec<(Ref<Node>, bool)>>,
 }
 
 /// An element of the document that has a sheet which imports none, and what it gives: that is so until something of the element is noted as
@@ -1007,8 +1010,19 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
             }
         }
     }
+    let mut arrows = old
+        .as_ref()
+        .map_or(Vec::new(), |old| held(&old.arrows).clone());
     let resolver = match changed.zip(old) {
         Some((mut changed, old)) => {
+            let states = States {
+                store: interpreter.store,
+                mem,
+            };
+            if old.tree != tree {
+                let others = suggestions::turned(states, &mut arrows);
+                changed.extend(others.into_iter().map(|r| (r, Change::State)));
+            }
             let mut resolver = match Arc::try_unwrap(old) {
                 Ok(old) => old
                     .resolver
@@ -1057,6 +1071,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         tree,
         ids: Mutex::new(ids),
         canvases,
+        arrows: Mutex::new(arrows),
     });
     all.push((document, Of::Now(new.clone())));
     mem.keep_derived(Arc::new(All(all)));
@@ -1128,6 +1143,7 @@ pub fn staged(
         tree: Changes::of_tree(mem, document),
         ids: Mutex::new(Ids::default()),
         canvases: Arc::default(),
+        arrows: Mutex::default(),
     });
     let mut all = taken(mem);
     all.retain(|(of, _)| *of != document);
@@ -1375,6 +1391,15 @@ impl Styled {
     /// It has a value by the units of a font that was not measured.
     pub fn asks_fonts(&self) -> bool {
         !self.fonts.is_old() && !self.fonts.asked().is_empty()
+    }
+
+    /// The boxes of a field that names a `datalist` are made, with an arrow or without.
+    pub fn has_arrow(&self, field: Ref<Node>, is_one: bool) {
+        let mut arrows = held(&self.arrows);
+        match arrows.iter_mut().find(|(of, _)| *of == field) {
+            Some(of) => of.1 = is_one,
+            None => arrows.push((field, is_one)),
+        }
     }
 
     /// The element of an id in the tree of another: `getElementById`.
