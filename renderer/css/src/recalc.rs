@@ -1243,7 +1243,7 @@ impl Resolver {
         let parent = shadow::around(of.store, of.mem, r).and_then(|r| self.entries.get(r));
         let around = parent.map(|entry| entry.passed.clone());
         let parent = parent.map(|entry| entry.style.clone());
-        let root = self.root_style(of.mem, r);
+        let root = self.root_of(of.mem, r);
         let (own, pseudo) = if matches {
             if self.now != Some(r) {
                 self.gather.begin(rules, of, &self.entries, r);
