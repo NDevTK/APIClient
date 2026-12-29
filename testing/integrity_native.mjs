@@ -62,7 +62,7 @@ const hash = (a, text, form = 'base64') => createHash(a).update(text).digest(for
 const ours = await answers((port) => {
   const profile = mkdtempSync(join(tmpdir(), 'integrity-')), env = { ...process.env };
   for (const k of Object.keys(env)) if (/^https?_proxy$/i.test(k)) delete env[k];
-  const host = spawn(args.host, ['--user-data-dir', profile,
+  const host = spawn(args.host, ['--user-data-dir', profile, '--disable-solver',
                                  '--host-resolver-rules', 'MAP * 127.0.0.1', '--seed', `http://127.0.0.1:${port}/`],
                      { stdio: ['ignore', 'ignore', 'ignore'], env });
   const ended = new Promise((r) => host.on('close', r));

@@ -18,6 +18,7 @@ mod fields;
 mod freshness;
 mod store;
 
+pub use date::http_date;
 pub use fields::Field;
 pub use freshness::{Lifetimes, Validation, current_age, lifetimes, requires_validation};
 
