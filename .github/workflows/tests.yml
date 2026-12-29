@@ -29,7 +29,7 @@ jobs:
       matrix:
         os: [windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 120
     defaults:
       run:
         shell: bash
@@ -64,12 +64,9 @@ jobs:
       - name: The one test
         run: |
           node tools/host_build.mjs dev
-          for n in $(seq 12); do
-            node testing/window_acts_native.mjs --host "$PWD/out/apiclient-host.exe" > other.txt 2>&1 & other=$!
-            for k in 1 2 3; do
-              echo "== $n.$k"
-              node testing/window_composes_native.mjs --host "$PWD/out/apiclient-host.exe" || red=1
-            done
-            wait $other || true
+          chrome="$(testing/ci/chrome_for_testing.sh "$RUNNER_TEMP/cft")"
+          for n in $(seq 14); do
+            echo "== $n"
+            node testing/window_tests.mjs --host "$PWD/out/apiclient-host.exe" --chrome "$chrome" --only window_acts,window_address,window_browsers,window_caches,window_clipboard,window_composes || red=1
           done
           exit ${red:-0}
