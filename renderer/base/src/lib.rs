@@ -13,7 +13,7 @@ pub mod work;
 pub use hash::{NumberHasher, Numbered};
 pub use shelf::Shelf;
 pub use text::Text;
-pub use work::{LOG, LOGS, Work};
+pub use work::Work;
 
 /// An enum that a record holds as the number of its variant.
 #[macro_export]

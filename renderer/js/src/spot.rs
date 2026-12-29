@@ -2,6 +2,7 @@
 //! member that the text at hand lacks is an unknown too, whose example is undefined.
 
 use crate::interpret::Interpreter;
+use crate::map::{Entry, Map};
 use crate::object::{Class, Object, ObjectValue, tag};
 use crate::operate::{self, Kind};
 use crate::property::{Key, array_elements};
@@ -21,12 +22,11 @@ record! {
         /// The key of the member, an unknown text for a further one, or of the whole the unknown that holds the text.
         pub key: Value,
         pub above: Ref<Spot>,
-        /// The members that were read of an object there and that the text lacks: each key and its unknown.
-        lacks: List,
+        /// Members of an object there by their keys: the unknown of one that was read and that the text lacks, and beside it what one of
+        /// [`Spot::covers`] covers. A hole is where one is not of these.
+        members: Ref<Map>,
         /// The same of the further members, whose names are unknown too.
         further: List,
-        /// Those of [`Spot::covers`], each with what it covers.
-        covers: List,
     }
 }
 
@@ -184,41 +184,81 @@ impl Spot {
     }
 
     /// The member that an object or an array of the text lacks: undefined there, and the same unknown at each read.
-    pub fn lacks(mem: &mut Mem, object: Ref<Object>, key: Key) -> Option<Value> {
+    pub fn lacks(store: &Store, mem: &mut Mem, object: Ref<Object>, key: Key) -> Option<Value> {
         let r = Spot::with(mem, object, key)?;
-        let (lacks, key) = (*mem.get(r).lacks, key.kept());
-        // The last word on a key is what stands.
-        let mut known = (0..lacks.len()).step_by(2).rev();
-        if let Some(at) = known.find(|at| lacks.get(mem, *at) == Some(key)) {
-            return lacks.get(mem, at + 1);
+        let key = key.kept();
+        let known = Spot::known(store, mem, r, key).map(|entry| entry.value);
+        if let Some(v) = known.filter(|v| *v != Value::HOLE) {
+            return Some(v);
         }
         let member = Spot::member(mem, r, key);
         let v = held(mem, member, Value::UNDEFINED);
-        let lacks = std::mem::take(&mut mem.edit(r).lacks)
-            .push(mem, key)
-            .push(mem, v);
-        mem.edit(r).lacks = lacks;
+        Spot::knows(store, mem, r, key, (Some(v), None));
         Some(v)
+    }
+
+    fn known(store: &Store, mem: &Mem, r: Ref<Spot>, key: Value) -> Option<Entry> {
+        let members = mem.get(r).members.some()?;
+        Map::get(store, mem, members, key)
+    }
+
+    /// The unknown of a member, or what it covers, is this from now on.
+    fn knows(
+        store: &Store,
+        mem: &mut Mem,
+        r: Ref<Spot>,
+        key: Value,
+        (lacks, covers): (Option<Value>, Option<Value>),
+    ) {
+        let members = match mem.get(r).members.some() {
+            Some(members) => members,
+            None => {
+                let new = Map::new(mem);
+                mem.edit(r).members = new;
+                new
+            }
+        };
+        let hole = |v: Option<Value>| v.unwrap_or(Value::HOLE);
+        match Map::find(store, mem, members, key) {
+            None => _ = Map::add(store, mem, members, key, hole(lacks), hole(covers)),
+            Some(at) => {
+                let was = Map::entry(mem, members, at).expect("it was found");
+                let (lacks, covers) = (lacks.unwrap_or(was.value), covers.unwrap_or(was.beside));
+                Map::set(mem, members, at, lacks, covers);
+            }
+        }
+    }
+
+    fn members(&self, mem: &Mem) -> Vec<Entry> {
+        let Some(r) = self.members.some() else {
+            return Vec::new();
+        };
+        let all = 0..mem.get(r).end();
+        all.filter_map(|at| Map::entry(mem, r, at)).collect()
     }
 }
 
 impl Spot {
     /// The value of a member that an object of the text lacks, where the page has `otherwise` in its place. None where the path knows that no
     /// text has it, or that this one does.
-    pub fn covers(mem: &mut Mem, object: Ref<Object>, key: Key, otherwise: Value) -> Option<Value> {
+    pub fn covers(
+        store: &Store,
+        mem: &mut Mem,
+        object: Ref<Object>,
+        key: Key,
+        otherwise: Value,
+    ) -> Option<Value> {
         let r = Spot::with(mem, object, key)?;
-        let (of, key) = (mem.get(r), key.kept());
-        let mut lacks = (0..of.lacks.len()).step_by(2);
-        let mut covers = (0..of.covers.len()).step_by(2);
-        let is_new = !covers.any(|at| of.covers.get(mem, at) == Some(key));
-        if of.is_whole != 0 && is_new || lacks.any(|at| of.lacks.get(mem, at) == Some(key)) {
+        let key = key.kept();
+        let known = Spot::known(store, mem, r, key);
+        let is_new = known.is_none_or(|entry| entry.beside == Value::HOLE);
+        if mem.get(r).is_whole != 0 && is_new
+            || known.is_some_and(|entry| entry.value != Value::HOLE)
+        {
             return None;
         }
         if is_new {
-            let covers = std::mem::take(&mut mem.edit(r).covers)
-                .push(mem, key)
-                .push(mem, otherwise);
-            mem.edit(r).covers = covers;
+            Spot::knows(store, mem, r, key, (None, Some(otherwise)));
         }
         let member = Spot::member(mem, r, key);
         Some(held(mem, member, otherwise))
@@ -227,26 +267,20 @@ impl Spot {
     /// The object that the member stands in and the names of all its members that cover null or undefined, where this is one of them.
     pub fn covers_nothing(mem: &Mem, member: Ref<Spot>) -> Option<(Ref<Spot>, Vec<Name>)> {
         let (key, above) = (mem.get(member).key, mem.get(member).above.some()?);
-        let covers = &mem.get(above).covers;
-        let empty = (0..covers.len()).step_by(2).filter_map(|at| {
-            let is_empty = matches!(covers.get(mem, at + 1)?, Value::NULL | Value::UNDEFINED);
-            covers.get(mem, at).filter(|_| is_empty)
-        });
-        let empty: Vec<Value> = empty.collect();
+        let all = mem.get(above).members(mem).into_iter();
+        let empty = all.filter(|of| matches!(of.beside, Value::NULL | Value::UNDEFINED));
+        let empty: Vec<Value> = empty.map(|of| of.key).collect();
         let names = empty.iter().filter_map(|key| key.as_name().map(Name));
         let names = names.collect();
         empty.contains(&key).then_some((above, names))
     }
 
     /// The page deletes a member: the object lacks it whatever the text is.
-    pub fn forget(mem: &mut Mem, object: Ref<Object>, key: Key) {
+    pub fn forget(store: &Store, mem: &mut Mem, object: Ref<Object>, key: Key) {
         if mem.get(object).is(Class::Json)
             && let Some(r) = Spot::with(mem, object, key)
         {
-            let lacks = std::mem::take(&mut mem.edit(r).lacks)
-                .push(mem, key.kept())
-                .push(mem, Value::UNDEFINED);
-            mem.edit(r).lacks = lacks;
+            Spot::knows(store, mem, r, key.kept(), (Some(Value::UNDEFINED), None));
         }
     }
 }
@@ -273,7 +307,7 @@ pub fn has_none(
     object: Ref<Object>,
     key: Key,
 ) -> Result<bool, Question> {
-    let Some(member) = Spot::lacks(mem, object, key) else {
+    let Some(member) = Spot::lacks(interpreter.store, mem, object, key) else {
         return Ok(true);
     };
     let is_none = Question::Is(member, Sort::Nothing);
@@ -293,7 +327,8 @@ fn place_of(mem: &Mem, object: Ref<Object>) -> Ref<Spot> {
 /// What `further` does at most, where so many members are known: each name that is an unknown is told from all others, and one more is.
 pub fn price_of_further(mem: &Mem, object: Ref<Object>, known: usize) -> u64 {
     let of = mem.get(place_of(mem, object));
-    let names = known as u64 + u64::from(of.length) + u64::from(of.lacks.len() / 2);
+    let members = of.members.some().map_or(0, |r| mem.get(r).end());
+    let names = known as u64 + u64::from(of.length) + u64::from(members);
     names * (1 + u64::from(of.length))
 }
 
@@ -309,13 +344,10 @@ pub fn further(
     let place = place_of(mem, object);
     let store = interpreter.store;
     let (mut read, mut given): (Vec<Value>, Vec<Value>) = (Vec::new(), Vec::new());
-    let lacks = *mem.get(place).lacks;
-    for at in (0..lacks.len()).step_by(2) {
-        let kept = lacks.get(mem, at).expect("a key");
+    let members = mem.get(place).members(mem);
+    let lacks = members.iter().filter(|of| of.value != Value::HOLE);
+    for kept in lacks.map(|of| of.key) {
         let key = Key::from_kept(kept);
-        if read.contains(&kept) {
-            continue;
-        }
         if interpreter.own(mem, object, key).is_none() {
             has_none(interpreter, mem, object, key)?;
         }
@@ -326,9 +358,8 @@ pub fn further(
         read.push(kept);
     }
     // Whether it has one of these is asked where the page reads what they cover.
-    let covers = *mem.get(place).covers;
-    let keys = (0..covers.len()).step_by(2);
-    read.extend(keys.filter_map(|at| covers.get(mem, at)));
+    let covers = members.iter().filter(|of| of.beside != Value::HOLE);
+    read.extend(covers.map(|of| of.key));
     while mem.get(place).is_whole == 0 {
         let of = mem.get(place);
         let (further, count) = (*of.further, of.length);
@@ -451,6 +482,24 @@ pub fn is_given_fetch(store: &Store, mem: &Mem, v: Value) -> bool {
     let name = of(mem, v).map(|at| Key::from_kept(mem.get(at).key));
     let fetch = Key::Name(store.name("fetch"));
     name == Some(fetch) && source(store, mem, v).is_some_and(|name| is_of_code(&name))
+}
+
+/// The member of such an object that is the text which the page's own code makes of it.
+pub const TEXT: &str = "(text)";
+
+/// Whether the value is an object with members that an argument of a function has which nobody called, or that is one.
+pub fn is_given_object(store: &Store, mem: &Mem, v: Value) -> bool {
+    let is_object = v.as_object().is_some_and(|r| mem.get(r).is(Class::Json));
+    is_object && may_be_function(store, mem, v)
+}
+
+/// The same value, which is a text on the path from here on.
+pub fn is_text(store: &Store, mem: &mut Mem, v: Value) -> Value {
+    let is_text = Question::Is(v, Sort::Text);
+    if unknown::fixed(store, mem, is_text).is_none() {
+        unknown::settle(store, mem, is_text, true);
+    }
+    v
 }
 
 /// Asks what a value in a JSON text is until the path knows its sort: first that of the text at hand, then each that nothing has left out.

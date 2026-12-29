@@ -149,6 +149,17 @@ impl Rank {
         }
     }
 
+    /// The same of an arm that leaves a loop at this round of so many that the path went on for, behind so many questions: the first, the second, the
+    /// fourth and so on stand as if they were the first ones, and each other behind as many as it did rounds. What a page does behind few rounds and
+    /// behind many is told by these, and one behind each has the page go round as often as all before it together.
+    pub fn leaves_loop(mut self, round: u32, began: u32) -> Rank {
+        match round.is_power_of_two() {
+            true => (self.led, self.asked) = (self.led + round.ilog2(), began),
+            false => self.led += round,
+        }
+        self
+    }
+
     /// The same before its first turn.
     pub fn as_it_came(&self) -> Rank {
         Rank {
@@ -824,12 +835,6 @@ impl Queue {
         self.sides_of(question).next().is_some()
     }
 
-    pub fn says(&self) -> String {
-        let mut n = [0; 5];
-        for item in self.lanes.values().flat_map(|lane| lane.waiting.values()) { n[match item { Item::World(_) => 0, Item::Side(_) => 1, Item::Seek(_) => 2, Item::Attack(_) => 3, _ => 4 }] += 1; }
-        format!("{n:?} of paths, sides, searches, attacks, gone; {} opened", OPENED.get())
-    }
-
     /// Lets the worlds go of those that wait, those first that have their turn last, until there is room.
     pub fn let_go(&mut self, mut has_room: impl FnMut() -> bool) -> bool {
         // Each lane has its share of the work, so the last of the longest waits longest.
@@ -860,5 +865,3 @@ impl Queue {
             })
     }
 }
-
-thread_local! { pub(crate) static OPENED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
