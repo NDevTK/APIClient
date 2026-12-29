@@ -144,7 +144,8 @@ pub fn of_pieces(pieces: &[Piece], file: bool) -> (Vec<Part>, Vec<Vec<String>>) 
 }
 
 /// The param of a segment that holds an unknown, and the values of it. Several unknowns in one segment are one param,
-/// from the first one's first byte to the last one's last, with no value, since none is of the whole.
+/// from the first one's first byte to the last one's last, with no value, since none is of the whole. Those that touch have one name, of the
+/// first that has any.
 fn computed(segment: &[Piece], names: &mut Names) -> (Part, Vec<String>) {
     let hole = |p: &Piece| matches!(p, Piece::Hole { .. });
     let first = segment.iter().position(hole);
@@ -159,9 +160,13 @@ fn computed(segment: &[Piece], names: &mut Names) -> (Part, Vec<String>) {
             .collect()
     };
     let around = (bytes(&segment[..first]), bytes(&segment[last + 1..]));
-    let called = segment[first..=last].iter().map(|p| match p {
-        Piece::Text(t) => t.clone(),
-        Piece::Hole { name, .. } => name.clone().unwrap_or_else(|| names.after("value")),
+    let touching = segment[first..=last].chunk_by(|a, b| hole(a) && hole(b));
+    let called = touching.map(|all| {
+        let mut own = all.iter().filter_map(|p| match p {
+            Piece::Text(t) => Some(t.clone()),
+            Piece::Hole { name, .. } => name.clone(),
+        });
+        own.next().unwrap_or_else(|| names.after("value"))
     });
     let name = called.collect();
     let values = match &segment[first] {
@@ -281,6 +286,7 @@ mod tests {
                 text("/"),
                 hole(Some("x"), &["1"]),
                 text("-"),
+                hole(None, &["3"]),
                 hole(Some("y"), &["2"]),
             ],
             false,

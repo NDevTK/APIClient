@@ -184,8 +184,11 @@ fn in_json(record: &Record, at: u64) -> String {
         format!("[{},{value}]", quoted(name))
     }));
     let number = record.number;
+    let example_of = record
+        .example_of
+        .map_or("null".to_owned(), |of| of.to_string());
     format!(
-        "{{\"at\":{at},\"number\":{number},\"method\":{method},\"address\":{address},\"headers\":{headers},\"body\":{body},\"holes\":{holes},\"uncalled\":{uncalled},\"made_up\":{made_up}}}"
+        "{{\"at\":{at},\"number\":{number},\"example_of\":{example_of},\"method\":{method},\"address\":{address},\"headers\":{headers},\"body\":{body},\"holes\":{holes},\"uncalled\":{uncalled},\"made_up\":{made_up}}}"
     )
 }
 
