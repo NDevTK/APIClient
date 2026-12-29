@@ -418,6 +418,7 @@ fn solves(
                 if let Some((document, number, news)) = requests.hear(message, &say) {
                     let of = documents.get_mut(&document).expect("it was committed");
                     let was = of.runs;
+                    let _z = renderer_base::zz::scope(19);
                     match news {
                         News::Came(came) => of.came(number, came),
                         News::Heard(comes, took) => of.heard(number, comes, took),
