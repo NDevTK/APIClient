@@ -884,7 +884,6 @@ mod tests {
             is_awaited: false,
             memory: 0,
             done: 0,
-            again: 0,
         };
         assert_eq!(hears(rests(1, 1)), Ok(()));
         // It rests with that one, and never by itself.
@@ -1116,7 +1115,6 @@ mod tests {
             is_awaited: false,
             memory: 0,
             done: 0,
-            again: 0,
         }
     }
 
@@ -1401,7 +1399,6 @@ mod tests {
                     is_awaited: false,
                     memory: 0,
                     done: 0,
-                    again: 0,
                 }],
                 Broken::Order(Document(1)),
             ),

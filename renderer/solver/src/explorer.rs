@@ -841,9 +841,6 @@ impl<'s> Explorer<'s> {
         self.is_short
     }
 
-    pub fn heap_taken(&self) -> usize { self.heap.taken() }
-    pub fn says_queue(&self) -> String { self.queue.says() }
-
     /// Takes the next in turn on by as much work. What still waits.
     pub fn turn(&mut self, quantum: u32) -> Waits {
         if self.is_full() {
@@ -894,7 +891,8 @@ impl<'s> Explorer<'s> {
             self.counts.again += spent;
             self.others = self.others.saturating_sub(1);
         } else if !self.had_visit {
-            self.queue.charge(spent + BESIDE, asked);
+            let kinds = self.queue.charge(spent + BESIDE, asked);
+            self.uncalled.readers.stand(&kinds, &self.queue.tally);
         } else if let Some(had) = &mut self.idles {
             *had += spent + BESIDE;
         }
@@ -2216,6 +2214,8 @@ impl<'s> Explorer<'s> {
         let answer = given.or(likely);
         let answer = answer.unwrap_or_else(|| here.way.goes_round(question, yes));
         let (mine, other) = (fact(answer), fact(!answer));
+        let called = here.way.called().is_some();
+        if let Some(said) = other.as_ref().or(mine.as_ref()).and_then(|of| self.of_address(of)) { eprintln!("PASK {place:?} takes {answer} called {called} {said}"); }
         if matches!(&other, Some(Learned::Text(fact)) if fact.is_refuted()) {
             self.counts.proven += 1;
             here.way = here.way.with(answer, likely, mine);
@@ -2374,7 +2374,6 @@ impl<'s> Explorer<'s> {
 
     /// What has the first turn of a side: the search for a text that leads there, or the side itself with its answer given.
     fn opens(&mut self, side: Side) -> Option<Item> {
-        crate::queue::OPENED.set(crate::queue::OPENED.get() + 1);
         let Side {
             from,
             root,
@@ -2384,6 +2383,7 @@ impl<'s> Explorer<'s> {
             last,
             rank,
         } = side;
+        if let Some(said) = last.as_ref().and_then(|of| self.of_address(of)) { eprintln!("PRAN {answer} {said}"); }
         let arm = Rc::new(from.with(answer, likely, last.clone()));
         let mut way = (*arm).clone();
         way.printed = printed;
@@ -2648,5 +2648,18 @@ impl Here {
     /// The attack whose text leads the path.
     pub fn attack(&self) -> Option<&Attack> {
         self.aim.as_ref()?.attack.as_ref()
+    }
+}
+
+impl Explorer<'_> {
+    pub(crate) fn of_address(&self, of: &Learned) -> Option<String> {
+        let Learned::Text(fact) = of else { return None };
+        self.of_fact(fact)
+    }
+    pub(crate) fn of_fact(&self, fact: &crate::fact::Fact) -> Option<String> {
+        let names: Vec<String> = fact.sources().map(|name| self.store.text(name).to_string()).collect();
+        if !names.iter().any(|name| name.starts_with("location.search") || name.starts_with("location.hash") || name.starts_with("location.href")) { return None; }
+        let test: String = format!("{:?}", fact.test).chars().take(300).collect();
+        Some(format!("{names:?} steps {} {}", fact.steps.len(), test.replace('\n', " ")))
     }
 }
