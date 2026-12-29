@@ -526,6 +526,21 @@ fn who_calls_one_that_sends_what_it_is_given_says_its_fields() {
     assert!(rows.all(|[.., body]| !body.contains("kind")), "{all:#?}");
 }
 
+/// A function that was called before anybody made it, and asked for nothing without what its scope holds, is called once more where somebody did.
+#[test]
+fn who_was_called_before_it_was_made_is_called_again() {
+    let script = "const client = { add: (body) => fetch('cards', { method: 'POST', body: JSON.stringify(body) }) };
+        class Kind { #name = 'card'; static of(kind) { return kind.#name; } }
+        window.start = () => {
+            for (let i = 0; i < 4000; i++) {}
+            const kind = new Kind;
+            window.save = (size) => client.add({ kind: Kind.of(kind), size });
+        };";
+    let all = all_parts(script);
+    let bodies: Vec<&str> = all.iter().map(|[.., body]| &body[..]).collect();
+    assert!(bodies.contains(&r#"{"kind":"card","size":{}}"#), "{all:#?}");
+}
+
 /// A client asks every body for the members that some have, whatever this one is: none of them is a field of it. One is that the page puts
 /// there, and one whose value it compares with its own.
 #[test]
