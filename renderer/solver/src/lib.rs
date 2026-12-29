@@ -48,7 +48,6 @@ pub use network::{Ask, Came, Left, Marks};
 pub use person::{Finds, Input, Posted, Sender, Typed};
 pub use pictures::Shown;
 pub use renderer_heap::{Counting, taken};
-pub use renderer_page::caches;
 pub use renderer_page::own_lines::Line as OwnLine;
 pub use renderer_page::picture::{Further, Picture, ScrollArea};
 pub use renderer_page::service_workers;
@@ -60,6 +59,5 @@ pub use renderer_page::{
     Permits, Permitted, Pointer, Post, Reply, Says, Sent, Sizes, Steps, TextPiece, Timing, Visit,
     Wants, Window, fragment_of, others, picker,
 };
+pub use renderer_page::{caches, databases};
 pub use step::{Key, Step};
-
-pub use stand::says_room;

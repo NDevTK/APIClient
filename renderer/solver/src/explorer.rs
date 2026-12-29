@@ -841,9 +841,6 @@ impl<'s> Explorer<'s> {
         self.is_short
     }
 
-    pub fn heap_taken(&self) -> usize { self.heap.taken() }
-    pub fn says_queue(&self) -> String { self.queue.says() }
-
     /// Takes the next in turn on by as much work. What still waits.
     pub fn turn(&mut self, quantum: u32) -> Waits {
         if self.is_full() {
@@ -1388,7 +1385,7 @@ impl<'s> Explorer<'s> {
             Some(root) => (root, stand.way),
             None => {
                 let last = (stand.replay.as_ref()).and_then(|replay| replay.station.as_ref());
-                last.and_then(|last| self.from_station(&stand.way, last))
+                last.and_then(|last| self.at_station(&stand.way, last))
                     .unwrap_or_else(|| (self.first_world(), stand.way))
             }
         };
@@ -2374,7 +2371,6 @@ impl<'s> Explorer<'s> {
 
     /// What has the first turn of a side: the search for a text that leads there, or the side itself with its answer given.
     fn opens(&mut self, side: Side) -> Option<Item> {
-        crate::queue::OPENED.set(crate::queue::OPENED.get() + 1);
         let Side {
             from,
             root,

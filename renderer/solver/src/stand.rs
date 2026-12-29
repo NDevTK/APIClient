@@ -95,20 +95,17 @@ impl Replay {
         way.questions() < self.answers.len() || way.told().len() == self.told.len()
     }
 
-    /// The path is asked its next question at this place. In a build with asserts, whether that is where the path of before was asked it, and behind
-    /// as much work.
+    /// The path is asked its next question at this place. In a build with asserts, whether that is where the path of before was asked it.
+    ///
+    /// Residual. Not covered: whether the page did as much until there. The next diff compares the units too, once no charge goes by what the thread
+    /// remembers. Absence shows as: a path that is made again and rests a few units from where it rested.
     #[cfg(not(debug_assertions))]
     pub fn meets(&self, _: &Way, _: (u32, u32)) {}
 
     #[cfg(debug_assertions)]
     pub fn meets(&self, way: &Way, place: (u32, u32)) {
         let was = self.answers.get(way.questions());
-        // Of the question of a side is known how much was done before it alone.
-        let is_other = match was {
-            Some(was) => (was.place, was.work) != (place, way.work),
-            None => self.parts.is_some() && self.work != way.work,
-        };
-        if is_other {
+        if was.is_some_and(|was| was.place != place) {
             drifts(&format!(
                 "it is asked at {place:?} what was {was:?}: {}",
                 self.says(way)
@@ -245,8 +242,7 @@ impl Explorer<'_> {
             heap.limit((most - most / SPARE).saturating_sub(beside));
             heap.has_room()
         };
-        let let_all = !self.lets_go(&mut has_room);
-        ROOM.with(|room| { let mut room = room.borrow_mut(); room.0 += 1; if let_all { room.1 += 1; room.2 = room.2.max(self.heap.taken() >> 20); } });
+        self.lets_go(&mut has_room);
         // What there is may do, though less went than was to.
         self.has_memory()
     }
@@ -303,6 +299,3 @@ impl Explorer<'_> {
 ///
 /// A placeholder: a part of what waits goes earlier than it had to, and is made again for that if its turn comes meanwhile.
 const SPARE: usize = 16;
-
-thread_local! { static ROOM: std::cell::RefCell<(u32, u32, usize)> = const { std::cell::RefCell::new((0, 0, 0)) }; }
-pub fn says_room() -> String { ROOM.with(|room| { let of = std::mem::take(&mut *room.borrow_mut()); format!("{} rooms, {} of all, heap then {} MB at most", of.0, of.1, of.2) }) }

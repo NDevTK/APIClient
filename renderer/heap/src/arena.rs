@@ -22,16 +22,14 @@ const GRAIN_WORDS: usize = GRAIN / size_of::<u64>();
 pub const WHOLE: usize = BLOCK / GRAIN;
 
 /// Units of a chunk, the piece the arena takes from the system for units of one class: a unit's number is its chunk's
-/// above these bits and its place in the chunk below them. A chunk goes back to the system once none of its units is held, so it is small: where the
-/// worlds go that stand last, others hold what lies between. Miri runs every path over smaller sizes.
-const PLACE_BITS: u32 = if cfg!(miri) { 8 } else { 13 };
+/// above these bits and its place in the chunk below them. A chunk goes back to the system once none of its units is held, and among those of
+/// worlds that went stand some that the visit or a station has still, so a chunk is as small as the system's own pages.
+const PLACE_BITS: u32 = 8;
 const CHUNK: usize = 1 << PLACE_BITS;
 /// Chunks an arena can hold: 64 GiB of units, a floor of the machine and not of a page.
-const CHUNKS: usize = if cfg!(miri) {
-    1 << 10
-} else {
-    1 << (32 - PLACE_BITS)
-};
+const CHUNKS: usize = 1 << (32 - PLACE_BITS);
+/// Chunks that the first table of an arena has room for. Each further one has twice as many.
+const FIRST: usize = 1 << 10;
 /// Bytes that are left at the least for the step that runs when the arena first says it is `short`: what a step makes, of which no page says how
 /// much.
 const LEAST: usize = if cfg!(miri) { 1 << 18 } else { 20 << 20 };
@@ -69,6 +67,9 @@ impl Chunk {
     }
 }
 
+/// The chunks by their numbers, null where none is.
+type Chunks = Vec<AtomicPtr<Chunk>>;
+
 #[derive(Default)]
 struct Pool {
     free: [Vec<u32>; WHOLE + 1],
@@ -76,6 +77,8 @@ struct Pool {
     chunks: [usize; WHOLE + 1],
     vacant: Vec<usize>,
     next: usize,
+    /// The tables of chunks before the last, each a `Box`: a thread may be reading one of them.
+    tables: Vec<AtomicPtr<Chunks>>,
     /// Bytes that the arena takes from the system at most.
     ceiling: usize,
 }
@@ -106,7 +109,8 @@ impl Pool {
 }
 
 pub struct Arena {
-    chunks: Box<[AtomicPtr<Chunk>]>,
+    /// The table of chunks, a `Box`.
+    chunks: AtomicPtr<Chunks>,
     pool: Mutex<Pool>,
     /// Bytes that `Held`s hold beside the units, which count against the ceiling like them.
     beside: AtomicUsize,
@@ -118,10 +122,9 @@ impl Arena {
             LEAST < ceiling,
             "a heap needs a ceiling above {LEAST} bytes"
         );
-        // SAFETY: an `AtomicPtr` of zeros is a null pointer.
-        let chunks = unsafe { Box::new_zeroed_slice(CHUNKS).assume_init() };
+        let table: Chunks = (0..FIRST).map(|_| AtomicPtr::default()).collect();
         let arena = Arena {
-            chunks,
+            chunks: AtomicPtr::new(Box::into_raw(Box::new(table))),
             pool: Mutex::new(Pool {
                 ceiling,
                 ..Pool::default()
@@ -140,6 +143,26 @@ impl Arena {
         arena
     }
 
+    /// Has a table with twice as many entries from now on.
+    fn widens(&self, pool: &mut Pool) {
+        let known = self.chunks();
+        let mut table = Vec::with_capacity(2 * known.len());
+        table.extend(
+            known
+                .iter()
+                .map(|chunk| AtomicPtr::new(chunk.load(Relaxed))),
+        );
+        table.resize_with(2 * known.len(), AtomicPtr::default);
+        let table = Box::into_raw(Box::new(table));
+        pool.tables.push(self.chunks.swap(table, Release).into());
+    }
+
+    fn chunks(&self) -> &Chunks {
+        // SAFETY: a table that was stored here stays until the arena goes, and none but its entries, which are atomic, changes. Relaxed suffices as in
+        // `chunk`: who learned of a unit sees the table that has its chunk, or one after that.
+        unsafe { &*self.chunks.load(Relaxed) }
+    }
+
     fn pool(&self) -> MutexGuard<'_, Pool> {
         self.pool.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -148,7 +171,7 @@ impl Arena {
     fn chunk(&self, unit: u32) -> (NonNull<Chunk>, usize) {
         // Relaxed suffices: a thread learns of a unit through the pool's lock or through a root handed to it, and both
         // order the store of its chunk before.
-        let chunk = self.chunks[(unit >> PLACE_BITS) as usize].load(Relaxed);
+        let chunk = self.chunks()[(unit >> PLACE_BITS) as usize].load(Relaxed);
         let chunk = NonNull::new(chunk).expect("a unit is named whose chunk is not there");
         // SAFETY: a stored chunk is whole and stays until `trim` finds all its units free or the arena goes; the caller
         // names a unit that is held.
@@ -281,7 +304,10 @@ impl Arena {
             let at = pool.vacant.pop().unwrap_or(pool.next);
             pool.next = pool.next.max(at + 1);
             assert!(at < CHUNKS, "the arena's 64 GiB of units are used up");
-            self.chunks[at].store(chunk, Release);
+            if at == self.chunks().len() {
+                self.widens(&mut pool);
+            }
+            self.chunks()[at].store(chunk, Release);
             pool.chunks[class] += 1;
             let first = (at << PLACE_BITS) as u32;
             pool.free[class].extend((first..first + units(class) as u32).rev());
@@ -324,6 +350,9 @@ impl Arena {
     pub fn trim(&self) {
         let mut pool = self.pool();
         for class in 1..=WHOLE {
+            if pool.chunks[class] == 0 {
+                continue;
+            }
             let mut free = vec![0; pool.next];
             for unit in &pool.free[class] {
                 free[(unit >> PLACE_BITS) as usize] += 1;
@@ -332,7 +361,7 @@ impl Arena {
             // Those of the fullest chunks are taken first, at the end, so that the others come to have none in use.
             pool.free[class].sort_by_key(|unit| Reverse(free[(unit >> PLACE_BITS) as usize]));
             for at in (0..free.len()).filter(|at| free[*at] == units(class)) {
-                let chunk = self.chunks[at].swap(ptr::null_mut(), Relaxed);
+                let chunk = self.chunks()[at].swap(ptr::null_mut(), Relaxed);
                 // SAFETY: allocated in `take` with this layout. All its units were in the pool, which is locked, so nobody
                 // holds one, and their numbers are gone from it.
                 unsafe { dealloc(chunk.cast(), Chunk::layout(class)) };
@@ -363,13 +392,17 @@ pub fn cost(class: usize) -> usize {
 
 impl Drop for Arena {
     fn drop(&mut self) {
-        let next = self.pool().next;
-        for chunk in &mut self.chunks[..next] {
-            let chunk = *chunk.get_mut();
+        for chunk in self.chunks() {
+            let chunk = chunk.load(Relaxed);
             if !chunk.is_null() {
                 // SAFETY: allocated in `take` with this layout, and no root outlives the arena it holds.
                 unsafe { dealloc(chunk.cast(), Chunk::layout((*chunk).class)) };
             }
+        }
+        let last = std::mem::take(&mut self.chunks);
+        for table in self.pool().tables.drain(..).chain([last]) {
+            // SAFETY: each is a `Box` that `new` or `widens` gave up, and nobody reads the arena any more.
+            drop(unsafe { Box::from_raw(table.into_inner()) });
         }
     }
 }

@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- person size 900x700; move 14 14; press; release; down 0; up 0; move 14 200; press; release; move 14 44; press; release; down 1; up 1; down Tab; up Tab; down Tab; up Tab; down Tab; up Tab; down Tab; up Tab -->
+<style>input { font: 20px Ahem; position: absolute; left: 0 }</style>
+<input type=date id=a value=2024-03-05 style="top: 0"><input type=date id=b value=2024-03-05 style="top: 30px"><button id=c style="position: absolute; top: 300px">c</button>
+<script>
+/*print*/
+  // A field for a month that is left with a 0 has a value by that, of which the page hears.
+  for (const type of ['keydown', 'input', 'change', 'focus', 'blur', 'focusout', 'mousedown'])
+    addEventListener(type, event => print(type, event.target.id ?? '', event.target.value ?? '', event.key ?? '', event.composed, event.bubbles, event.cancelable, event.constructor.name), true);
+</script>

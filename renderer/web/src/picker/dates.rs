@@ -2,9 +2,9 @@
 //! time_picker.js and datetimelocal_picker.js have them: what a person sees of them, and what the keys and the pointer do there.
 //!
 //! Residual. Not covered: how the days and the years slide where another month or year comes; the thumb beside the years, which only shows;
-//! a button that is held down; the suggestions of a `list`; and another language than English of the United States. The next diffs build:
-//! the slide by the clock of the frames, a drag and a press that repeats with it, the page of suggestions, and `renderer-locale` for the
-//! names and the first day of a week. Absence shows as: a month that is there at once, and a control with a `list` that shows a calendar.
+//! a button that is held down; and the suggestions of a `list`. The next diffs build: the slide by the clock of the frames, a drag and a press
+//! that repeats with it, and the page of suggestions. Absence shows as: a month that is there at once, and a control with a `list` that shows a
+//! calendar.
 
 use super::Then as Does;
 use crate::moment;

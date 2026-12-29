@@ -125,6 +125,8 @@ const OTHERS: [(&str, &[Operation]); 6] = [
 ];
 
 impl Algorithm {
+    pub const COUNT: usize = BUILT.len();
+
     pub fn name(self) -> &'static str {
         BUILT[self as usize].1
     }
