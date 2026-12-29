@@ -11,7 +11,8 @@ use apiclient_sandbox::pump::Pump;
 use crate::field_values::Known;
 use crate::own_page::{OwnPage, Part, Plain, Written};
 use crate::panel_state::{
-    Detail, Field, Mark, PanelIntent, PanelState, RowRef, RowTone, RowView, Solver, Sort, TABS, Tab,
+    Detail, Field, Mark, PanelIntent, PanelState, RowRef, RowTone, RowView, Solver, Sort, Switch,
+    TABS, Tab,
 };
 use crate::record_detail::{COPY_FORMS, Choices, DetailLine, Tone};
 use crate::record_row::marked;
@@ -128,7 +129,8 @@ fn asks_as(one: &PanelState, other: &PanelState) -> bool {
         );
         (false, false, Some((of, acts)))
     };
-    one.tab == other.tab && of(one) == of(other)
+    let unsolved = |of: &PanelState| Some(of.solver).filter(|of| of.is_off());
+    one.tab == other.tab && unsolved(one) == unsolved(other) && of(one) == of(other)
 }
 
 /// The element that is to be seen of a new state: the top of another list or detail, or the row that is another one than before.
@@ -157,12 +159,24 @@ const TAB_WORDS: [(Tab, &str); TABS.len()] = [
     (Tab::Gaps, "gaps"),
 ];
 
+/// The same of the ways to turn the solver.
+const SWITCH_WORDS: [(Switch, &str); 4] = [
+    (Switch::Everywhere(true), "solve"),
+    (Switch::Everywhere(false), "rest"),
+    (Switch::Here, "here"),
+    (Switch::Reload, "reload"),
+];
+
 /// What a fragment says behind the state's number.
 fn word(of: PanelIntent) -> String {
     match of {
         PanelIntent::Tab(tab) => {
             let of = TAB_WORDS.iter().find(|(own, _)| *own == tab);
             of.expect("each tab has a word").1.to_owned()
+        }
+        PanelIntent::Switch(what) => {
+            let of = SWITCH_WORDS.iter().find(|(own, _)| *own == what);
+            of.expect("each has a word").1.to_owned()
         }
         PanelIntent::Filter => "filter".to_owned(),
         PanelIntent::FilterClear => "clear".to_owned(),
@@ -201,12 +215,14 @@ fn intent(word: &str) -> Option<PanelIntent> {
         PanelIntent::Compose,
     ];
     let tabs = TAB_WORDS.map(|(tab, _)| PanelIntent::Tab(tab));
+    let switches = SWITCH_WORDS.map(|(what, _)| PanelIntent::Switch(what));
     match (name, number) {
         ("line", Some(k)) => Some(PanelIntent::Line(k)),
         ("copy", Some(k)) => COPY_FORMS.get(k).map(|(form, _)| PanelIntent::Copy(*form)),
         _ => plain
             .into_iter()
             .chain(tabs)
+            .chain(switches)
             .find(|of| self::word(*of) == word),
     }
 }
@@ -264,6 +280,10 @@ fn parts(state: &PanelState, number: u64, rows: &mut HashMap<RowRef, u64>) -> Ve
         put!(page, "<div class=ended><b>{why}</b> {numbers}</div>");
         head.push(page.takes());
     }
+    if state.solver.is_off() {
+        unsolved(&mut page, state.solver);
+        head.push(page.takes());
+    }
     if let Some(of) = state.spent {
         let megabytes = of.bytes >> 20;
         put!(
@@ -300,6 +320,9 @@ fn tabs(page: &mut Page, state: &PanelState) {
     }
     let says = match state.solver {
         Solver::None => None,
+        Solver::Off => Some(("off", "the solver is off")),
+        Solver::OffHere => Some(("off", "off for this site")),
+        Solver::Unsolved => Some(("off", "not solved")),
         Solver::Running => Some(("works", "the solver works")),
         Solver::Done => Some(("done", "the solver is done")),
         Solver::Stopped => Some(("stopped", "the solver stopped")),
@@ -313,13 +336,53 @@ fn tabs(page: &mut Page, state: &PanelState) {
             "<div class='stands {class}'><span class=dot></span>{says}</div>"
         );
     }
+    let is_on = state.solver != Solver::Off;
+    let link = page.link(PanelIntent::Switch(Switch::Everywhere(!is_on)));
+    let class = if is_on { "switch on" } else { "switch" };
+    put!(
+        page,
+        "<a class='{class}' href='{link}' role=switch aria-checked={is_on} aria-label='{SWITCH}' title='{SWITCH}'><span class=knob></span></a>"
+    );
+    put!(page, "</div>");
+}
+
+/// The name of the switch in the head.
+const SWITCH: &str = "Solver, for all sites";
+
+/// What the person can do about a page that is not solved.
+fn unsolved(page: &mut Page, solver: Solver) {
+    let (says, act) = match solver {
+        Solver::Off => (
+            "The solver is off for all sites. It runs nowhere and sends nothing. What it found before stays here.",
+            None,
+        ),
+        Solver::OffHere => (
+            "You turned the solver off for this site. What it found before stays here.",
+            Some(("Turn it on here", Switch::Here)),
+        ),
+        Solver::Unsolved => (
+            "The solver was off for this page. Reload to solve it.",
+            Some(("Reload", Switch::Reload)),
+        ),
+        _ => return,
+    };
+    put!(page, "<div class=unsolved><span>{says}</span>");
+    if let Some((name, act)) = act {
+        let link = page.link(PanelIntent::Switch(act));
+        put!(page, "<a class=button href='{link}'>{name}</a>");
+    }
     put!(page, "</div>");
 }
 
 /// Why the solver ended before it had run what it could reach, if it did.
 fn ended(solver: Solver) -> Option<String> {
     match solver {
-        Solver::None | Solver::Running | Solver::Done => None,
+        Solver::None
+        | Solver::Running
+        | Solver::Done
+        | Solver::Off
+        | Solver::OffHere
+        | Solver::Unsolved => None,
         Solver::Stopped => Some("The solver\u{2019}s engine ended before it was done.".to_owned()),
         Solver::Paused => Some("The solver gave its memory back before it was done.".to_owned()),
         Solver::Stands => Some(
@@ -741,6 +804,12 @@ fn empty(panel: &PanelState) -> String {
             "There is no page in this tab yet. Once one is open, the requests that its code makes and can make stand here."
         }
         (_, Solver::None) => "There is no page in this tab yet.",
+        (Tab::Findings, Solver::Off | Solver::OffHere | Solver::Unsolved) => {
+            "Nothing was proven while the solver was on. That does not make the page safe."
+        }
+        (Tab::Api, Solver::Off | Solver::OffHere | Solver::Unsolved) => {
+            "No request was found while the solver was on."
+        }
         (Tab::Findings, Solver::Running) => "Nothing proven yet. The solver is still looking.",
         (Tab::Api, Solver::Running) => "No request found yet. The solver is still looking.",
         (Tab::Findings, Solver::Stopped | Solver::Paused | Solver::Stands | Solver::Full(_)) => {
@@ -948,6 +1017,8 @@ mod tests {
             PanelIntent::FilterClear,
             PanelIntent::Line(0),
             PanelIntent::Copy(COPY_FORMS[4].0),
+            PanelIntent::Switch(Switch::Everywhere(false)),
+            PanelIntent::Switch(Switch::Reload),
         ];
         for of in intents {
             let words = format!("7-{}", word(of));
@@ -987,6 +1058,26 @@ mod tests {
         }
     }
 
+    /// Whoever has it off sees that above what was found, with the way to have it on.
+    #[test]
+    fn a_solver_that_is_off_says_so_with_a_way_back() {
+        let mut state = PanelState::of(Tab::Api, vec![request("/found")]);
+        for (solver, says, way) in [
+            (Solver::Off, "It runs nowhere and sends nothing", "-solve'"),
+            (Solver::OffHere, "off for this site", "-here'"),
+            (Solver::Unsolved, "Reload to solve it", "-reload'"),
+        ] {
+            state.solver = solver;
+            let of = markup(&state);
+            let (top, _) = of.split_once("/found").expect("the row");
+            assert!(top.contains(says) && top.contains(way), "{of}");
+            assert_eq!(top.contains("-rest'"), solver != Solver::Off);
+            let mut on = state.clone();
+            on.solver = Solver::Done;
+            assert!(!asks_as(&state, &on), "each link has a number of its own");
+        }
+    }
+
     #[test]
     fn an_empty_list_never_says_that_a_page_is_safe() {
         let mut panel = PanelState::of(Tab::Findings, Vec::new());
@@ -994,7 +1085,7 @@ mod tests {
         assert!(empty(&panel).contains("does not make the page safe"));
         panel.solver = Solver::None;
         assert!(empty(&panel).starts_with("There is no page in this tab yet."));
-        assert!(!markup(&panel).contains("solver"));
+        assert!(!markup(&panel).contains("the solver"));
         panel.filter = "a".to_owned();
         assert_eq!(empty(&panel), "Nothing here holds \"a\".");
     }

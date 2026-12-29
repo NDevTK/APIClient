@@ -3,6 +3,10 @@
 //! One event loop has all of them (event_loop.rs). It owns the thread that calls `run`, which on macOS must be the process's first thread.
 //! The zone's other threads open a window by `Windows` and reach it only through its `Waker`, which asks its shell to take what they handed
 //! it.
+//!
+//! Residual. Not covered: who does not see the window: nothing tells the system what stands in it, neither the browser's own parts nor a page's. The next
+//! diff builds: the tree of ARIA's roles and names from the renderer's boxes and from the shell, handed to AT-SPI, UI Automation and NSAccessibility.
+//! Absence shows as: a screen reader that says the title of the window and nothing else.
 
 pub mod clipboard;
 mod event_loop;

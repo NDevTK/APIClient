@@ -1,5 +1,5 @@
 //! What the person set for sites, one row for each origin, site or host that something is set for, with "Remove" for all of it (own_list.rs): that it is
-//! isolated, a marker, a permission, what the solver may send there, how endpoints of it are grouped, and its zoom. Each stands by the name that it holds
+//! isolated, that it is not solved, a marker, a permission, how endpoints of it are grouped, and its zoom. Each stands by the name that it holds
 //! for, so that a row says what "Remove" takes away and no more.
 
 use std::collections::BTreeMap;
@@ -16,6 +16,9 @@ pub struct SiteSettings {
     /// How each file of them is kept that is not as it should be, with what it has.
     wrong: Vec<(&'static str, Standing)>,
     has_isolated: bool,
+    has_unsolved: bool,
+    /// Whether the solver is off for the browser.
+    pub is_unsolved: bool,
     /// The file of the isolated sites did not open.
     pub lacks_walls: bool,
     /// Every page waits for the person to have seen that.
@@ -32,6 +35,11 @@ impl SiteSettings {
         self.has(site, "isolated from other sites".to_owned());
     }
 
+    pub fn is_unsolved_at(&mut self, host: &str) {
+        self.has_unsolved = true;
+        self.has(host, "not solved".to_owned());
+    }
+
     /// `what`: what the file has, for a sentence.
     pub fn stands(&mut self, what: &'static str, standing: Standing) {
         if standing != Standing::Kept {
@@ -43,6 +51,9 @@ impl SiteSettings {
         self.lacks_walls || self.wrong.iter().any(|(_, of)| *of == Standing::Unopened)
     }
 }
+
+/// What the file of `solver_switch` has.
+pub const SITES_WITHOUT: &str = "sites without the solver";
 
 /// What the person has to know of each kind of trouble, before and behind what it is about.
 const TROUBLES: [(Standing, &str, &str); 3] = [
@@ -73,6 +84,21 @@ pub fn body(settings: &SiteSettings, Turned { is_asking, .. }: Turned) -> Given 
             "<p>No page was opened yet.</p><div class=pages><a href='#{MARK}-on'>Go on</a></div>"
         ));
     }
+    let (says, act, link) = match settings.is_unsolved {
+        true => (
+            "The solver is off: no page is solved, and nothing is sent for one.",
+            "Turn it on",
+            "solves",
+        ),
+        false => (
+            "The solver is on: it runs the pages that you open and sends requests of theirs.",
+            "Turn it off",
+            "rests",
+        ),
+    };
+    body.push_str(&format!(
+        "<div class=how>{says}</div><div class=pages><a href='#{MARK}-{link}'>{act}</a></div>"
+    ));
     for (kind, before, behind) in TROUBLES {
         let its = settings.wrong.iter().filter(|(_, of)| *of == kind);
         let its: Vec<_> = its.map(|(what, _)| *what).collect();
@@ -93,8 +119,14 @@ pub fn body(settings: &SiteSettings, Turned { is_asking, .. }: Turned) -> Given 
             true => " Sites that you isolated can be reached by others again.",
             false => "",
         };
+        let unsolved = SITES_WITHOUT;
+        let is_lost = settings.wrong.contains(&(unsolved, Standing::Unopened));
+        let solver = match settings.has_unsolved || is_lost {
+            true => " The solver works on the sites again that you turned it off for.",
+            false => "",
+        };
         body.push_str(&format!(
-            "<div class=ask><p>Remove what you set for all sites?{walls}</p><div class=pages><a href='#{MARK}-clear'>Remove all</a><a href='#{MARK}-keep'>Keep it</a></div></div>"
+            "<div class=ask><p>Remove what you set for all sites?{walls}{solver}</p><div class=pages><a href='#{MARK}-clear'>Remove all</a><a href='#{MARK}-keep'>Keep it</a></div></div>"
         ));
     } else if !settings.all.is_empty() || settings.has_unopened() {
         body.push_str(&format!(
@@ -150,6 +182,8 @@ mod tests {
         }
         all.has("https://a.test", "marked \u{201c}<b>\u{201d}".to_owned());
         all.is_isolated("https://a.test");
+        assert!(!asks(&all, true).body.contains("The solver works on"));
+        all.is_unsolved_at("a.test");
         all.has("a.test", "zoom 110%".to_owned());
         let given = asks(&all, true);
         assert_eq!(given.rows, ["a.test", "https://a.test"]);
@@ -159,5 +193,6 @@ mod tests {
                 .contains("&lt;b&gt;\u{201d}, isolated from other sites")
         );
         assert!(given.body.contains("can be reached by others again"));
+        assert!(given.body.contains("The solver works on the sites again"));
     }
 }

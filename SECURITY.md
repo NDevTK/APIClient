@@ -43,8 +43,8 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
 
 - What the sites keep is on the disk sealed alone, by AES-256-GCM: their cookies (`host/cookies/src/sealed.rs`), and their local storage and caches
   (`host/seal`), whose names and storage keys are in the seal too. So are the pages that the person visited, the tabs of the last session, and what they set
-  for sites: isolated ones, markers, permissions, what the solver may send, how its list is split, and zoom. The font list, the width of the panel and the search
-  engine say nothing of a site and are open. Each store has a key of its own, drawn from one that the person's own system keeps:
+  for sites: isolated ones, those that are not solved, markers, permissions, how the solver's list is split, and zoom. The font list, the width of the panel, the
+  switch of the solver and the search engine say nothing of a site and are open. Each store has a key of its own, drawn from one that the person's own system keeps:
   Windows by their login, macOS in the Keychain, Linux in the service of `org.freedesktop.secrets` (`host/sandbox/src/os_crypt.rs`). Where a Linux
   system has no such service that key is a file of the profile that the person alone can read, and who copies the whole profile then has both. The
   browser goes on without what it cannot open, says so, writes nothing beside it and leaves it as it is, until the person removes all. An
@@ -64,6 +64,8 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
 - The solver sends requests of its own to the servers that a page's code names: scripts and data by GET, as you, with your cookies where the
   browser's rules have them go along, and also from code that your visit never runs. A POST and its like it lists and does not send
   (`Fetch::is_asked` in `host/src/fetch.rs`).
+- The person turns the solver off for all sites or for one, and only they do, in the window (`host/src/solver_switch.rs`). Then no process runs a page but
+  that of its visit, and nothing leaves but what the visit and the person's Send ask for; what was found stays, and what a server did before is done.
 - That is no protection. A server may do something at a GET, such as signing you out, and does it then, and the cookies that it answers with are kept.
   A page chooses what its code asks for. A path of one document can send a message to another, whose solver then asks for something by it.
 - The renderers are not believed about who asks: which of them runs the visit is the host's own record. One that lies can ask for what the page's

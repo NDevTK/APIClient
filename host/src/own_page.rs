@@ -59,6 +59,8 @@ pub enum Own {
     Asks(String),
     /// The shape of the pointer over it.
     Points(Cursor),
+    /// The words for what is under the pointer, or none. Where a link leads is nothing to the person.
+    Says(String),
 }
 
 /// An element of the body by its id, or the body itself by an empty one, and the elements in it, each as its markup.
@@ -186,6 +188,7 @@ impl OwnPage {
                 let cursor = solving::cursor(&name).expect("no other was heard");
                 return Some(Own::Points(cursor));
             }
+            Did::Under { title, .. } => return Some(Own::Says(title.to_string())),
             _ => return None,
         };
         let is_persons = |at: Instant| at.elapsed() < ACTIVE;
@@ -511,7 +514,7 @@ mod tests {
             });
             match did? {
                 Own::Asks(words) => Some(words),
-                Own::Points(_) => unreachable!("it asks"),
+                Own::Points(_) | Own::Says(_) => unreachable!("it asks"),
             }
         };
         let link = || format!("{address}#1-a");
