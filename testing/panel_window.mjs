@@ -1,6 +1,6 @@
 // The host's window with a page and the solver panel, for scripts that find what is in the panel by its colours: a button that is meant first is
 // blue, and a field that can be written in has a ground of its own (host/src/panel_page/panel.html).
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,17 +18,20 @@ export function panelWindow(program, address, more = [], kept = null) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^https?_proxy$/i.test(k)));
   const host = spawn(program, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', ...more, '--scripted-window', '-', '--seed', address], { env, stdio: ['pipe', 'ignore', 'pipe'] });
   let text = '', taken = 0;
-  host.stderr.on('data', (part) => { text += part; });
+  const born = Date.now(), log = []; const notes = (what) => log.push(`${Date.now() - born} ${what}`.slice(0, 260));
+  host.stderr.on('data', (part) => { text += part; String(part).trim().split('\n').forEach((l) => notes('< ' + l)); });
   const ended = new Promise((r) => host.on('close', r));
-  const put = (...lines) => lines.forEach((line) => host.stdin.write(`${line}\n`));
+  const put = (...lines) => lines.forEach((line) => { notes('> ' + line); host.stdin.write(`${line}\n`); });
   put('resize 1400 900');
   /** The window's picture as it is now. */
   async function picture() {
     const file = join(profile, `${++taken}.ppm`);
     put(`picture ${file}`);
     const read = () => { try { const of = readFileSync(file); return of.length === 1400 * 900 * 3 + 16 ? of.subarray(16) : null; } catch { return null; } };
-    const found = await until(read);
+    const late = setTimeout(() => { const r = spawnSync('C:/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe', ['-p', String(host.pid), '-c', '~*k 40;qd'], { encoding: 'utf8', timeout: 60000 }); notes('STACKS ' + (r.error ?? '')); log.push(...(r.stdout ?? '').split('\n').slice(-400)); }, 8000);
+    const found = await until(read); clearTimeout(late);
     rmSync(file, { force: true });
+    notes(found ? 'picture there' : 'NO PICTURE');
     return found;
   }
   /** The middle of each run of one colour in the panel that is so wide at least, from the top on, one for all rows of pixels that it goes through. */
@@ -76,7 +79,7 @@ export function panelWindow(program, address, more = [], kept = null) {
     return [...said, ...Buffer.concat(png).toString('base64').match(/.{1,980}/g).map((of) => `PNG ${of}`)].join('\n');
   }
   return {
-    put, picture, places, isBare, shows,
+    log, notes, put, picture, places, isBare, shows,
     text: () => text,
     click: ([x, y]) => put(`move ${x} ${y}`, 'press', 'release'),
     first: (...of) => until(async () => (await places(...of))[0]),
