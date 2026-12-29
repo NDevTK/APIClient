@@ -6,8 +6,10 @@
 
 pub mod clipboard;
 mod event_loop;
+mod files_over;
 mod input_method;
 mod keys;
+mod pointer_place;
 mod scripted;
 #[cfg(target_os = "linux")]
 mod wayland;
@@ -133,6 +135,10 @@ pub enum Input {
     Came,
     /// Another window has them.
     Left,
+    /// The person has these files over the window, dragged out of another program, or none any more. The pointer moves meanwhile as ever.
+    Files(Vec<std::path::PathBuf>),
+    /// They let go of them where the pointer is.
+    Falls,
 }
 
 /// A key the person pressed or released, in the terms UI Events §3.5.1 Interface KeyboardEvent states it.
@@ -252,6 +258,9 @@ pub trait Shell {
 enum Wake<S> {
     Opens(Number, Spec, S),
     Tells(Number, Told),
+    /// What the person drags over a window.
+    #[cfg(target_os = "linux")]
+    Over(files_over::Said),
 }
 
 /// What it hands a window.

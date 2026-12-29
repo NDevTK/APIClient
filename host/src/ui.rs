@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Instant;
@@ -47,6 +48,10 @@ pub enum PersonAct {
     Points(Field, Points),
     /// A key pressed or let go.
     Key(Key),
+    /// These files of theirs, which another program has, are over the window with the pointer, or none any more.
+    Files(Vec<PathBuf>),
+    /// They let go of them.
+    Falls,
     /// The pointer or the wheel over this page, which the panel's is too.
     Page(Root, visit::Pointer),
     /// The person took a tab to another place among the others.
@@ -512,6 +517,18 @@ impl Ui {
             self.act(PersonAct::Comes);
             return false;
         }
+        if let Input::Files(files) = input {
+            self.closes_menu(None);
+            self.leaves_picker();
+            // A question of the browser's own is before the page.
+            let is_free = self.confirming.is_none();
+            self.act(PersonAct::Files(if is_free { files } else { Vec::new() }));
+            return true;
+        }
+        if input == Input::Falls {
+            self.act(PersonAct::Falls);
+            return false;
+        }
         if let Input::PointerMoved { x, y, .. } = input {
             self.pointer = (x, y);
             if let Some(held) = self.dragged {
@@ -843,7 +860,7 @@ impl Ui {
             Input::PointerButton { pressed, .. } => menu.button(at, *pressed),
             Input::Key(key) if key.pressed => menu.key(&key.key),
             Input::Left => Came::Closes(None),
-            Input::Key(_) | Input::Wheel { .. } | Input::Came => return false,
+            _ => return false,
         };
         let Came::Closes(does) = came else {
             return true;
@@ -898,7 +915,7 @@ impl Ui {
         let mut hand = std::mem::take(&mut self.picker_hand);
         let area = |_| is_over.then_some(Area::Picker);
         let acts = match *input {
-            Input::Key(_) | Input::Came => None,
+            Input::Key(_) | Input::Came | Input::Files(_) | Input::Falls => None,
             Input::Left => {
                 self.leaves_picker();
                 self.page_has_pointer();

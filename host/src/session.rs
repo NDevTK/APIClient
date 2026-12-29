@@ -58,7 +58,7 @@ use crate::fetch::{
     DocumentRecord, FetchId, Outcome, Response, SentBy, ZoneFetch, address_of, computed_type, get,
     origin_of_url, serialized_origin, type_is_inside,
 };
-use crate::file_chooser::{self, Accept, FileChooser, Giving};
+use crate::file_chooser::{self, Accept, FileChooser, For, Giving};
 use crate::find_bar::{self, Find, ToNext};
 use crate::font_service::FontService;
 use crate::full_screen::{self, FullScreen, Owed};
@@ -2367,7 +2367,7 @@ impl Session {
             let chooser = of.chooser.take().expect("it is there");
             of.dialog = None;
             self.files_dir = Some(chooser.dir().to_owned());
-            let by = (chooser.root, chooser.number);
+            let by = (chooser.root, For::Asked(chooser.number));
             let giving = file_chooser::gives(by, files, self.pump.waker());
             self.giving.push(giving);
         }
@@ -2383,7 +2383,7 @@ impl Session {
             }
         }
         let mut giving = std::mem::take(&mut self.giving);
-        giving.retain(|of| {
+        giving.retain_mut(|of| {
             loop {
                 match of.pieces.try_recv() {
                     // The page may be gone.
@@ -2394,12 +2394,22 @@ impl Session {
                     }
                     Err(TryRecvError::Empty) => return true,
                     Err(TryRecvError::Disconnected) => {
-                        self.solving.chosen(of.root, of.number, false);
+                        match of.of.take().expect("it ends once") {
+                            For::Asked(number) => self.solving.chosen(of.root, number, false),
+                            For::Falls(given) => self.solving.falls_on(*given),
+                        }
                         return false;
                     }
                 }
             }
         });
+        // The files of one come behind those of another.
+        let given = (self.solving).falls(|page| giving.iter().all(|of| of.root.0 != page));
+        if let Some(mut given) = given {
+            let files = std::mem::take(&mut given.files);
+            let by = (given.root, For::Falls(Box::new(given)));
+            giving.push(file_chooser::gives(by, files, self.pump.waker()));
+        }
         self.giving.append(&mut giving);
     }
 
@@ -2982,7 +2992,8 @@ impl Session {
 
     /// The pointer says what the drag does where it is.
     fn shows_drag(&self) {
-        let Some(drag) = self.solving.dragged() else {
+        // The other program shows its own.
+        let Some(drag) = self.solving.dragged().filter(|drag| drag.is_own()) else {
             return;
         };
         let cursor = match drag.effect() {
@@ -4761,8 +4772,15 @@ impl Session {
                 self.is_permitted_anew(&site.expect("a permission of a site"));
             }
             PersonAct::Clipboard(root, contents) => self.has_clipboard(root, Some(contents)),
+            PersonAct::Files(files) => {
+                let is_free = self.tabs[tab].dialog.is_none() && self.tabs[tab].leaving.is_none();
+                if let Some(root) = self.front(at).filter(|_| is_free || files.is_empty()) {
+                    self.solving.carries(root, files);
+                }
+            }
+            PersonAct::Falls => self.solving.lets_fall(),
             // The drag has the keys, as it has the pointer, and Escape gives it up.
-            PersonAct::Key(key) if self.solving.dragged().is_some() => {
+            PersonAct::Key(key) if self.solving.dragged().is_some_and(solving::Drag::is_own) => {
                 if key.pressed && Command::of(&key) == Some(Command::Stop) {
                     self.solving.drag_ends();
                 }

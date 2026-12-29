@@ -87,7 +87,7 @@ use crate::visit;
 use apiclient_zone::chrome_request::CacheMode;
 
 pub use composing::{Composed, Renewed, Set};
-pub use dragging::Drag;
+pub use dragging::{Drag, Given};
 pub use frames::Framed;
 use frames::{Around, Container, Far, Going};
 use history::Coming;
@@ -642,6 +642,8 @@ pub struct Solving {
     held: Option<Held>,
     /// What the person drags, and where they had the pointer last, with the buttons that were down behind that.
     drag: Option<Drag>,
+    /// What the person let go of over a document that is to have its files first.
+    falls: Option<Given>,
     last_pointer: Option<(apiclient_messages::visit::Pointer, u32)>,
     /// What the person did with the pointer, and when, behind a press whose document is not known yet: see `Solving::keeps_behind`.
     behind: VecDeque<(Root, Input, Instant)>,
