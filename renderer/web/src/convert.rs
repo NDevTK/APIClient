@@ -385,6 +385,13 @@ fn integer(v: f64, bits: u8, signed: bool, how: Integers) -> Now {
     Now::Is(Value::number(v + 0.0))
 }
 
+/// Whether what a value became is a text that a page joined and nobody laid flat. What goes to the DOM is read there again and again, as a class
+/// or an id is each time that the style of its element is asked, so it is laid flat on its way.
+pub fn is_in_pieces(store: &Store, mem: &Mem, to: TypeId, v: Value) -> bool {
+    let is_any = matches!(TYPES[to as usize], Type::Any);
+    !is_any && text::is_text(v) && text::in_pieces(store, mem, v).is_some()
+}
+
 fn is_text(of: Type) -> bool {
     matches!(of, Type::Text(_) | Type::Enumeration(..))
 }
@@ -605,6 +612,9 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
     if stage == 0 {
         let v = s.at(A);
         return match now(s.interpreter, s.mem, to, v) {
+            Now::Is(v) if is_in_pieces(s.interpreter.store, s.mem, to, v) => {
+                s.run(Machine::LayFlat, [v], A, 0)
+            }
             Now::Is(v) => Next::Return(v),
             Now::Wrong(why) => wrong(s, &why),
             Now::Gap(gap) => Next::Gap(gap),
