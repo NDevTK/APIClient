@@ -10,9 +10,10 @@ use crate::{encoding, platform};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
+use renderer_js::bytes::Bytes;
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::Step;
-use renderer_js::object::{Class, ObjectValue, Row};
+use renderer_js::object::{Class, ObjectValue, Row, tag};
 use renderer_js::property::Key as Property;
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::PLAIN;
@@ -85,6 +86,69 @@ impl Key {
         ];
         let cells = List::default().extend(mem, cells);
         Key(Row::of(mem, cells))
+    }
+
+    /// How many slots tell a key from another.
+    pub const SLOTS: usize = 7;
+
+    /// §13.5 Structured serialization: its slots, those that it has not as undefined.
+    pub fn slots(self, mem: &Mem) -> [Value; Key::SLOTS] {
+        std::array::from_fn(|i| match self.cell(mem, i as u32) {
+            Value::HOLE => Value::UNDEFINED,
+            slot => slot,
+        })
+    }
+
+    /// The key of the slots that `slots` gave, or none for those that no key has.
+    pub fn of_slots(mem: &mut Mem, slots: [Value; Key::SLOTS]) -> Option<Key> {
+        let [of, on, bytes, bits, usages, is_extractable, part] = slots;
+        let place = |v: Value, count: usize| {
+            let place = usize::try_from(v.as_int()?).ok()?;
+            (place < count).then_some(place)
+        };
+        let of = Algorithm::numbered(Value::int(place(of, Algorithm::COUNT)? as i32));
+        let part = PARTS[place(part, PARTS.len())?].0;
+        let (bits, usages) = (u32::try_from(bits.as_int()?).ok()?, usages.as_int()?);
+        let key = bytes.as_handle::<{ tag::STATE }, Bytes>()?;
+        let given = all_of(mem, key);
+        let is_private = part == Part::Private;
+        let is_one = match of {
+            _ if usages & !uses((of, part)) != 0 => false,
+            _ if (part == Part::Secret) == (of.is_rsa() || of.is_on_curve()) => false,
+            _ if of.is_rsa() => {
+                place(on, HASHES.len())?;
+                let whole = rsa::unwrapped(&rsa::wrapped(&given, is_private), is_private);
+                whole.is_ok() && rsa::bits(&rsa::numbers(&given, is_private)[0]) == bits
+            }
+            _ if of.is_on_curve() => {
+                let curve = Curve::numbered(place(on, Curve::COUNT)? as i32);
+                let is_its = match of {
+                    Algorithm::X25519 => curve == Curve::X25519,
+                    Algorithm::Ed25519 => curve == Curve::Ed25519,
+                    _ => curve.is_ec(),
+                };
+                let (private, public) = match is_private {
+                    true => given.split_at_checked(curve.size())?,
+                    false => (&[][..], &given[..]),
+                };
+                let is_point = curve.point(public).is_ok_and(|point| point == public);
+                is_its && is_point && (!is_private || curve.public(private)? == public)
+            }
+            Algorithm::Hmac => {
+                place(on, HASHES.len())?;
+                bits > 0 && given.len() == bits.div_ceil(8) as usize
+            }
+            _ => {
+                of.derives() || [128, 192, 256].contains(&bits) && given.len() * 8 == bits as usize
+            }
+        };
+        let on = if on == Value::UNDEFINED {
+            Value::HOLE
+        } else {
+            on
+        };
+        let is_extractable = is_extractable == Value::TRUE;
+        is_one.then(|| Key::new(mem, (of, on, part), (key, bits), usages, is_extractable))
     }
 
     /// That of an object that is converted.

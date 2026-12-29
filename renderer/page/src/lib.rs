@@ -33,6 +33,7 @@ use renderer_web::filling;
 pub use renderer_web::filling::{Offers, Sort as Entered};
 use renderer_web::frames::Frame;
 pub use renderer_web::history::Steps;
+pub use renderer_web::indexed_db::does as databases;
 use renderer_web::load_timing;
 use renderer_web::loading;
 pub use renderer_web::loading::Reads;
@@ -316,6 +317,8 @@ pub enum Answer {
     Kept(caches::Done),
     /// The same of its service workers.
     Served(service_workers::Done),
+    /// The same of its databases.
+    Databases(databases::Done),
     /// The document of a frame is in another renderer, or one there is loaded.
     Elsewhere,
     /// Nothing, or not what was asked for.
@@ -1005,6 +1008,10 @@ impl<'s> Pages<'s> {
             Answer::Elsewhere => Value::TRUE,
             Answer::Kept(done) => {
                 request::kept(&mut self.interpreter, mem, id, &done);
+                return Pages::has_news(world);
+            }
+            Answer::Databases(done) => {
+                request::database_did(&mut self.interpreter, mem, id, &done);
                 return Pages::has_news(world);
             }
             Answer::Served(done) => {
