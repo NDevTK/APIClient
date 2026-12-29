@@ -57,6 +57,7 @@ pub use renderer_web::root::{Around, Flags, Inherited};
 use renderer_web::script::{self, Prepared, Prepares};
 pub use renderer_web::search_params::name_in;
 pub use renderer_web::service_workers;
+use renderer_web::service_workers::made::{self, Made};
 pub use renderer_web::shared_worker;
 use renderer_web::sheets::{self, Beside};
 pub use renderer_web::simple_dialog::Kind as Asks;
@@ -108,7 +109,8 @@ record! {
         title: Value,
         /// The address of the icon that it was told, or a hole.
         icon: Value,
-        /// How many tasks and scripts of the parser began.
+        /// How many tasks and scripts of the parser began, and in workers how many began, ended or stood still: the page is asked for its next task
+        /// between any two of these.
         begun: u64,
                         titled_at: u32,
         /// 1 where another document is about to take its place: see `Pages::hides`.
@@ -721,6 +723,19 @@ impl<'s> Pages<'s> {
         self.waits_again(world);
     }
 
+    /// What the service worker that the page is there for has a listener for, of what a path has it hear by itself.
+    pub fn serves(&mut self, world: &mut World) -> Vec<Made> {
+        self.at_top(world, made::heard)
+    }
+
+    /// The worker hears one of these: that of this number, whose sources have the names of `made::sources`.
+    pub fn makes(&mut self, world: &mut World, of: Made, number: u32) {
+        self.at_top(world, |interpreter, mem| {
+            made::makes(interpreter, mem, of, number)
+        });
+        self.waits_again(world);
+    }
+
     /// Whether the page listens for messages of others.
     pub fn hears_messages(&mut self, world: &mut World) -> bool {
         let kind = self.store.name("message");
@@ -741,7 +756,7 @@ impl<'s> Pages<'s> {
         })
     }
 
-    /// How many tasks and scripts of the parser began, all documents together.
+    /// How many tasks and scripts of the parser began, all documents together, and how often one of a worker began or came to a stop.
     pub fn begun(&self, world: &World) -> u32 {
         world.mem.get(world.anchor::<Page>()).begun as u32
     }

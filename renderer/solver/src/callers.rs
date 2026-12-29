@@ -4,9 +4,11 @@
 //! A call of a member by a name is taken for one of the function that an object has by it, where that object is called the same there, or no
 //! other function of the page is held by the name.
 
+use crate::record::Kind;
+use crate::stands;
 use renderer_content::source::Source;
 use renderer_content::tree::{At, Meaning, Node, Tree};
-use renderer_js::store::Name;
+use renderer_js::store::{Name, Store};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 
@@ -17,19 +19,22 @@ pub(crate) struct Member {
     pub of: Option<Name>,
 }
 
+/// A call: the function in whose own code it stands, and where in the tree of that.
+type Site = (u32, At);
+
 /// Of a script, by the numbers of its functions.
 struct Read {
-    calls: HashMap<Name, Vec<(Member, u32)>>,
+    calls: HashMap<Name, Vec<(Member, Site)>>,
     held: HashMap<u32, Member>,
     /// Those that call what a name of the script's own scope is, by that.
-    names: HashMap<u32, Vec<u32>>,
+    names: HashMap<u32, Vec<Site>>,
 }
 
 #[derive(Default)]
 pub(crate) struct Callers {
     scripts: BTreeMap<u32, Read>,
-    /// The functions that call one by such a name, whose value it is, by the code of that: each by its script and its code.
-    named: HashMap<u32, Vec<(u32, u32)>>,
+    /// The calls of a function by such a name, whose value it is, by the code of that: each with its script.
+    named: HashMap<u32, Vec<(u32, Site)>>,
     /// How many functions of all scripts are held by each name.
     held: HashMap<Name, u32>,
 }
@@ -83,7 +88,7 @@ fn read(tree: &Tree) -> Read {
         }
     };
     // The calls, each by where it stands.
-    let mut calls: Vec<(u32, Result<Member, u32>)> = Vec::new();
+    let mut calls: Vec<(u32, At, Result<Member, u32>)> = Vec::new();
     for (at, node) in (0..).zip(&tree.nodes) {
         match *node {
             Node::Object(_) => holds(at, None),
@@ -114,7 +119,7 @@ fn read(tree: &Tree) -> Read {
                     } if tree.bindings[binding as usize].scope == 0 => Some(Err(binding)),
                     _ => called(tree, callee).map(Ok),
                 };
-                calls.extend(of.map(|of| (tree.places[at as usize], of)));
+                calls.extend(of.map(|of| (tree.places[at as usize], at, of)));
             }
             _ => {}
         }
@@ -131,7 +136,7 @@ fn read(tree: &Tree) -> Read {
         held,
         names: HashMap::new(),
     };
-    for (at, call) in calls {
+    for (at, node, call) in calls {
         while let Some((from, Reverse(to), function)) = functions.next_if(|of| of.0 <= at) {
             inside.truncate(
                 inside
@@ -150,8 +155,8 @@ fn read(tree: &Tree) -> Read {
                 .calls
                 .entry(member.name)
                 .or_default()
-                .push((member, function)),
-            Err(binding) => of.names.entry(binding).or_default().push(function),
+                .push((member, (function, node))),
+            Err(binding) => of.names.entry(binding).or_default().push((function, node)),
         }
     }
     of
@@ -164,7 +169,7 @@ impl Callers {
         let script = source.first_code;
         for (binding, by) in &read.names {
             if let Some(code) = value(*binding) {
-                let by = by.iter().map(|by| (script, script + by));
+                let by = by.iter().map(|by| (script, *by));
                 self.named.entry(code).or_default().extend(by);
             }
         }
@@ -193,19 +198,60 @@ impl Callers {
         called.name == own.name && (is_own || self.held.get(&own.name) == Some(&1))
     }
 
-    /// The functions in whose own code a call of that one stands, each by its script and its code, once.
-    pub fn of(&self, script: u32, code: u32) -> Vec<(u32, u32)> {
+    /// The calls of that function, each with the script that it stands in.
+    fn calls(&self, script: u32, code: u32) -> Vec<(u32, Site)> {
         let named = self.named.get(&code);
-        let mut all: Vec<(u32, u32)> = named.into_iter().flatten().copied().collect();
+        let mut all: Vec<_> = named.into_iter().flatten().copied().collect();
         if let Some(member) = self.member(script, code) {
             for (script, read) in &self.scripts {
                 let calls = read.calls.get(&member.name).into_iter().flatten();
                 let calls = calls.filter(|(of, _)| self.is(*of, member));
-                all.extend(calls.map(|(_, by)| (*script, script + by)));
+                all.extend(calls.map(|(_, site)| (*script, *site)));
             }
         }
+        all
+    }
+
+    /// The functions in whose own code a call of that one stands, each by its script and its code, once.
+    pub fn of(&self, script: u32, code: u32) -> Vec<(u32, u32)> {
+        let calls = self.calls(script, code).into_iter();
+        let mut all: Vec<_> = calls
+            .map(|(script, (by, _))| (script, script + by))
+            .collect();
         all.sort_unstable();
         all.dedup();
         all
+    }
+
+    /// What the most calls of that function have in the page's own text for a place of its arguments, which is a member of the last of `inside`,
+    /// if any do. `argument`: from 0 on.
+    pub fn give(
+        &self,
+        store: &Store,
+        (script, code): (u32, u32),
+        argument: usize,
+        inside: &[String],
+    ) -> Option<(Kind, String)> {
+        let mut all: BTreeMap<String, (u32, Kind)> = BTreeMap::new();
+        for (script, (_, at)) in self.calls(script, code) {
+            let tree = &store.source_of(script).0.tree;
+            let Node::Call { arguments, .. } = tree.node(at) else {
+                unreachable!("it was read as a call");
+            };
+            let mut at = tree.items(arguments).get(argument).copied();
+            for name in inside {
+                at = match at.map(|at| tree.node(tree.bare(at))) {
+                    Some(Node::Object(all)) => stands::named(store, tree, all, name),
+                    _ => None,
+                };
+            }
+            if let Some((kind, text)) = at.and_then(|at| stands::literal(store, tree, at)) {
+                all.entry(text).or_insert((0, kind)).0 += 1;
+            }
+        }
+        let most = all
+            .into_iter()
+            .max_by_key(|(text, (count, _))| (*count, Reverse(text.clone())));
+        most.map(|(text, (_, kind))| (kind, text))
     }
 }

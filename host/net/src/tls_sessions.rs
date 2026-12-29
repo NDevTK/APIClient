@@ -130,6 +130,11 @@ impl TlsSessions {
         Ok(())
     }
 
+    /// SSLClientContext::ClearSSLSessionCache: no session stays, and none that a connection of before now makes is kept.
+    pub fn forgets(&mut self) {
+        self.cache.flush();
+    }
+
     /// The connection `connection` is gone, and what was kept for it with it.
     pub fn release(&mut self, connection: u64) -> Result<(), String> {
         self.connections

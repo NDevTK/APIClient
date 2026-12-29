@@ -531,8 +531,8 @@ impl Interpreter<'_> {
                 Shown::At(address, _) => place.address = Some(self.address_text(mem, address)),
             }
         }
-        if let Some(said) = source.tree.said {
-            place.address = Some(self.store.text(said).to_string());
+        if let Some(said) = source.said() {
+            place.address = Some(said.to_owned());
         }
         Some(place)
     }
@@ -573,8 +573,8 @@ impl Interpreter<'_> {
             );
             ends += 1;
             at = None;
-            if let Some(said) = source.tree.said {
-                out += &placed(&self.store.text(said).to_string(), source.position(place));
+            if let Some(said) = source.said() {
+                out += &placed(said, source.position(place));
             } else if let Entry::Eval(around) = &source.entry
                 && around.site.is_some()
             {
@@ -605,8 +605,8 @@ impl Interpreter<'_> {
             let op = caller.op.expect("a call of the page's own");
             let place = source.position(self.store.code(number).place(op));
             let shown = Shown::of(mem, self.shown_as(mem, caller.callee));
-            if let Some(said) = source.tree.said {
-                out += &placed(&self.store.text(said).to_string(), place);
+            if let Some(said) = source.said() {
+                out += &placed(said, place);
             } else {
                 match shown {
                     Shown::By(caller) => at = Some(caller),

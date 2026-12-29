@@ -217,7 +217,7 @@ impl Interpreter<'_> {
             }
             Got::Absent => {
                 let of = receiver.as_object();
-                let lacks = of.and_then(|r| Spot::lacks(mem, r, key));
+                let lacks = of.and_then(|r| Spot::lacks(self.store, mem, r, key));
                 Ok(lacks.unwrap_or(Value::UNDEFINED))
             }
             Got::Getter(getter) => Err(call(getter, receiver, Args::NONE)),

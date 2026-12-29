@@ -1,7 +1,6 @@
 //! The keywords and the names of functions that a value can hold, each a number: first those that code asks for by name, then
 //! the others as the definitions of the properties bring them.
 
-use renderer_base::hash::Seeded;
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -64,14 +63,14 @@ pub fn is_reserved(name: &str) -> bool {
 #[derive(Debug)]
 pub struct Keywords {
     names: Vec<Box<str>>,
-    places: HashMap<Box<str>, Keyword, Seeded>,
+    places: HashMap<Box<str>, Keyword>,
 }
 
 impl Default for Keywords {
     fn default() -> Keywords {
         let mut keywords = Keywords {
             names: Vec::new(),
-            places: HashMap::default(),
+            places: HashMap::new(),
         };
         for name in NAMED {
             keywords.put(name);

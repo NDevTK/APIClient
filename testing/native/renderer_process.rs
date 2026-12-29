@@ -1022,6 +1022,7 @@ fn stand_in(mode: &str) -> ! {
             is_awaited: false,
             memory: 0,
             done: 0,
+            again: 0,
         })
     };
     let part = |long: Long| {

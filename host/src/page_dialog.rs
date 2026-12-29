@@ -136,6 +136,20 @@ pub enum By {
     Stopped,
     /// The zone, whether the person waits for a page that does not answer: see `solving::silent`.
     Silent(PageId),
+    /// The zone, for the person's password, or about what that locks: see `session::locking`.
+    Lock(Locks),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Locks {
+    /// The site of the box is to be behind the password.
+    Protects,
+    /// It is not to be any more.
+    Frees,
+    /// The person goes there.
+    Opens,
+    /// Its tabs close, and it is locked with that.
+    Now,
 }
 
 /// What waits for credentials.
@@ -159,6 +173,7 @@ impl By {
             | By::Files(_)
             | By::Stopped
             | By::Silent(_)
+            | By::Lock(_)
             | By::Permission(..) => None,
         }
     }
@@ -243,6 +258,76 @@ pub fn stopped(of: &Stopped) -> Shown {
     }
 }
 
+/// The boxes about the person's password for sites. `why`: what came of the last try. `count`: of the pages in the history that go, or of the tabs
+/// that close.
+pub fn locks(what: Locks, site: &str, (count, has_password): (usize, bool), why: &str) -> Shown {
+    let secret = |label| Field {
+        label,
+        edit: TextEdit::default(),
+        is_secret: true,
+    };
+    let more = if count == 1 { "" } else { "s" };
+    let history = match count {
+        0 => "None of its pages goes into your history from now on.".to_owned(),
+        _ => format!(
+            "{count} page{more} of it in your history will be forgotten, and none is kept from now on."
+        ),
+    };
+    let away = match cfg!(windows) {
+        true => ", when your screen locks and when the machine goes to sleep",
+        false => "",
+    };
+    let (title, said, ok) = match what {
+        Locks::Protects => (
+            format!("Put {site} behind a password?"),
+            format!(
+                "What {site} keeps here, your sign-in there too, is sealed with your password. Nobody opens it here without that, and no other site can open it, show it or ask it for anything. It locks when its last tab closes{away}. That you have a password for {site} can still be seen on this computer.\n{history}\nA forgotten password cannot be had back. What the site keeps can then only be removed.{}",
+                match has_password {
+                    true => "\nWrite the password that you have for your other sites.",
+                    false => "",
+                }
+            ),
+            "Protect",
+        ),
+        Locks::Frees => (
+            format!("Take {site} from behind the password?"),
+            "Whoever is at this browser can open it as you then.".to_owned(),
+            "Take it out",
+        ),
+        Locks::Opens => (
+            format!("{site} is locked"),
+            "Write your password for sites to open it. This box is the browser's own: no page can ask you for that password.".to_owned(),
+            "Open",
+        ),
+        Locks::Now => (
+            format!("Lock {site} now?"),
+            format!(
+                "{count} tab{more} of it will ask for the password again. What you wrote there and did not send is lost."
+            ),
+            "Lock",
+        ),
+    };
+    Shown {
+        title,
+        said: match why {
+            "" => said,
+            why => format!("{why}\n{said}"),
+        },
+        ok: ok.into(),
+        cancel: Some(CANCEL.into()),
+        is_question: false,
+        on: None,
+        fields: match what {
+            Locks::Now => Vec::new(),
+            Locks::Protects if !has_password => vec![secret("Password"), secret("Again")],
+            _ => vec![secret("Password")],
+        },
+        at: 0,
+        rows: None,
+        covers: what == Locks::Opens,
+    }
+}
+
 /// The box before a form is sent once more, in Chrome's words.
 pub fn sends_again() -> Shown {
     Shown {
@@ -322,8 +407,10 @@ pub struct PageDialog {
     pub is_answered: bool,
     /// Writer the answer is, where it is kept.
     pub origin: Option<PermittedOrigin>,
-    /// What it is about where it is `By::Stopped`.
+    /// What it is about where it is `By::Stopped`, or where the person goes that wrote the password of a `By::Lock`.
     pub stopped: Option<Stopped>,
+    /// Of a `By::Lock`: see `ProtectedSites`.
+    pub site: Option<String>,
     /// Since when it stands before the person.
     since: Option<Instant>,
 }
@@ -377,6 +464,7 @@ impl PageDialog {
             is_answered: false,
             origin: None,
             stopped: None,
+            site: None,
             since: None,
         }
     }

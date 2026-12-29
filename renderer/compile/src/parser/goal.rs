@@ -222,6 +222,10 @@ pub enum Goal {
     PrivateIn {
         no_in: bool,
     },
+    /// A MemberExpression, or with `calls` a CallExpression.
+    LeftHandSide {
+        calls: bool,
+    },
     Primary,
     AfterPrimaryAsync {
         at: u32,

@@ -9,7 +9,7 @@ use renderer_base::hash::Seeded;
 use renderer_content::store::Name;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 /// What one of the elements has that a change may reach.
 #[derive(Clone, Default, Debug)]
@@ -23,11 +23,22 @@ pub(crate) struct Subjects {
 }
 
 /// Those at some depth below where the change was and those anywhere in it.
-#[derive(Clone, Default, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Reach {
     /// By how many levels they are below it, from one on: those that nothing but `>` and siblings stand between.
     pub near: [Arc<Subjects>; NEAR],
     pub deep: Arc<Subjects>,
+}
+
+impl Default for Reach {
+    fn default() -> Reach {
+        // Most facts decide about none at most of these places.
+        static NONE: LazyLock<Arc<Subjects>> = LazyLock::new(Arc::default);
+        Reach {
+            near: std::array::from_fn(|_| NONE.clone()),
+            deep: NONE.clone(),
+        }
+    }
 }
 
 /// Those that are further below count as being anywhere in it.

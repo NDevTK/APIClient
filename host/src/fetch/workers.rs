@@ -153,6 +153,7 @@ impl ZoneFetch {
         let h = f.hop();
         let x = Exchange {
             act: f.act(),
+            asks_credentials: f.hop().asks_credentials,
             answerer: h.answerer,
             refusal: None,
             key: None,

@@ -22,6 +22,7 @@ use renderer_idl::Home;
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{Machine, Next, Step};
 use renderer_js::object::{Object, ObjectValue};
+use renderer_js::store::Name;
 use renderer_js::text;
 
 /// How many bytes of a body are said at once: as many as a message holds, `visit::PIECE` of the messages.
@@ -68,37 +69,49 @@ pub fn comes(
     new.keepalive = asked.keepalive.into();
     new.set_destination(named(&asked.destination));
     new.set_navigation(asked.navigation);
+    let ids = [client, resulting].map(|id| named(id));
+    event(interpreter, mem, (r, ids), *number, *beside)
+}
+
+/// The event of this request, with the ids of its client and of what it brings.
+pub fn event(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    (r, [client, resulting]): (Ref<Request>, [Value; 2]),
+    number: u32,
+    beside: Option<Beside>,
+) -> (Ref<Object>, Ref<Extended>) {
     let object = platform::make(interpreter, mem, Home::Request, request::value(r));
     let handled = interpreter.new_promise(mem);
     let preload = interpreter.new_promise(mem);
-    if *beside == Some(Beside::Preload) {
+    if beside == Some(Beside::Preload) {
         // Who runs the page sends that of the event: nothing here but its number is of use for that.
         let how = How {
             redirect: How::MANUAL,
-            ..asked.how
+            ..mem.get(r).how()
         };
-        let ahead = Request::new(interpreter, mem, address, how);
+        let ahead = Request::new(interpreter, mem, mem.get(r).address, how);
         let new = mem.edit(ahead);
-        (new.promise, new.referrer) = (preload, named(""));
-        new.set_ahead_of(*number);
+        (new.promise, new.referrer) = (preload, Value::name(Name::EMPTY.0));
+        new.set_ahead_of(number);
         request::send(interpreter, mem, ahead, false);
     } else {
         let settled = [preload, Value::UNDEFINED, Value::FALSE];
         tasks::queue(interpreter, mem, Machine::Settle, settled);
     }
     let given = [
-        ("clientId", named(client)),
+        ("clientId", client),
         ("handled", handled),
         ("preloadResponse", preload),
         ("request", Value::object(object)),
-        ("resultingClientId", named(resulting)),
+        ("resultingClientId", resulting),
     ];
     let (home, flags) = (Home::FetchEvent, event::flag::CANCELABLE);
     let event = event::create(interpreter, mem, home, "fetch", flags, &given);
-    let extended = scope::extends(mem, event, home, *number);
+    let extended = scope::extends(mem, event, home, number);
     let of = mem.edit(extended);
     (of.request, of.handled) = (r, handled);
-    if *beside == Some(Beside::Race) {
+    if beside == Some(Beside::Race) {
         of.flags |= flag::RACES;
     }
     (event, extended)

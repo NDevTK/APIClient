@@ -17,7 +17,7 @@ mod set;
 mod syntax;
 mod tree;
 
-pub use compiler::{Checker, Compiler, Step};
+pub use compiler::{Compiler, Step};
 pub use error::{Reason, SyntaxError};
 pub use flags::Flags;
 pub use matcher::{Match, Matcher, Outcome, PARTS, Space};

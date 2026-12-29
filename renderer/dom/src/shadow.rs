@@ -530,10 +530,15 @@ fn shows(store: &Store, mem: &mut Mem, root: Ref<Node>, name: Name, slots: &[Ref
     }
 }
 
-/// Whether `a` stands before `b` in their tree.
+/// Whether `a` stands before `b` by §4.8 "shadow-including tree order", in which a shadow tree is before the children of its host. Of two
+/// under roots of their own neither does.
 pub fn precedes(mem: &Mem, a: Ref<Node>, b: Ref<Node>) -> bool {
+    let is_root = |r: Ref<Node>| mem.get(r).is(Class::ShadowRoot);
     let above = |r: Ref<Node>| {
-        let up = |r: &Ref<Node>| mem.get(*r).parent().some();
+        let up = |r: &Ref<Node>| match mem.get(*r).parent().some() {
+            None if is_root(*r) => Some(mem.get(*r).host()),
+            parent => parent,
+        };
         let mut all: Vec<_> = std::iter::successors(Some(r), up).collect();
         all.reverse();
         all
@@ -543,6 +548,9 @@ pub fn precedes(mem: &Mem, a: Ref<Node>, b: Ref<Node>) -> bool {
     let (Some(a), Some(b)) = (a.get(same), b.get(same)) else {
         return a.len() < b.len();
     };
+    if is_root(*a) || is_root(*b) {
+        return is_root(*a);
+    }
     let next = |r: &Ref<Node>| mem.get(*r).next().some();
     std::iter::successors(Some(*a), next).any(|r| r == *b)
 }

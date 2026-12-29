@@ -152,7 +152,8 @@ const SCRIPTS = {
     new BroadcastChannel('one').onmessage = (e) => { if (e.data.to === 'all') new BroadcastChannel('one').postMessage([e.origin, e.data, e.ports.length]); };
     onmessage = (e) => {
       const { what, of, to } = e.data, back = (...all) => e.source.postMessage(...all);
-      if (what === 'echo') back({ of, is: [e.constructor.name, e.type, e.origin, e.lastEventId, e.ports.length, e.isTrusted, e.cancelable, Object.isFrozen(e.ports)], source: shown(e.source), same: e.source === e.source });
+      if (what === 'never said') e.waitUntil(fetch('/hidden/message', { method: 'POST', body: JSON.stringify({ kind: 'sync', of }) }));
+      else if (what === 'echo') back({ of, is: [e.constructor.name, e.type, e.origin, e.lastEventId, e.ports.length, e.isTrusted, e.cancelable, Object.isFrozen(e.ports)], source: shown(e.source), same: e.source === e.source });
       else if (what === 'port') { e.ports[0].onmessage = (m) => e.ports[0].postMessage('heard ' + m.data); back([of.byteLength, e.ports.length]); }
       else if (what === 'clients') e.waitUntil(clients.matchAll(of).then((all) => back([Array.isArray(all), Object.isFrozen(all), all.map(shown).sort()])));
       else if (what === 'get') e.waitUntil(Promise.all([clients.get(e.source.id), clients.get('x'), clients.get(crypto.randomUUID())]).then((all) => back([...all.map(shown), all[0] === e.source, all[0].id === e.source.id])));
@@ -168,7 +169,8 @@ const SCRIPTS = {
       const p = new URL(e.request.url).searchParams.get('p'), q = e.request;
       const says = () => new Response([q.mode, q.destination, q.credentials, q.redirect, q.cache, q.referrer, q.referrerPolicy, q.integrity, q.keepalive, q.isReloadNavigation, q.isHistoryNavigation, e.clientId !== '', e.resultingClientId !== '',
         JSON.stringify([...q.headers])].join(' | '), { headers: { 'content-type': 'text/html', 'x-made': '1' } });
-      if (p === 'made') e.respondWith(says());
+      if (p === 'never asked') e.respondWith(fetch('/hidden/request?of=' + p));
+      else if (p === 'made') e.respondWith(says());
       else if (p === 'ahead' || p === 'moved') e.respondWith(e.preloadResponse.then(async (r) => (r?.type === 'basic' ? new Response([r.status, r.url, r.redirected, r.headers.get('x-says'), await r.text()].join(' | '), { headers: { 'content-type': 'text/html' } }) : r ?? new Response('nothing ahead'))));
       else if (p === 'pass') e.respondWith(fetch(q));
       else if (p === 'led') e.respondWith(Response.redirect('/kept?p=made', 302));
@@ -210,5 +212,8 @@ const headers = ['sec-fetch-dest', 'sec-fetch-mode', 'sec-fetch-site', 'sec-fetc
 /* A preload is given up as its worker answers by itself. Where no connection stood by then it does not leave: of 200 the server had 196 of Chrome 159's
    and 179 of this browser's, whose zone makes the connections in a process of its own. */
 const races = (of) => of.includes('/f?p=made') && /service-worker-navigation-preload=[^-]/.test(of);
-const { rows } = await pagesBeside(args, { name: 'service-workers', first: 'a', last: ORDER.at(-1), headers, answers, races }, 60);
+/* What the worker asks for behind an event that no page has it hear the solver finds, and the server hears nothing of it. */
+const HIDDEN = ['/hidden/message', '/hidden/request'];
+const { rows, records } = await pagesBeside(args, { name: 'service-workers', first: 'a', last: ORDER.at(-1), headers, answers, races, solves: HIDDEN[0] }, 60);
+for (const path of HIDDEN) rows.push([`the solver has ${path}`, records.some((of) => JSON.stringify(of).includes(path)), `${records.length} records`]);
 report(rows);
