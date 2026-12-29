@@ -20,13 +20,12 @@ use crate::queue::{BESIDE, Queue, Rank, To, Turn};
 use crate::record::{self, Better, Record};
 use crate::recorder::Recorder;
 use crate::sources::{Read, Source};
-use crate::stand::{Replay, Stand, drifts};
+use crate::stand::{Parts, Replay, Stand, drifts};
 use crate::stands::{self, Examples};
-use crate::station::Stations;
+use crate::station::{Station, Stations};
 use crate::trail::{self, Trail};
 use crate::uncalled::Uncalled;
-use crate::way::Acting;
-use crate::way::{Later, Mark, Way};
+use crate::way::{Acting, Answered, Later, Mark, Way};
 use renderer_base::{Text, Work, json};
 use renderer_heap::{Heap, Root, Value, World};
 use renderer_js::assumed::words;
@@ -54,7 +53,7 @@ pub(crate) struct Waiting {
     pub(crate) from: u32,
     /// Where in the code the other was asked those, for a path that goes back behind some. From the first on that is asked at another
     /// place all are this path's: a text that makes other structures may lead the page past some.
-    pub(crate) others: Trail<(u32, u32)>,
+    pub(crate) others: Trail<Answered>,
     pub aim: Option<Aim>,
     pub rank: Rank,
 }
@@ -103,7 +102,7 @@ struct First {
 /// itself. Where it does not, the arm runs with the answer given to it, if it has not yet.
 pub(crate) struct Aim {
     question: u32,
-    before: Trail<bool>,
+    before: Trail<Answered>,
     answer: bool,
     /// Whether the path that was asked there was given no answer.
     free: bool,
@@ -478,6 +477,8 @@ pub struct Explorer<'s> {
     pub forgets: bool,
     /// How many turns in a row it had.
     visits: u32,
+    /// How many questions were asked, each on the paths that it parts counted once: the number of the last.
+    last_question: u32,
     /// How many turns others had since, and how much work the visit had done when it last came to code or to a request that no path had.
     others: u64,
     brought: u64,
@@ -657,6 +658,7 @@ impl<'s> Explorer<'s> {
             forgets: false,
             visits: 0,
             others: 0,
+            last_question: 0,
             brought: 0,
             has_stood: false,
             idles: None,
@@ -838,9 +840,6 @@ impl<'s> Explorer<'s> {
         self.is_short = is_over(self);
         self.is_short
     }
-
-    pub fn heap_taken(&self) -> usize { self.heap.taken() }
-    pub fn says_queue(&self) -> String { self.queue.says() }
 
     /// Takes the next in turn on by as much work. What still waits.
     pub fn turn(&mut self, quantum: u32) -> Waits {
@@ -1151,7 +1150,7 @@ impl<'s> Explorer<'s> {
             return;
         }
         let from = aim.question.saturating_add(1);
-        let others = of.places().clone();
+        let others = of.asked();
         self.queue.put(Item::World(Box::new(Waiting {
             stand,
             from,
@@ -1294,13 +1293,13 @@ impl<'s> Explorer<'s> {
                     break here.way.answered(&seek.aim.before) && likely == Some(seek.aim.answer);
                 }
                 Rest::Script(Script::Fork { likely, .. }) => {
-                    let told = here
-                        .replay
-                        .as_ref()
-                        .and_then(|replay| replay.next(&here.way));
+                    let told = here.replay.as_ref();
+                    let told = told.and_then(|replay| replay.next(&here.way));
+                    let told = told.map(|asked| asked.answer);
                     let Some(answer) = told.or(likely) else {
                         break false;
                     };
+                    self.is_asked(&mut here);
                     here.way = here.way.with(answer, likely, None);
                     self.tells(answer);
                 }
@@ -1379,13 +1378,15 @@ impl<'s> Explorer<'s> {
         &mut self,
         stand: Stand,
         from: u32,
-        others: Trail<(u32, u32)>,
+        others: Trail<Answered>,
         aim: Option<Aim>,
     ) -> Here {
         let (root, way) = match stand.root {
             Some(root) => (root, stand.way),
             None => {
-                (self.last_station(&stand.way)).unwrap_or_else(|| (self.first_world(), stand.way))
+                let last = (stand.replay.as_ref()).and_then(|replay| replay.station.as_ref());
+                last.and_then(|last| self.from_station(&stand.way, last))
+                    .unwrap_or_else(|| (self.first_world(), stand.way))
             }
         };
         self.enter(root);
@@ -1483,7 +1484,7 @@ impl<'s> Explorer<'s> {
     /// The path as it stands behind this work.
     fn parted(root: Root, here: Here, work: &Work) -> Box<Waiting> {
         let Here {
-            way,
+            mut way,
             replay,
             owed,
             from,
@@ -1493,7 +1494,13 @@ impl<'s> Explorer<'s> {
             ..
         } = here;
         let done = work.charged();
-        let replay = replay.filter(|replay| !replay.is_there(&way));
+        let replay = match replay {
+            Some(replay) if replay.is_there(&way) => {
+                replay.is_over(&mut way);
+                None
+            }
+            replay => replay,
+        };
         let owed = match replay {
             Some(_) => owed + done,
             None => owed.saturating_sub(done),
@@ -1948,7 +1955,10 @@ impl<'s> Explorer<'s> {
         let mut way = here.way.clone();
         way.printed = self.pages.interpreter.printed.clone();
         let root = RefCell::new(Some(self.world.fork()));
-        let read = Rc::new(Read { root, way });
+        let read = Rc::new(Read {
+            root,
+            way: way.into(),
+        });
         let visit = match is_made {
             true => Text::from(MADE),
             false => entered
@@ -2145,13 +2155,14 @@ impl<'s> Explorer<'s> {
             return Forked::Anew;
         }
         let number = here.way.questions();
-        // The browser's own code asks some, outside of any script.
-        let place = interpret::asks_at(&self.world.mem, &self.world.stack);
-        let place = place.unwrap_or((u32::MAX, 0));
-        here.way.asked_at(place);
+        let place = self.is_asked(here);
         let [no, yes] = [false, true].map(|yes| self.queue.arm(To::Question(place, yes)));
         let arm_of = |answer| if answer { yes } else { no };
-        if here.others.get(number).is_some_and(|other| *other != place) {
+        if here
+            .others
+            .get(number)
+            .is_some_and(|other| other.place != place)
+        {
             here.from = here.from.min(number);
         }
         let mut outside = Outside::default();
@@ -2175,23 +2186,23 @@ impl<'s> Explorer<'s> {
                 return Forked::Drifts;
             }
             replay.meets(&here.way, place);
-            if let Some(answer) = replay.next(&here.way) {
-                let question = replay.question(number);
-                let question = question.filter(|of| self.queue.has_sides(*of));
+            if let Some(asked) = replay.next(&here.way) {
+                let answer = asked.answer;
                 let mine = fact(answer);
-                if let Some(question) = question {
+                if self.queue.has_sides(asked.question) {
                     let last = fact(!answer);
-                    self.sides_again(here, question, !answer, likely, last);
+                    self.sides_again(here, asked.question, !answer, likely, last);
                 }
                 here.way = here.way.with(answer, likely, mine);
                 self.tells(answer);
                 return Forked::Settled;
             }
+            replay.is_over(&mut here.way);
             let parts = replay.parts.clone();
             here.replay = None;
-            if let Some((answer, rank)) = parts.map(|of| *of) {
-                let other = fact(answer);
-                self.parts_again(here, answer, likely, other, rank);
+            if let Some(parts) = parts {
+                let other = fact(parts.answer);
+                self.parts_again(here, likely, other, *parts);
                 return Forked::Anew;
             }
         }
@@ -2295,22 +2306,23 @@ impl<'s> Explorer<'s> {
     fn sides_again(
         &mut self,
         here: &mut Here,
-        question: *const bool,
+        question: u32,
         answer: bool,
         likely: Option<bool>,
         last: Option<Learned>,
     ) {
         let from = Self::asked_beside(here, last.as_ref());
         let (world, printed) = (&mut self.world, &self.pages.interpreter.printed);
-        self.queue.comes_by(question, |rank| {
+        self.queue.comes_by(question, |gone| {
             let side = Side {
-                from: from.clone(),
+                // Another path may come by, which finds other texts later.
+                from: gone.start.at(&from).into(),
                 root: world.fork(),
                 printed: printed.clone(),
                 answer,
                 likely,
                 last: last.clone(),
-                rank: rank.clone(),
+                rank: gone.rank.clone(),
             };
             Item::Side(side.into())
         });
@@ -2320,11 +2332,11 @@ impl<'s> Explorer<'s> {
     fn parts_again(
         &mut self,
         here: &mut Here,
-        answer: bool,
         likely: Option<bool>,
         last: Option<Learned>,
-        rank: Rank,
+        parts: Parts,
     ) {
+        let Parts { answer, rank, .. } = parts;
         let side = Side {
             from: Self::asked_beside(here, last.as_ref()),
             printed: std::mem::take(&mut self.pages.interpreter.printed),
@@ -2337,6 +2349,20 @@ impl<'s> Explorer<'s> {
         self.queue.put_first(Item::Side(side.into()));
     }
 
+    /// The path that runs is asked its next question, one that it was asked before where it is made again. Where in the page's code that is.
+    fn is_asked(&mut self, here: &mut Here) -> (u32, u32) {
+        let place = interpret::asks_at(&self.world.mem, &self.world.stack);
+        // The browser's own code asks some, outside of any script.
+        let place = place.unwrap_or((u32::MAX, 0));
+        let before = (here.replay.as_ref()).and_then(|replay| replay.question(&here.way));
+        let question = before.unwrap_or_else(|| {
+            self.last_question = self.last_question.checked_add(1).expect("2^32 questions");
+            self.last_question
+        });
+        here.way.asks(question, place);
+        place
+    }
+
     /// Tells the page the answer that the path goes on with.
     fn tells(&mut self, answer: bool) {
         let path = Pages::path(&self.world);
@@ -2345,7 +2371,6 @@ impl<'s> Explorer<'s> {
 
     /// What has the first turn of a side: the search for a text that leads there, or the side itself with its answer given.
     fn opens(&mut self, side: Side) -> Option<Item> {
-        crate::queue::OPENED.set(crate::queue::OPENED.get() + 1);
         let Side {
             from,
             root,
@@ -2563,7 +2588,7 @@ pub(crate) struct Here {
     replay: Option<Rc<Replay>>,
     owed: u64,
     pub(crate) from: u32,
-    others: Trail<(u32, u32)>,
+    others: Trail<Answered>,
     pub aim: Option<Aim>,
     pub rank: Rank,
     /// Whether it came to code or made a request in this turn that no path had.
@@ -2595,6 +2620,11 @@ impl Here {
     /// Whether it is the path that a visit takes, as it goes the first time: the one of neither of [`Marks`].
     pub fn is_visits(&self) -> bool {
         Marks::of(&self.way) == Marks::default() && !self.way.is_led && !self.is_made_again()
+    }
+
+    /// The last station on the way to where it was, as long as it is made again.
+    pub fn last_station(&self) -> Option<&Rc<Station>> {
+        self.replay.as_ref()?.station.as_ref()
     }
 
     pub fn says_replay(&self) -> String {

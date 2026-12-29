@@ -4,8 +4,9 @@
 use crate::explorer::Explorer;
 use crate::network::Given;
 use crate::queue::Rank;
+use crate::station::Station;
 use crate::trail::Trail;
-use crate::way::{Later, Start, Way};
+use crate::way::{Answered, Later, Start, Way};
 use renderer_base::Text;
 use renderer_heap::Root;
 use renderer_js::store::Name;
@@ -14,50 +15,48 @@ use std::rc::Rc;
 /// Where a path stood whose world went.
 #[derive(Clone)]
 pub(crate) struct Replay {
-    answers: Trail<bool>,
-    /// How many of them its texts do not give, which the page has to say again.
-    given: u32,
+    answers: Trail<Answered>,
+    /// Those of them that its texts do not give, which the page has to say again.
+    told: Trail<u32>,
     /// The answers to its requests that it had.
     came: Trail<Given>,
-    /// Where in the page's code it was asked each, for the check that it goes the same way again.
-    #[cfg(debug_assertions)]
-    places: Trail<(u32, u32)>,
     /// How many acts were done to it.
     acts: usize,
+    /// The last station on its way.
+    pub station: Option<Rc<Station>>,
     /// What the page did until there.
     work: u64,
-    /// It is there for the other side of its next question, which has this answer and this place in the order.
-    pub parts: Option<Box<(bool, Rank)>>,
+    /// It is there for the other side of its next question.
+    pub parts: Option<Box<Parts>>,
+}
+
+/// What of a side is there before the path has come to its question.
+#[derive(Clone)]
+pub(crate) struct Parts {
+    pub question: u32,
+    pub answer: bool,
+    /// Its place in the order.
+    pub rank: Rank,
 }
 
 impl Replay {
     pub fn of(way: &Way) -> Replay {
         Replay {
             answers: way.answers().clone(),
-            given: way.given_answers(),
+            told: way.told().clone(),
             came: way.requests.given.clone(),
-            #[cfg(debug_assertions)]
-            places: way.places().clone(),
             acts: way.acts.len(),
+            station: way.station.clone(),
             work: way.work,
             parts: None,
         }
     }
 
-    pub fn parts(self, answer: bool, rank: Rank) -> Replay {
+    pub fn parts(self, parts: Parts) -> Replay {
         Replay {
-            parts: Some((answer, rank).into()),
+            parts: Some(parts.into()),
             ..self
         }
-    }
-
-    pub fn questions(&self) -> u32 {
-        self.answers.len()
-    }
-
-    /// Which question of which path it is that is asked behind so many: see [`Trail::root_of`].
-    pub fn question(&self, behind: u32) -> Option<*const bool> {
-        self.answers.root_of(behind)
     }
 
     /// Whether the page has come to where the path stood.
@@ -74,30 +73,44 @@ impl Replay {
         self.came.get(way.requests.count).copied()
     }
 
-    /// The answer to the next question, or `None` where the path had not come to it.
-    pub fn next(&self, way: &Way) -> Option<bool> {
+    /// The next question and its answer, or `None` where the path had not come to it.
+    pub fn next(&self, way: &Way) -> Option<Answered> {
         self.answers.get(way.questions()).copied()
+    }
+
+    /// The number of the next question, where the path had come to it.
+    pub fn question(&self, way: &Way) -> Option<u32> {
+        let next = self.next(way).map(|asked| asked.question);
+        next.or_else(|| self.parts.as_ref().map(|of| of.question))
+    }
+
+    /// The page is where the path stood: it has what that had, and not once more.
+    pub fn is_over(&self, way: &mut Way) {
+        way.joins(&self.answers, &self.told, &self.came);
+        way.station.clone_from(&self.station);
     }
 
     /// Whether the page answered the questions of the path by itself where it did, once it was asked them all.
     pub fn has_answered(&self, way: &Way) -> bool {
-        way.questions() < self.answers.len() || way.given_answers() == self.given
+        way.questions() < self.answers.len() || way.told().len() == self.told.len()
     }
 
-    /// The path is asked its next question at this place. In a build with asserts, whether that is where the path of before was asked it.
-    ///
-    /// Residual. Not covered: whether the page did as much until there. The next diff compares the units too, once what is charged does not go by
-    /// where a turn ends any more. Absence shows as: a path that is made again and rests a few units from where it rested.
+    /// The path is asked its next question at this place. In a build with asserts, whether that is where the path of before was asked it, and behind
+    /// as much work.
     #[cfg(not(debug_assertions))]
     pub fn meets(&self, _: &Way, _: (u32, u32)) {}
 
     #[cfg(debug_assertions)]
     pub fn meets(&self, way: &Way, place: (u32, u32)) {
-        let number = way.questions();
-        let was = self.places.get(number);
-        if was.is_some_and(|was| *was != place) {
+        let was = self.answers.get(way.questions());
+        // Of the question of a side is known how much was done before it alone.
+        let is_other = match was {
+            Some(was) => (was.place, was.work) != (place, way.work),
+            None => self.parts.is_some() && self.work != way.work,
+        };
+        if is_other {
             drifts(&format!(
-                "it is asked at {place:?} what was asked at {was:?}: {}",
+                "it is asked at {place:?} what was {was:?}: {}",
                 self.says(way)
             ));
         }
@@ -109,8 +122,8 @@ impl Replay {
             "{} of {} questions, {} of {} of which were told, {} of {} answers to requests, {} of {} acts, {} of {} units of work",
             way.questions(),
             self.answers.len(),
-            way.given_answers(),
-            self.given,
+            way.told().len(),
+            self.told.len(),
             way.requests.count,
             self.came.len(),
             way.acts.len(),
@@ -232,8 +245,7 @@ impl Explorer<'_> {
             heap.limit((most - most / SPARE).saturating_sub(beside));
             heap.has_room()
         };
-        let let_all = !self.lets_go(&mut has_room);
-        ROOM.with(|room| { let mut room = room.borrow_mut(); room.0 += 1; if let_all { room.1 += 1; room.2 = room.2.max(self.heap.taken() >> 20); } });
+        self.lets_go(&mut has_room);
         // What there is may do, though less went than was to.
         self.has_memory()
     }
@@ -290,6 +302,3 @@ impl Explorer<'_> {
 ///
 /// A placeholder: a part of what waits goes earlier than it had to, and is made again for that if its turn comes meanwhile.
 const SPARE: usize = 16;
-
-thread_local! { static ROOM: std::cell::RefCell<(u32, u32, usize)> = const { std::cell::RefCell::new((0, 0, 0)) }; }
-pub fn says_room() -> String { ROOM.with(|room| { let of = std::mem::take(&mut *room.borrow_mut()); format!("{} rooms, {} of all, heap then {} MB at most", of.0, of.1, of.2) }) }

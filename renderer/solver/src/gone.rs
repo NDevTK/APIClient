@@ -3,18 +3,18 @@
 
 use crate::explorer::{Aim, Item, Side, Waiting};
 use crate::queue::Rank;
-use crate::stand::{Replay, Stand};
+use crate::stand::{Parts, Replay, Stand};
 use crate::trail::Trail;
-use crate::way::{Start, Way};
+use crate::way::{Answered, Start, Way};
 use std::rc::Rc;
 
 pub(crate) struct Gone {
     pub start: Start,
     replay: Replay,
     /// It is the other side of the next question of that path, with this answer.
-    parts: Option<bool>,
+    parts: Option<(u32, bool)>,
     from: u32,
-    others: Trail<(u32, u32)>,
+    others: Trail<Answered>,
     pub aim: Option<Box<Aim>>,
     pub rank: Rank,
     pub lane: Laned,
@@ -87,7 +87,7 @@ impl Gone {
         Gone {
             start: Start::of(of, of.all_texts()),
             replay: Replay::of(of),
-            parts: Some(side.answer),
+            parts: Some((of.question().expect("it was asked it"), side.answer)),
             from: of.questions() + 1,
             others: Trail::default(),
             aim: None,
@@ -96,15 +96,18 @@ impl Gone {
         }
     }
 
-    fn question(&self) -> Option<*const bool> {
-        self.parts?;
-        self.replay.question(self.replay.questions())
+    fn question(&self) -> Option<u32> {
+        self.parts.map(|(question, _)| question)
     }
 
     /// The path that comes to where this one was.
     pub fn stands(self) -> Waiting {
         let replay = match self.parts {
-            Some(answer) => self.replay.parts(answer, self.rank.clone()),
+            Some((question, answer)) => self.replay.parts(Parts {
+                question,
+                answer,
+                rank: self.rank.clone(),
+            }),
             None => self.replay,
         };
         let stand = Stand {
@@ -123,7 +126,7 @@ impl Gone {
 
 impl Item {
     /// Of a side that went the question that it is one of.
-    pub fn question(&self) -> Option<*const bool> {
+    pub fn question(&self) -> Option<u32> {
         match self {
             Item::Gone(gone) => gone.question(),
             _ => None,

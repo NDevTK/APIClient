@@ -152,7 +152,7 @@ impl Explorer<'_> {
         self.goes_on(Box::new(Waiting {
             stand,
             from: here.way.questions(),
-            others: here.way.places().clone(),
+            others: here.way.asked(),
             aim: None,
             rank: here.rank.clone(),
         }));
@@ -264,7 +264,10 @@ impl Explorer<'_> {
         let mut before = way.clone();
         before.printed = self.pages.interpreter.printed.clone();
         let root = RefCell::new(Some(self.world.fork()));
-        let read = Rc::new(Read { root, way: before });
+        let read = Rc::new(Read {
+            root,
+            way: before.into(),
+        });
         self.find(text.clone());
         way.reads(Source {
             is_made: true,

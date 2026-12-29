@@ -83,13 +83,6 @@ impl<T> Trail<T> {
         Some(&last.value)
     }
 
-    /// What says of two trails that their first so many are the very same, as those of a path and of what parted from it behind these: their address,
-    /// for as long as one of the two is kept. None of no first ones.
-    pub fn root_of(&self, first: u32) -> Option<*const T> {
-        let last = first.checked_sub(1)?;
-        self.get(last).map(std::ptr::from_ref)
-    }
-
     pub fn iter(&self) -> impl Iterator<Item = &T> {
         let mut at = self;
         std::iter::from_fn(move || {

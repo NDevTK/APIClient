@@ -6,7 +6,9 @@
 //! relaxed loads and stores of them are the machine's plain ones.
 
 use std::alloc::{Layout, alloc_zeroed, dealloc, handle_alloc_error};
-use std::ptr;
+use std::cmp::Reverse;
+use std::ptr::{self, NonNull};
+use std::slice;
 use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -20,8 +22,9 @@ const GRAIN_WORDS: usize = GRAIN / size_of::<u64>();
 pub const WHOLE: usize = BLOCK / GRAIN;
 
 /// Units of a chunk, the piece the arena takes from the system for units of one class: a unit's number is its chunk's
-/// above these bits and its place in the chunk below them. Miri runs every path over smaller sizes.
-const PLACE_BITS: u32 = if cfg!(miri) { 8 } else { 15 };
+/// above these bits and its place in the chunk below them. A chunk goes back to the system once none of its units is held, so it is small: where the
+/// worlds go that stand last, others hold what lies between. Miri runs every path over smaller sizes.
+const PLACE_BITS: u32 = if cfg!(miri) { 8 } else { 13 };
 const CHUNK: usize = 1 << PLACE_BITS;
 /// Chunks an arena can hold: 64 GiB of units, a floor of the machine and not of a page.
 const CHUNKS: usize = if cfg!(miri) {
@@ -29,9 +32,9 @@ const CHUNKS: usize = if cfg!(miri) {
 } else {
     1 << (32 - PLACE_BITS)
 };
-/// Chunks that are left for the step that runs when the arena first says it is `short`: one for each class, and as many
-/// again for what the step makes.
-const LEFT: usize = 2 * WHOLE;
+/// Bytes that are left at the least for the step that runs when the arena first says it is `short`: what a step makes, of which no page says how
+/// much.
+const LEAST: usize = if cfg!(miri) { 1 << 18 } else { 20 << 20 };
 /// Units a thread takes from the arena or gives back at once.
 const BATCH: usize = if cfg!(miri) { 8 } else { 256 };
 
@@ -49,11 +52,21 @@ pub const CONTENT: u32 = 3 << 28;
 pub const WRITTEN: u32 = 1 << 30;
 const HOLDERS: u32 = (1 << 28) - 1;
 
-#[repr(C, align(4096))]
+/// The head of a chunk. Its units stand behind it at `WORDS_AT`, and at `COUNTS_AT` how many hold each: as many as a chunk of its class has.
+#[repr(C, align(64))]
 struct Chunk {
-    words: [AtomicU64; CHUNK * GRAIN_WORDS],
-    counts: [AtomicU32; CHUNK],
     class: usize,
+}
+
+const WORDS_AT: usize = size_of::<Chunk>();
+const COUNTS_AT: usize = WORDS_AT + CHUNK * GRAIN;
+
+impl Chunk {
+    /// What a chunk of this class takes.
+    fn layout(class: usize) -> Layout {
+        let size = COUNTS_AT + units(class) * size_of::<AtomicU32>();
+        Layout::from_size_align(size, align_of::<Chunk>()).expect("the size of a chunk")
+    }
 }
 
 #[derive(Default)]
@@ -70,14 +83,18 @@ struct Pool {
 impl Pool {
     /// Bytes taken from the system for units.
     fn taken(&self) -> usize {
-        self.chunks.iter().sum::<usize>() * size_of::<Chunk>()
+        let of = |class| self.chunks[class] * Chunk::layout(class).size();
+        (1..=WHOLE).map(of).sum()
     }
 
+    /// Bytes of these that are free.
     fn spare(&self) -> usize {
-        let spare = self.free[WHOLE].len() * cost(WHOLE);
+        let spare = (1..=WHOLE)
+            .map(|class| self.free[class].len() * cost(class))
+            .sum();
         assert!(
             spare <= self.taken(),
-            "a free block is of a chunk that was taken"
+            "a free unit is of a chunk that was taken"
         );
         spare
     }
@@ -87,9 +104,6 @@ impl Pool {
         LEAST.max(self.ceiling / 16)
     }
 }
-
-/// The bytes that steps are left at the least.
-const LEAST: usize = LEFT * size_of::<Chunk>();
 
 pub struct Arena {
     chunks: Box<[AtomicPtr<Chunk>]>,
@@ -131,33 +145,47 @@ impl Arena {
     }
 
     #[inline(always)]
-    fn chunk(&self, unit: u32) -> &Chunk {
+    fn chunk(&self, unit: u32) -> (NonNull<Chunk>, usize) {
         // Relaxed suffices: a thread learns of a unit through the pool's lock or through a root handed to it, and both
         // order the store of its chunk before.
         let chunk = self.chunks[(unit >> PLACE_BITS) as usize].load(Relaxed);
+        let chunk = NonNull::new(chunk).expect("a unit is named whose chunk is not there");
         // SAFETY: a stored chunk is whole and stays until `trim` finds all its units free or the arena goes; the caller
         // names a unit that is held.
-        unsafe { chunk.as_ref() }.expect("a unit is named whose chunk is not there")
+        let class = unsafe { chunk.as_ref() }.class;
+        let place = unit as usize % CHUNK;
+        assert!((place + 1) * class <= CHUNK, "a chunk has no such unit");
+        (chunk, place)
     }
 
     /// The size class of `unit`.
     #[inline]
     pub fn class(&self, unit: u32) -> usize {
-        self.chunk(unit).class
+        // SAFETY: as in `chunk`.
+        unsafe { self.chunk(unit).0.as_ref() }.class
     }
 
     /// The words of `unit`.
     #[inline(always)]
     pub fn words(&self, unit: u32) -> &[AtomicU64] {
-        let chunk = self.chunk(unit);
-        let each = chunk.class * GRAIN_WORDS;
-        let first = (unit as usize % CHUNK) * each;
-        &chunk.words[first..first + each]
+        let (chunk, place) = self.chunk(unit);
+        // SAFETY: the chunk was made with the layout of its class, which has the words of this place behind `WORDS_AT`, zeros at first and atomic
+        // ever since. It stays as long as the unit is held, and as `chunk` says no longer is asked for.
+        unsafe {
+            let each = chunk.as_ref().class * GRAIN_WORDS;
+            let words = chunk.byte_add(WORDS_AT).cast::<AtomicU64>();
+            slice::from_raw_parts(words.add(place * each).as_ptr(), each)
+        }
     }
 
     #[inline(always)]
     fn count(&self, unit: u32) -> &AtomicU32 {
-        &self.chunk(unit).counts[unit as usize % CHUNK]
+        let (chunk, place) = self.chunk(unit);
+        // SAFETY: as in `words`, of the counts at `COUNTS_AT`.
+        unsafe {
+            let counts = chunk.byte_add(COUNTS_AT).cast::<AtomicU32>();
+            counts.add(place).as_ref()
+        }
     }
 
     /// Writes zeros over `unit`, which the caller holds alone.
@@ -232,8 +260,9 @@ impl Arena {
         let mut pool = self.pool();
         let mut short = false;
         if pool.free[class].is_empty() {
-            let layout = Layout::new::<Chunk>();
-            let taken = pool.taken() + layout.size() + self.beside.load(Relaxed);
+            let layout = Chunk::layout(class);
+            // What is free of other sizes is none that a step makes: it is less than what those that went had.
+            let taken = pool.taken() - pool.spare() + layout.size() + self.beside.load(Relaxed);
             assert!(
                 taken <= pool.ceiling,
                 "a step made more than the {} bytes left to it: it has to rest sooner",
@@ -262,13 +291,13 @@ impl Arena {
         short
     }
 
-    /// Whether the steps that run next have what `take` leaves to them, in whole blocks that are free or not taken yet.
+    /// Whether the steps that run next have what `take` leaves to them, in units that are free or not taken yet.
     pub fn has_room(&self) -> bool {
         let pool = self.pool();
         pool.taken() + self.beside.load(Relaxed) + pool.reserve() <= pool.ceiling + pool.spare()
     }
 
-    /// Bytes of what is taken that are whole blocks and free, which a chunk keeps that has one in use.
+    /// Bytes of what is taken that are free, which a chunk keeps that has one unit in use.
     pub fn spare(&self) -> usize {
         self.pool().spare()
     }
@@ -300,11 +329,13 @@ impl Arena {
                 free[(unit >> PLACE_BITS) as usize] += 1;
             }
             pool.free[class].retain(|unit| free[(unit >> PLACE_BITS) as usize] < units(class));
+            // Those of the fullest chunks are taken first, at the end, so that the others come to have none in use.
+            pool.free[class].sort_by_key(|unit| Reverse(free[(unit >> PLACE_BITS) as usize]));
             for at in (0..free.len()).filter(|at| free[*at] == units(class)) {
                 let chunk = self.chunks[at].swap(ptr::null_mut(), Relaxed);
                 // SAFETY: allocated in `take` with this layout. All its units were in the pool, which is locked, so nobody
                 // holds one, and their numbers are gone from it.
-                unsafe { dealloc(chunk.cast(), Layout::new::<Chunk>()) };
+                unsafe { dealloc(chunk.cast(), Chunk::layout(class)) };
                 pool.vacant.push(at);
                 pool.chunks[class] -= 1;
             }
@@ -332,11 +363,12 @@ pub fn cost(class: usize) -> usize {
 
 impl Drop for Arena {
     fn drop(&mut self) {
-        for chunk in &mut self.chunks {
+        let next = self.pool().next;
+        for chunk in &mut self.chunks[..next] {
             let chunk = *chunk.get_mut();
             if !chunk.is_null() {
                 // SAFETY: allocated in `take` with this layout, and no root outlives the arena it holds.
-                unsafe { dealloc(chunk.cast(), Layout::new::<Chunk>()) };
+                unsafe { dealloc(chunk.cast(), Chunk::layout((*chunk).class)) };
             }
         }
     }
@@ -401,11 +433,11 @@ mod tests {
     fn a_chunk_goes_back_to_the_system_once_none_of_its_units_is_held() {
         let arena = Arena::new(1 << 30);
         let mut hands = Units::default();
-        let one = arena.taken();
+        let (one, two) = (arena.taken(), Chunk::layout(2).size());
         let many: Vec<u32> = (0..3 * units(2))
             .map(|_| hands.take(&arena, 2, RECORDS))
             .collect();
-        assert_eq!(arena.taken(), 4 * one);
+        assert_eq!(arena.taken(), one + 3 * two);
         for unit in &many[1..] {
             assert!(arena.release(*unit));
             hands.give(&arena, *unit);
@@ -413,10 +445,57 @@ mod tests {
         hands.give_all(&arena);
         arena.words(many[0])[0].store(7, Relaxed);
         arena.trim();
-        assert_eq!(arena.taken(), 2 * one, "the chunk of the first unit stays");
+        assert_eq!(
+            arena.taken(),
+            one + two,
+            "the chunk of the first unit stays"
+        );
         assert_ne!(hands.take(&arena, 2, RECORDS), many[0]);
         hands.take(&arena, 5, RECORDS);
-        assert_eq!(arena.taken(), 3 * one, "a number given back is used again");
+        let five = Chunk::layout(5).size();
+        assert_eq!(
+            arena.taken(),
+            one + two + five,
+            "a number given back is used again"
+        );
         assert_eq!(arena.words(many[0])[0].load(Relaxed), 7);
+    }
+
+    #[test]
+    fn what_is_left_of_many_worlds_comes_together() {
+        let arena = Arena::new(1 << 30);
+        let mut hands = Units::default();
+        let all: Vec<u32> = (0..16 * units(WHOLE))
+            .map(|_| hands.take(&arena, WHOLE, RECORDS))
+            .collect();
+        let give = |hands: &mut Units, unit: u32| {
+            assert!(arena.release(unit));
+            hands.give(&arena, unit);
+        };
+        // The first half keeps seven units of eight, and the second one of them.
+        let is_kept = |at: usize| match at < all.len() / 2 {
+            true => at % 8 != 0,
+            false => at % 8 == 0,
+        };
+        let (mut full, mut thin) = (Vec::new(), Vec::new());
+        for (at, unit) in all.iter().enumerate() {
+            match is_kept(at) {
+                false => give(&mut hands, *unit),
+                true if at < all.len() / 2 => full.push(*unit),
+                true => thin.push(*unit),
+            }
+        }
+        hands.give_all(&arena);
+        arena.trim();
+        let taken = arena.taken();
+        full.extend(thin.iter().map(|_| hands.take(&arena, WHOLE, RECORDS)));
+        thin.into_iter().for_each(|unit| give(&mut hands, unit));
+        hands.give_all(&arena);
+        arena.trim();
+        assert!(
+            arena.taken() < taken * 5 / 8,
+            "{} of {taken}",
+            arena.taken()
+        );
     }
 }

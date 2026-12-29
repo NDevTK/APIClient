@@ -61,5 +61,3 @@ pub use renderer_page::{
     Wants, Window, fragment_of, others, picker,
 };
 pub use step::{Key, Step};
-
-pub use stand::says_room;

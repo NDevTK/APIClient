@@ -17,7 +17,7 @@ use crate::sources::Source;
 use crate::stand::Stand;
 use crate::table::Table;
 use crate::trail::Trail;
-use crate::way::{Later, Way};
+use crate::way::{Answered, Later, Way};
 use renderer_base::{Text, json};
 use renderer_js::store::Name;
 use renderer_page::source::{STATUS, replied_to};
@@ -77,7 +77,7 @@ pub(crate) struct Recipe {
     texts: Table<Text>,
     /// Whether the page's cookies are those of the visit on it.
     has_cookies: bool,
-    answers: Trail<bool>,
+    answers: Trail<Answered>,
     told: Trail<u32>,
     given: Trail<Given>,
     begins: Requests,
@@ -309,7 +309,7 @@ impl Explorer<'_> {
         let composes = Composes {
             number,
             skew: present.time - self.pages.interpreter.start,
-            answers: turned(&mut recipe.answers.iter().copied()),
+            answers: turned(&mut recipe.answers.iter().map(|asked| asked.answer)),
             told,
             came,
             replies,
