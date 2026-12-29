@@ -39,8 +39,7 @@ const ACT: u32 = 256;
 /// A placeholder: a proof on the pages of the tests takes fewer.
 const ATTACK: u32 = 16;
 
-/// In how many turns in a row a path goes on by its own clock, or by one more answer to the same request, and comes to nothing until it leaves its
-/// lane for that of the timers.
+/// How many turns in a row a path goes on by its own clock and comes to nothing until it leaves its lane for that of the timers.
 ///
 /// A placeholder: docs/scheduler-policy.md.
 const TICKS: u32 = 8;
@@ -91,7 +90,7 @@ pub(crate) struct Rank {
     chosen: usize,
     /// Its last turn came to code or to a request that no path had come to.
     pub brought: bool,
-    /// In how many turns in a row it went on by its own clock, or by one more answer to the same request, and came to nothing new.
+    /// How many turns in a row it went on by its own clock and came to nothing new.
     pub ticks: u32,
     /// The arm of the call on its path that nothing in the page made.
     pub call: Option<Arm>,
@@ -157,16 +156,7 @@ impl Rank {
         }
     }
 
-    /// Whether the turn came to something new, and whether the path went on in it as `ticks` has it.
-    pub fn had_turn(&mut self, brings: bool, is_same: bool) {
-        self.brought = brings;
-        self.ticks = match is_same && !brings {
-            true => self.ticks + 1,
-            false => 0,
-        };
-    }
-
-    /// It was woken again and again, and came to nothing.
+    /// It went on by its own clock for long, and came to nothing.
     pub fn only_ticks(&self) -> bool {
         self.ticks >= TICKS
     }

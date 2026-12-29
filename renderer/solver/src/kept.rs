@@ -90,11 +90,10 @@ pub(crate) struct Kept {
 }
 
 impl Kept {
-    /// The path goes on, and is none that is only woken for nothing. The one that led waits elsewhere for a reply, and another leads meanwhile: of
-    /// these the first that comes back does.
+    /// The path goes on. The one that led waits elsewhere for a reply, and another leads meanwhile: of these the first that comes back does.
     pub fn put(&mut self, path: Box<Waiting>) {
         let of = path.rank.visitors.expect("it is one of the visitor's");
-        if of.leads && self.leader.is_none() {
+        if of.leads && self.leader.is_none() && !path.rank.only_ticks() {
             self.leader = Some(path);
         } else {
             self.count += 1;
@@ -112,7 +111,7 @@ impl Kept {
         self.leader.is_some() || !self.others.is_empty()
     }
 
-    /// The next of them. One leads until it ends or is woken for nothing again and again, with all turns but one in `LEADS`: a page asks for
+    /// The next of them. One leads until it ends or does no more than its clock has it do, with all turns but one in `LEADS`: a page asks for
     /// what it shows once it is drawn, which takes long, and of two that are half drawn neither asks. Then the one leads that did the least for nothing.
     pub fn take(&mut self) -> Option<Box<Waiting>> {
         self.turns += 1;

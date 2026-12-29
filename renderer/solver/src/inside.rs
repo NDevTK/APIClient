@@ -6,7 +6,6 @@ use crate::explorer::{Explorer, Here, Waiting};
 use crate::in_place::Ground;
 use crate::record::{Body, Record};
 use crate::uncalled::{Base, Called, For, Place};
-use crate::way::Way;
 use renderer_heap::Value;
 use renderer_js::closures::{Closure, closures};
 use renderer_js::inside::{function_named, is_inside};
@@ -35,8 +34,6 @@ pub(crate) struct Inside {
     /// Those that are to be called, each in the world of the one that it calls, and all that ever were.
     wants: VecDeque<(Place, usize, Closure)>,
     had: HashSet<u32>,
-    /// The code of those that ran so and were never called as somebody made them.
-    pub alone: HashSet<u32>,
 }
 
 impl Inside {
@@ -55,20 +52,6 @@ fn sends_whole(of: &Record) -> bool {
 }
 
 impl Explorer<'_> {
-    /// Whether a path called the function of this code. What one did with a scope that is made up says nothing of the function that somebody makes
-    /// there later.
-    pub(crate) fn is_called(&self, code: u32) -> bool {
-        self.called.contains(&code) && !self.uncalled.inside.alone.contains(&code)
-    }
-
-    /// The path is the first that runs this code.
-    pub(crate) fn is_nobodys(&mut self, way: &Way, code: u32) {
-        let inside = way.called().and_then(|of| of.inside.as_ref());
-        if inside.is_some_and(|(of, _)| *of == code) {
-            self.uncalled.inside.alone.insert(code);
-        }
-    }
-
     /// Of a record with a body that a call of ours made: how many functions of the scripts that ran call the one that was called, and the
     /// member that it is, as `client.save`, for who looks into the others.
     pub fn callers_of(&self, record: u32) -> Option<(usize, Option<String>)> {

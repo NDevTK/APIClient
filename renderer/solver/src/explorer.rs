@@ -1365,7 +1365,8 @@ impl<'s> Explorer<'s> {
             ticks,
             ..
         } = here;
-        rank.had_turn(brings, ticks);
+        rank.brought = brings;
+        rank.ticks = if ticks && !brings { rank.ticks + 1 } else { 0 };
         // What a turn made that charged nothing was derived for it, and it asked for that to go on.
         rank.goes_on = way.acting != Acting::Over || work.charged() == 0;
         // One that is led to an arm is there for that until it came.
@@ -1401,7 +1402,7 @@ impl<'s> Explorer<'s> {
         if is_visits(way) && !way.is_led && replay.is_none() {
             let other = self.visit.replace(waiting);
             debug_assert!(other.is_none(), "two paths go where the visit does");
-        } else if waiting.rank.visitors.is_some() && !waiting.rank.only_ticks() {
+        } else if waiting.rank.visitors.is_some() {
             self.kept.put(waiting);
         } else {
             self.queue.put(Item::World(waiting));
@@ -1519,7 +1520,6 @@ impl<'s> Explorer<'s> {
                     here.brings = true;
                     here.way.is_new = true;
                     self.called.insert(code);
-                    self.is_nobodys(&here.way, code);
                     // Residual: the function is compiled in one go. A compiler that rests is an item of the queue once the
                     // scheduler orders it; until then a function of megabytes holds every world up when it is first called.
                     if let Err(what) = renderer_js::make(self.store, code, u32::MAX >> 1) {
@@ -1618,7 +1618,7 @@ impl<'s> Explorer<'s> {
                         None => time,
                     };
                     match self.waits(&mut here, time) {
-                        Then::Gives => here.ticks |= self.had_the_same(&here.way),
+                        Then::Gives => {}
                         Then::Goes => {
                             let time = time.expect("it waits for its clock");
                             if is_visit {
@@ -1747,7 +1747,7 @@ impl<'s> Explorer<'s> {
             return self.never_comes(&here, Some(entry));
         }
         self.looks_past(&here, false);
-        here.rank.had_turn(here.brings, here.ticks);
+        here.rank.brought = here.brings;
         self.assumes(&mut here);
         let thrown = Pages::thrown(&self.world);
         self.pages.waits_again(&mut self.world);
@@ -2380,7 +2380,7 @@ pub(crate) struct Here {
     pub rank: Rank,
     /// Whether it came to code or made a request in this turn that no path had.
     pub(crate) brings: bool,
-    /// Whether it went on by its own clock in this turn, or had the answer to a request that it had made before.
+    /// Whether it went on by its own clock in this turn.
     ticks: bool,
     /// How many tasks have to have begun until it is looked at again whether somebody may do something.
     pub(crate) looked: u32,

@@ -52,8 +52,8 @@ struct Said {
     /// The number of the record that was said last of it, and what the paths rest on of which one was said.
     number: u32,
     paths: Vec<RestsOn>,
-    /// What a request had in the place of a source, by the place of that run among the others.
-    texts: HashSet<(usize, String)>,
+    /// What each source of its texts held on some path, by its place among them.
+    held: HashSet<(usize, Text)>,
 }
 
 impl Said {
@@ -61,7 +61,7 @@ impl Said {
         Said {
             number,
             paths: Vec::new(),
-            texts: HashSet::new(),
+            held: HashSet::new(),
         }
     }
 }
@@ -264,29 +264,6 @@ impl<'w> Told<'w> {
             _ => {}
         }
         (format!("{} {path}", plain(&self.method)), all)
-    }
-
-    /// What stands in the places of its sources, where the page read that there on the visit or compared it: for a value in JSON a run has a
-    /// text only then, and any other source is asked.
-    fn found(&self) -> Vec<(usize, String)> {
-        let headers = self.headers.iter().map(|(_, runs)| runs);
-        let texts = [&self.method, &self.address].into_iter().chain(headers);
-        let texts = texts.chain(match &self.body {
-            Some(Body::Text { runs, .. }) => Some(runs),
-            _ => None,
-        });
-        let is_asked = |place: &Place| {
-            let of = self
-                .named
-                .way
-                .source(self.named.names[place.source as usize]);
-            place.path.is_some() || of.is_some_and(|of| of.is_sought)
-        };
-        let found = texts.flatten().enumerate();
-        let found = found.filter(|(_, run)| run.from.iter().any(is_asked));
-        found
-            .filter_map(|(at, run)| Some((at, run.text.clone()?)))
-            .collect()
     }
 
     /// What it has in common with others that are one record with it.
@@ -584,6 +561,11 @@ impl<'w> Named<'w> {
         sources.collect()
     }
 
+    fn held(&self) -> Vec<Text> {
+        let sources = self.names.iter().filter_map(|name| self.way.source(*name));
+        sources.map(|of| of.held.clone()).collect()
+    }
+
     fn bits(&self, runs: &Runs) -> Vec<Bit> {
         let bit = |run: &Run| match &run.from[..] {
             [] => Bit::Known(run.text.clone()),
@@ -820,7 +802,7 @@ impl Explorer<'_> {
         let way = &way;
         let told = self.told(way, parts, &made);
         let shape = Rc::new(told.shape());
-        let found = told.found();
+        let held = told.named.held();
         let rests = RestsOn {
             marks: Marks::of(way),
             lacks: told.named.lacks,
@@ -834,14 +816,17 @@ impl Explorer<'_> {
             .entry(shape.clone())
             .or_insert(Said::of(next));
         let mut is_new = false;
-        for of in found {
-            is_new |= said.texts.insert(of);
+        for held in held.into_iter().enumerate() {
+            is_new |= said.held.insert(held);
         }
         if let Some(number) = number {
             self.recorder.asked.insert(number, said.number);
         }
         if said.paths.iter().any(|of| of.covers(&rests)) {
-            if is_new {
+            let mut facts = told.named.names.iter().filter_map(|name| way.source(*name));
+            let is_found = way.found.len() > 0;
+            let is_sought = facts.any(|of| of.is_sought);
+            if is_new && (is_sought || is_found) {
                 let example_of = Some(said.number);
                 self.recorder.count += 1;
                 let told = told.structured(way);
