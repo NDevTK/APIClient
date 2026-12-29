@@ -30,6 +30,8 @@ pub struct Customs<'a> {
     pub is_known: [bool; 2],
     /// Those that are in a cycle with the font.
     pub in_cycle: &'a HashSet<Name, Seeded>,
+    /// One that is not inherited was told to be.
+    pub takes: &'a Cell<bool>,
 }
 
 /// One that is being put together.
@@ -187,6 +189,9 @@ impl Customs<'_> {
                 Comes::To(of.and_then(|of| of.initial.clone()))
             }
             kw::INHERIT => {
+                let of = self.registered.get(&open.name);
+                let is_told = of.is_some_and(|of| !of.inherits);
+                self.takes.set(self.takes.get() || is_told);
                 let (variables, alone) = (&parent.variables, &parent.alone);
                 Comes::To(variable(self.registered, variables, alone, open.name))
             }
