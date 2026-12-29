@@ -69,7 +69,7 @@ pub(crate) fn keys(file: &Path, _: bool) -> Result<Keys, NoKey> {
         Err(why) if why.kind() == std::io::ErrorKind::NotFound => return renewed(file),
         Err(why) => return Err(NoKey::now(wrong(format!("cannot be read: {why}")))),
     };
-    Ok(of_system(key))
+    Ok(of_system(key, false))
 }
 
 /// No key is in the file.
@@ -83,14 +83,15 @@ pub(crate) fn renewed(file: &Path) -> Result<Keys, NoKey> {
             file.display()
         ))
     })?;
-    Ok(of_system(key))
+    Ok(of_system(key, true))
 }
 
-fn of_system(key: Key) -> Keys {
+fn of_system(key: Key, is_new: bool) -> Keys {
     Keys {
         key,
         keeper: Keeper::System,
         before: None,
+        is_new,
     }
 }
 
@@ -104,7 +105,11 @@ mod tests {
         let first = keys(&file, false).expect("a key");
         let kept = std::fs::read(&file).expect("it is there");
         assert!(kept.len() > 32 && !kept.windows(8).any(|of| of == &first.key[..8]));
-        assert_eq!(keys(&file, false).expect("the same").key, first.key);
+        let same = keys(&file, false).expect("the same");
+        assert_eq!(
+            (same.key, same.is_new, first.is_new),
+            (first.key, false, true)
+        );
         std::fs::write(&file, b"no key").expect("it is ours");
         assert!(keys(&file, false).is_err_and(|no| no.is_lost));
         let other = crate::os_crypt::keys_anew(&file).expect("another").key;

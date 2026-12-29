@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 apiclient-messages.workspace = true
+apiclient-net-stack.workspace = true
 apiclient-sandbox.workspace = true
 crypto.workspace = true
 

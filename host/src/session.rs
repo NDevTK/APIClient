@@ -27,6 +27,7 @@ use apiclient_net_stack::json_object;
 use apiclient_sandbox::os_crypt;
 use apiclient_sandbox::platform;
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
+use apiclient_seal::profile_files::{ProfileFiles, Standing, StoreFile};
 use apiclient_view::attack::{Gesture, Place, Step};
 use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
 use apiclient_view::surface::{BROWSER, Construct, RefusedRow, RefusedWitness, Row, RowKey};
@@ -61,7 +62,7 @@ use crate::file_chooser::{self, Accept, FileChooser, Giving};
 use crate::find_bar::{self, Find, ToNext};
 use crate::font_service::FontService;
 use crate::full_screen::{self, FullScreen, Owed};
-use crate::history_page::{self, HistoryPage};
+use crate::history_page;
 use crate::history_store::{self, Budget, HistoryStore};
 use crate::isolation::{self, Stopped, Travels, Wall};
 use crate::local_storage::{self, LocalStorage};
@@ -70,6 +71,7 @@ use crate::navigation_controller::{
     Entry, NavigationController, NavigationId, Traversal, Within as Goes,
 };
 use crate::opener_policy::{self, Stands};
+use crate::own_list::{self, ListPage, OwnList};
 use crate::own_page::{Own, OwnPage};
 use crate::own_text::{self, TextPage, Writer};
 use crate::page_dialog::{self, Asker, By, PageDialog, SignIn, SiteRow};
@@ -94,7 +96,8 @@ use crate::search_engine::SearchEngine;
 use crate::send_form;
 use crate::session_store::{self, SessionStore};
 use crate::site::Site;
-use crate::site_data_page::{self, Keeping, SiteData, SiteDataPage};
+use crate::site_data_page::{self, Keeping, SiteData};
+use crate::site_settings_page::{self, SiteSettings};
 use crate::site_store::{self, Asks, Kept, Lists, SiteStore};
 use crate::solving::{self, Framed, Hearer, Root, Solving, WindowId};
 use crate::suggestions::{Does as OfBar, Known, Omnibox};
@@ -348,13 +351,21 @@ enum Named {
     Otherwise,
 }
 
+/// Whether the sites that the person isolated are known. Where their file does not open no page comes before the person saw that.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Walls {
+    Stand,
+    Lost,
+    /// The list that says so stands in this window.
+    Told(BrowserId),
+}
+
 /// The documents of the browser's own that a window has.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OwnOf {
     Panel,
     Text(Writer),
-    History,
-    SiteData,
+    List(OwnList),
 }
 
 /// What the window shows, and what the person does in it.
@@ -372,8 +383,8 @@ struct View {
     panel_page: PanelPage,
     /// By whose they are.
     text_pages: [TextPage; 2],
-    history_page: HistoryPage,
-    data_page: SiteDataPage,
+    /// By `OwnList::ALL`.
+    lists: [ListPage; 3],
     is_panel_open: bool,
     /// Whether the window has the whole screen, and shows nothing of the browser's own above the page.
     full: FullScreen,
@@ -444,7 +455,12 @@ pub struct Session {
     listing: Option<Receiver<Lists>>,
     keeps: HashMap<u64, (solving::Owed, String)>,
     zooms: ZoomLevels,
+    /// Of the splits that the record store has.
+    splits_file: StoreFile,
+    /// The thread that writes the files of these stores.
+    profile_files: ProfileFiles,
     visited: HistoryStore,
+    walls: Walls,
     permissions: PermissionStore,
     markers: MarkerStore,
     /// The sites that the person had be isolated, of which the open pages are to begin anew: see `begins_anew`.
@@ -528,8 +544,7 @@ impl View {
             panel: PanelView::new(confirm),
             panel_page: PanelPage::default(),
             text_pages: own_text::ALL.map(TextPage::of),
-            history_page: HistoryPage::default(),
-            data_page: SiteDataPage::default(),
+            lists: OwnList::ALL.map(ListPage::of),
             is_panel_open,
             full: FullScreen::default(),
             is_in_page: true,
@@ -601,21 +616,20 @@ impl View {
         Some(match self.own_of(page)? {
             OwnOf::Panel => &self.panel_page.own,
             OwnOf::Text(whose) => &self.text_pages[whose as usize].own,
-            OwnOf::History => &self.history_page.own,
-            OwnOf::SiteData => &self.data_page.own,
+            OwnOf::List(of) => self.lists[of as usize].own(),
         })
     }
 
     /// Which document of the browser's own the page has, if it has one of this window.
     fn own_of(&self, page: solving::PageId) -> Option<OwnOf> {
-        let all = [
-            (&self.panel_page.own, OwnOf::Panel),
-            (&self.text_pages[0].own, OwnOf::Text(own_text::ALL[0])),
-            (&self.text_pages[1].own, OwnOf::Text(own_text::ALL[1])),
-            (&self.history_page.own, OwnOf::History),
-            (&self.data_page.own, OwnOf::SiteData),
-        ];
-        let found = all.into_iter().find(|(own, _)| own.page() == Some(page));
+        let texts = self.text_pages.iter().zip(own_text::ALL);
+        let texts = texts.map(|(of, whose)| (&of.own, OwnOf::Text(whose)));
+        let lists = self.lists.iter().zip(OwnList::ALL);
+        let lists = lists.map(|(of, list)| (of.own(), OwnOf::List(list)));
+        let mut all = texts
+            .chain(lists)
+            .chain([(&self.panel_page.own, OwnOf::Panel)]);
+        let found = all.find(|(own, _)| own.page() == Some(page));
         found.map(|(_, of)| of)
     }
 
@@ -623,8 +637,7 @@ impl View {
     fn is_acted(&mut self, page: solving::PageId) {
         match self.own_of(page) {
             Some(OwnOf::Panel) => self.panel_page.own.is_acted(),
-            Some(OwnOf::History) => self.history_page.own.is_acted(),
-            Some(OwnOf::SiteData) => self.data_page.own.is_acted(),
+            Some(OwnOf::List(of)) => self.lists[of as usize].own_mut().is_acted(),
             Some(OwnOf::Text(_)) | None => {}
         }
     }
@@ -823,7 +836,12 @@ impl Session {
         net: NetProcess,
         zone: ZoneFetch,
         store: RecordStore,
-        (fonts, sites, local, key_file): (FontService, SiteStore, LocalStorage, PathBuf),
+        (fonts, sites, local, (key_file, profile_files, splits_file)): (
+            FontService,
+            SiteStore,
+            LocalStorage,
+            (PathBuf, ProfileFiles, StoreFile),
+        ),
         downloads: PathBuf,
         (zooms, visited, kept, engine, permissions, markers): (
             ZoomLevels,
@@ -839,8 +857,14 @@ impl Session {
         Session {
             downloads: Downloads::new(downloads, pump.waker()),
             key_file,
+            profile_files,
+            splits_file,
             framed: Vec::new(),
             files_dir: None,
+            walls: match zone.isolation.standing() {
+                Standing::Unopened => Walls::Lost,
+                _ => Walls::Stand,
+            },
             giving: Vec::new(),
             pump,
             net,
@@ -952,6 +976,11 @@ impl Session {
     /// The next diff builds: a wait for the size that a window opened maximised is told of last.
     /// Absence shows as: a first page that is laid out twice on X11, first for another size.
     pub fn starts(&mut self, address: Option<String>) {
+        // Nobody would see it, so nothing begins.
+        assert!(
+            self.walls == Walls::Stand || !self.views.is_empty(),
+            "the sites that were isolated in this profile cannot be read, so nothing is opened: start the browser with its window to see why"
+        );
         let tab = self.tabs.active(self.tabs.front());
         let why = match address.as_deref().map(omnibox::classify) {
             None => return self.names_address(tab),
@@ -968,6 +997,45 @@ impl Session {
         assert!(!self.views.is_empty(), "nothing is to be opened: {why}");
         self.tabs[tab].refused = Some(why);
         self.is_changed(tab);
+    }
+
+    /// The pages that the start is for come in this window: the tabs of the last session, and the address in this tab or beside those.
+    fn opens_first(&mut self, at: BrowserId, tab: TabId) {
+        let address = self.first.take();
+        if self.restores_last && self.opens_last(at) {
+            if let Some(address) = address {
+                let tab = self.opens_empty(at);
+                self.goes_to(tab, &address, Named::Program);
+            }
+        } else if let Some(address) = address {
+            self.goes_to(tab, &address, Named::Program);
+        }
+    }
+
+    /// Nothing of a start stood before the person but that their walls are lost. They went on from there, or left it: what the start is for comes.
+    fn begins_without_walls(&mut self) {
+        let is_list =
+            |(id, of): (TabId, &Tab)| (of.page == Page::List(OwnList::SiteSettings)).then_some(id);
+        let Walls::Told(at) = self.walls else {
+            return;
+        };
+        self.walls = Walls::Stand;
+        let is_there = self.views.contains_key(&at);
+        if self.first.is_none() && !self.restores_last || !is_there {
+            return;
+        }
+        let empty = |(id, of): (TabId, &Tab)| {
+            let is_empty = of.page == Page::None && of.history.current_url().is_none();
+            (is_empty && !of.history.is_loading()).then_some(id)
+        };
+        let own = self.tabs.strip(at).all().find_map(empty);
+        let tab = own.unwrap_or_else(|| self.opens_empty(at));
+        self.goes_before(tab);
+        let list = self.tabs.strip(at).all().find_map(is_list);
+        if let Some(list) = list {
+            self.closed(list);
+        }
+        self.opens_first(at, tab);
     }
 
     /// The window begins with the tabs of the last one, beside the first page: Chromium's `--restore-last-session`.
@@ -3474,16 +3542,15 @@ impl Session {
         let of = view.own_of(page).expect("it is one of the window's");
         let (own, area) = match of {
             OwnOf::Panel => (&mut view.panel_page.own, pointer::Area::Panel),
-            OwnOf::History => (&mut view.history_page.own, pointer::Area::Page),
-            OwnOf::SiteData => (&mut view.data_page.own, pointer::Area::Page),
+            OwnOf::List(of) => (view.lists[of as usize].own_mut(), pointer::Area::Page),
             OwnOf::Text(_) => return,
         };
         match (own.did(did), of) {
             (None, _) => {}
             (Some(Own::Points(cursor)), _) => (view.link.point)(area, cursor),
             (Some(Own::Asks(words)), OwnOf::Panel) => self.panel_asks(at, &words),
-            (Some(Own::Asks(words)), OwnOf::SiteData) => self.data_asks(at, &words),
-            (Some(Own::Asks(words)), _) => self.history_asks(at, &words),
+            (Some(Own::Asks(words)), OwnOf::List(of)) => self.list_asks(at, of, &words),
+            (Some(Own::Asks(_)), OwnOf::Text(_)) => unreachable!("it was left above"),
         }
     }
 
@@ -3500,36 +3567,122 @@ impl Session {
             view.panel_page.own.refuses(&format!("{intent:?}"), &why);
         }
         view.changed = true;
+        self.keeps_splits();
+    }
+
+    /// What the person split of the endpoints that the panel shows is kept.
+    fn keeps_splits(&mut self) {
+        if let Some(splits) = self.store.takes_splits() {
+            self.splits_file.is(splits.text());
+        }
     }
 
     /// The person followed a link of the list.
-    fn history_asks(&mut self, at: BrowserId, words: &str) {
+    fn list_asks(&mut self, at: BrowserId, list: OwnList, words: &str) {
         let tab = self.tabs.active(at);
         let view = self.views.get_mut(&at).expect("the list is in a window");
-        match view.history_page.asked(words) {
-            Some(history_page::Asked::Goes(address)) => return self.navigate(tab, &address),
-            Some(history_page::Asked::Forgets(address)) => self.visited.forgets(&address),
-            Some(history_page::Asked::Turns) => {}
-            Some(history_page::Asked::Clears) => {
-                self.visited.clears();
-                self.kept.forgets_last();
+        let Some(asked) = view.lists[list as usize].asked(words) else {
+            return;
+        };
+        match (asked, list) {
+            (own_list::Asked::Goes(address), _) => return self.navigate(tab, &address),
+            (own_list::Asked::To(list), _) => return self.opens_list(at, list),
+            (own_list::Asked::Turns, _) => {}
+            (own_list::Asked::GoesOn, _) => return self.begins_without_walls(),
+            (own_list::Asked::Removes(address), OwnList::History) => self.visited.forgets(&address),
+            (own_list::Asked::RemovesAll, OwnList::History) => {
+                let keys = os_crypt::keys_anew(&self.key_file);
+                self.visited.clears(&keys);
+                self.kept.forgets_last(&keys);
             }
-            Some(history_page::Asked::SiteData) => return self.opens_own(at, Page::SiteData),
-            None => return,
+            (own_list::Asked::Removes(site), OwnList::SiteData) => self.removes_site(Some(&site)),
+            (own_list::Asked::RemovesAll, OwnList::SiteData) => self.removes_site(None),
+            (own_list::Asked::Removes(name), OwnList::SiteSettings) => self.unsets(&name),
+            (own_list::Asked::RemovesAll, OwnList::SiteSettings) => self.unsets_all(),
         }
         self.is_changed(tab);
     }
 
-    /// The person followed a link of the list of the sites that keep something.
-    fn data_asks(&mut self, at: BrowserId, words: &str) {
-        let tab = self.tabs.active(at);
-        let view = self.views.get_mut(&at).expect("the list is in a window");
-        match view.data_page.asked(words) {
-            Some(site_data_page::Asked::Removes(site)) => self.removes_site(site.as_deref()),
-            Some(site_data_page::Asked::Turns) => {}
-            None => return,
+    /// What the person set for sites.
+    fn site_settings(&self) -> SiteSettings {
+        let mut all = SiteSettings::default();
+        all.waits = self.walls != Walls::Stand;
+        for site in self.zone.isolation.all() {
+            all.is_isolated(site);
         }
-        self.is_changed(tab);
+        for (origin, marker) in self.markers.all() {
+            let words = format!("marked \u{201c}{}\u{201d}", marker.text);
+            all.has(&origin.to_string(), words);
+        }
+        for (origin, what, is_allowed) in self.permissions.all() {
+            let word = if is_allowed { "allowed" } else { "blocked" };
+            all.has(&origin.to_string(), format!("{what} {word}"));
+        }
+        let (granted, standing) = self.zone.granted();
+        for (origin, name, values) in granted {
+            all.has(
+                &origin,
+                format!("granted there: {name} {}", values.join(" or ")),
+            );
+        }
+        for (origin, count) in self.store.splits().all() {
+            let more = if count == 1 { "" } else { "s" };
+            all.has(origin, format!("{count} address part{more} split"));
+        }
+        for (host, hundredths) in self.zooms.all() {
+            all.has(host, format!("zoom {hundredths}%"));
+        }
+        match self.zone.isolation.standing() {
+            Standing::Unopened => all.lacks_walls = true,
+            standing => all.stands("isolated sites", standing),
+        }
+        for (what, standing) in [
+            ("markers", self.markers.standing()),
+            ("permissions", self.permissions.standing()),
+            ("what the solver may send", standing),
+            ("split address parts", self.splits_file.standing()),
+            ("zoom", self.zooms.standing()),
+        ] {
+            all.stands(what, standing);
+        }
+        all
+    }
+
+    /// The person set nothing any more for the origin, the site or the host of this name.
+    fn unsets(&mut self, name: &str) {
+        let site = Url::parse(name, None).map(|url| Site::of_url(&url));
+        if let Some(site) = site.filter(|site| site.key() == name && self.zone.isolation.has(site))
+        {
+            self.zone.isolation.isolates(&site, false);
+        }
+        if let Some(origin) = PermittedOrigin::read(name) {
+            self.markers.marks(origin.clone(), None);
+            self.permissions.forgets(&origin, Permission::ClipboardRead);
+            self.is_permitted_anew(&origin);
+        }
+        self.zone.revokes(name);
+        self.store.forgets_splits(Some(name));
+        self.keeps_splits();
+        self.zooms.forgets(name);
+        self.are_changed();
+    }
+
+    /// The same of all, with what did not open.
+    fn unsets_all(&mut self) {
+        let keys = os_crypt::keys_anew(&self.key_file);
+        let permitted: Vec<_> = self.permissions.all().map(|(of, ..)| of.clone()).collect();
+        self.zone.isolation.clears(&keys);
+        self.markers.clears(&keys);
+        self.permissions.clears(&keys);
+        for origin in permitted {
+            self.is_permitted_anew(&origin);
+        }
+        self.zone.revokes_all(&keys);
+        self.store.forgets_splits(None);
+        self.keeps_splits();
+        self.splits_file.clears(&keys);
+        self.zooms.clears(&keys);
+        self.are_changed();
     }
 
     /// What this site keeps goes, or what all do, as the stores have it at this moment, and the pages of it that are open find nothing any more.
@@ -3603,21 +3756,19 @@ impl Session {
             troubles: self.zone.cookies.troubles().to_vec(),
         };
         self.site_data = Some(SiteData::of(cookies, stored, how));
-        let is_shown = |(id, tab): (TabId, &Tab)| (tab.page == Page::SiteData).then_some(id);
+        let is_shown =
+            |(id, tab): (TabId, &Tab)| (tab.page == Page::List(OwnList::SiteData)).then_some(id);
         for tab in self.tabs.all().filter_map(is_shown).collect::<Vec<_>>() {
             self.is_changed(tab);
         }
     }
 
-    /// The list of the pages that the person visited, or that of the sites that keep something, stands in the tab that has it, or in a new one.
-    fn opens_own(&mut self, at: BrowserId, page: Page) {
-        let title = match page {
-            Page::SiteData => {
-                self.listing = Some(self.sites.lists());
-                "Cookies and site data"
-            }
-            _ => "History",
-        };
+    /// The list stands in the tab that has it, or in a new one.
+    fn opens_list(&mut self, at: BrowserId, list: OwnList) {
+        if list == OwnList::SiteData {
+            self.listing = Some(self.sites.lists());
+        }
+        let page = Page::List(list);
         let has_it = |(id, tab): (TabId, &Tab)| (tab.page == page).then_some(id);
         let there = self.tabs.all().find_map(has_it);
         let tab = match there {
@@ -3629,13 +3780,12 @@ impl Session {
                 let tab = self.opens_empty(at);
                 let of = &mut self.tabs[tab];
                 (of.editing, of.page) = (None, page);
-                title.clone_into(&mut of.title);
+                list.title().clone_into(&mut of.title);
                 tab
             }
         };
         if let Some(view) = self.view_mut(tab) {
-            view.history_page.own.is_asked();
-            view.data_page.own.is_asked();
+            view.lists[list as usize].own_mut().is_asked();
             view.is_in_page = true;
         }
         self.is_changed(tab);
@@ -3646,8 +3796,7 @@ impl Session {
         let tab = &self.tabs[self.tabs.active(at)];
         let view = self.views.get(&at)?;
         let own = match tab.page {
-            Page::History => view.history_page.own.page(),
-            Page::SiteData => view.data_page.own.page(),
+            Page::List(of) => view.lists[of as usize].page(),
             _ => None,
         };
         tab.solved.or(own.map(|page| (page, solving::DOCUMENT)))
@@ -3916,8 +4065,9 @@ impl Session {
             for of in &mut view.text_pages {
                 of.own.leaves(&mut self.solving);
             }
-            view.history_page.leaves(&mut self.solving);
-            view.data_page.leaves(&mut self.solving);
+            for of in &mut view.lists {
+                of.leaves(&mut self.solving);
+            }
         }
     }
 
@@ -4398,11 +4548,10 @@ impl Session {
                 view.is_held = false;
                 (view.link.show_panel)(None);
             }
-            if view.history_page.own.page() == Some(who.page()) {
-                view.history_page.ended();
-            }
-            if view.data_page.own.page() == Some(who.page()) {
-                view.data_page.ended();
+            for of in &mut view.lists {
+                if of.page() == Some(who.page()) {
+                    of.ended();
+                }
             }
             for (whose, of) in own_text::ALL.into_iter().zip(&mut view.text_pages) {
                 if of.is_its(who.page()) && !of.ended() {
@@ -4561,7 +4710,15 @@ impl Session {
                 self.local.settles(),
             ];
             let next_kept = next_kept.into_iter().flatten().min();
-            self.take_second_starts();
+            if self.walls == Walls::Stand {
+                self.take_second_starts();
+            } else if let Walls::Told(_) = self.walls {
+                let list = Page::List(OwnList::SiteSettings);
+                let is_there = self.tabs.all().any(|(_, of)| of.page == list);
+                if !is_there {
+                    self.begins_without_walls();
+                }
+            }
             self.walls_go_on();
             // Before the requests, which leave with the cookies that were set before them.
             let next_act = self.take_acts();
@@ -4609,8 +4766,9 @@ impl Session {
                 for of in &mut view.text_pages {
                     of.goes_on((&self.pump, &mut self.solving));
                 }
-                view.history_page.goes_on(&mut self.solving);
-                view.data_page.goes_on(&mut self.solving);
+                for of in &mut view.lists {
+                    of.goes_on(&mut self.solving);
+                }
             }
             self.give_work();
             // Both behind the acts of the pages and of the person, by which one may be left and the last window closed.
@@ -4739,6 +4897,7 @@ impl Session {
         self.downloads.end();
         self.zone.cookies.ends();
         self.local.ends();
+        self.profile_files.ends();
         self.release_profile();
     }
 
@@ -5028,7 +5187,7 @@ impl Session {
                 self.tabs.uses(at);
                 self.solving.comes_to_front(self.tabs[tab].window);
                 // What the sites did meanwhile is in the list.
-                if self.tabs[tab].page == Page::SiteData && self.listing.is_none() {
+                if self.tabs[tab].page == Page::List(OwnList::SiteData) && self.listing.is_none() {
                     self.listing = Some(self.sites.lists());
                 }
             }
@@ -5036,17 +5195,14 @@ impl Session {
             PersonAct::Display(display) => view.display = Some(display),
             PersonAct::Areas(sizes) => view.areas = sizes,
             PersonAct::Texts(asked) => view.text_pages[asked.whose as usize].asks(asked),
-            PersonAct::Painted => {
-                let address = self.first.take();
-                if self.restores_last && self.opens_last(at) {
-                    if let Some(address) = address {
-                        let tab = self.opens_empty(at);
-                        self.goes_to(tab, &address, Named::Program);
-                    }
-                } else if let Some(address) = address {
-                    self.goes_to(tab, &address, Named::Program);
+            PersonAct::Painted => match self.walls {
+                Walls::Stand => self.opens_first(at, tab),
+                Walls::Lost => {
+                    self.opens_list(at, OwnList::SiteSettings);
+                    self.walls = Walls::Told(at);
                 }
-            }
+                Walls::Told(_) => {}
+            },
             PersonAct::Sees(sees) => self.solving.sees(&sees),
             PersonAct::Draws(root, number) => self.solving.draws(root, number),
             PersonAct::Picker(act) => self.solving.picked(act),
@@ -5736,8 +5892,7 @@ impl Session {
                 let becomes = view.full.is_pressed(view.areas[0], Instant::now());
                 return view.has_screen(becomes);
             }
-            Command::History => return self.opens_own(at, Page::History),
-            Command::SiteData => return self.opens_own(at, Page::SiteData),
+            Command::List(list) => return self.opens_list(at, list),
             Command::Zoom(zooms) => return self.zooms(tab, zooms),
             Command::Panel => {
                 let view = self
@@ -6001,6 +6156,8 @@ impl Session {
         let colour = |id: TabId| Some(self.markers.of(&self.marked(id)?)?.colour);
         let ids = self.tabs.strip(at).ids();
         let colours: BTreeMap<TabId, _> = ids.filter_map(|id| Some((id, colour(id)?))).collect();
+        let is_settings = self.tabs[active].page == Page::List(OwnList::SiteSettings);
+        let settings = is_settings.then(|| self.site_settings());
         let Some(view) = self.views.get_mut(&at).filter(|view| view.changed) else {
             return;
         };
@@ -6020,33 +6177,41 @@ impl Session {
         let page = match (&of.page, of.solved) {
             (Page::None, Some(root)) if self.solving.is_live(root.0) => Page::Runs,
             (Page::None, Some(_)) => Page::Crashed,
-            (Page::History, _) => {
-                let own = (&self.pump, &mut self.solving);
+            (Page::List(list), _) => {
+                let list = *list;
+                let page = &mut view.lists[list as usize];
+                let (turned, now) = (page.turned, history_store::now());
+                let new = match list {
+                    OwnList::History => {
+                        let kept = [self.visited.standing(), self.kept.standing()];
+                        Some(history_page::body(&self.visited, kept, turned, now))
+                    }
+                    OwnList::SiteData => {
+                        let data = self.site_data.as_ref();
+                        data.map(|data| site_data_page::body(data, turned, now))
+                    }
+                    OwnList::SiteSettings => {
+                        let settings = settings.as_ref().expect("the list is before the person");
+                        Some(site_settings_page::body(settings, turned))
+                    }
+                };
                 let size = (view.areas[0], view.scale());
-                let now = history_store::now();
-                view.history_page.show(own, &self.visited, size, now);
-                Page::Runs
-            }
-            (Page::SiteData, _) => {
-                let own = (&self.pump, &mut self.solving);
-                let size = (view.areas[0], view.scale());
-                let now = history_store::now();
-                view.data_page.show(own, self.site_data.as_ref(), size, now);
+                let page = &mut view.lists[list as usize];
+                page.show((&self.pump, &mut self.solving), size, new);
                 Page::Runs
             }
             (page, _) => page.clone(),
         };
-        if of.page != Page::History {
-            view.history_page.leaves(&mut self.solving);
-        }
-        if of.page != Page::SiteData {
-            view.data_page.leaves(&mut self.solving);
+        for (own, list) in view.lists.iter_mut().zip(OwnList::ALL) {
+            if of.page != Page::List(list) {
+                own.leaves(&mut self.solving);
+            }
         }
         view.tells_at = view.under.due();
         let link = Some(view.under.link.clone()).filter(|link| !link.is_empty());
         let tip = Some(view.under.title.clone());
         let tip = tip.filter(|tip| !tip.is_empty() && view.tells_at.is_none());
-        let own = (view.history_page.own.page()).or(view.data_page.own.page());
+        let own = view.lists.iter().find_map(ListPage::page);
         let own = own.map(|page| (page, solving::DOCUMENT));
         let front = of.solved.or(own);
         let [findings, requests, ..] = view.panel.counts().map(|(held, _)| held);
