@@ -100,3 +100,50 @@ jobs:
         with:
           path: *kept
           key: *key
+
+  # Every test of the browser's window that there is, with Chrome beside it where one asks for that. One that cannot run on a system says so and is
+  # counted apart.
+  window:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUSTC_BOOTSTRAP: 1
+      CARGO_UNSTABLE_CHECKSUM_FRESHNESS: true
+      CARGO_BUILD_FINGERPRINT: content
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Toolchain
+        run: rustup toolchain install && cargo --version
+      # As in macos.yml: written once for a lock file.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: programs-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: programs-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+      - name: Build
+        run: node tools/host_build.mjs dev
+      # An X server for Chrome and the clipboard, letters without hinting, which this browser has none of, and the profile that an install would carry.
+      - name: Its system
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb libxkbcommon-x11-0 xclip
+          sudo cp testing/ci/unhinted.conf /etc/fonts/conf.d/12-unhinted.conf
+          [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ] \
+            || sudo bash host/sandbox/apparmor/install.sh "$PWD/out/**"
+      - name: Tests of the window
+        run: |
+          chrome="$(testing/ci/chrome_for_testing.sh "$RUNNER_TEMP/cft")"
+          [ "$RUNNER_OS" = Windows ] && host=out/apiclient-host.exe screen=() || host=out/apiclient-host screen=(xvfb-run -a -s "-screen 0 1280x1024x24")
+          "${screen[@]}" node testing/window_tests.mjs --host "$PWD/$host" --chrome "$chrome"
