@@ -82,7 +82,7 @@ pub enum Ears {
 enum Word {
     Time(f64),
     /// With the question that it answers.
-    Heard(Hears, Option<Question>),
+    Heard(Box<Hears>, Option<Question>),
 }
 
 /// What was kept and was not heard again yet.
@@ -215,18 +215,18 @@ impl Again {
                     let mut message = message.expect("it is whole");
                     let of = answers(&mut message).map(|(kind, number)| (kind, *number));
                     let question = of.map(|of| Question::clone(&asked[&of]));
-                    Word::Heard(Hears::Zone(message), question)
+                    Word::Heard(Box::new(Hears::Zone(message)), question)
                 }
                 FONT => {
                     let ([file, is_there], bytes) = two(word);
                     // The process has it to its end, as it has the machine's.
                     let bytes = (is_there != 0).then(|| &*bytes.to_vec().leak());
                     let question = asked[&(FILE, file)].clone();
-                    Word::Heard(Hears::Font(File(file), bytes), Some(question))
+                    Word::Heard(Box::new(Hears::Font(File(file), bytes)), Some(question))
                 }
                 LOOKS => {
                     let ([document, is_on], _) = two(word);
-                    Word::Heard(Hears::Looks(Number(document), is_on != 0), None)
+                    Word::Heard(Box::new(Hears::Looks(Number(document), is_on != 0)), None)
                 }
                 ASKED => {
                     let (of, words) = two(word);
@@ -263,7 +263,7 @@ impl Again {
     /// Whether what is heard next is no answer to what this program has still to ask.
     fn is_due(&mut self) -> bool {
         let mut heard = self.all.iter_mut().filter_map(|(_, word)| match word {
-            Word::Heard(word, question) => Some((word, question)),
+            Word::Heard(word, question) => Some((&mut **word, question)),
             Word::Time(_) => None,
         });
         let next = heard.next();
@@ -316,7 +316,8 @@ impl Again {
                 return None;
             };
             match word {
-                Word::Heard(mut word, question) => {
+                Word::Heard(word, question) => {
+                    let mut word = *word;
                     if let Some(question) = question
                         && !to_who_asked(&question, &mut word)
                     {
