@@ -2,7 +2,7 @@
 //! every request leaves from the network process, once the zone allows it. The same binary is the font process when started
 //! with `--type=fonts`.
 //!
-//!   apiclient-host --user-data-dir <dir> --seed <url> [--window]
+//!   apiclient-host --user-data-dir <dir> [--seed <url>] [--window]
 //!
 //! The network process and the renderer are the programs beside this one.
 
@@ -26,6 +26,7 @@ mod embedder_policy;
 mod embeds;
 mod fetch;
 mod fetch_timing;
+mod field_values;
 mod file_chooser;
 mod find_bar;
 mod font_service;
@@ -79,6 +80,7 @@ mod toolbar;
 mod ui;
 mod visit;
 mod web_storage;
+mod window_frame;
 mod wire_body;
 mod zoom_levels;
 
@@ -375,7 +377,7 @@ pub fn refused(r: &Refused) -> ! {
     std::process::exit(1);
 }
 
-const USAGE: &str = "usage: apiclient-host --user-data-dir <dir> --seed <url> [--window | --scripted-window <script | ->] [--window-size=<width>,<height>] [--restore-last-session] [--net-process <program>] [--additional-trust-anchors <pem>] [--host-resolver-rules <rules>] [--disable-solver] [--disable-popup-blocking] [--download-dir <dir>] | --sandbox-selftest | --version";
+const USAGE: &str = "usage: apiclient-host --user-data-dir <dir> [--seed <url>] [--window | --scripted-window <script | ->] [--window-size=<width>,<height>] [--restore-last-session] [--net-process <program>] [--additional-trust-anchors <pem>] [--host-resolver-rules <rules>] [--disable-solver] [--disable-popup-blocking] [--download-dir <dir>] | --sandbox-selftest | --version";
 
 /// What opens another window, and when the zone's thread rests.
 type Windowed = (apiclient_window::Windows<ui::Ui>, Arc<quit_watch::Rests>);
@@ -395,7 +397,9 @@ fn host_main(
     let Some(singleton) = held.or_else(|| profile_once_free(link.is_some())) else {
         return;
     };
-    let seed = option("--seed").expect(USAGE);
+    // In a window the person may write the address.
+    let seed = option("--seed");
+    assert!(seed.is_some() || link.is_some(), "{USAGE}");
     let dir = option("--user-data-dir").expect(USAGE);
     let profile = profile::Profile::open(Path::new(&dir));
     let store = RecordStore::open(&profile.record_store());

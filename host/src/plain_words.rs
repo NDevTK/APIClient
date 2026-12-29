@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use apiclient_view::surface::{InputClass, Provenance, RequestPart};
-use apiclient_view::unknown::{How, Span, Stands, Unknown, Why};
+use apiclient_view::unknown::{CHOSEN, How, PARAMETER, STATUS, Span, Stands, TYPED, Unknown, Why};
 
 /// How the solver came to know a record.
 pub fn provenance(p: Provenance) -> &'static str {
@@ -76,21 +76,11 @@ pub fn refusal(signal: &str, value: &str) -> String {
     }
 }
 
-/// What the name of the status of a reply has before that of the reply.
-const STATUS: &str = "status of ";
-
 /// What the name of the arguments of a function that nothing was seen to call has before the function and its place.
 const ARGUMENTS: &str = "arguments of ";
 
 /// The same, of the arguments and all that is around a function which nobody made.
 const SCOPE: &str = "scope of ";
-
-/// What a parameter of the page's query has before its name, where a source is told by that.
-const PARAMETER: &str = "location.search?";
-
-/// What the name of a field has before it, of what a person writes there or chooses.
-const TYPED: &str = "typed in ";
-const CHOSEN: &str = "chosen in ";
 
 /// The function without its place.
 fn called(function: &str) -> &str {

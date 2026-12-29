@@ -7,9 +7,9 @@ use crate::document::gap;
 use crate::requests::credentials_mode;
 use apiclient_messages::records::{
     About, At, Attacked, Behind, Bound, Class, CodePlace, ComposeInput, Composed, Content, Entry,
-    Finding, Form, HeaderOf, Held, Holds, Hole, Kept, Key, Kind, LONGEST, Left, Long, Named, Node,
-    Place, Question, Record, Renewed, Run, Runs, Sighting, SourceOf, Step, Tag, Text, TextsOf,
-    Value, What, Why, Wire, Wired, Words,
+    Finding, Form, HeaderOf, Holds, Hole, Kept, Key, Kind, LONGEST, Left, Long, Named, Node, Offer,
+    Offers, Place, Question, Record, Renewed, Run, Runs, SourceOf, Step, Tag, Text, TextsOf, Value,
+    What, Why, Wire, Wired, Words,
 };
 use apiclient_messages::{
     Bytes, Document as Number, Field, List, Request, Str, ToHost, ToRenderer,
@@ -388,6 +388,7 @@ pub fn set(of: &ComposeInput) -> renderer_solver::ComposeInput {
 fn told(of: &solver::Record, asked: Option<Request>, texts: &mut Texts) -> Option<Record> {
     let record = Record {
         number: of.number,
+        example_of: of.example_of,
         asked: asked.map(|request| request.0),
         sources: list(of.sources.iter().map(|of| {
             Some(SourceOf {
@@ -409,6 +410,18 @@ fn told(of: &solver::Record, asked: Option<Request>, texts: &mut Texts) -> Optio
                     solver::Bound::Exact => Bound::Exact,
                 },
                 reply_to: of.reply_to,
+                offers: maybe(of.offers.as_ref(), |of| {
+                    let options = of.options.iter().map(|(value, label)| {
+                        Some(Offer {
+                            value: text(value)?,
+                            label: text(label)?,
+                        })
+                    });
+                    Some(Offers {
+                        options: list(options)?,
+                        is_free: of.is_free,
+                    })
+                })?,
             })
         }))?,
         method: runs(&of.method)?,
@@ -420,6 +433,8 @@ fn told(of: &solver::Record, asked: Option<Request>, texts: &mut Texts) -> Optio
             })
         }))?,
         body: maybe(of.body.as_ref(), body)?,
+        is_page: of.is_page,
+        written: list(of.written.iter().map(|of| text(of)))?,
         holes: list(of.holes.iter().map(hole))?,
         at: maybe(of.at.as_ref(), |at| {
             Some(CodePlace {
@@ -445,19 +460,6 @@ fn told(of: &solver::Record, asked: Option<Request>, texts: &mut Texts) -> Optio
         "something stands for each run of a record without a text, by the number that both sides count"
     );
     Some(record)
-}
-
-pub fn sighting(of: &solver::Sighting, texts: &mut Texts) -> Option<Long> {
-    let sighting = Sighting {
-        record: of.record,
-        held: list(of.held.iter().map(|(source, of)| {
-            Some(Held {
-                source: *source,
-                text: texts.words(of),
-            })
-        }))?,
-    };
-    Some(Long::Sighting { sighting })
 }
 
 fn step(of: &renderer_solver::Step) -> Option<Step> {
