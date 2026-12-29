@@ -276,7 +276,6 @@ impl Requests {
 }
 
 impl Network {
-    pub fn forget_all(&mut self) { self.entries.clear(); }
     /// What a path knows that begins, by its clock, with a document whose text is still to come. That is as a request with the number 0, of which
     /// nobody is told, and whose pieces come to each path at the moment that they came.
     pub fn page(&mut self, address: &str, start: f64) -> Requests {
@@ -589,7 +588,7 @@ impl Explorer<'_> {
                 .is_some_and(|called| called.instead.is_some());
             let is_calls = is_of_a_script(asked.purpose) && (is_new || !is_placed);
             if is_calls || is_new && asked.purpose.runs() {
-                self.has_asked(here, is_new);
+                self.has_asked(here);
             }
             self.asked_new += u64::from(is_new && is_of_a_script(asked.purpose));
             here.brings |= is_new;

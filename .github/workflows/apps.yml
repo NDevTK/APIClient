@@ -33,9 +33,6 @@ jobs:
       REF: ${{ inputs.ref || github.sha }}
       APP: ${{ inputs.app }}
       MILLIONS: ${{ inputs.millions || '500' }}
-      WEIGH: 1
-      CARGO_PROFILE_CORPUS_STRIP: none
-      CARGO_PROFILE_CORPUS_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v4
         with:
@@ -65,9 +62,12 @@ jobs:
           }
           said="$RUNNER_TEMP/apps/$APP/said.txt"
           { echo "# $APP at $(git rev-parse HEAD)"; echo; echo '```'; } > "$RUNNER_TEMP/table"
-          run --seed 0 --at "$MILLIONS" >> "$RUNNER_TEMP/table" || rc=$?
-          grep -a -h "^CURVE\|^WEIGH\|^PROF\|panicked" "$RUNNER_TEMP/apps/$APP"/said*.txt | cut -c1-500 | head -260 >> "$RUNNER_TEMP/table" || true
+          run --seed 0,1 --at "40,100,250,$MILLIONS" >> "$RUNNER_TEMP/table" || rc=$?
+          grep -a -m1 -A2 panicked "$said" >> "$RUNNER_TEMP/table" || true
           gzip -c "$said" > "$RUNNER_TEMP/said.txt.gz"
+          echo "With its worlds made again:" >> "$RUNNER_TEMP/table"
+          run --at 100 --gone 27 >> "$RUNNER_TEMP/table" || rc=$?
+          grep -a -m1 -A2 panicked "$said" >> "$RUNNER_TEMP/table" || true
           echo '```' >> "$RUNNER_TEMP/table"
           mv "$RUNNER_TEMP/table" "$RUNNER_TEMP/result/apps-$APP.md"
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/result/apps-$APP.md"

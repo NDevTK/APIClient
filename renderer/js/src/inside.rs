@@ -80,28 +80,6 @@ pub fn function_named(store: &Store, mem: &Mem, of: Ref<Object>, binding: u32) -
     Some(code.as_int()? as u32)
 }
 
-/// What names of the scopes around the function are, by any that its text reads there: none for one of a scope that is not around it.
-pub fn values_of(store: &Store, mem: &Mem, of: Ref<Object>, names: &[u32]) -> Vec<Value> {
-    let code = mem.get(of).own_cell(function::CODE).as_int();
-    let (source, number) = store.source_of(code.expect("a function has its code") as u32);
-    let mut at = environment_of(mem.get(of).own_cell(function::ENVIRONMENT));
-    let mut environments = HashMap::new();
-    for scope in around(source, number) {
-        environments.insert(scope, at);
-        if source.plan.sizes[scope as usize] != 0 {
-            at = mem.get(at).outer;
-        }
-    }
-    environments.insert(0, at);
-    let value = |name: &u32| {
-        let scope = source.tree.bindings[*name as usize].scope;
-        let home = source.plan.homes[*name as usize]?;
-        let of = *environments.get(&scope)?;
-        Some(imported(mem, Environment::get(mem, of, home)))
-    };
-    names.iter().filter_map(value).collect()
-}
-
 impl Interpreter<'_> {
     /// Makes the function of this code, `beside`: any function of the same text. In the scopes between it and the text's own a name that is
     /// declared as a function is that function, one that is never written again has its constant, and any other is the member of `lacks` that its name says.
