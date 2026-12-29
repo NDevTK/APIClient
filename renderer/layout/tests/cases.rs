@@ -39,6 +39,7 @@ cases! {
     fields,
     flex,
     lines,
+    generated,
     lists,
     margins,
     positions,

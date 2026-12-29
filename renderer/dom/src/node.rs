@@ -231,6 +231,8 @@ pub mod flag {
     /// On a script element: HTML §4.12.1.1 "already started", and "force async" turned round.
     pub const STARTED: u8 = 64;
     pub const NOT_ASYNC: u8 = 128;
+    /// On a link element: it asked for a style sheet once.
+    pub const ASKED_SHEET: u8 = 128;
     /// On a document: DOM §4.5 Interface Document, its mode.
     pub const QUIRKS: u8 = 16;
     pub const LIMITED_QUIRKS: u8 = 32;

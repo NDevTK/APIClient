@@ -279,6 +279,10 @@ impl Source for Styled<'_> {
     }
 
     fn pseudo(&mut self, element: Ref<Node>, pseudo: Pseudo) -> Option<Arc<Style>> {
+        let is_generated = matches!(pseudo, Pseudo::Before | Pseudo::After);
+        if is_generated && !self.resolver.has_content(self.rules, element, pseudo) {
+            return None;
+        }
         let none = Selectors::default();
         let of = self.page.matching(&none, self.plain);
         let style = self

@@ -6,6 +6,7 @@ use crate::root;
 use crate::window;
 use encoding::Encoding;
 use renderer_base::Text;
+use renderer_base::hash::Seeded;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{QName, Tree, attributes};
 use renderer_heap::{Mem, Ref, Value};
@@ -15,6 +16,7 @@ use renderer_js::machine::{B, Next, Step};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::ops::Range;
 use url::Url;
 
@@ -213,30 +215,76 @@ pub fn resolve_with(
     given: Value,
 ) -> Resolved {
     let store: &Store = interpreter.store;
-    let text = text::whole(store, mem, given).to_string();
-    let from = text::is_text(base).then(|| text::whole(store, mem, base).to_string());
-    let from = from.and_then(|from| Url::parse(&from, None));
-    let Some(url) = Url::parse_in(&text, from.as_ref(), encoding) else {
+    if text::has_parts(store, mem, given) || text::len(store, mem, given) > MOST {
+        let text = text::whole(store, mem, given).to_string();
+        let from = text::is_text(base).then(|| text::whole(store, mem, base).to_string());
+        let from = from.and_then(|from| Url::parse(&from, None));
+        let Some(url) = Url::parse_in(&text, from.as_ref(), encoding) else {
+            return Resolved::Bad;
+        };
+        let whole = parsed(store, mem, (&url, encoding), &text, given);
+        let taken = from.filter(|_| text::has_parts(store, mem, base));
+        let taken = taken.map(|from| taken_of(&from, &url, &text, encoding));
+        return Resolved::Is(taking(store, mem, base, whole, taken.unwrap_or(0)));
+    }
+    let from = text::is_text(base).then(|| interpreter.name_of(mem, base));
+    let is_asked = from.is_some() && text::has_parts(store, mem, base);
+    let by = (from, interpreter.name_of(mem, given), encoding, is_asked);
+    let known = thread(interpreter).addresses.get(&by).copied();
+    let found = known.unwrap_or_else(|| {
+        let from = from.and_then(|from| Url::parse(&store.text(from).to_string(), None));
+        let text = store.text(by.1).to_string();
+        let url = Url::parse_in(&text, from.as_ref(), encoding);
+        let found = url.map(|url| {
+            let from = from.filter(|_| is_asked);
+            let taken = from.map_or(0, |from| taken_of(&from, &url, &text, encoding));
+            (store.name(url.as_str()), taken)
+        });
+        let all = &mut thread(interpreter).addresses;
+        if all.len() >= KEPT {
+            all.clear();
+        }
+        all.insert(by, found);
+        found
+    });
+    let Some((url, taken)) = found else {
         return Resolved::Bad;
     };
-    let whole = parsed(store, mem, (&url, encoding), &text, given);
-    // An address that is whole by itself takes nothing of the base.
-    let is_taken = || {
-        let alone = Url::parse_in(&text, None, encoding);
-        alone.as_ref().map(Url::as_str) != Some(url.as_str())
+    let whole = if url == by.1 {
+        given
+    } else {
+        Value::name(url.0)
     };
-    let Some(from) = from.filter(|_| text::has_parts(store, mem, base) && is_taken()) else {
-        return Resolved::Is(whole);
-    };
-    // Both are written, so in ASCII alone.
-    let taken = taken(from.as_str(), url.as_str()) as u32;
-    let len = url.as_str().len() as u32;
-    if text::runs(store, mem, base, 0, taken).is_empty() {
-        return Resolved::Is(whole);
+    Resolved::Is(taking(store, mem, base, whole, taken))
+}
+
+/// The texts of addresses up to so long, and so many of them, are resolved once for all that ask the same: see `Thread::addresses`.
+const MOST: u32 = 2048;
+const KEPT: usize = 4096;
+
+/// What is resolved, by the texts of a base and of what was given, the encoding, and whether the place where the two part is asked for: the
+/// address, and how much of the base it begins with. None for what is no address.
+pub type Addresses = HashMap<(Option<Name>, Name, Encoding, bool), Option<(Name, u32)>, Seeded>;
+
+/// How much of the base this address takes, which it is parsed against. One that is whole by itself takes nothing.
+fn taken_of(base: &Url, url: &Url, text: &str, encoding: Encoding) -> u32 {
+    let alone = Url::parse_in(text, None, encoding);
+    match alone.as_ref().map(Url::as_str) == Some(url.as_str()) {
+        true => 0,
+        // Both are written, so in ASCII alone.
+        false => taken(base.as_str(), url.as_str()) as u32,
+    }
+}
+
+/// The address, of which so many units say what they came from as those of the base do.
+fn taking(store: &Store, mem: &mut Mem, base: Value, whole: Value, taken: u32) -> Value {
+    if taken == 0 || text::runs(store, mem, base, 0, taken).is_empty() {
+        return whole;
     }
     let start = text::cut(store, mem, base, 0, taken);
+    let len = text::len(store, mem, whole);
     let rest = text::cut(store, mem, whole, taken, len - taken);
-    Resolved::Is(text::join(store, mem, start, rest).unwrap_or(whole))
+    text::join(store, mem, start, rest).unwrap_or(whole)
 }
 
 /// How much of the base an address that was resolved against it begins with: up to the end of its scheme, its host, a directory of its
