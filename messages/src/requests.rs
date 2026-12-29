@@ -33,7 +33,7 @@ impl Field for Request {
 }
 
 record! {
-    /// How the path came to be that asks. It is the renderer's own word and permits nothing: egress may refuse a request for it.
+    /// How the path came to be that asks. It is the renderer's own word and permits nothing.
     pub struct Way {
         /// The texts it found do not give all of its answers.
         pub forced: bool,

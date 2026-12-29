@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::egress_url::origin_serialization;
+use crate::origin::origin_serialization;
 use apiclient_view::endpoint::{GroupKey, GroupParam, GroupRow, Operation, Part, RequestKind};
 use apiclient_view::identity::Identity;
 use apiclient_view::surface::{ApiRow, Provenance};
@@ -368,9 +368,16 @@ impl Groups {
         judged.collect()
     }
 
+    /// Whether `group` is the one that takes this address.
+    pub fn is_of(&self, address: &GroupKey, group: &GroupKey) -> bool {
+        let is_shaped = (address.template.len(), &address.method, &address.origin)
+            == (group.template.len(), &group.method, &group.origin);
+        is_shaped && self.closest(address).as_ref() == Some(group)
+    }
+
     /// The closest group that takes `address`: its own key's, else one of its operation before one that states none, and
     /// of those the closer template.
-    fn closest(&self, address: &GroupKey) -> Option<GroupKey> {
+    pub fn closest(&self, address: &GroupKey) -> Option<GroupKey> {
         if self.groups.contains_key(address) {
             return Some(address.clone());
         }
@@ -386,24 +393,6 @@ impl Groups {
             .filter(|k| takes(k, address))
             .max_by(order)
             .cloned()
-    }
-
-    /// Those that take requests to the address: one, or one for each operation there that a record states. Where none does it is one of which the
-    /// solver knows no text for an unknown.
-    pub fn at(&self, address: &GroupKey) -> Vec<GroupKey> {
-        if let Some(of) = self.closest(address) {
-            return vec![of];
-        }
-        let there = || self.groups.keys().filter(|of| shape(of) == shape(address));
-        let is_at = |of: &&GroupKey| {
-            of.template == address.template || template::takes(&of.template, &address.template)
-        };
-        let all: Vec<GroupKey> = there().filter(is_at).cloned().collect();
-        if !all.is_empty() {
-            return all;
-        }
-        let is_empty = |of: &&GroupKey| template::takes_empty(&of.template, &address.template);
-        there().filter(is_empty).cloned().collect()
     }
 
     /// `address` taken by `group` from now on.
@@ -509,6 +498,7 @@ fn row(g: &Group, split: Vec<usize>) -> GroupRow {
         ],
         params: params.collect(),
         observed: g.observed.iter().cloned().collect(),
+        sent: Vec::new(),
         split,
     }
 }

@@ -255,7 +255,7 @@ choice! {
             client: Client,
             /// Checked: the number behind the last.
             request: Request,
-            /// Trusted: it only has the egress decision refuse more. Checked of a visit, which has neither.
+            /// Trusted: it only has the page's solver wait less for the visit. Checked of a visit, which has neither.
             way: Way,
             /// When the path asked, in milliseconds since the page began, by the page's own clock, which may be ahead of the
             /// zone's. Trusted: the request leaves no sooner.

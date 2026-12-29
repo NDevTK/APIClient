@@ -119,7 +119,7 @@ fn asks_as(one: &PanelState, other: &PanelState) -> bool {
         };
         let lines = of.lines.iter();
         let acts: Vec<_> = lines.map(|line| (line.act, choices(line))).collect();
-        let offers = (of.send, of.compose, of.form, of.open, of.grant.clone());
+        let offers = (of.send, of.compose, of.form, of.open);
         let of = (
             (of.of.clone(), of.title.clone()),
             offers,
@@ -151,10 +151,9 @@ fn seen(was: Option<&PanelState>, now: &PanelState) -> &'static str {
 }
 
 /// The words of a tab in a fragment.
-const TAB_WORDS: [(Tab, &str); 4] = [
+const TAB_WORDS: [(Tab, &str); TABS.len()] = [
     (Tab::Findings, "findings"),
     (Tab::Api, "api"),
-    (Tab::NotSent, "held"),
     (Tab::Gaps, "gaps"),
 ];
 
@@ -171,7 +170,6 @@ fn word(of: PanelIntent) -> String {
         PanelIntent::Attacker => "attacker".to_owned(),
         PanelIntent::Row(_) => unreachable!("a row's link has the row's own number"),
         PanelIntent::List => "list".to_owned(),
-        PanelIntent::Grant => "grant".to_owned(),
         PanelIntent::Open => "open".to_owned(),
         PanelIntent::Copy(form) => {
             let at = COPY_FORMS.iter().position(|(own, _)| *own == form);
@@ -198,7 +196,6 @@ fn intent(word: &str) -> Option<PanelIntent> {
         PanelIntent::Sort,
         PanelIntent::Attacker,
         PanelIntent::List,
-        PanelIntent::Grant,
         PanelIntent::Open,
         PanelIntent::Send,
         PanelIntent::Compose,
@@ -265,6 +262,16 @@ fn parts(state: &PanelState, number: u64, rows: &mut HashMap<RowRef, u64>) -> Ve
     if let Some(why) = ended(state.solver) {
         let numbers = up_to_there(state);
         put!(page, "<div class=ended><b>{why}</b> {numbers}</div>");
+        head.push(page.takes());
+    }
+    if let Some(of) = state.spent {
+        let megabytes = of.bytes >> 20;
+        put!(
+            page,
+            "<div class=ended>The solver fetched {} requests of this page, {megabytes} MB, and fetches no more. \
+             What is not sent yet you can send yourself.</div>",
+            of.requests
+        );
         head.push(page.takes());
     }
     let Some(detail) = &state.detail else {
@@ -385,9 +392,6 @@ fn list(page: &mut Page, state: &PanelState, numbers: &mut HashMap<RowRef, u64>)
     if state.rows.is_empty() {
         put!(page, "<div class=none>{}</div>", Plain(&empty(state)));
         all.push(page.takes());
-    } else if !state.above.is_empty() {
-        put!(page, "<div class=above>{}</div>", Plain(&state.above));
-        all.push(page.takes());
     }
     for (k, row) in state.rows.iter().enumerate() {
         let next = numbers.len() as u64;
@@ -449,7 +453,6 @@ fn row(page: &mut Page, number: u64, row: &RowView, is_on: bool) {
                 Mark::Sent(_) => "sent",
                 Mark::Unsent => "unsent",
                 Mark::Checked => "checked",
-                Mark::Held => "held",
             };
             put!(
                 page,
@@ -591,9 +594,6 @@ fn details(page: &mut Page, detail: &Detail) -> Vec<String> {
     }
     if detail.open {
         page.button("Open it", "first", PanelIntent::Open);
-    }
-    if detail.grant.is_some() && !detail.gone {
-        page.button("Allow\u{2026}", "first", PanelIntent::Grant);
     }
     for (form, word) in COPY_FORMS {
         if detail.copies.contains(&form) {
@@ -747,9 +747,6 @@ fn empty(panel: &PanelState) -> String {
         (Tab::Api, Solver::Done) => {
             "The solver has run everything it could reach and found no request."
         }
-        (Tab::NotSent, _) => {
-            "No request has been held back. One the solver would send where you have not allowed it is listed here."
-        }
         (Tab::Gaps, _) => {
             "No run has met a part of the browser that is not built. One that does is listed here, since what came after rests on it."
         }
@@ -832,7 +829,6 @@ mod tests {
                 choices: None,
             }],
             gone: false,
-            grant: None,
             copies: Vec::new(),
             lists: Vec::new(),
             send: None,
@@ -922,12 +918,11 @@ mod tests {
         let state = Arc::new(PanelState::of(Tab::Api, vec![request("/a")]));
         page.given.push_back((7, state.clone()));
         let intents = [
-            PanelIntent::Tab(Tab::NotSent),
+            PanelIntent::Tab(Tab::Gaps),
             PanelIntent::Filter,
             PanelIntent::FilterClear,
             PanelIntent::Line(0),
             PanelIntent::Copy(COPY_FORMS[4].0),
-            PanelIntent::Grant,
         ];
         for of in intents {
             let words = format!("7-{}", word(of));
@@ -948,7 +943,7 @@ mod tests {
     #[test]
     fn a_solver_that_ended_early_says_so_at_the_top() {
         let mut state = PanelState::of(Tab::Gaps, vec![request("/found")]);
-        state.counts = [(1, 1), (12, 12), (0, 0), (1, 1)];
+        state.counts = [(1, 1), (12, 12), (1, 1)];
         for (solver, why) in [
             (Solver::Stopped, "engine ended"),
             (Solver::Paused, "gave its memory back"),

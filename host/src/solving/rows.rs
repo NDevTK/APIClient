@@ -18,7 +18,6 @@ use apiclient_view::surface::{
     RequestOf, RequestPart, SentHere, SourceInput, UrlAuthority,
 };
 use apiclient_view::unknown::{How, Read, Span, Stands, Unknown, Why};
-use apiclient_zone::egress_policy::method_is_safe;
 use apiclient_zone::{groups, json_fields, operation, sent_body};
 use crypto::digest::EvpMd;
 use csp::sandbox::Flags;
@@ -678,7 +677,7 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>, told
         address.spans = without_values(address.spans);
     }
     // One that is not known may be any.
-    let is_safe = method.unknown.is_none() && method_is_safe(&method.spelled());
+    let is_safe = method.unknown.is_none() && request_headers::method_is_safe(&method.spelled());
     let body = record
         .body
         .as_ref()

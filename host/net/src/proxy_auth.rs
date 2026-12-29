@@ -3,8 +3,7 @@
 //! HttpAuthController, as Chromium 159.0.8154.112's HttpProxyConnectJob holds one per job. The network process
 //! holds neither: each CONNECT carries the one field computed here, and a 407 comes back as a challenge.
 //!
-//! Whether a send may carry the person's proxy credentials is the egress policy's credential-state signal,
-//! decided by the caller: a send without it has a controller over a cache of its own that holds nothing, so it
+//! Whether a send may carry the person's proxy credentials is decided by the caller: a send without it has a controller over a cache of its own that holds nothing, so it
 //! sends no field, chooses a handler as Chrome's does, and meets its challenge as a cancelled prompt. The cache is
 //! no flow's input: a replay answers each send from its record and never reaches here.
 
@@ -33,8 +32,7 @@ use url::Url;
 
 use crate::protocol::ConnectCause;
 
-/// The egress policy's credential-state signal for one send (SECURITY.md, egress_policy.rs's `cookies` row):
-/// whether the person's credentials may ride on it.
+/// Whether the person's credentials may ride on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CredentialState {
     Credentialed,
