@@ -170,8 +170,8 @@ function differs(own, want) {
   }
   return [count, `${count} pixels differ, by at most ${most}${first ? `, first at ${first}` : ''}`];
 }
-const s = await scripted(args.host, answer, ['--host-resolver-rules', 'MAP * 127.0.0.1'], { isSolved: true, name: 'a.test', size: [SIZE[0], SIZE[1] + TOP] });
-await s.step('the documents are there', ['key F12 F12 123'], THERE);
+const s = await scripted(args.host, answer, ['--host-resolver-rules', 'MAP * 127.0.0.1'], { name: 'a.test', size: [SIZE[0], SIZE[1] + TOP] });
+await s.step('the documents are there', [], THERE);
 for (const [name, acts] of STEPS) {
   // As many at once as are not told together: moves within one frame are one, and turns of the wheel scroll once. So what comes behind a press is there
   // before its document has it.

@@ -3715,10 +3715,15 @@ impl Solving {
         pages.filter_map(|(id, page)| Some((*id, page.solver.as_ref()?)))
     }
 
-    /// The person has this page before them, whose solver fetches first.
-    pub fn is_shown(&self, shown: Option<PageId>) {
+    /// Says of each page what its solver's requests are behind: the person has the page `shown` before them, and a visit that works now may ask for the
+    /// same as the solver, which came there first.
+    pub fn says_place(&self, shown: Option<PageId>, now: Instant) {
         for (id, page) in &self.pages {
-            page.budget.is_shown(Some(*id) == shown);
+            let works = |visit: &Worker| {
+                visit.state == State::Runs || visit.due().is_some_and(|due| due <= page.at(now))
+            };
+            let is_busy = page.visit.as_ref().is_some_and(works);
+            page.budget.stands(Some(*id) == shown, is_busy);
         }
     }
 
