@@ -584,6 +584,7 @@ impl Explorer<'_> {
         let marks = Marks::of(&here.way);
         let name = self.without_query(&sent);
         let behind = Behind::of(asked.purpose, sent.mode);
+        let is_script = sent.destination == Destination::Script;
         let at = self.pages.time_of(&self.world, asked.id);
         let since = self.since();
         // A document that a frame has by itself, as `srcdoc` and `data:` say it, is nothing of a server's, nor is what a page keeps.
@@ -616,6 +617,7 @@ impl Explorer<'_> {
             }
             self.asked_new += u64::from(is_new && is_of_a_script(asked.purpose));
             here.brings |= is_new;
+            here.rank.loads |= is_new && is_script;
         }
         if let Some(entry) = entry {
             if names {
