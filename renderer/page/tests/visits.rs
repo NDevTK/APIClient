@@ -1003,6 +1003,7 @@ fn documents_beside_each_other_are_in_one_world() {
     enum Does {
         Joins(u32, u32, &'static str),
         Retires(u32),
+        GoesFar(u32),
     }
     let others = &[Became::Enters {
         window: OTHERS + 1,
@@ -1033,11 +1034,13 @@ fn documents_beside_each_other_are_in_one_world() {
         addEventListener('pagehide', () => print('one hides')); setInterval(() => seen(two), 10);</script>";
     let second = "<script>mark = 'two'; count = 0; print(parent[0].mark, parent[0].parent === parent, parent[1] === self, localStorage.k, frameElement, parent[0].seen(parent));
         print(document.referrer, top === parent, parent[0].eval('1') === 1); parent[0].postMessage('hello'); parent[0].onmessage = (e) => print(e.data, e.source === self, e.origin);
-        onload = () => print('two is loaded'); addEventListener('pagehide', () => print('two hides'));</script><iframe name=in></iframe>";
+        onload = () => print('two is loaded'); addEventListener('pagehide', () => print('two hides'));
+        const looks = setInterval(() => { try { parent[0].mark; } catch { clearInterval(looks); open('', 'nobody'); print('one is far', open('', 'two') === self); } }, 10);</script><iframe name=in></iframe>";
     let third = "<script>mark = 'three'; print(parent[1].mark, parent[1].two === undefined, parent[0] === self, name); onload = () => print('three is loaded');</script>";
     let does = [
         Does::Joins(OTHERS + 1, 7, second),
         Does::Retires(0),
+        Does::GoesFar(0),
         Does::Joins(0, 8, third),
         Does::Retires(OTHERS + 1),
         Does::Retires(0),
@@ -1071,6 +1074,11 @@ fn documents_beside_each_other_are_in_one_world() {
                 Some(Does::Retires(window)) => {
                     pages.changed(&mut world, &Changed::Retires(window));
                 }
+                Some(Does::GoesFar(window)) => {
+                    let origin = "https://c.test".to_owned();
+                    let shows = Became::Shows { window, origin };
+                    pages.changed(&mut world, &Changed::Windows(&shows));
+                }
                 None => break,
             },
             rest => goes_on(&store, &mut world, rest),
@@ -1083,6 +1091,7 @@ fn documents_beside_each_other_are_in_one_world() {
         "hello true https://a.test",
         "two is loaded",
         "one hides",
+        "one is far true",
         "two true true ",
         "three is loaded",
         "two hides",
