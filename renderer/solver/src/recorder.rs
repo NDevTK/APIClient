@@ -850,6 +850,8 @@ impl Explorer<'_> {
         if let Some(called) = here.way.called().cloned() {
             self.asks_callers(&called, &record);
         }
+        let facts: Vec<String> = way.sources.iter().flat_map(|of| of.facts.iter()).filter_map(|fact| Some(format!("{} given {} {}", fact.yes, fact.given, self.of_fact(fact)?))).collect();
+        if !facts.is_empty() { eprintln!("PREC number {} | {}", record.number, facts.join(" & ")); }
         self.records.push(record);
         brings
     }
