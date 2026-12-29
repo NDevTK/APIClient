@@ -1372,7 +1372,7 @@ pub fn kept(store: &Store, mem: &Mem, r: Ref<Node>, text: Value) -> Option<Ref<O
 
 /// The sheets of a document or a shadow root that its elements have, in the order of the tree.
 fn all(interpreter: &mut Interpreter<'_>, mem: &mut Mem, scope: Ref<Node>) -> Vec<Value> {
-    let owners = sheets::owners(mem, scope);
+    let owners = sheets::owners_again(mem, scope);
     let all = owners.into_iter().map(|r| of(interpreter, mem, r));
     all.filter(|sheet| *sheet != Value::NULL).collect()
 }
