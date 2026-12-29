@@ -23,6 +23,7 @@ use crate::spot;
 use crate::store::{ACCESSOR, CONFIGURABLE, DICTIONARY, HIDDEN, Name, ShapeId, Store, WRITABLE};
 use crate::text;
 use crate::unknown::{self, Path, Question, as_unknown};
+use crate::ways::Ways;
 use renderer_base::{Text, Work};
 use renderer_content::code::{Code, Compare, Math, Op, Reg, SPREADS, cell};
 use renderer_content::source::Entry;
@@ -146,6 +147,7 @@ pub type Later = fn(&mut Interpreter<'_>, &mut Mem, Ref<Realm>, (Machine, Value)
 pub struct Interpreter<'s> {
     pub store: &'s Store,
     seen: Vec<Seen>,
+    pub ways: Ways,
     /// The shapes that new objects begin with: an object without keys, a function that constructs, an array, the
     /// `prototype` of a function, a method, a class, the result of an iterator, and a built-in.
     pub roots: [ShapeId; 8],
@@ -250,6 +252,7 @@ impl<'s> Interpreter<'s> {
             meets: -1,
             room: 0,
             by_machines: false,
+            ways: Ways::new(),
         }
     }
 
@@ -436,6 +439,21 @@ impl<'s> Interpreter<'s> {
     #[inline(never)]
     pub fn get_at(&mut self, mem: &mut Mem, from: Ref<Object>, name: Name, site: usize) -> Got {
         let shape = mem.get(from).shape();
+        if let Some(got) = self.ways.find(mem, from, name) {
+            if let Some(way) = self.ways.to_value(shape, name) {
+                let [first, second] = way.above;
+                self.seen[site] = Seen {
+                    shape,
+                    how: [How::Own, How::First, How::Second][usize::from(way.climbs)],
+                    cell: way.cell,
+                    first: first.0,
+                    first_shape: first.1,
+                    second: second.0,
+                    second_shape: second.1,
+                };
+            }
+            return got;
+        }
         let (mut at, mut depth) = (from, 0);
         let mut first = (Ref::NONE, NO_SHAPE);
         // An object whose keys lie in a map says nothing by its shape.
@@ -464,6 +482,10 @@ impl<'s> Interpreter<'s> {
                 return Got::Ask(question);
             }
             if let Some(property) = self.own(mem, at, Key::Name(name)) {
+                if let Place::Cell(cell) = property.place {
+                    let found = Some((cell, property.is_accessor()));
+                    self.ways.note(mem, (from, name), depth, found);
+                }
                 if let (Place::Entry(_, position), 0) = (property.place, depth) {
                     self.seen[site] = Seen {
                         how: How::Entry,
@@ -489,7 +511,10 @@ impl<'s> Interpreter<'s> {
             }
             match above.some() {
                 Some(above) => at = above,
-                None => return Got::Absent,
+                None => {
+                    self.ways.note(mem, (from, name), depth, None);
+                    return Got::Absent;
+                }
             }
             depth += 1;
         }
