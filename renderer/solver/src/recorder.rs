@@ -902,12 +902,15 @@ impl Explorer<'_> {
         for name in all {
             brings |= known.insert((to.clone(), name));
         }
-        let is_nameless = told.is_nameless;
+        let held = number.filter(|entry| self.network.is_held(*entry));
+        let held = held.filter(|_| !told.is_nameless).map(|entry| {
+            let (address, headers) = (told.address.clone(), told.headers.clone());
+            (entry, Lacking { address, headers })
+        });
         let record = self.states(way, told, (next, number), true);
         self.keeps_recipe(here, asked, &record);
-        let held = number.filter(|entry| self.network.is_held(*entry));
-        if let Some(held) = held.filter(|_| !is_nameless) {
-            self.may_fill(&record, held);
+        if let Some((held, asked)) = held {
+            self.may_fill(&record, held, asked);
         }
         if let Some(called) = here.way.called().cloned() {
             self.asks_callers(&called, &record);

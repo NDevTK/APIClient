@@ -4,7 +4,9 @@
 
 use crate::callers::Callers;
 use crate::fact::{Asks, Fact, Step, Wanted};
+use crate::filled::{self, Bases};
 use crate::graphql;
+use crate::opened::{self, Was};
 use crate::record::{
     self, Better, Body, Entry, Hole, Kind, Node, Record, Run, Runs, Stands, Value, Why, Wired,
 };
@@ -63,6 +65,7 @@ enum Sent {
 
 #[derive(Default)]
 pub(crate) struct Examples {
+    pub bases: Bases,
     /// The first of each key: see [`keys`].
     known: HashMap<String, Known>,
     /// By the server and the name: see [`Examples::is_sent`].
@@ -74,8 +77,9 @@ pub(crate) struct Examples {
     /// What the addresses of the run name many of, each as one, and the holes behind a word that may be such a thing.
     things: HashSet<String>,
     behind: HashMap<String, Vec<(u32, Hole, At)>>,
-    /// The parts of records of which a better one was told.
+    /// The parts of records of which a better one was told, and those of which that was only what the page's own objects have.
     told: HashSet<(u32, u32)>,
+    by_state: HashSet<(u32, u32)>,
     /// Those of which the request was told that lists its identifiers.
     listed: HashSet<(u32, u32)>,
 }
@@ -610,7 +614,7 @@ fn singular(word: &str) -> Option<String> {
 }
 
 /// What a name is an identifier of, as `folder_id` is of a folder and `id` of something.
-fn identifies(name: &str) -> Option<String> {
+pub(crate) fn identifies(name: &str) -> Option<String> {
     let mut all = words(name);
     let last = all.pop()?;
     matches!(&last[..], "id" | "uuid" | "guid" | "slug").then(|| all.join("-"))
@@ -672,6 +676,25 @@ fn keys(at: &At, called: Option<&str>, path: &str) -> Vec<String> {
         }
         At::File(_) | At::Beside | At::Name => Vec::new(),
     }
+}
+
+/// What such a key begins with.
+const STATE: &str = "state ";
+
+/// Where a value is looked for that the page's own objects have under the name that the part has, or that the page's code has for it.
+fn keys_of_state(at: &At, called: Option<&str>) -> Vec<String> {
+    let names = match at {
+        At::Member(name) => [Some(&name[..]), called],
+        At::Segment(_) => [None, called],
+        _ => return Vec::new(),
+    };
+    names.into_iter().flatten().filter_map(state).collect()
+}
+
+/// Fewer letters are what a tool that shortens names leaves of one, or say nothing alone, as `id` does.
+fn state(name: &str) -> Option<String> {
+    let name = key(name);
+    (name.len() > 2).then(|| format!("{STATE}{name}"))
 }
 
 /// Where a value is looked for that is the same wherever this server is sent one of the name.
@@ -739,15 +762,20 @@ impl Examples {
         };
         for key in all {
             let left = self.open.remove(&key).unwrap_or_default();
-            let (now, left): (Vec<Open>, Vec<Open>) = left.into_iter().partition(|open| {
-                let is_text = open.is_text;
-                fits(&value, open.sort, is_text)
-            });
+            let (now, left): (Vec<Open>, Vec<Open>) = left
+                .into_iter()
+                .partition(|open| fits(&value, open.sort, open.is_text));
+            let is_state = key.starts_with(STATE);
             if !left.is_empty() {
                 self.open.insert(key.clone(), left);
             }
             for open in now {
-                if self.told.insert((open.record, open.hole.run)) {
+                let id = (open.record, open.hole.run);
+                let is_new = match is_state {
+                    true => !self.told.contains(&id) && self.by_state.insert(id),
+                    false => self.told.insert(id),
+                };
+                if is_new {
                     better.push(Better {
                         record: open.record,
                         hole: open.hole.with(&value, of.said.clone()),
@@ -801,6 +829,65 @@ impl Examples {
         better
     }
 
+    /// These are the names under which the page's own objects have one value: what is better now.
+    pub fn sees(&mut self, all: Vec<(String, (Kind, String))>) -> Vec<Better> {
+        let mut better = Vec::new();
+        let said: Rc<str> = "the page's own state".into();
+        self.known.retain(|key, _| !key.starts_with(STATE));
+        let mut one: HashMap<String, Option<(Kind, String)>> = HashMap::new();
+        let mut more: HashMap<String, Option<(Kind, String)>> = HashMap::new();
+        let is_same = |of: &mut Option<(Kind, String)>, value: &(Kind, String)| {
+            *of = of.take().filter(|of| of == value);
+        };
+        for (name, value) in all {
+            // One that has its own name for a value is a list of names.
+            let is_name = key(&value.1) == key(&name);
+            let Some(key) = state(&name).filter(|_| !is_name) else {
+                continue;
+            };
+            // `repoName` is what a function takes as `repo`, and `ownerLogin` as `owner`: seen on a site that shows a repository.
+            let mut thing = words(&name);
+            let is_of = |last: &mut String| matches!(&last[..], "name" | "login" | "slug");
+            if thing.pop_if(is_of).is_some()
+                && let Some(key) = state(&thing.concat())
+            {
+                let of = more.entry(key).or_insert_with(|| Some(value.clone()));
+                is_same(of, &value);
+            }
+            let of = one.entry(key).or_insert_with(|| Some(value.clone()));
+            is_same(of, &value);
+        }
+        for (key, value) in more {
+            one.entry(key).or_insert(value);
+        }
+        for (key, value) in one {
+            let Some((kind, text)) = value else {
+                continue;
+            };
+            let text = Some(text);
+            let runs = vec![Run {
+                text,
+                from: Vec::new(),
+            }];
+            let value = Value::Leaf {
+                kind: Some(kind),
+                runs,
+            };
+            let node = Node {
+                depth: 0,
+                name: None,
+                value,
+            };
+            let of = Known {
+                of: Rc::new(vec![node]),
+                at: 0,
+                said: said.clone(),
+            };
+            self.learns(vec![key], &of, &mut better);
+        }
+        better
+    }
+
     /// Says of each part of the request that no path had what may stand there, and learns the values that it has: what is better now for parts of
     /// records that were said before. `knows`: what the path knows of a run. `learns`: whether it does the second.
     pub fn says(
@@ -809,6 +896,16 @@ impl Examples {
         knows: impl Fn(&Run) -> Knows,
         learns: bool,
     ) -> Vec<Better> {
+        let opened = match record.uncalled {
+            Some(_) => opened::opens(record),
+            None => HashMap::new(),
+        };
+        let elsewhere = self.begins_elsewhere(record, &knows);
+        let opened: HashMap<u32, Was> = match elsewhere {
+            // The page's own address is gone from before this one.
+            Some(_) => opened.into_iter().map(|(at, was)| (at - 1, was)).collect(),
+            None => opened,
+        };
         let places = places(record);
         let runs = record.runs();
         debug_assert!(
@@ -827,6 +924,10 @@ impl Examples {
             }
             let mut of = knows(run);
             let is_text = !is_bare[i];
+            let was_empty = opened.get(&(i as u32)) == Some(&Was::Empty);
+            if was_empty {
+                of.sort = Some(Sort::Text);
+            }
             let declared = declared.get(&(i as u32));
             if let Some((Some(sort), _)) = declared {
                 of.sort = Some(*sort);
@@ -845,6 +946,13 @@ impl Examples {
             };
             let mut keys = keys(at, of.called.as_deref(), &path);
             keys.extend(key_of_server(&server, at));
+            let begins = elsewhere.as_ref();
+            if let Some(stands) = begins.filter(|_| i == record.method.len()) {
+                let stands = stands.clone();
+                holes.push(Hole { stands, ..hole });
+                continue;
+            }
+            let states = keys_of_state(at, of.called.as_deref());
             let known = keys.iter().filter_map(|key| self.known.get(key));
             let known = known.filter_map(|of| Some((json(&of.of, of.at)?, of.said.clone())));
             let known = { known }.find(|(value, _)| fits(value, of.sort, is_text));
@@ -852,6 +960,9 @@ impl Examples {
                 holes.push(hole.with(&value, said));
                 continue;
             }
+            let of_state = states.iter().filter_map(|key| self.known.get(key));
+            let of_state = of_state.filter_map(|of| Some((json(&of.of, of.at)?, of.said.clone())));
+            let of_state = { of_state }.find(|(value, _)| fits(value, of.sort, is_text));
             let is_named = matches!(of.sort, None | Some(Sort::Text | Sort::Number));
             let thing = thing(at, of.called.as_deref(), &path);
             let word = word_behind(at);
@@ -868,6 +979,11 @@ impl Examples {
             if let Some((kind, text, why)) = asked {
                 hole.kind = if is_text { Kind::Text } else { kind };
                 hole.stands = Stands { text, why };
+            } else if let Some((value, said)) = of_state {
+                holes.push(hole.with(&value, said));
+                continue;
+            } else if was_empty {
+                // It stays what the path has, and nobody's.
             } else if is_named
                 && let Some(thing) =
                     thing.or_else(|| word.clone().filter(|of| self.things.contains(of)))
@@ -895,7 +1011,12 @@ impl Examples {
                     of.push((record.number, hole.clone(), at.clone()));
                 }
             }
-            for key in keys {
+            // What the page's code has there is nearer than what another object of it has.
+            let is_open = matches!(hole.stands.why, Why::Made | Why::Server(_));
+            for key in keys
+                .into_iter()
+                .chain(states.into_iter().filter(|_| is_open))
+            {
                 self.open.entry(key).or_default().push(Open {
                     record: record.number,
                     hole: hole.clone(),
@@ -925,6 +1046,40 @@ impl Examples {
             self.lists(&path, &said, &mut better);
         }
         better
+    }
+
+    /// Where an address begins with what no path had, and the run knows an address for that: the base of the page stands before it only since it is
+    /// not known. That goes from the record, and this stands in the place of what is not known.
+    ///
+    /// Residual. Not covered: an address that the run knows only behind the record. The next diff builds: a `Better` that says the origin too. Absence
+    /// shows as: a request to the page's own origin whose first part of the path is an address.
+    fn begins_elsewhere(
+        &self,
+        record: &mut Record,
+        knows: &impl Fn(&Run) -> Knows,
+    ) -> Option<Stands> {
+        let [first, second, ..] = &record.address[..] else {
+            return None;
+        };
+        let origin = first.text.as_deref().filter(|_| first.from.is_empty())?;
+        if !self.bases.has(origin) || second.text.is_some() {
+            return None;
+        }
+        let of = knows(second);
+        let at = At::Segment("/".to_owned());
+        let called = of.called.as_deref();
+        let states = keys_of_state(&at, called);
+        let known = keys(&at, called, "/").into_iter().chain(states);
+        let known = known.filter_map(|key| {
+            let of = self.known.get(&key)?;
+            let (_, text) = json(&of.of, of.at)?;
+            Some((text, Why::Elsewhere(of.said.to_string())))
+        });
+        let asked = of.asked.clone().map(|(_, text, why)| (text, why));
+        let mut all = known.chain(asked);
+        let (text, why) = all.find(|(text, _)| filled::is_address(text))?;
+        record.address.remove(0);
+        Some(Stands { text, why })
     }
 
     /// The hole is an identifier of such a thing.

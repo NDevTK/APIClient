@@ -10,7 +10,7 @@ use crate::attack::{Attack, Finding, Sites};
 use crate::attacked::{Attacked, Attacks};
 use crate::compose::{Composed, Recipe};
 use crate::fact::{Fact, Held, Learned, Outside, Said, Step, Wanted, said};
-use crate::filled::Filled;
+use crate::filled::{Bases, Filled};
 use crate::gone::{Gone, Laned};
 use crate::kept::{Kept, Visitor};
 use crate::network::{Given, Left, MADE, Made, Marks, Network, Requests, Then};
@@ -663,6 +663,8 @@ impl<'s> Explorer<'s> {
         let root = world.switch(empty);
         let address = visit.sources.iter().find(|of| of.0 == "location.href");
         let address = address.map_or(String::new(), |of| of.1.to_owned());
+        let mut examples = Examples::default();
+        examples.bases = Bases::of(&address);
         let mut network = Network::default();
         let mut way = Way::default();
         way.requests = match markup {
@@ -745,7 +747,7 @@ impl<'s> Explorer<'s> {
             records: Vec::new(),
             offers: HashMap::new(),
             better: Vec::new(),
-            examples: Examples::default(),
+            examples,
             filled: Filled::default(),
             questions: Vec::new(),
             did: Vec::new(),

@@ -19,6 +19,7 @@ mod in_place;
 mod inside;
 mod kept;
 mod network;
+mod opened;
 mod person;
 mod pictures;
 mod plan;

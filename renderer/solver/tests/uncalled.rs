@@ -505,6 +505,11 @@ fn a_hole_has_what_may_stand_there() {
             track: (aid, n, key) => fetch(`track?aid=${aid}&n=${n}`, { headers: { 'X-Api-Key': key } }),
             touch: () => { if (window.none) client.push(7, { method: 'PATCH' }); },
         };
+        window.page = { shown: { ownerName: 'ada', size: 7 }, all: [{ ownerName: 'ada', size: 8 }, { ownerName: null }],
+            apiBase: 'https://api.test/v1', site: { site_tag: 't9', repoName: 'tool' } };
+        window.api.topics = repo => fetch('topics/' + repo);
+        window.api.first = apiBase => fetch(`${apiBase}/hello?site_tag=${page.siteTag}&lang=`);
+        window.api.stars = (owner, size) => fetch(`stars?owner_name=${owner}&size=${size}`);
         window.client = { push: (id, options) => fetch('push/' + id, { method: options.method }) };";
     let store = renderer_page::store();
     let markup = format!("<!doctype html><script>{script}</script>");
@@ -564,7 +569,13 @@ fn a_hole_has_what_may_stand_there() {
         "rows?order={}: desc (as in GET rows, or left out)",
         "rows?q={}&limit={}: 1 (made up, or left out)",
         "rows?q={}&limit={}: text (made up)",
+        "stars?owner_name={}&size={}: 1 (made up)",
+        "stars?owner_name={}&size={}: ada (as in the page's own state)",
         "table/{}: table-id (listed by GET tables)",
+        "{}/hello?site_tag={}&lang={}:  (made up)",
+        "{}/hello?site_tag={}&lang={}: https://api.test/v1 (as in the page's own state)",
+        "{}/hello?site_tag={}&lang={}: t9 (as in the page's own state)",
+        "topics/{}: tool (as in the page's own state)",
         "track?aid={}&n={}: a7 (as in GET log)",
         "track?aid={}&n={}: k7 (as in GET log)",
         "users/invite: admin (as in POST users/invite)",
@@ -651,9 +662,11 @@ fn an_object_that_nobody_gave_is_not_known_as_a_text() {
             task: id => fetch('task/' + encodeURIComponent(id.toString())),
             user: user => user && fetch('users?user=' + text(user) + '&of=' + text({ a: 1 }) + '&no=' + text({})),
             all: ids => fetch('all/' + ids.join()),
+            tags: tags => Array.isArray(tags) && fetch('tags?of=' + encodeURIComponent(JSON.stringify(tags))),
         };";
     let all = [
         "all: GET all/{}",
+        "tags: GET tags?of={}",
         "task: GET task/{}",
         "user: GET users?user={}&of=%7B%22a%22%3A1%7D&no=%7B%7D",
     ];
@@ -662,11 +675,9 @@ fn an_object_that_nobody_gave_is_not_known_as_a_text() {
 
 /// A method that is a member of what nobody gave is not known, whatever the page does with its letters, and what the page has where there is none is.
 #[test]
-            tags: tags => Array.isArray(tags) && fetch('tags?of=' + encodeURIComponent(JSON.stringify(tags))),
 fn a_method_that_nobody_gave_is_not_known() {
     let script = "window.api = {
         opens(o) { const x = new XMLHttpRequest(); x.open((o.method || 'put').toUpperCase(), 'one/' + o.id); x.send(); },
-        "tags: GET tags?of={}",
         fetches(o) { fetch('two/' + o.id, { method: o.method || 'post' }).then(() => fetch('behind')); } };";
     let all = [
         "fetches: GET behind",
