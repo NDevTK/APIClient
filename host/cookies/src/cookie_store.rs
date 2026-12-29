@@ -9,13 +9,14 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::PathBuf;
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use apiclient_messages::Bytes;
 use apiclient_messages::cookies::{
     Answer, KEYS, OfSite, Place, Question, Refused, Sent, SiteName, Source,
 };
-use apiclient_sandbox::os_crypt::{self, Keeper, Keys};
+use apiclient_sandbox::os_crypt::{Keeper, NoKey, StoreKey};
 use apiclient_sandbox::platform::fill_random;
 use apiclient_sandbox::pump::{Next, Peer, PeerEvent, Pump};
 use apiclient_sandbox::{
@@ -40,6 +41,8 @@ const SEALS: Duration = Duration::from_secs(1);
 const WRITES: Duration = Duration::from_secs(30);
 /// How many are set before they are sealed at once.
 const UNSEALED: usize = 1024;
+/// Who asks where no page does.
+const PERSON: &str = "the person";
 
 /// What a request carries.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -85,10 +88,19 @@ struct Process {
 /// Where the cookies stand when the session is over, in a profile.
 struct Disk {
     file: CookieFile,
-    key_file: PathBuf,
-    /// Whether the system may ask the person for the key.
-    asks: bool,
     kept: Kept,
+    /// The last write, which waits for the disk beside the zone.
+    writes: Option<JoinHandle<std::io::Result<()>>>,
+}
+
+impl Disk {
+    /// The write that is under way is over, or `Ok` where none is.
+    fn is_written(&mut self) -> std::io::Result<()> {
+        let of = self.writes.take().map(JoinHandle::join);
+        of.map_or(Ok(()), |of| {
+            of.expect("a panic of it is fatal before it unwinds")
+        })
+    }
 }
 
 pub struct CookieStore {
@@ -100,8 +112,8 @@ pub struct CookieStore {
     restores: bool,
     /// What a new process begins with.
     sealed: Option<Vec<u8>>,
-    /// The key of that where nothing is kept, which no process that comes later has from the system.
-    own_key: Option<os_crypt::Key>,
+    /// The key of that, which each process is given.
+    key: StoreKey,
     /// How many cookies were set.
     set: u64,
     /// When what changed is to be sealed, and when `sealed` is to be written, where it is not in the file.
@@ -111,11 +123,14 @@ pub struct CookieStore {
     /// was asked.
     unsealed: Vec<Question>,
     has: usize,
-    /// How often a process ended by what each site set or asked.
+    /// How often a process ended by what each site set, and by what the pages of each asked, whosesoever cookies they asked for.
     ends: BTreeMap<String, u32>,
+    asked: BTreeMap<String, u32>,
     /// How often one ended over the sealed bytes that it began with.
     begins_ended: u32,
     troubles: Vec<String>,
+    /// Those that `news` has not told.
+    untold: Vec<String>,
     /// How many processes it has started.
     pub started: u32,
 }
@@ -182,34 +197,34 @@ impl CookieStore {
             session: u64::from(high) << 32 | u64::from(low),
             restores,
             sealed: None,
-            own_key: None,
+            key: StoreKey::of_session(),
             set: 0,
             seals_at: None,
             writes_at: None,
             unsealed: Vec::new(),
             has: 0,
             ends: BTreeMap::new(),
+            asked: BTreeMap::new(),
             begins_ended: 0,
             troubles: Vec::new(),
+            untold: Vec::new(),
             started: 0,
         }
     }
 
-    /// The cookies of the profile that has its file and its key file at these places. This program is the cookie process. `asks`: there is a person,
-    /// whom the system may ask for the key.
-    pub fn start(files: (PathBuf, PathBuf), restores: bool, asks: bool) -> CookieStore {
+    /// The cookies of the profile that has them in this file. This program is the cookie process. `key`: theirs, or why there is none.
+    pub fn start(file: PathBuf, key: Result<StoreKey, NoKey>, restores: bool) -> CookieStore {
         let me = std::env::current_exe().expect("this binary's path");
         let args = ["apiclient-cookies", SWITCH].map(OsString::from).to_vec();
-        CookieStore::of_program(me, args, files, restores, asks)
+        CookieStore::of_program((me, args), file, key, restores)
     }
 
     /// The same with the cookie process `program` started with `args`.
     pub fn of_program(
-        program: PathBuf,
-        args: Vec<OsString>,
-        (file, key_file): (PathBuf, PathBuf),
+        (program, args): (PathBuf, Vec<OsString>),
+        file: PathBuf,
+        key: Result<StoreKey, NoKey>,
         restores: bool,
-        asks: bool,
     ) -> CookieStore {
         let side = Side::Process {
             program,
@@ -219,14 +234,13 @@ impl CookieStore {
         };
         let disk = Disk {
             file: CookieFile::at(file),
-            key_file,
-            asks,
             kept: Kept::Not,
+            writes: None,
         };
         let mut store = CookieStore::of(side, Some(disk), restores);
-        let keys = store.reads();
+        store.reads(key);
         // It is under way as the first page asks. Where it does not start, that question says why.
-        let _ = store.runs(keys);
+        let _ = store.runs();
         store
     }
 
@@ -255,6 +269,18 @@ impl CookieStore {
         &self.troubles
     }
 
+    /// Those since this was asked last.
+    pub fn news(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.untold)
+    }
+
+    /// Whether the profile has a file of cookies that could not be opened, of which no list says what it has.
+    pub fn has_unopened(&self) -> bool {
+        let is_so =
+            |disk: &Disk| disk.file.has_asides() || disk.kept == Kept::Not && disk.file.is_there();
+        self.disk.as_ref().is_some_and(is_so)
+    }
+
     /// Another number where a cookie was set.
     pub fn set(&self) -> u64 {
         self.set
@@ -263,46 +289,40 @@ impl CookieStore {
     fn says(&mut self, why: String) {
         if !self.troubles.contains(&why) {
             eprintln!("[host] @COOKIES {why}");
+            self.untold.push(why.clone());
             self.troubles.push(why);
         }
     }
 
-    /// The file as the last session left it, and the keys where there are some. Where the key of that file is not to be had now, it stays as it is, and
-    /// nothing of this session is kept.
-    fn reads(&mut self) -> Option<Keys> {
-        let disk = self.disk.as_mut()?;
+    /// The file as the last session left it. Where the key of that is not to be had, it stays as it is, and nothing of this session is kept.
+    fn reads(&mut self, key: Result<StoreKey, NoKey>) {
+        let Some(disk) = &mut self.disk else {
+            return;
+        };
         let read = match disk.file.read() {
             Ok(read) => read,
-            Err(why) => {
-                self.says(format!("the saved cookies cannot be read: {why}"));
-                return None;
-            }
+            Err(why) => return self.says(format!("the saved cookies cannot be read: {why}")),
         };
-        let mut keys = match os_crypt::keys(&disk.key_file, disk.asks) {
-            Ok(keys) => keys,
-            Err(why) => {
-                self.says(format!("the cookies are not kept: {why}"));
-                return None;
-            }
+        let key = match key {
+            Ok(key) => key,
+            Err(no) => return self.says(not_kept(&no)),
         };
         let has_key = match read {
-            Read::Sealed(_, Keeper::System) => keys.keeper == Keeper::System,
-            Read::Sealed(_, Keeper::File) => keys.keeper == Keeper::File || keys.before.is_some(),
+            Read::Sealed(_, Keeper::System) => key.keeper == Keeper::System,
+            Read::Sealed(_, Keeper::File) => key.keeper == Keeper::File || key.before.is_some(),
             Read::Nothing | Read::Other => true,
         };
         if !has_key {
-            cleanse(&mut keys);
             let why = "the cookies are not kept: the key of the saved ones is not to be had now";
-            self.says(why.to_owned());
-            return None;
+            return self.says(why.to_owned());
         }
-        disk.kept = Kept::By(keys.keeper);
+        disk.kept = Kept::By(key.keeper);
+        self.key = key;
         match read {
             Read::Nothing => {}
             Read::Sealed(bytes, _) => self.sealed = Some(bytes),
             Read::Other => self.puts_aside("they are of another form"),
         }
-        Some(keys)
     }
 
     fn puts_aside(&mut self, why: &str) {
@@ -323,31 +343,11 @@ impl CookieStore {
         self.says(said);
     }
 
-    /// The keys that a process is given: those of the system, asked for each time, or that of a session of which nothing is kept.
-    fn keys(&mut self) -> Result<Keys, String> {
-        match &self.disk {
-            Some(disk) if disk.kept != Kept::Not => os_crypt::keys(&disk.key_file, disk.asks),
-            _ => Ok(Keys {
-                key: *self.own_key.get_or_insert_with(|| {
-                    let mut key = os_crypt::Key::default();
-                    fill_random(&mut key);
-                    key
-                }),
-                keeper: Keeper::File,
-                before: None,
-            }),
-        }
-    }
-
     /// A process runs, one that was started just now with its keys and the sealed bytes before it.
-    fn runs(&mut self, keys: Option<Keys>) -> Result<(), String> {
+    fn runs(&mut self) -> Result<(), String> {
         if !matches!(&self.side, Side::Process { running: None, .. }) {
             return Ok(());
         }
-        let mut keys = match keys {
-            Some(keys) => keys,
-            None => self.keys()?,
-        };
         let begins = Question::Begins {
             sealed: self.sealed.clone().and_then(Bytes::new),
             session: self.session,
@@ -379,14 +379,13 @@ impl CookieStore {
         // The keys go by themselves and before all that is queued, so that this process has no copy which it does not overwrite.
         let given = process.and_then(|process| {
             let mut both = [0; KEYS];
-            both[..32].copy_from_slice(&keys.key);
-            both[32..].copy_from_slice(keys.before.as_ref().unwrap_or(&keys.key));
+            both[..32].copy_from_slice(&*self.key.key);
+            both[32..].copy_from_slice(&**self.key.before.as_ref().unwrap_or(&self.key.key));
             let given = chan.write_all(&both);
             openssl_cleanse(&mut both);
             given.map_err(|why| format!("it did not take its keys: {why}"))?;
             Ok(process)
         });
-        cleanse(&mut keys);
         let peer = pump.add(given?, chan);
         self.started += 1;
         peer.send(frames(&begins));
@@ -436,7 +435,7 @@ impl CookieStore {
 
     /// A process runs and was told all that was set. What it breaks over is left out, and the site counted that set it.
     fn stands(&mut self) -> Result<(), String> {
-        self.runs(None)?;
+        self.runs()?;
         while let Some(set) = self.unsealed.get(self.has) {
             let (set, place) = (set.clone(), set_at(set).clone());
             self.has += 1;
@@ -454,18 +453,23 @@ impl CookieStore {
                     self.unsealed.remove(at);
                     self.counts(&site, &why);
                 }
-                self.runs(None)?;
+                self.runs()?;
             }
         }
         Ok(())
     }
 
-    /// `site`: whose cookies the question is about.
-    fn asks(&mut self, question: &Question, site: Option<&str>) -> Result<Option<Answer>, String> {
-        if site.is_some_and(|site| self.has_none(site)) {
-            return Err(
-                "this site has no cookies, as the process that has them ended over them".into(),
-            );
+    /// `by`: whose cookies the question is about, and whose page asks.
+    fn asks(
+        &mut self,
+        question: &Question,
+        by: Option<(&str, &str)>,
+    ) -> Result<Option<Answer>, String> {
+        if let Some((site, asker)) = by {
+            let is_out = |of: &BTreeMap<_, u32>, who| of.get(who).is_some_and(|n| *n >= ENDS);
+            if is_out(&self.ends, site) || is_out(&self.asked, asker) {
+                return Err("the process that has the cookies ended over it before".to_owned());
+            }
         }
         self.stands()?;
         let first = match self.asks_once(question) {
@@ -475,8 +479,15 @@ impl CookieStore {
         self.stands()?;
         self.asks_once(question).map_err(|why| {
             let (why, has_begun) = self.ended(&why);
-            if let Some(site) = site.filter(|_| has_begun) {
-                self.counts(site, &why);
+            // It pays for what it asked, and not whose cookies it asked for.
+            if let Some((_, asker)) = by.filter(|_| has_begun) {
+                let ends = self.asked.entry(asker.to_owned()).or_default();
+                *ends += 1;
+                if *ends == ENDS {
+                    self.says(format!(
+                        "no request of {asker} takes cookies along until the browser is started again: {why}, {ENDS} times over what it asked"
+                    ));
+                }
             }
             format!("the browser's cookies were not to be had: {first}, and then {why}")
         })
@@ -522,8 +533,13 @@ impl CookieStore {
     }
 
     /// RFC 6265bis-22 §5.8.1 The Cookie Header Field: what a request for `place` carries. `is_sent`: it leaves with it. An error says why it is not to
-    /// leave.
-    pub fn carries(&mut self, place: Place, by: Sent, is_sent: bool) -> Result<Carried, String> {
+    /// leave. `asker`: the site of the page that has it leave, or none where the person does.
+    pub fn carries(
+        &mut self,
+        place: Place,
+        (by, asker): (Sent, Option<&str>),
+        is_sent: bool,
+    ) -> Result<Carried, String> {
         let site = site(&place);
         let question = Question::Carries {
             place,
@@ -531,7 +547,7 @@ impl CookieStore {
             is_sent,
             now: now(),
         };
-        let answer = self.asks(&question, Some(&site))?;
+        let answer = self.asks(&question, Some((&site, asker.unwrap_or(PERSON))))?;
         let Some(Answer::Carried {
             header,
             names,
@@ -558,7 +574,7 @@ impl CookieStore {
             is_same_site,
             now: now(),
         };
-        match self.asks(&question, Some(&site)) {
+        match self.asks(&question, Some((&site, &site))) {
             Ok(Some(Answer::Viewed { all })) => all.iter().map(|of| of.to_vec()).collect(),
             Ok(_) => unreachable!("`is_answer` was asked"),
             Err(why) => {
@@ -596,10 +612,50 @@ impl CookieStore {
         }
     }
 
-    /// Those of a site go, or all, from the file too before this is over. Where they do not, `troubles` says it.
-    pub fn removes(&mut self, site: Option<SiteName>) {
+    /// All that the profile has of cookies goes, with each file that did not open, before this is over. An error says what stays. Behind it `begins` says
+    /// how those are kept that are set from now on.
+    pub fn removes_all(&mut self) -> Result<(), String> {
+        self.set += 1;
+        if let Side::Here(_) = self.side {
+            let question = Question::Removes {
+                site: None,
+                drawn: drawn(),
+                now: now(),
+            };
+            self.asks(&question, None).expect("it is this process");
+            return Ok(());
+        }
+        self.stops();
+        self.sealed = None;
+        self.unsealed.clear();
+        self.has = 0;
+        (self.seals_at, self.writes_at) = (None, None);
+        self.ends.clear();
+        self.troubles.clear();
+        self.key = StoreKey::of_session();
+        let Some(disk) = &mut self.disk else {
+            return Ok(());
+        };
+        disk.kept = Kept::Not;
+        // What is written yet goes too.
+        let _ = disk.is_written();
+        disk.file.goes().map_err(|why| {
+            let why = format!("the saved cookies stay there, as they cannot be deleted: {why}");
+            self.says(why.clone());
+            why
+        })
+    }
+
+    /// Nothing is in the profile: it begins anew with this key, or without one.
+    pub fn begins(&mut self, key: Result<StoreKey, NoKey>) {
+        self.reads(key);
+        let _ = self.runs();
+    }
+
+    /// Those of a site go, from the file too before this is over. Where they do not, `troubles` says it.
+    pub fn removes(&mut self, site: SiteName) {
         let question = Question::Removes {
-            site,
+            site: Some(site),
             drawn: drawn(),
             now: now(),
         };
@@ -608,6 +664,7 @@ impl CookieStore {
                 self.set += 1;
                 self.is_sealed(answer);
                 self.writes();
+                self.is_through();
             }
             Err(why) => self.says(why),
         }
@@ -628,6 +685,10 @@ impl CookieStore {
 
     /// Seals and writes what is due, and says when the next is.
     pub fn settles(&mut self) -> Option<Instant> {
+        let of = self.disk.as_ref().and_then(|disk| disk.writes.as_ref());
+        if of.is_some_and(JoinHandle::is_finished) {
+            self.is_through();
+        }
         let is_due = |at: Option<Instant>| at.is_some_and(|at| at <= Instant::now());
         if is_due(self.seals_at) {
             self.seals();
@@ -646,6 +707,7 @@ impl CookieStore {
         if self.writes_at.is_some() {
             self.writes();
         }
+        self.is_through();
     }
 
     fn seals(&mut self) {
@@ -680,30 +742,47 @@ impl CookieStore {
     }
 
     fn writes(&mut self) {
+        self.is_through();
         self.writes_at = None;
-        let (Some(disk), Some(sealed)) = (&self.disk, &self.sealed) else {
+        let (Some(disk), Some(sealed)) = (&mut self.disk, &self.sealed) else {
             return;
         };
         let Kept::By(keeper) = disk.kept else {
             return;
         };
-        if let Err(why) = disk.file.write(sealed, keeper) {
-            self.writes_at = Some(Instant::now() + WRITES);
+        let (file, sealed) = (disk.file.clone(), sealed.clone());
+        let thread = std::thread::Builder::new().name("cookie file".to_owned());
+        let of = thread.spawn(move || file.write(&sealed, keeper));
+        disk.writes = Some(of.expect("the OS refused a thread"));
+    }
+
+    /// What was written last is on the disk by now, or is to be written again.
+    fn is_through(&mut self) {
+        let of = self.disk.as_mut().map_or(Ok(()), Disk::is_written);
+        if let Err(why) = of {
+            let at = Instant::now() + WRITES;
+            self.writes_at.get_or_insert(at);
             self.says(format!("the cookies cannot be saved: {why}"));
+        }
+    }
+
+    /// The process ends with its channel.
+    fn stops(&mut self) {
+        if let Side::Process { running, .. } = &mut self.side
+            && let Some(process) = running.take()
+        {
+            let pids = process.peer.pids();
+            let exit = process.peer.end_and_reap(END_GRACE);
+            apiclient_check::emit(&ended_record(Role::Cookies, &pids, exit));
         }
     }
 }
 
 impl Drop for CookieStore {
     fn drop(&mut self) {
-        if let Side::Process { running, .. } = &mut self.side
-            && let Some(process) = running.take()
-        {
-            // The end of the channel is the process's end.
-            let pids = process.peer.pids();
-            let exit = process.peer.end_and_reap(END_GRACE);
-            apiclient_check::emit(&ended_record(Role::Cookies, &pids, exit));
-        }
+        self.stops();
+        // A write that is under way is let go on to its end.
+        self.is_through();
     }
 }
 
@@ -732,9 +811,6 @@ impl Process {
     }
 }
 
-fn cleanse(keys: &mut Keys) {
-    openssl_cleanse(&mut keys.key);
-    if let Some(before) = &mut keys.before {
-        openssl_cleanse(before);
-    }
+fn not_kept(no: &NoKey) -> String {
+    format!("the cookies are not kept: {}", no.why)
 }

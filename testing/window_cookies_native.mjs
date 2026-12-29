@@ -1,7 +1,6 @@
 // The cookies of the profile in the host as a person has it. Two tabs of one site, each origin of which has a renderer of its own: what one sets is in
 // the other's next read of `document.cookie`, and in a request behind the end of the cookie process, which this kills. The host is started again on the
-// profile: with the last session every cookie is there, without it those that have an expiry, and in no file of the profile can one be read. What
-// a page left in `localStorage` is there each time. Then the person takes away what the site keeps, in the list of the sites, while a page of it is open.
+// profile: with the last session every cookie is there, without it those that have an expiry, and in no file of the profile can one be read.
 //
 //   node testing/window_cookies_native.mjs --host <apiclient-host>
 "use strict";
@@ -11,7 +10,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hostArguments, killsLate, report } from './host_session.mjs';
-import { TOP, click, command, go } from './window_places.mjs';
+import { TOP, click } from './window_places.mjs';
 
 const args = hostArguments('window_cookies_native.mjs', ['host']);
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -23,15 +22,12 @@ const PAGES = {
   '/first': `<title>first</title><body style="background: gray"><script>${TELLS}
     onclick = () => open("http://b.shop.test:" + location.port + "/second");
     onmessage = (e) => { document.cookie = "both=3; Domain=shop.test"; e.source.postMessage("it is set", "*"); };
-    localStorage.left = "here"; localStorage.gone = 1; delete localStorage.gone;
     tells("first " + document.cookie);</script>`,
   '/second': `<title>second</title><body><script>${TELLS}
     onmessage = () => { tells("second " + document.cookie); };
     opener.postMessage("set it", "*");
     onclick = async () => { await fetch("/asked"); };</script>`,
-  '/again': `<title>again</title><body><script>${TELLS}
-    onstorage = (e) => tells("heard " + e.key + " " + JSON.stringify(localStorage));
-    tells("again " + document.cookie + " " + JSON.stringify(localStorage));</script>`,
+  '/again': `<title>again</title><body><script>${TELLS} tells("again " + document.cookie);</script>`,
 };
 const server = createServer((req, res) => {
   const { pathname, search } = new URL(req.url, 'http://a.test');
@@ -89,28 +85,8 @@ for (const [what, more, wanted] of [['with the last session', ['--restore-last-s
   asked.length = 0;
   const again = starts('/again', ...more);
   holds(`a request of the next start, ${what}`, `/again ${wanted}`, await comes(asked, (of) => of.startsWith('/again')));
-  const found = await comes(told, (of) => of.startsWith('again '));
-  rows.push([`localStorage ${what}`, found.endsWith(' {"left":"here"}'), found]);
-  told.length = 0;
   await again.ends();
 }
-const removes = starts('/again');
-await comes(told, (of) => of.startsWith('again '));
-const list = ['down Shift ShiftLeft 16', ...command('key Delete Delete 46'), 'up Shift ShiftLeft 16'];
-removes.acts(list);
-await nap(2500);
-/* The first link takes all away, once it asked, and the second what the first site has. */
-removes.acts(['key Tab Tab 9', 'key Tab Tab 9', 'key Enter Enter 13']);
-holds('the open page hears that all is gone', 'heard null {}', await comes(told, (of) => of.startsWith('heard ')));
-told.length = asked.length = 0;
-removes.acts(go(`http://a.shop.test:${server.address().port}/again`));
-holds('its next request has no cookie', '/again ', await comes(asked, (of) => of.startsWith('/again')));
-holds('and it finds nothing', 'again  {}', await comes(told, (of) => of.startsWith('again ')));
-await removes.ends();
-asked.length = told.length = 0;
-const empty = starts('/again', '--restore-last-session');
-holds('nor does the next start', 'again  {}', await comes(told, (of) => of.startsWith('again ')));
-await empty.ends();
 server.close();
 server.closeAllConnections();
 rmSync(profile, { recursive: true, force: true });

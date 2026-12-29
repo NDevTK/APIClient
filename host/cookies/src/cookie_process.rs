@@ -13,6 +13,9 @@ use crate::server::Server;
 /// The switch that makes the host binary the cookie process.
 pub const SWITCH: &str = "--type=cookies";
 
+/// The name of this store among those of the profile, by which its key is drawn.
+pub const STORE: &str = "cookies";
+
 /// Tests alone: where it follows SWITCH, the sealed program opens the file named after it before it answers.
 pub const OPEN_CONTROL: &str = "--sandbox-control-open";
 /// How the program ends where OPEN_CONTROL's file was not opened.

@@ -6,7 +6,8 @@ use std::path::Path;
 use windows_sys::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN};
 
 use super::SystemModule;
-use crate::os_crypt::{Keeper, Key, Keys, drawn};
+use crate::os_crypt::{Keeper, Key, Keys, NoKey, drawn};
+use crate::platform::replaces;
 
 /// The signature that CryptProtectData and CryptUnprotectData have in common (dpapi.h): only the second parameter differs, and nothing is given there.
 type Turns = unsafe extern "system" fn(
@@ -56,31 +57,41 @@ fn turned(call: &[u8], bytes: &[u8]) -> Result<Vec<u8>, String> {
     }
 }
 
-pub(crate) fn keys(file: &Path, _: bool) -> Result<Keys, String> {
+pub(crate) fn keys(file: &Path, _: bool) -> Result<Keys, NoKey> {
     let wrong = |why: String| format!("the key of the profile, {}, {why}", file.display());
     let key = match std::fs::read(file) {
         Ok(kept) => {
+            // Windows gives it to this login on this machine, and to no other one ever.
             let key = turned(b"CryptUnprotectData\0", &kept)
-                .map_err(|why| wrong(format!("is not given by Windows: {why}")))?;
-            Key::try_from(key).map_err(|_| wrong("is no key".to_owned()))?
+                .map_err(|why| NoKey::ever(wrong(format!("is not given by Windows: {why}"))))?;
+            Key::try_from(key).map_err(|_| NoKey::ever(wrong("is no key".to_owned())))?
         }
-        Err(why) if why.kind() == std::io::ErrorKind::NotFound => {
-            let key = drawn();
-            let kept = turned(b"CryptProtectData\0", &key)
-                .map_err(|why| wrong(format!("is not sealed by Windows: {why}")))?;
-            let new = file.with_extension("new");
-            std::fs::write(&new, kept)
-                .and_then(|()| std::fs::rename(&new, file))
-                .map_err(|why| wrong(format!("cannot be made: {why}")))?;
-            key
-        }
-        Err(why) => return Err(wrong(format!("cannot be read: {why}"))),
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => return renewed(file),
+        Err(why) => return Err(NoKey::now(wrong(format!("cannot be read: {why}")))),
     };
-    Ok(Keys {
+    Ok(of_system(key))
+}
+
+/// No key is in the file.
+pub(crate) fn renewed(file: &Path) -> Result<Keys, NoKey> {
+    let key = drawn();
+    let kept = turned(b"CryptProtectData\0", &key);
+    let made = kept.and_then(|kept| replaces(file, &kept).map_err(|why| why.to_string()));
+    made.map_err(|why| {
+        NoKey::now(format!(
+            "the key of the profile, {}, cannot be made: {why}",
+            file.display()
+        ))
+    })?;
+    Ok(of_system(key))
+}
+
+fn of_system(key: Key) -> Keys {
+    Keys {
         key,
         keeper: Keeper::System,
         before: None,
-    })
+    }
 }
 
 #[cfg(test)]
@@ -95,7 +106,10 @@ mod tests {
         assert!(kept.len() > 32 && !kept.windows(8).any(|of| of == &first.key[..8]));
         assert_eq!(keys(&file, false).expect("the same").key, first.key);
         std::fs::write(&file, b"no key").expect("it is ours");
-        assert!(keys(&file, false).is_err());
+        assert!(keys(&file, false).is_err_and(|no| no.is_lost));
+        let other = crate::os_crypt::keys_anew(&file).expect("another").key;
+        assert_ne!(other, first.key);
+        assert_eq!(keys(&file, false).expect("the same").key, other);
         std::fs::remove_file(&file).expect("it is ours");
     }
 }

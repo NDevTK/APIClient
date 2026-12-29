@@ -16,7 +16,7 @@ either the mechanism or its absence, and an absence is a finding about this file
 | Renderer process (`apiclient-renderer-process`, `renderer_process`) | untrusted | runs and solves one page: our own memory-safe Rust, whose `unsafe` is in the heap and in the one module of `crypto/` that runs the CPU's own instructions for hashes and ciphers, in a process of its own under the OS sandbox (`host/sandbox`), handed no file and no connection; it speaks typed messages (`messages/`) that `host/renderer` checks, and of the requests it asks for the default sends only those of the path that the visit takes |
 | Network process (`apiclient-net-process`, `host/net_process`) | untrusted input, sandboxed | handed one fully computed request by the zone and returning the reply's raw bytes; no renderer reaches it |
 | DNS socket process (`apiclient-net-process --type=dns-sockets`) | untrusted input, sandboxed | writes the zone's DNS queries and reads the replies over sockets the zone opened, each to one nameserver, and parses nothing; it is not the network process, so what that one reads cannot decide where a name resolves (`host/net_process/src/dns_sockets.rs`) |
-| Cookie process (`apiclient-host --type=cookies`, `host/cookies`) | untrusted input, sandboxed | alone has the cookies of the profile and the key to their file, without a file, a network or a window of its own; the zone asks it what one request carries, checks the answer, and holds the file as sealed bytes |
+| Cookie process (`apiclient-host --type=cookies`, `host/cookies`) | untrusted input, sandboxed | alone has the cookies of the profile, without a file, a network or a window of its own; the zone asks it what one request carries, checks the answer, and holds the file as sealed bytes |
 | Trusted zone (`apiclient-host`, `host/src`, `host/zone`, `host/modules`) | trusted | memory-safe Rust; holds the egress decision, the HTTP cache and every document record |
 
 The sandbox backends (`host/sandbox`) follow Chromium's model per OS: on Linux namespaces, an empty root, no
@@ -41,7 +41,7 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
 
 ## The person's logins on the disk
 
-- The file of the cookies is sealed with AES-256-GCM (`host/cookies/src/sealed.rs`), by a key that the person's own system keeps: Windows by their login,
+- The file of the cookies is sealed with AES-256-GCM (`host/cookies/src/sealed.rs`), by a key drawn for them alone from one that the person's own system keeps: Windows by their login,
   macOS in the Keychain, Linux in the service of `org.freedesktop.secrets` (`host/sandbox/src/os_crypt.rs`). Where a Linux system has no such service the key
   is a file of the profile that the person alone can read, and who copies the whole profile then has both. The browser goes on without what it cannot
   open, says so, and leaves the file as it is or puts it aside.

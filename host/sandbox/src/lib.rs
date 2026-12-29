@@ -24,6 +24,7 @@ pub mod platform;
 pub mod pump;
 pub mod read_only;
 pub mod region;
+pub mod secret;
 pub mod socket;
 #[cfg(unix)]
 mod unix_local_socket;

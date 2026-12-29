@@ -5,30 +5,38 @@ use std::path::Path;
 use std::time::Duration;
 
 use super::dbus::{Bus, Failed, Value};
-use crate::os_crypt::{Key, Keys, LABEL, beside_file, drawn};
+use crate::os_crypt::{Key, Keys, LABEL, NoKey, beside_file, drawn};
 
 const SERVICE: &str = "org.freedesktop.secrets";
 const AT: &str = "/org/freedesktop/secrets";
 /// What the item of ours is found by.
 const ATTRIBUTES: [(&str, &str); 1] = [("application", "apiclient")];
+const NO_KEY: &str = "what it has of ours is no key";
 /// How long the person has to give the password of a keyring that is locked.
 const PERSON: Duration = Duration::from_secs(60);
 
-/// None where the person's bus has no such service.
-fn of_system(asks: bool) -> Result<Option<Key>, String> {
+/// None where the person's bus has no such service. `is_new`: in place of the one that it has.
+fn of_system(asks: bool, is_new: bool) -> Result<Option<Key>, NoKey> {
     let Some(bus) = Bus::of_person() else {
         return Ok(None);
     };
     let mut service = Service { bus, asks };
-    match service.key() {
+    match service.key(is_new) {
         Ok(key) => Ok(Some(key)),
         Err(Failed::Absent) => Ok(None),
-        Err(Failed::Said(why)) => Err(format!("the system's keyring does not give the key: {why}")),
+        Err(Failed::Said(why)) => Err(NoKey {
+            is_lost: why == NO_KEY,
+            why: format!("the system's keyring does not give the key: {why}"),
+        }),
     }
 }
 
-pub(crate) fn keys(file: &Path, asks: bool) -> Result<Keys, String> {
-    beside_file(of_system(asks)?, file)
+pub(crate) fn keys(file: &Path, asks: bool) -> Result<Keys, NoKey> {
+    beside_file(of_system(asks, false)?, file)
+}
+
+pub(crate) fn renewed(file: &Path) -> Result<Keys, NoKey> {
+    beside_file(of_system(false, true)?, file)
 }
 
 struct Service {
@@ -97,7 +105,7 @@ impl Service {
         object(&made)?.ok_or_else(odd)
     }
 
-    fn key(&mut self) -> Result<Key, Failed> {
+    fn key(&mut self, is_new: bool) -> Result<Key, Failed> {
         let plain = Value::Text("plain".to_owned());
         let nothing = Value::Variant(Box::new(Value::Text(String::new())));
         let call = "org.freedesktop.Secret.Service.OpenSession";
@@ -119,15 +127,14 @@ impl Service {
             (None, None) => None,
         };
         let session = Value::Path(session);
-        if let Some(item) = item {
+        if let Some(item) = item.filter(|_| !is_new) {
             let call = "org.freedesktop.Secret.Item.GetSecret";
             let said = self.calls(&item, call, &[session])?;
             let Some([_, _, secret, _]) = said.first().and_then(Value::parts) else {
                 return Err(odd());
             };
             let secret = secret.bytes().ok_or_else(odd)?;
-            return of_text(&secret)
-                .ok_or_else(|| Failed::Said("what it has of ours is no key".to_owned()));
+            return of_text(&secret).ok_or_else(|| Failed::Said(NO_KEY.to_owned()));
         }
         let collection = self.collection()?;
         let key = drawn();
@@ -142,6 +149,7 @@ impl Service {
             ("org.freedesktop.Secret.Item.Attributes", attributes),
         ]);
         let call = "org.freedesktop.Secret.Collection.CreateItem";
+        // The last word has it take the place of one with the same attributes.
         let said = self.calls(&collection, call, &[properties, secret, Value::Bool(true)])?;
         self.prompted(said.get(1).ok_or_else(odd)?)?;
         Ok(key)

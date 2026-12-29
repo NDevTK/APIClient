@@ -115,8 +115,6 @@ pub enum Page {
     Runs,
     /// The list of the pages that the person visited.
     History,
-    /// That of the sites that keep something.
-    SiteData,
     /// Its renderer ended before its work was done.
     Crashed,
     /// Why the address shows none.
@@ -342,7 +340,7 @@ impl Screen {
             .map(|(of, (area, _))| suggestions::Layout::of(of, *area, parts.scale, texts));
         screen.find = find.map(|of| find_bar::Layout::of(of, room, parts.scale, texts));
         let (title, said) = match &shown.page {
-            Page::None | Page::Runs | Page::History | Page::SiteData => ("", String::new()),
+            Page::None | Page::Runs | Page::History => ("", String::new()),
             Page::Crashed => (
                 "This page stopped",
                 "The process that ran it ended. Reload to try again.".to_owned(),

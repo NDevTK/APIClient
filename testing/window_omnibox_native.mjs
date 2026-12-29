@@ -120,7 +120,7 @@ await session(profile, `http://${own}/`, [
   ['and the others once they are seen', [...before, 'wait 500', ...before, 'wait 500', ...before], /^(?=[^]*q=one\+more)(?=[^]*q=words)(?=[^]*GET \/first)/],
   ['Back goes to where that tab was', [...before, 'wait 1000', ...BACK], /GET \/first\n.*q=foo\.test"/],
   ['the history is there', [...ADDRESS, ...type('another'), DOWN, ENTER], /GET \/second/],
-  ['and its list leads to a page by the keys', [...HISTORY, 'wait 200', 'drawn', 'wait 800', key('Tab', 'Tab', 9), key('Tab', 'Tab', 9), key('Tab', 'Tab', 9), ENTER], /^GET \/second$/],
+  ['and its list leads to a page by the keys', [...HISTORY, 'wait 200', 'drawn', 'wait 800', key('Tab', 'Tab', 9), key('Tab', 'Tab', 9), ENTER], /^GET \/second$/],
   ['a second window', command(letter('n')), /@OPENED/],
   ['with a page of its own', ['window 2', ...enter(`${own}/third`)], /GET \/third/],
 ], true);

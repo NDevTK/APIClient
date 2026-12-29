@@ -38,7 +38,6 @@ mod history_store;
 mod hover;
 mod isolation;
 mod lettering;
-mod local_storage;
 mod marker;
 mod navigation_controller;
 mod opener_policy;
@@ -73,7 +72,6 @@ mod send_form;
 mod session;
 mod session_store;
 mod site;
-mod site_data_page;
 mod site_store;
 mod solving;
 mod suggestions;
@@ -97,6 +95,7 @@ use apiclient_cookies::{CookieStore, cookie_process};
 use apiclient_fonts::{FontTable, font_process};
 use apiclient_net::NetProcess;
 use apiclient_sandbox::Refused;
+use apiclient_sandbox::os_crypt::{self, Keys, NoKey};
 use apiclient_sandbox::pump::Pump;
 use apiclient_zone::record_store::RecordStore;
 
@@ -391,17 +390,13 @@ const USAGE: &str = "usage: apiclient-host --user-data-dir <dir> [--seed <url>] 
 /// What opens another window, and when the zone's thread rests.
 type Windowed = (apiclient_window::Windows<ui::Ui>, Arc<quit_watch::Rests>);
 
-/// The cookies of the profile. `says` gives the window words to stand in place of a page.
-///
-/// Residual. Not covered: the window while the system asks the person for a key once more, for a process that started in place of one that ended. The
-/// next diff builds: questions that wait for the key beside the zone's loop. Absence shows as: a window that stands still while that dialog is open.
-fn saved_cookies(profile: &profile::Profile, says: Option<&ui::Says>) -> CookieStore {
-    let files = (profile.cookies(), profile.cookie_key());
+/// The keys of the profile's stores, for which the system is asked once. `says` gives the window words to stand in place of a page.
+fn profile_keys(profile: &profile::Profile, says: Option<&ui::Says>) -> Result<Keys, NoKey> {
     // The system asks nobody for a key where nobody sits before a window.
     let asks = says.is_some() && !has(SCRIPT);
-    let start = || CookieStore::start(files, has("--restore-last-session"), asks);
+    let keys = || os_crypt::keys(&profile.key(), asks);
     let Some(says) = says else {
-        return start();
+        return keys();
     };
     let (ends, ended) = std::sync::mpsc::channel();
     std::thread::scope(|threads| {
@@ -409,13 +404,17 @@ fn saved_cookies(profile: &profile::Profile, says: Option<&ui::Says>) -> CookieS
             // Longer than a system needs that asks nobody.
             let waited = ended.recv_timeout(std::time::Duration::from_millis(500));
             if waited == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
-                says("Waiting for your system to give the key of the saved cookies...");
+                says(if cfg!(target_os = "macos") {
+                    "macOS asks you whether this browser may have the key of what it saved. It asks again after each update, because the download has no signature."
+                } else {
+                    "Waiting for your system to give the key of what this browser saved..."
+                });
             }
         });
-        let store = start();
+        let keys = keys();
         // It ends the wait, where that is not over yet.
         let _ = ends.send(());
-        store
+        keys
     })
 }
 
@@ -460,7 +459,9 @@ fn host_main(
     // The person's egress grants, which the zone states before any request is judged.
     let grants = grant_store::GrantStore::open(&profile.egress_grants());
     let says = link.as_ref().map(|((link, _), _)| &link.say);
-    let cookies = saved_cookies(&profile, says);
+    let keys = profile_keys(&profile, says);
+    let key = keys.map(|keys| keys.of(cookie_process::STORE));
+    let cookies = CookieStore::start(profile.cookies(), key, has("--restore-last-session"));
     let mut zone = fetch::ZoneFetch::new(grants, cookies);
     zone.isolation = isolation::Isolation::at(&profile.isolated_sites());
     let fonts = font_service::FontService::start(profile.font_list(), pump.waker());
@@ -476,9 +477,7 @@ fn host_main(
     let markers = marker::MarkerStore::at(&profile.markers());
     let kept = (zooms, visited, windows, engine, permissions, markers);
     let sites = site_store::SiteStore::start(profile.site_storage(), pump.waker());
-    let local = local_storage::LocalStorage::at(profile.local_storage());
-    let own = (fonts, sites, local);
-    let mut session = Session::new(pump, net, zone, store, own, downloads, kept);
+    let mut session = Session::new(pump, net, zone, store, (fonts, sites), downloads, kept);
     // A test switch: pages run as the person has them and nothing solves them (testing/wpt).
     if has("--disable-solver") {
         session.disable_solver();

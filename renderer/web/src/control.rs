@@ -249,14 +249,16 @@ impl States<'_> {
     /// What a field of one line shows, which is more than its value where the person wrote what is no number yet, or a space.
     fn shown_in_line(self, r: Ref<Node>) -> String {
         let value = self.input_value(r);
+        let is_number = match &self.input_type(r)[..] {
+            "number" => true,
+            "email" => false,
+            // What another one keeps may be no text: a file control's are its files.
+            _ => return value,
+        };
         let raw = self.held(r).map(|held| held.value);
         let raw = raw.filter(|raw| *raw != Value::HOLE);
         let raw = raw.map(|raw| text::whole(self.store, self.mem, raw).to_string());
-        let is_own = |raw: &String| match &self.input_type(r)[..] {
-            "number" => true,
-            "email" => raw.trim() == value,
-            _ => false,
-        };
+        let is_own = |raw: &String| is_number || raw.trim() == value;
         raw.filter(is_own).unwrap_or(value)
     }
 

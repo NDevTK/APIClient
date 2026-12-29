@@ -353,14 +353,6 @@ record! {
 }
 
 record! {
-    /// What became of one, in the file of an area: it is gone where there is no value, and all are where there is no key.
-    pub struct Written {
-        pub key: Option<Text>,
-        pub value: Option<Text>,
-    }
-}
-
-record! {
     /// Another content of an element of a page of the browser's own.
     pub struct Edit {
         /// The id of the element, a child of the body, or nothing for the body itself.

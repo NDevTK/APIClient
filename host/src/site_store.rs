@@ -2,7 +2,7 @@
 //! Workers §5.5 are there. A page asks for it by a request that never leaves (`Destination::Kept`), and `disk` has the files, on a thread of its own:
 //! no page waits for another's, and the session for none.
 //!
-//! Residual. Not covered: databases and registrations. The next diff builds: the registrations of service workers, beside the caches of
+//! Residual. Not covered: `localStorage`, databases and registrations. The next diff builds: the registrations of service workers, beside the caches of
 //! their key. Absence shows as: a page that finds nothing of what it stored before the browser was closed.
 
 mod disk;
@@ -33,13 +33,9 @@ pub enum Kept {
 
 enum Ask {
     Does(u64, Asks),
-    /// The person takes away all that the site of this key keeps.
-    Removes(String),
-    Lists(Sender<Vec<Listed>>),
+    /// The person takes away all that the sites keep.
+    Clears,
 }
-
-/// What a storage key keeps: the key, how many bytes its files have, and when it was used last, in seconds since 1970.
-pub type Listed = (String, u64, u64);
 
 pub struct SiteStore {
     /// None once the session is over.
@@ -58,12 +54,7 @@ impl SiteStore {
             let mut disk = Disk::at(at);
             while let Some(ask) = next(&asked, &mut disk) {
                 match ask {
-                    Ask::Removes(key) => disk.removes(&key),
-                    Ask::Lists(to) => {
-                        // Nobody may look at it any more.
-                        let _ = to.send(disk.lists());
-                        session.wake();
-                    }
+                    Ask::Clears => disk.clears(),
                     Ask::Does(number, asks) => {
                         // The session may have ended.
                         let _ = answered.send((number, disk.does(asks)));
@@ -89,15 +80,8 @@ impl SiteStore {
         self.last
     }
 
-    pub fn removes(&self, key: String) {
-        self.says(Ask::Removes(key));
-    }
-
-    /// What each key keeps behind all that was asked before, once that is known, by which the session wakes.
-    pub fn lists(&self) -> Receiver<Vec<Listed>> {
-        let (to, listed) = channel();
-        self.says(Ask::Lists(to));
-        listed
+    pub fn clears(&self) {
+        self.says(Ask::Clears);
     }
 
     fn says(&self, ask: Ask) {

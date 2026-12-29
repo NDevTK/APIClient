@@ -60,9 +60,9 @@ impl Profile {
         self.dir.join("Cookies")
     }
 
-    /// The key to them, where the system has no place for it, and on Windows as the system sealed it (apiclient_sandbox::os_crypt).
-    pub fn cookie_key(&self) -> PathBuf {
-        self.dir.join("Cookie Key")
+    /// The key to what is sealed here, where the system has no place for it, and on Windows as the system sealed it (apiclient_sandbox::os_crypt).
+    pub fn key(&self) -> PathBuf {
+        self.dir.join("Key")
     }
 
     /// The width the person gave the solver panel (panel_width.rs).
@@ -107,11 +107,6 @@ impl Profile {
     /// What the sites keep, a directory (site_store.rs).
     pub fn site_storage(&self) -> PathBuf {
         self.dir.join("Site Storage")
-    }
-
-    /// The local storage of the sites, a directory (local_storage.rs).
-    pub fn local_storage(&self) -> PathBuf {
-        self.dir.join("Local Storage")
     }
 
     /// What is in the machine's font files, as they were last read (apiclient_fonts).

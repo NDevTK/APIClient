@@ -37,7 +37,6 @@ pub enum Command {
     Search,
     /// The list of the pages that were visited.
     History,
-    SiteData,
     /// The text of the clipboard into what has the keys: the browser's part of an editing command, since no page reads that.
     Paste,
     /// The bar that finds words in the page, and its next place, or the one before.
@@ -144,7 +143,6 @@ impl Command {
             },
             (true, false, true) => match (letter, code) {
                 ("t", _) => Command::RestoreTab,
-                (_, "Delete") => Command::SiteData,
                 ("v", _) => Command::Paste,
                 ("g", _) => Command::FindNext(false),
                 ("w", _) => Command::CloseWindow,

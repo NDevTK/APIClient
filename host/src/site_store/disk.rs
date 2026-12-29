@@ -12,7 +12,7 @@ use apiclient_messages::{Bytes, Field, List, Piece, Str};
 use apiclient_net_stack::json_object;
 use apiclient_sandbox::platform;
 
-use super::{Asks, Kept, Listed};
+use super::{Asks, Kept};
 use crate::solving::random;
 
 const MAGIC: &str = "apiclient-site-storage/1";
@@ -131,19 +131,14 @@ impl Disk {
         }
     }
 
-    /// Every file of a key counts, whatever is in it.
-    pub fn lists(&self) -> Vec<Listed> {
-        let one = |(key, of): (&String, &Site)| {
-            let dir = self.dir.join(of.number.to_string());
-            let files = std::fs::read_dir(dir).into_iter().flatten().flatten();
-            let bytes = files.filter_map(|file| Some(file.metadata().ok()?.len()));
-            (key.clone(), bytes.sum(), of.used)
-        };
-        self.sites.iter().map(one).collect()
+    /// The person takes all of it away.
+    pub fn clears(&mut self) {
+        for key in Vec::from_iter(self.sites.keys().cloned()) {
+            self.removes(&key);
+        }
     }
 
-    /// The person takes away what this key keeps.
-    pub fn removes(&mut self, key: &str) {
+    fn removes(&mut self, key: &str) {
         if let Some(of) = self.sites.remove(key) {
             let _ = std::fs::remove_dir_all(self.dir.join(of.number.to_string()));
             self.is_behind = true;
@@ -731,8 +726,7 @@ mod tests {
         change(&mut disk, KEY, Does::Deletes { cache });
         assert!(is_apart(does(&mut disk, KEY, puts(cache, Vec::new()))));
         assert!(!dir.0.join("1").join(numbers[0].to_string()).exists());
-        assert_eq!(disk.lists().len(), 1);
-        disk.removes(KEY);
+        disk.clears();
         disk.settles();
         assert!(!dir.0.join("1").exists());
     }
