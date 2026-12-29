@@ -22,6 +22,7 @@ use crate::shown;
 use crate::smil;
 use crate::tasks::{self, FRAME};
 use crate::visibility;
+use crate::watched;
 use crate::window;
 use renderer_dom::focus as kept;
 use renderer_dom::fragment;
@@ -70,8 +71,10 @@ record! {
         scrolls: List<Value>,
         /// What a press scrolled that is over, which the next frame tells of the end.
         rested: Ref<Node>,
-        pub sizes: List<Value>,
-        pub crossings: List<Value>,
+        pub sizes: Ref<Map>,
+        pub crossings: Ref<Map>,
+        /// How many observers of both kinds were made.
+        pub observers: f64,
         /// When it comes, and the ones before it.
         pub pace: Ref<Pace>,
         /// The events of animations that the next frame tells of, each a row of `animation::tell`, and the animations whose finish
@@ -177,8 +180,8 @@ pub fn wake(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     if of.is_framed != 0 && mem.get(of.pace).from <= next {
         return;
     }
-    let is_watched = !of.sizes.is_empty()
-        || !of.crossings.is_empty()
+    let is_watched = watched::has_any(mem, of.sizes)
+        || watched::has_any(mem, of.crossings)
         || !of.lazy.is_empty()
         || frames::has_far(interpreter, mem);
     let is_open = !waits(interpreter, mem);
@@ -239,7 +242,8 @@ pub fn moves(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     animation::begins(interpreter, mem);
     animation::tick(interpreter, mem);
     let of = mem.get(r);
-    let is_watched = !of.sizes.is_empty() || !of.crossings.is_empty() || !of.lazy.is_empty();
+    let is_observed = watched::has_any(mem, of.sizes) || watched::has_any(mem, of.crossings);
+    let is_watched = is_observed || !of.lazy.is_empty();
     let count = Changes::count(mem, document);
     if is_seen && !is_watched && of.seen != count {
         mem.edit(r).seen = count;
@@ -577,7 +581,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             }
             s.to(SIZES)
         }
-        SIZES => match s.mem.get(all).sizes.is_empty() {
+        SIZES => match !watched::has_any(s.mem, s.mem.get(all).sizes) {
             true => s.to(FOCUSES),
             false => s.run(web(s.interpreter.store).resized, [], GOT, FOCUSES),
         },
@@ -604,7 +608,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             }
             // The frame shows it so, whether anything in it asked for that.
             pointed::is_laid(s.mem, document);
-            match s.mem.get(all).crossings.is_empty() {
+            match !watched::has_any(s.mem, s.mem.get(all).crossings) {
                 true => s.to(COMES_NEAR),
                 false => s.run(web(s.interpreter.store).crossed, [], GOT, COMES_NEAR),
             }
