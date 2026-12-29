@@ -559,6 +559,42 @@ fn a_computed_size_waits_for_a_later_face() {
     }
 }
 
+/// The style of what is in a container goes by the boxes of the page, which take many steps. The question ends once they are there, also while
+/// who asks holds the styles. The two colours are those of Chrome 159.
+#[test]
+fn a_style_by_a_container_ends_in_a_long_page() {
+    let markup = "<style>#c { container-type: inline-size; width: 300px } p { color: rgb(1, 0, 0) } @container (width > 200px) { p { color: rgb(2, 0, 0) } }</style>
+        <div id=c></div><script>c.innerHTML = '<p>a <b>word</b></p>'.repeat(12000); print(getComputedStyle(c.lastChild).color);
+        c.style.width = '100px'; print(getComputedStyle(c.lastChild).color)</script>";
+    let store = renderer_page::asked_store();
+    let mut pages = Pages::new(&store);
+    pages.measures_with(Box::new(Ahem::read()));
+    let mut world = World::new(&renderer_page::heap(1 << 32));
+    pages.open(&mut world, &Visit::of(&[]));
+    let parser = Pages::parser(&world);
+    Parser::feed(&mut world.mem, parser, Value::name(store.name(markup).0));
+    Parser::close(&mut world.mem, parser);
+    let mut turns = 0;
+    loop {
+        match pages.run(&mut world, &mut Work::new(1 << 20)) {
+            Rest::Quantum | Rest::Script(interpret::Rest::Quantum) => turns += 1,
+            Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
+                renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
+            }
+            Rest::Script(interpret::Rest::Missing(code)) => {
+                renderer_js::make(&store, code, u32::MAX).expect("built")
+            }
+            Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
+            Rest::Done | Rest::Waits { .. } => break,
+            rest => panic!("{rest:?}"),
+        }
+        // Ten times as many as it takes.
+        assert!(turns < 2_600, "the boxes begin anew at each rest");
+    }
+    let expected = ["rgb(2, 0, 0)", "rgb(1, 0, 0)"];
+    assert_eq!(pages.interpreter.printed, expected);
+}
+
 /// The looks of a frame for the largest paint, for shifts and for the targets of an IntersectionObserver go with what it changed, and not with how
 /// much there is.
 #[test]
