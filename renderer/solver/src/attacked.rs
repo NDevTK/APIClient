@@ -44,9 +44,10 @@ fn is_safe(method: &str) -> bool {
 }
 
 impl Explorer<'_> {
-    /// Whether a request of the path says what an attacker chooses, or what the page asks for without one.
+    /// Whether a request of the path says what an attacker chooses, or what the page asks for without one. That of the person's own visit is not
+    /// looked at: see `Explorer::record`.
     pub(crate) fn may_be_attacked(&self, here: &Here, method: &str) -> bool {
-        let is_free = here.attack().is_none() && !here.is_made_again();
+        let is_free = self.person.is_none() && here.attack().is_none() && !here.is_made_again();
         let path = here.way.unforced().filter(|_| is_free);
         let set = path.as_ref().and_then(Unforced::attack);
         set.is_some_and(|set| !set.is_empty() || !is_safe(method))
