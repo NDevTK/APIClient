@@ -477,9 +477,10 @@ pub fn begins(asked: &Asked, outcome: Outcome) -> Option<Begun> {
     })
 }
 
-/// The answer for a frame that keeps the document that it has, whatever led there.
-pub fn stays(asked: &Asked) -> Answer {
+/// The answer for a frame that keeps the document that it has, whatever led there. `load`: see `frames::Came::Stays`.
+pub fn stays(asked: &Asked, load: Option<Box<Load>>) -> Answer {
     Answer::Reply(Reply {
+        load: load.unwrap_or_else(|| Box::new(Load::none())),
         address: asked.address.clone(),
         filter: Filter::Basic,
         status: 204,
@@ -559,7 +560,7 @@ fn nothing() -> Reply {
 }
 
 /// What a page may know of how the response came: Resource Timing §4.3.
-fn load(response: &Response, is_navigation: bool) -> Load {
+pub fn load(response: &Response, is_navigation: bool) -> Load {
     let is_kept = response.timing.is_kept();
     // No status and no type of an opaque response is told, though its server allows its times.
     let is_opaque = response.tainting == "opaque";

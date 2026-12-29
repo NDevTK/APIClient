@@ -971,6 +971,11 @@ impl<'s> Pages<'s> {
         let path = self.path_of(world, id);
         self.interpreter.stand(&world.mem, path);
         let mem = &mut world.mem;
+        // A frame that stays where it is without a 204 of a server is no load of a page's: Chrome 159.
+        let is_none = |load: &Load| {
+            load.status == 0 && matches!(&answer, Answer::Reply(reply) if reply.status == 204)
+        };
+        let load = load.filter(|load| !is_none(load));
         let row = load.and_then(|load| load_timing::answers(&mut self.interpreter, mem, id, load));
         let sizes = load.map(|load| load.sizes).unwrap_or_default();
         let is_reply = matches!(answer, Answer::Reply(_));
