@@ -971,6 +971,21 @@ pub fn whole(store: &Store, mem: &Mem, v: Value) -> Text {
     Text::from_units(&units[..len])
 }
 
+/// The store's name of the whole text.
+#[track_caller]
+pub fn name(store: &Store, mem: &Mem, v: Value) -> Name {
+    if let Form::Name(name) = form(mem, v) {
+        return name;
+    }
+    let len = len(store, mem, v) as usize;
+    if len > PIECE {
+        return store.intern(whole(store, mem, v));
+    }
+    let mut units = [0; PIECE];
+    read(store, mem, v, 0, &mut units[..len]);
+    store.name_of(&units[..len])
+}
+
 record! {
     /// The state of a machine that lays a text flat: what was written so far and the pieces still to be written, three
     /// values each, the first last.
