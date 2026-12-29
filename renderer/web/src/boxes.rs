@@ -648,7 +648,7 @@ pub fn styles_ready(s: &mut Step<'_, '_>) -> Result<(), Next> {
 }
 
 /// How many nodes the document has, with those of its shadow trees.
-fn nodes(mem: &Mem, document: Ref<Node>) -> u64 {
+fn nodes(mem: &Mem, document: Ref<Node>) -> u32 {
     let (mut open, mut count) = (vec![document], 0);
     while let Some(root) = open.pop() {
         let next = |at: &Ref<Node>| node::after(mem, root, *at).map(|(next, _)| next);
@@ -668,8 +668,9 @@ fn made_ready(s: &mut Step<'_, '_>, until: Until) -> Result<Arc<Styled>, Next> {
     }
     if let Some(changes) = Changes::come(s.mem, document, true) {
         pointed::is_laid(s.mem, document);
+        let nodes = Changes::nodes(s.mem, document, nodes);
         s.work
-            .charge(u64::from(changes) * CHANGE + nodes(s.mem, document) * NODE);
+            .charge(u64::from(changes) * CHANGE + u64::from(nodes) * NODE);
     }
     if styled.boxes.took_examples() {
         sheets::forget(s.mem);

@@ -119,6 +119,9 @@ record! {
     /// tree is not part of a world, so it remembers the number of the change it was derived at, and asks for those since.
     pub struct Changes = 19 {
         gap: u16,
+        /// How many nodes the document had, and what `rows` was as they were counted: see `Changes::nodes`.
+        nodes: u32,
+        counted: u32,
         gap_before_log: u32,
         count: u32,
         /// How many of the changes were of children, attributes or text.
@@ -1467,6 +1470,23 @@ fn belonging_after(
 impl Changes {
     fn of(mem: &Mem, document: Ref<Node>) -> Ref<Changes> {
         state(mem.get(document).own_cell(cell::CHANGES))
+    }
+
+    /// How many nodes the document has, with those of its shadow trees, which `count` goes over where children changed since that was asked last.
+    pub fn nodes(
+        mem: &mut Mem,
+        document: Ref<Node>,
+        count: impl FnOnce(&Mem, Ref<Node>) -> u32,
+    ) -> u32 {
+        let r = Changes::of(mem, document);
+        let own = mem.get(r);
+        if own.nodes != 0 && own.counted == own.rows {
+            return own.nodes;
+        }
+        let nodes = count(mem, document);
+        let own = mem.edit(r);
+        (own.nodes, own.counted) = (nodes, own.rows);
+        nodes
     }
 
     /// See [`observe::watch`].
