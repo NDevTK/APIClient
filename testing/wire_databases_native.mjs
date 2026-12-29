@@ -26,8 +26,6 @@ const opens = (name, version, upgrades = () => 0, hears = () => 0) => new Promis
   r.onupgradeneeded = (e) => { hears('upgrade ' + e.oldVersion + ' ' + e.newVersion); upgrades(r.result, r.transaction, e); }; r.onblocked = (e) => hears('blocked ' + e.oldVersion + ' ' + e.newVersion);
   r.onsuccess = () => good(r.result); r.onerror = (e) => { e.preventDefault(); bad(r.error); }; });
 const deletes = (name, hears = () => 0) => new Promise((good) => { const r = indexedDB.deleteDatabase(name); r.onblocked = (e) => hears('blocked ' + e.oldVersion + ' ' + e.newVersion); r.onsuccess = (e) => good(e.oldVersion + ' ' + e.newVersion); });
-const weighs = async () => { const e = await navigator.storage.estimate(), all = Object.values(e.usageDetails); return [Object.keys(e), Object.keys(e.usageDetails), e.quota - e.usage, all.reduce((a, b) => a + b, 0) === e.usage,
-  await new Promise((r) => navigator.webkitTemporaryStorage.queryUsageAndQuota((usage, quota) => r(quota - usage)))].join(' '); };
 const lists = async () => (await indexedDB.databases()).map((of) => of.name + ' ' + of.version).sort().join();
 const all = async (db) => { const said = [db.name + ' ' + db.version + ' ' + [...db.objectStoreNames]]; if (!db.objectStoreNames.length) return said; const t = db.transaction([...db.objectStoreNames]);
   for (const name of db.objectStoreNames) { const s = t.objectStore(name); said.push(name + ' by ' + shown(s.keyPath) + ' ' + s.autoIncrement + ': ' + (await asked(s.getAllKeys())).map(shown));
@@ -44,7 +42,7 @@ const shows = async (when, db) => (await all(db)).forEach((line) => say(when, li
 const KEYS = `const { pair, secret } = await asked(stays.transaction('s').objectStore('s').get('keys')), word = new Uint8Array([1, 2]), how = { name: 'ECDSA', hash: 'SHA-256' };
 say('the keys', [pair.privateKey, pair.publicKey, secret].map((k) => [k.type, k.extractable, JSON.stringify(k.algorithm), k.usages].join(' ')).join('; '), await crypto.subtle.verify(how, pair.publicKey, await crypto.subtle.sign(how, pair.privateKey, word), word),
   new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: new Uint8Array(12) }, secret, word)));`;
-const FIRST = `say('at first', await lists()); say('weighs', await weighs());
+const FIRST = `say('at first', await lists());
 let db = await opens('kept', 2, (db) => {
   const people = db.createObjectStore('people', { keyPath: 'id' }); people.createIndex('name', 'name', { unique: true }); people.createIndex('tags', 'tags', { multiEntry: true }); people.createIndex('both', ['name', 'at.x']);
   db.createObjectStore('log', { autoIncrement: true }).add('first'); db.createObjectStore('any');
@@ -78,11 +76,11 @@ await has("db = await opens('other', 7, (db) => db.createObjectStore('s'), hears
 say('deleted', await deletes('other', hears), await lists(), JSON.stringify(await has("return await lists();"))); say('none', await deletes('never was'));
 const stays = await opens('stays', 1, (db) => db.createObjectStore('s')), made = { pair: await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']), secret: await crypto.subtle.importKey('raw', new Uint8Array(16).fill(7), 'AES-GCM', false, ['encrypt']) };
 t = stays.transaction('s', 'readwrite'); t.objectStore('s').put(made, 'keys'); await over(t); ${KEYS}`;
-const SECOND = `say('at first', await lists()); say('weighs', await weighs()); let db = await opens('kept', undefined, undefined, hears); await shows('the next day', db);
+const SECOND = `say('at first', await lists()); let db = await opens('kept', undefined, undefined, hears); await shows('the next day', db);
 let t = db.transaction('lines', 'readwrite'); say('the next number', await asked(t.objectStore('lines').add('the next day'))); await over(t);
 say('found', shown(await asked(db.transaction('people').objectStore('people').index('called').get('b'))));
 const stays = await opens('stays'); ${KEYS}
-const ends = new Promise((r) => { db.onclose = (e) => r(e.type); }); say('open at the end', await lists()); await fetch('/clears'); say('cleared', await ends, await lists(), await weighs());
+const ends = new Promise((r) => { db.onclose = (e) => r(e.type); }); say('open at the end', await lists()); await fetch('/clears'); say('cleared', await ends, await lists());
 try { db.transaction('lines'); } catch (e) { say('behind it', e.name); } db = await opens('kept', undefined, undefined, hears); say('anew', db.version, [...db.objectStoreNames].length);
 t = await opens('new', 1, (db) => db.createObjectStore('s').put('v', 'k'));`;
 const THIRD = `say('at first', await lists()); await shows('new', await opens('new'));`;

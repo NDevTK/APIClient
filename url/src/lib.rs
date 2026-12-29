@@ -10,7 +10,6 @@
 pub mod form;
 mod host;
 mod parser;
-pub mod pattern;
 pub mod percent;
 mod places;
 mod record;

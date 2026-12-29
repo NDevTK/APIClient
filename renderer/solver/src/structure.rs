@@ -98,13 +98,12 @@ pub(crate) fn read(kind: String, mut runs: Runs, bytes: Option<&[Option<String>]
         if let Some(entries) = entries {
             return Body::Form { kind, entries };
         }
-    } else if let Some(nodes) = json(&bits, &Made(&runs), is_json) {
-        // A script that names no type, or that of a form, may send it all the same.
-        let nodes = without_unnamed(nodes);
-        return Body::Json { kind, nodes };
     } else if essence == "application/x-www-form-urlencoded" {
         let entries = fields(&bits, &Made(&runs));
         return Body::Form { kind, entries };
+    } else if let Some(nodes) = json(&bits, &Made(&runs), is_json) {
+        let nodes = without_unnamed(nodes);
+        return Body::Json { kind, nodes };
     }
     Body::Text { kind, runs }
 }

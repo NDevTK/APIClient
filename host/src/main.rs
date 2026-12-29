@@ -42,7 +42,6 @@ mod hover;
 mod isolation;
 mod lettering;
 mod local_storage;
-mod locks;
 mod marker;
 mod navigation_controller;
 mod opener_policy;

@@ -127,10 +127,10 @@ impl Hits {
         let inner = [0, 1].map(|axis: usize| (fragment.size[axis] - less[axis]).or_zero().float());
         let of = unit.shown(laid).of;
         let drawing = self.drawings.get(laid, of, inner, |laid| {
-            Drawing::new(&Tree { laid }, of, inner, faces)
+            let drawing = Drawing::new(&Tree { laid }, of, inner, faces);
+            work.charge(drawing.work);
+            drawing
         });
-        // Each path pays for it that asks, whether or not this thread had it already.
-        work.charge(drawing.work);
         let own = [0, 1].map(|axis: usize| point[axis] - (unit.at[axis] + corner[axis]).pixels());
         (drawing, own)
     }
@@ -144,7 +144,6 @@ impl Hits {
     ) -> Option<Arc<Places>> {
         let mut kept = held(&self.foreign);
         if let Some(known) = kept.get(&of) {
-            work.charge(known.work());
             return Some(known.clone());
         }
         let unit = order::drawn(laid, around, of, (corner, Space::default(), None))?;

@@ -337,9 +337,6 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
     const LEFT: usize = CELL + 5;
     /// The `Carriers` of this frame among them.
     const CARRIERS: usize = CELL + 6;
-    /// What of the page was another, which the path pays for all at once: which piece had it goes by how many boxes were looked at, and those go by
-    /// what this thread remembers.
-    const COST: usize = CELL + 7;
     const LOOKS: i32 = 1;
     const ENDS: i32 = 2;
     let document = window::document(s.interpreter, s.mem);
@@ -381,7 +378,6 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
             }
             s.set_number(AT, 0.0);
             s.set_number(FAR, 0.0);
-            s.set_number(COST, 0.0);
             s.to(LOOKS)
         }
         LOOKS => {
@@ -407,7 +403,7 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
                 zoom,
                 window,
             };
-            let mut cost = 0_u64;
+            let mut cost = 0;
             for (of, looked) in all.iter().zip(found) {
                 let before = *s.mem.get(s.row(BY)).cells;
                 let around = of.around.and_then(|at| {
@@ -458,16 +454,14 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
                     Row::push(s.mem, row, of);
                 }
             }
-            let cost = s.number(COST) + cost as f64;
-            s.set_number(COST, cost);
+            s.work.charge(cost);
             s.set_number(AT, end as f64);
             if end < count {
-                s.work.rest();
                 return Next::More;
             }
-            s.work.charge(cost as u64);
             let seen: Vec<Ref<Node>> = (0..count).map(|at| Of::read(s.mem, fresh, at).r).collect();
             before.takes((store, s.mem), now, &seen);
+            s.work.charge(count as u64);
             s.mem.edit(r).scrolled = scrolled;
             s.to(ENDS)
         }

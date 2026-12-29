@@ -2,8 +2,9 @@
 //! answer is divided into messages. Nothing here decides whether a request leaves.
 
 use crate::Broken;
-use apiclient_messages::own::Own;
-use apiclient_messages::service_workers::Registration;
+use apiclient_messages::caches::Does;
+use apiclient_messages::databases;
+use apiclient_messages::service_workers::{Does as Serves, Registration};
 use apiclient_messages::streams::{Comes as Said, Ends, Wants};
 use apiclient_messages::timing::Load;
 use apiclient_messages::{
@@ -42,8 +43,12 @@ pub struct Asked {
     pub guards: Vec<(bool, String, String)>,
     pub headers: Vec<(String, Vec<u8>)>,
     pub body: Option<Vec<u8>>,
-    /// What its document asks of the zone itself, and of no server.
-    pub own: Option<Own>,
+    /// What its document does to its caches, of one that asks for that and for nothing of a server.
+    pub kept: Option<Does>,
+    /// The same of its service workers.
+    pub serves: Option<Serves>,
+    /// The same of its databases.
+    pub databases: Option<databases::Does>,
     pub wants: Wants,
 }
 
@@ -104,7 +109,7 @@ impl Asking {
             && match mode {
                 // A service worker has the request of a navigation, and asks for that, or has it sent beside the event.
                 Mode::Navigate => {
-                    let is_workers = matches!(destination, Destination::None | Destination::Own);
+                    let is_workers = matches!(destination, Destination::None | Destination::Serves);
                     is_frames || is_workers
                 }
                 _ => !is_frames,
@@ -112,7 +117,7 @@ impl Asking {
             && (!is_frames || matches!(client, Client::Itself | Client::Frame))
             && (destination == Destination::Socket) == (mode == Mode::WebSocket)
             && match destination {
-                Destination::None | Destination::Own => true,
+                Destination::None | Destination::Serves => true,
                 Destination::Events => wants == Wants::Pieces,
                 _ => wants == Wants::Whole,
             };
@@ -146,7 +151,9 @@ impl Asking {
                 guards: Vec::new(),
                 headers: Vec::new(),
                 body: bytes.map(|_| Vec::new()),
-                own: None,
+                kept: None,
+                serves: None,
+                databases: None,
                 wants,
             },
             guards,
@@ -204,10 +211,20 @@ impl Asking {
     }
 
     pub fn whole(mut self) -> Result<Asked, Broken> {
-        if self.asked.destination == Destination::Own {
-            let own = Own::of(&self.asked.body.take().unwrap_or_default());
-            let own = own.map_err(|_| Broken::Request(self.asked.request))?;
-            self.asked.own = Some(own);
+        if self.asked.destination == Destination::Kept {
+            let does = Does::of(&self.asked.body.take().unwrap_or_default());
+            let does = does.map_err(|_| Broken::Request(self.asked.request))?;
+            self.asked.kept = Some(does);
+        }
+        if self.asked.destination == Destination::Databases {
+            let does = databases::Does::of(&self.asked.body.take().unwrap_or_default());
+            let does = does.map_err(|_| Broken::Request(self.asked.request))?;
+            self.asked.databases = Some(does);
+        }
+        if self.asked.destination == Destination::Serves {
+            let does = Serves::of(&self.asked.body.take().unwrap_or_default());
+            let does = does.map_err(|_| Broken::Request(self.asked.request))?;
+            self.asked.serves = Some(does);
         }
         Ok(self.asked)
     }

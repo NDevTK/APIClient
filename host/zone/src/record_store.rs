@@ -13,13 +13,10 @@ use apiclient_view::surface::{
     RowKey, SentHere,
 };
 
-use crate::egress_url::origin_serialization;
 use crate::groups::{self, Groups, Moved};
 use crate::json_fields::{self, Way};
 use crate::observed::{self, Endpoint, Exchange, Kept};
 use crate::splits::{self, Splits};
-use crate::template;
-use url::Url;
 
 #[derive(Debug)]
 pub struct RecordStore {
@@ -248,23 +245,6 @@ impl RecordStore {
         let mut methods = methods.into_iter();
         here.method = methods.next().filter(|_| methods.next().is_none()).cloned();
         here
-    }
-
-    /// The endpoints that take requests to this address: see `Groups::at`.
-    pub fn endpoints_at(&self, method: &str, address: &str) -> Vec<GroupKey> {
-        let Some(url) = Url::parse(address, None) else {
-            return Vec::new();
-        };
-        let path = url.path();
-        let (template, mut values) = template::of(path.strip_prefix('/').unwrap_or(path), false);
-        let mut key = GroupKey {
-            origin: origin_serialization(&url),
-            method: method.to_owned(),
-            template,
-            operation: None,
-        };
-        self.splits.apply(&mut key, &mut values);
-        self.groups.at(&key)
     }
 
     /// See `Groups::list_of`.
@@ -676,10 +656,6 @@ mod tests {
         const LOADS: Asks = (&[("action", '=', "load"), ("id", '~', "7")], OWN);
         const DELETES: Asks = (&[("action", '=', "delete"), ("id", '~', "8")], THEIRS);
         assert_eq!(reachable(&[LOADS, DELETES]), [false, true]);
-        // A boolean is a constant of the code too.
-        const TRIES: Asks = (&[("dryRun", '~', "true")], OWN);
-        const DOES: Asks = (&[("dryRun", '~', "false")], THEIRS);
-        assert_eq!(reachable(&[TRIES, DOES]), [false, true]);
         // What they write themselves is theirs as well, where the page by itself has a word of its own.
         const ANY: Asks = (&[("action", '<', "a"), ("id", '~', "8")], THEIRS);
         assert_eq!(reachable(&[LOADS, ANY]), [false, true]);

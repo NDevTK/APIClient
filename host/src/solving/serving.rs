@@ -69,7 +69,6 @@ impl Solving {
             length: 0,
             is_anew: false,
             is_for_own_site: false,
-            is_unstored: false,
             reached: Reached::default(),
         });
         let begun = page.and_then(|page| {

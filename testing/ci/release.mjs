@@ -29,9 +29,6 @@ export function builds() {
   return asset ? JSON.parse(gh('api', '-H', 'Accept: application/octet-stream', `repos/${REPO}/releases/assets/${asset.id}`)) : {};
 }
 
-/* Whether main has a revision from before another: two runs end in any order, and a person is not to have the older of the two. */
-const isBefore = (one, other) => one !== other && JSON.parse(gh('api', `repos/${REPO}/compare/${other}...${one}`)).status === 'behind';
-
 /* Whether the programs of two revisions are made of the same files. */
 const isSame = (one, other) => {
   try { execFileSync('git', ['diff', '--quiet', one, other, '--', ':!docs', ':!testing', ':!tools', ':!.github', ':!*.md'], { stdio: 'ignore' }); return true; } catch { return false; }
@@ -63,9 +60,9 @@ function forgets(day) {
 function publish(sha, tag, dir) {
   const all = builds(), last = releases(), files = [], out = mkdtempSync(join(tmpdir(), 'release-'));
   for (const [system] of Object.entries(SYSTEMS)) {
-    const file = readdirSync(dir).find((name) => name.startsWith(`apiclient-${system}.`)), isLate = file && all[system] && isBefore(sha, all[system].revision);
-    if (!file || isLate) {
-      console.log(`${system}: ${isLate ? 'a newer one is there' : 'no package that opened'}${all[system] ? `, so that of ${all[system].revision} stays` : ''}`);
+    const file = readdirSync(dir).find((name) => name.startsWith(`apiclient-${system}.`));
+    if (!file) {
+      console.log(`${system}: no package that opened${all[system] ? `, so that of ${all[system].revision} stays` : ''}`);
       if (all[system]) gh('release', 'download', last[0].tag_name, '-R', REPO, '--dir', out, '--pattern', all[system].file);
       continue;
     }
@@ -75,7 +72,6 @@ function publish(sha, tag, dir) {
     copyFileSync(join(dir, file), join(out, file));
     files.push(file);
   }
-  if (!files.length && Object.values(all).some((of) => isBefore(sha, of.revision))) return console.log('newer ones are there: no release is made');
   if (!files.length) { console.error('no package to put there'); process.exit(1); }
   const notes = join(tmpdir(), 'notes.md'), day = new Date().toISOString().slice(0, 10);
   writeFileSync(join(out, 'builds.json'), JSON.stringify(all, null, 1)); writeFileSync(notes, said(all));

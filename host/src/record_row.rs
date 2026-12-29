@@ -95,8 +95,6 @@ pub fn marked(mark: &Mark) -> String {
     }
 }
 
-pub const COOKIES: &str = "with cookies";
-
 /// Whether `a` spends the person's session, in a few words.
 fn says(a: &ApiRow) -> Vec<String> {
     let mut said = Vec::new();
@@ -104,7 +102,7 @@ fn says(a: &ApiRow) -> Vec<String> {
         .iter()
         .any(|c| c.as_deref() == Some("include"))
     {
-        said.push(COOKIES.to_owned());
+        said.push("with cookies".to_owned());
     }
     said
 }
@@ -154,7 +152,7 @@ fn page_sent(sent: &[&ObservedRow]) -> (Vec<String>, Mark) {
     let requests = || sent.iter().flat_map(|o| &o.requests);
     let answers = requests().filter_map(answer).collect::<BTreeSet<String>>();
     if requests().any(|r| !r.cookies.is_empty()) {
-        said.push(COOKIES.to_owned());
+        said.push("with cookies".to_owned());
     }
     let mark = match answers.is_empty() {
         true => Mark::Held,
@@ -464,19 +462,24 @@ pub fn endpoint(
         let (said, mark) = page_sent(&sent.iter().map(|(_, o)| *o).collect::<Vec<_>>());
         (said, Some(mark))
     };
-    let mut requests: Vec<(&ObservedRequest, bool)> = Vec::new();
+    let reach = row_parts::reach(&records.iter().map(|(_, a)| *a).collect::<Vec<_>>());
     for (key, o) in &sent {
         for (r, leaves) in o.requests.iter().zip(&leaves[key]) {
-            let text = RequestText::observed(&o.key.method, r);
-            requests.push((r, read.insert(as_read(&text, leaves, &[]))));
+            read.insert(as_read(
+                &RequestText::observed(&o.key.method, r),
+                leaves,
+                &[],
+            ));
         }
     }
     if read.len() > 1 {
-        said.push(counted(read.len() as u64, "form"));
+        said.push(format!("{} requests", read.len()));
     }
-    let own: Vec<&ApiRow> = records.iter().map(|(_, a)| *a).collect();
-    let reach = row_parts::reach(&own);
-    let fields = row_parts::endpoint(g, &own, &requests);
+    let (fields, others) = {
+        let records: Vec<&ApiRow> = records.iter().map(|(_, a)| *a).collect();
+        let sent: Vec<&ObservedRow> = sent.iter().map(|(_, o)| *o).collect();
+        row_parts::endpoint(g, &records, &sent)
+    };
     let keys = sent.iter().map(|(key, _)| key);
     let members: Vec<RowKey> = keys
         .chain(records.iter().map(|(key, _)| key))
@@ -488,6 +491,9 @@ pub fn endpoint(
     let mut values = values(&g.key.template, &requests);
     values.iter_mut().for_each(|of| of.settles(done));
     let fields = row_parts::with_values(fields, &values);
+    if others > 0 {
+        said.push(format!("other fields in {others} more"));
+    }
 
     let main = called(&best.view.main, g.key.operation.as_ref());
     let mut words: Vec<String> = rows.iter().map(|r| r.text.clone()).collect();

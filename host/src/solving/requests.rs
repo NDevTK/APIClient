@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use apiclient_messages::caches::{Head, Header as Kept, Kind};
-use apiclient_messages::own::Own;
 use apiclient_messages::service_workers;
 use apiclient_messages::streams::{Ends, Wants};
 use apiclient_messages::timing::Load;
@@ -390,7 +389,11 @@ pub fn destination(of: &Destination) -> fetch_metadata::Destination {
         Destination::Audio => To::Audio,
         Destination::Video => To::Video,
         Destination::ServiceWorker => To::ServiceWorker,
-        Destination::Socket | Destination::Events | Destination::Own => To::None,
+        Destination::Socket
+        | Destination::Events
+        | Destination::Kept
+        | Destination::Serves
+        | Destination::Databases => To::None,
     }
 }
 
@@ -500,12 +503,7 @@ pub fn kept_head(asked: &Asked, outcome: &Outcome) -> Option<Head> {
         Outcome::Response(of) => (of, Kind::Basic),
         _ => return None,
     };
-    let is_ahead = matches!(
-        asked.own,
-        Some(Own::Workers {
-            does: service_workers::Does::Ahead { .. }
-        })
-    );
+    let is_ahead = matches!(asked.serves, Some(service_workers::Does::Ahead { .. }));
     if asked.destination != Destination::None && !is_ahead {
         return None;
     }
@@ -733,7 +731,9 @@ pub mod tests {
             guards: Vec::new(),
             headers: vec![("X-A".to_owned(), b"1".to_vec())],
             body: Some(b"{}".to_vec()),
-            own: None,
+            kept: None,
+            serves: None,
+            databases: None,
             wants: Wants::Whole,
         }
     }

@@ -44,7 +44,6 @@ mod drag;
 pub mod editing;
 pub mod element;
 pub mod encoding;
-pub mod estimate;
 pub mod event;
 pub mod event_source;
 pub mod event_timing;
@@ -180,8 +179,7 @@ mod typing;
 pub mod uncalled;
 pub mod unload;
 pub mod url;
-pub mod url_pattern;
-mod url_record;
+pub mod url_record;
 pub mod validity;
 pub mod view;
 pub mod visibility;
@@ -299,9 +297,6 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<indexed_db::Request>(),
     Kind::of::<indexed_db::Cursor>(),
     Kind::of::<indexed_db::StoreHandle>(),
-    Kind::of::<locks::Queue>(),
-    Kind::of::<locks::Request>(),
-    Kind::of::<url_pattern::Pattern>(),
 ];
 
 /// Web IDL §3.3.11 [LegacyWindowAlias], of what is built, and Chrome 159's own alias.
@@ -753,7 +748,6 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::TreeWalker, &[traversal::WALKER]),
     (Home::UIEvent, &[event::NEW_ONE, event::UI]),
     (Home::URL, &[url::URL, blob::URL]),
-    (Home::URLPattern, &[url_pattern::PATTERNS]),
     (Home::URLSearchParams, &[search_params::PARAMS]),
         (Home::UserActivation, &[browser::ACTIVATION]),
     (Home::ValidityState, &[validity::STATE]),

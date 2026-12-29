@@ -253,7 +253,6 @@ impl OwnPage {
             length: self.of.document.len() as u64,
             is_anew: false,
             is_for_own_site: false,
-            is_unstored: false,
             reached: Reached::default(),
         }
     }
