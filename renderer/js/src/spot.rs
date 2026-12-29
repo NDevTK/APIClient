@@ -290,11 +290,11 @@ fn place_of(mem: &Mem, object: Ref<Object>) -> Ref<Spot> {
     place.expect("an object of JSON has its place")
 }
 
-/// What `further` does at most, where so many members are known: each name that is an unknown is told from all others, and one more is.
+/// What `further` does at most, where so many members are known: each name is told from all others.
 pub fn price_of_further(mem: &Mem, object: Ref<Object>, known: usize) -> u64 {
     let of = mem.get(place_of(mem, object));
     let names = known as u64 + u64::from(of.length) + u64::from(of.lacks.len() / 2);
-    names * (1 + u64::from(of.length))
+    names * names
 }
 
 /// Has the path say that an object of the text has no member but those that are `known`, or how many more: the name of each is an unknown
