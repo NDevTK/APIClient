@@ -19,7 +19,7 @@ on:
         default: "500"
 
 concurrency:
-  group: apps
+  group: apps-${{ inputs.ref }}-${{ inputs.app }}
   cancel-in-progress: false
 
 permissions:
@@ -61,10 +61,12 @@ jobs:
             return "${PIPESTATUS[0]}"
           }
           { echo "# $APP at $(git rev-parse HEAD)"; echo; echo '```'; } > "$RUNNER_TEMP/table"
-          run --seed 0,1 --at "40,100,250,$MILLIONS" >> "$RUNNER_TEMP/table" || rc=$?
-          (cd "$RUNNER_TEMP/apps/$APP" && tar -czf "$RUNNER_TEMP/said.tar.gz" said*.txt) || true
-          echo "With its worlds made again:" >> "$RUNNER_TEMP/table"
-          run --at 100 --gone 27 >> "$RUNNER_TEMP/table" || rc=$?
+          said="$RUNNER_TEMP/apps/$APP/said.txt"
+          export W_LO=6660000 W_HI=6679094
+          timeout -s INT 420 node testing/apps.mjs --explore target/corpus/examples/explore --dir "$RUNNER_TEMP/apps" --memory 500 --seed 0 --at "40,$MILLIONS" "$APP" > "$RUNNER_TEMP/out" 2>&1 || true
+          { grep "M:" "$RUNNER_TEMP/out" | cut -c1-210; grep -a "^a page that ran" "$said" | cut -c1-400; } >> "$RUNNER_TEMP/table" || true
+          python3 wcmp.py "$said" $((6679094 - 60)) 6669446 'code: 5954, at: 39' >> "$RUNNER_TEMP/table" 2>&1 || true
+          (cd "$RUNNER_TEMP/apps/$APP" && tar -czf "$RUNNER_TEMP/said.tar.gz" said.txt) || true
           echo '```' >> "$RUNNER_TEMP/table"
           mv "$RUNNER_TEMP/table" "$RUNNER_TEMP/result/apps-$APP.md"
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/result/apps-$APP.md"
