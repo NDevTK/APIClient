@@ -38,6 +38,8 @@ const ENDS: u32 = 3;
 /// `kCommitInterval` of Chromium's sqlite_persistent_cookie_store.cc.
 const SEALS: Duration = Duration::from_secs(1);
 const WRITES: Duration = Duration::from_secs(30);
+/// How many are set before they are sealed at once.
+const UNSEALED: usize = 1024;
 
 /// What a request carries.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -588,6 +590,10 @@ impl CookieStore {
             debug_assert_eq!(sent, Ok(None), "a cookie that is set has no answer");
         }
         self.unsealed.push(question);
+        // A page that sets one after the other waits for the process here, and not this one's memory.
+        if self.unsealed.len() >= UNSEALED {
+            self.seals();
+        }
     }
 
     /// Those of a site go, or all, from the file too before this is over. Where they do not, `troubles` says it.

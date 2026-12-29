@@ -89,7 +89,6 @@ dependencies = [
  "apiclient-view",
  "apiclient-window",
  "apiclient-zone",
- "cookie_jar",
  "crypto",
  "csp",
  "fetch_metadata",
