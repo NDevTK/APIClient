@@ -506,6 +506,7 @@ pub struct Thread {
     pub listens: Vec<Name>,
     /// The curves of easing functions by their texts.
     pub curves: HashMap<Text, Curve, Seeded>,
+    pub addresses: crate::address::Addresses,
     pub html: Html,
     /// What the sounds of a page are made with.
     pub audio: crate::audio::Made,
@@ -557,6 +558,7 @@ pub fn lets_go(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     (of.sheets, of.canvases) = (sheets::Read::default(), canvas::Canvases::default());
     (of.policies, of.looks) = (RefCell::default(), Default::default());
     of.sized.clear();
+    of.addresses.clear();
     crate::animation::keyframes::lets_go();
     interpreter.lets_go();
 }
@@ -1861,6 +1863,7 @@ pub fn tables(is_asked: bool) -> Tables {
             missed: Vec::new(),
             listens: Vec::new(),
             curves: HashMap::default(),
+            addresses: HashMap::default(),
             notes: false,
             has_person: false,
             has_frame: false,
