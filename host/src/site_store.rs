@@ -13,6 +13,7 @@ use apiclient_messages::caches::{Does, Done, Head};
 use apiclient_messages::databases::{Commit, Listed as InDatabases, Units};
 use apiclient_sandbox::os_crypt::StoreKey;
 use apiclient_sandbox::pump::Waker;
+use apiclient_seal::Lock;
 
 use crate::databases::Came;
 use disk::Disk;
@@ -62,6 +63,8 @@ enum Ask {
     /// The person takes away all that the keys have of which this is true.
     Removes(Box<dyn Fn(&str) -> bool + Send>),
     Lists(Sender<Lists>),
+    /// See `Disk::locks`.
+    Locks(String, Lock),
     /// All goes, also what did not open, and what comes is by this key, or is not kept.
     Begins(Option<StoreKey>),
 }
@@ -99,6 +102,7 @@ impl SiteStore {
             while let Some(ask) = next(&asked, &mut disk) {
                 match ask {
                     Ask::Removes(is_its) => disk.removes(is_its),
+                    Ask::Locks(site, lock) => disk.locks(&site, lock),
                     Ask::Begins(key) => disk.begins_anew(key),
                     Ask::Lists(to) => {
                         // Nobody may look at it any more.
@@ -184,6 +188,11 @@ impl SiteStore {
     /// All goes that the keys have of which this is true, once what was asked before is done.
     pub fn removes(&self, is_its: impl Fn(&str) -> bool + Send + 'static) {
         self.says(Ask::Removes(Box::new(is_its)));
+    }
+
+    /// The lock of a site stands so, once what was asked before is done.
+    pub fn locks(&self, site: &str, lock: Lock) {
+        self.says(Ask::Locks(site.to_owned(), lock));
     }
 
     /// All goes, also what did not open, once what was asked before is done.

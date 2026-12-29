@@ -59,6 +59,7 @@ use crate::grant_store::GrantStore;
 use crate::history_store;
 use crate::isolation::{Isolation, Stopped, Travels, Way};
 use crate::opener_policy::{self, SentOn};
+use crate::protected_sites::ProtectedSites;
 use crate::site::{self, Site};
 use apiclient_cookies::{Carried, CookieStore};
 use apiclient_messages::cookies::{Partition, Place, Sent, Source};
@@ -1203,6 +1204,7 @@ pub struct ZoneFetch {
     pub isolation: Isolation,
     /// The hosts that are asked by `https:` alone.
     pub strict: StrictTransport,
+    pub protected: ProtectedSites,
     cache: HttpCache,
     /// Fetch §4.9 CORS-preflight cache, the observed world's.
     preflights: PreflightCache,
@@ -1263,6 +1265,7 @@ impl ZoneFetch {
             cookies,
             isolation: Isolation::none(),
             strict: StrictTransport::none(),
+            protected: ProtectedSites::none(),
             opaque: 0,
             cache: HttpCache::new(platform::machine_memory()),
             preflights: PreflightCache::new(),
@@ -1682,6 +1685,29 @@ impl ZoneFetch {
     /// The refused request the zone numbered `seq`.
     pub fn refused(&self, seq: u64) -> &RefusedRequest {
         &self.refused[usize::try_from(seq).expect("a refusal's number indexes the zone's list")]
+    }
+
+    /// Nothing stays here of what the site of this host was asked and answered, by its own pages or by others.
+    ///
+    /// Residual. Not covered: a request of another site's page that was refused, whose words name an address of this one. The next diff builds: rows
+    /// that lie by whose page asked. Absence shows as: an address of a locked site in the list of what the solver did not send.
+    pub fn forgets_site(&mut self, host: &str) {
+        let is_at = |address: &str| site::is_at(address, host);
+        self.cache.forgets(is_at);
+        self.record.forgets(|act| is_at(&act.request.url));
+        self.preflights = PreflightCache::new();
+        let is_its = |(_, of): &(usize, &RefusedRequest)| is_at(&of.url);
+        let its: BTreeSet<usize> = { self.refused.iter().enumerate() }
+            .filter(is_its)
+            .map(|(at, _)| at)
+            .collect();
+        self.refused_at.retain(|(_, address), _| !is_at(address));
+        self.refused_order.retain(|_, at| !its.contains(at));
+        for at in its {
+            let of = &mut self.refused[at];
+            of.url = format!("{}/", of.origin);
+            of.witnesses.clear();
+        }
     }
 
     /// The refused requests changed after `revision`, oldest change first, each by the zone's order of its first
@@ -2767,6 +2793,23 @@ impl ZoneFetch {
                 Destination::Document => Stop::Walled(Box::new(of)),
                 _ => Stop::NetworkError {
                     why: "another site asks, and the person isolated this one".to_owned(),
+                },
+            });
+        }
+        if site::host(&current).is_some_and(|host| self.protected.is_locked(host)) {
+            eprintln!(
+                "[host] @LOCKED {}",
+                json_object!("for": f.r.destination.name())
+            );
+            return Err(match f.r.destination {
+                Destination::Document => Stop::Walled(Box::new(Stopped {
+                    by: Site::NOBODY,
+                    to: current,
+                    is_locked: true,
+                })),
+                _ => Stop::NetworkError {
+                    why: "the site is behind the person's password, and nobody opened it"
+                        .to_owned(),
                 },
             });
         }
@@ -4085,7 +4128,7 @@ pub(crate) mod tests {
         #[rustfmt::skip]
         let ZoneFetch {
             fetches, at_workers, early, by_key, behind_send, sends, finished, challenges,
-            policy: _, opaque: _, grants: _, cookies: _, isolation: _, strict: _, cache: _, preflights: _, cleared: _, record: _, passive: _,
+            policy: _, opaque: _, grants: _, cookies: _, isolation: _, strict: _, protected: _, cache: _, preflights: _, cleared: _, record: _, passive: _,
             refused: _, refused_at: _, refused_order: _, refused_revision: _, next: _, worker_streams: _, worker_news: _, writing: _,
             early_next: _, leaves: _, handshakes: _, sockets: _, server_auth: _, asks_person: _, challenged: _,
         } = &mut z;

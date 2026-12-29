@@ -10,16 +10,19 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use apiclient_messages::caches::{Cache, Change, Does, Done, Entry, Head, Kind, New, Of};
 use apiclient_messages::databases;
-use apiclient_messages::sealed::{Entry as Lock, OPEN, Shelf, Shelves};
+use apiclient_messages::sealed::{Entry as Sealed, OPEN, Shelf, Shelves};
 use apiclient_messages::{Bytes, Field, List, Piece, Str};
 use apiclient_net_stack::json_object;
 use apiclient_sandbox::os_crypt::StoreKey;
 use apiclient_sandbox::platform::{self, replaces};
-use apiclient_seal::{Place, Records, SiteKey, by_either, opened, puts, text_of, value_of, whole};
+use apiclient_seal::{
+    Lock, Locks, Place, Records, SiteKey, by_either, opened, puts, text_of, value_of, whole,
+};
 
 use super::databases::{self as site_databases, Databases, Files};
 use super::{Asks, Kept, Listed};
 use crate::databases::Came;
+use crate::site_data_page;
 use crate::solving::random;
 
 const SITES: &str = "Sites";
@@ -41,6 +44,7 @@ pub struct Disk {
     room: fn(&Path) -> std::io::Result<(u64, u64)>,
     /// Whether `Sites` says something else than `sites`.
     is_behind: bool,
+    locks: Locks,
 }
 
 struct Site {
@@ -50,7 +54,7 @@ struct Site {
     used: u64,
     bytes: u64,
     /// The storage key with the key of the directory as `Sites` has them, and that one where it is behind no lock.
-    entry: Lock,
+    entry: Sealed,
     key: Option<SiteKey>,
     /// None until something is asked of it in this session.
     caches: Option<Caches>,
@@ -124,6 +128,7 @@ impl Disk {
             sites: BTreeMap::new(),
             room,
             is_behind: false,
+            locks: Locks::new(|key, site| site_data_page::is_of(key, Some(site))),
         };
         match disk.key.as_ref().map(|key| disk.shelves(key)) {
             Some(Some((all, is_old))) => {
@@ -230,6 +235,28 @@ impl Disk {
         }
     }
 
+    /// The lock of a site stands so from now on, on the disk too behind this.
+    pub fn locks(&mut self, site: &str, lock: Lock) {
+        let is_closed = matches!(lock, Lock::Closes);
+        self.locks.stands(site, lock);
+        for (key, of) in &mut self.sites {
+            if !self.locks.is_of(key, site) {
+                continue;
+            }
+            if is_closed {
+                (of.key, of.caches) = (None, None);
+                of.databases = Databases::default();
+            } else if of.key.is_none() {
+                of.key = self.locks.opens(&of.entry);
+            }
+            if let Some(own) = &of.key {
+                of.entry = own.entry(key, self.locks.by(key));
+                self.is_behind = true;
+            }
+        }
+        self.settles();
+    }
+
     fn loses(&mut self, key: &str) {
         if let Some(of) = self.sites.remove(key) {
             let _ = std::fs::remove_dir_all(self.dir.join(of.number.to_string()));
@@ -310,7 +337,7 @@ impl Disk {
     /// Has a place for a key that keeps nothing yet. False where none is to be kept: there is no key to seal by, or what it keeps is behind a lock.
     fn adds(&mut self, key: &str) -> std::io::Result<bool> {
         let own = SiteKey::drawn();
-        let entry = own.entry(key);
+        let entry = own.entry(key, self.locks.by(key));
         // No server has an address so long that an entry has none.
         if self.key.is_none() || self.sites.contains_key(key) || entry.site.is_none() {
             return Ok(false);
@@ -567,7 +594,7 @@ impl Disk {
 
 /// A shelf of `Sites`, by its storage key.
 fn site(of: &Shelf) -> Option<(String, Site)> {
-    let key = SiteKey::of(&of.entry);
+    let key = SiteKey::of(&of.entry, None);
     // One that is open has its key.
     (key.is_some() || of.entry.lock != OPEN).then_some(())?;
     let site = Site {
