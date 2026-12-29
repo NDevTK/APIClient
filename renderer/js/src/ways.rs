@@ -23,7 +23,17 @@ pub struct Way {
     pub above: [(Ref<Object>, ShapeId); 2],
 }
 
-pub struct Ways(Box<[Option<Way>]>);
+/// How a value of the name is written: into a cell that is there and may be written, or into a new one, by which the object gets another shape.
+#[derive(Clone, Copy)]
+pub struct Write {
+    name: Name,
+    shape: ShapeId,
+    class: Class,
+    pub cell: u32,
+    pub becomes: ShapeId,
+}
+
+pub struct Ways(Box<[Option<Way>]>, Box<[Option<Write>]>);
 
 fn place(name: Name, shape: ShapeId) -> usize {
     let mixed = (name.0 ^ shape.0.rotate_left(16)).wrapping_mul(0x9E37_79B9);
@@ -32,7 +42,29 @@ fn place(name: Name, shape: ShapeId) -> usize {
 
 impl Ways {
     pub fn new() -> Ways {
-        Ways(vec![None; COUNT].into())
+        Ways(vec![None; COUNT].into(), vec![None; COUNT].into())
+    }
+
+    /// How the object is written, if that is known. Whether it takes a new key is asked of it.
+    #[inline]
+    pub fn find_write(&self, object: &Object, name: Name) -> Option<Write> {
+        let write = self.1[place(name, object.shape())]?;
+        let is_it = write.name == name && write.shape == object.shape();
+        (is_it && write.class == object.class()).then_some(write)
+    }
+
+    /// Notes that a value of the name was written into this cell of an object, which had the shape `shape` before.
+    pub fn note_write(&mut self, object: &Object, (name, shape): (Name, ShapeId), cell: u32) {
+        let class = object.class();
+        if !class.is_exotic() {
+            self.1[place(name, shape)] = Some(Write {
+                name,
+                shape,
+                class,
+                cell,
+                becomes: object.shape(),
+            });
+        }
     }
 
     /// The way that `find` went last for the name from an object of this shape, where it leads to a value.

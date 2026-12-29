@@ -556,32 +556,73 @@ impl<'s> Interpreter<'s> {
         site: usize,
     ) -> Put {
         let shape = mem.get(r).shape();
-        let put = self.put(mem, r, Key::Name(name), value, Value::object(r));
-        let object = mem.get(r);
-        let now = object.shape();
-        if !matches!(put, Put::Done)
-            || shape == DICTIONARY
-            || now == DICTIONARY
-            || object.is(Class::TypedArray)
-            || name == Name::PROTO
-        {
-            return put;
+        let put = self.put_name(mem, r, name, value);
+        if let Some(cell) = self.writes(mem.get(r), (name, shape), &put) {
+            let now = mem.get(r).shape();
+            let how = if now == shape { How::Own } else { How::Added };
+            self.seen[site] = Seen {
+                shape,
+                how,
+                cell,
+                first_shape: now,
+                ..UNSEEN
+            };
         }
-        let Some((cell, attributes)) = self.store.find(now, name) else {
-            return put;
-        };
-        if attributes & WRITABLE == 0 || attributes & crate::store::ACCESSOR != 0 {
-            return put;
-        }
-        let how = if now == shape { How::Own } else { How::Added };
-        self.seen[site] = Seen {
-            shape,
-            how,
-            cell,
-            first_shape: now,
-            ..UNSEEN
-        };
         put
+    }
+
+    /// The cell that a value of the name went into, where another object of the shape that this one had is written the same way.
+    fn writes(&self, object: &Object, (name, shape): (Name, ShapeId), put: &Put) -> Option<u32> {
+        let is_said = matches!(put, Put::Done)
+            && shape != DICTIONARY
+            && object.shape() != DICTIONARY
+            && !object.is(Class::TypedArray)
+            && name != Name::PROTO;
+        let found = is_said.then(|| self.store.find(object.shape(), name))?;
+        let (cell, attributes) = found?;
+        (attributes & (WRITABLE | ACCESSOR) == WRITABLE).then_some(cell)
+    }
+
+    /// `put` of a name into the object that is the receiver, by the way that another of its shape was written if there is one.
+    pub fn put_name(&mut self, mem: &mut Mem, r: Ref<Object>, name: Name, value: Value) -> Put {
+        let object = mem.get(r);
+        let shape = object.shape();
+        if let Some(write) = self.ways.find_write(object, name)
+            && (write.becomes == shape || takes_key(mem, r))
+        {
+            Interpreter::write_cell(mem, r, (write.cell, write.becomes), value);
+            return Put::Done;
+        }
+        let put = self.put(mem, r, Key::Name(name), value, Value::object(r));
+        if let Some(cell) = self.writes(mem.get(r), (name, shape), &put) {
+            self.ways.note_write(mem.get(r), (name, shape), cell);
+        }
+        put
+    }
+
+    /// Puts a value into a cell of the object, which has this shape from then on. Whether the value lies in the object itself.
+    #[inline(always)]
+    fn write_cell(
+        mem: &mut Mem,
+        r: Ref<Object>,
+        (index, shape): (u32, ShapeId),
+        value: Value,
+    ) -> bool {
+        let object = mem.edit(r);
+        let is_near = match object.near_mut(index) {
+            Some(cell) => {
+                *cell = value;
+                true
+            }
+            None => false,
+        };
+        if object.shape() != shape {
+            object.reshape(shape);
+        }
+        if !is_near {
+            Object::set_far(mem, r, index, value);
+        }
+        is_near
     }
 
     /// An Error of the realm with `text` as its message: ECMAScript §20.5.6 NativeError Object Structure.
@@ -1659,19 +1700,12 @@ impl<'s> Interpreter<'s> {
                         if mem.get(r).shape() == seen.shape
                             && (seen.how == How::Own || takes_key(mem, r))
                         {
-                            let object = mem.edit(r);
-                            let is_near = match object.near_mut(seen.cell) {
-                                Some(cell) => {
-                                    *cell = value;
-                                    true
-                                }
-                                None => false,
+                            let becomes = match seen.how {
+                                How::Added => seen.first_shape,
+                                _ => seen.shape,
                             };
-                            if seen.how == How::Added {
-                                object.reshape(seen.first_shape);
-                            }
-                            if !is_near {
-                                Object::set_far(mem, r, seen.cell, value);
+                            let to = (seen.cell, becomes);
+                            if !Interpreter::write_cell(mem, r, to, value) {
                                 made!();
                             }
                             continue;
