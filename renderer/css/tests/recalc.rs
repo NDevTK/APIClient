@@ -29,7 +29,7 @@ use std::sync::Arc;
 use std::task::Poll;
 
 /// What a rule asks, each with a declaration that nothing else has.
-const SELECTORS: [&str; 96] = [
+const SELECTORS: [&str; 106] = [
     ".a:has(.b) .c",
     ".b:has(> .c) + *",
     "p:is(:where(.a):has(.c) *)",
@@ -126,13 +126,25 @@ const SELECTORS: [&str; 96] = [
     ".b:has(~ fieldset .b) ~ *",
     ":has(~ .c) + * > *",
     "p:has(+ ul .c) ~ fieldset",
+    ":hover",
+    ".a:hover",
+    ".b:hover > .c",
+    "p:not(:hover) + *",
+    ":hover ~ .b span",
+    "div:hover::before",
+    ".b:is(:hover, .a) .c",
+    "li:hover:first-child *",
+    "div:has(li:hover) .b",
+    "p:has(+ :hover)",
 ];
 
-/// One of so many of the rules, so that one does not hide that another was not asked again.
-fn sheet(random: &mut Random, of: usize) -> String {
+/// One of so many of the rules, so that one does not hide that another was not asked again. `goes_up`: also those by which one goes by what is
+/// in it or beside it.
+fn sheet(random: &mut Random, of: usize, goes_up: bool) -> String {
     let mut css = String::new();
     for (i, selector) in SELECTORS.iter().enumerate() {
-        if random.below(of) != 0 {
+        let is_up = selector.contains(":has") || selector.contains(" of ");
+        if random.below(of) != 0 || is_up && !goes_up {
             continue;
         }
         // Some go on to what is in the element, some do not.
@@ -193,7 +205,8 @@ fn is_same(one: &Style, other: &Style) -> bool {
 fn styles_follow_changes() {
     for seed in 1..=40 {
         let mut random = Random::new(seed);
-        let css = sheet(&mut random, 3);
+        let goes_up = seed % 3 != 0;
+        let css = sheet(&mut random, 3, goes_up);
         let mut page = Page::parse(&change::html());
         let used = |origin, sheet| Used::whole(origin, sheet, None);
         let read = |page: &Page, css: &str| {
@@ -222,18 +235,27 @@ fn styles_follow_changes() {
             let nodes = Changes::told(&page.world.mem, page.document, seen);
             seen = Changes::count(&page.world.mem, page.document);
             let asks = rules.asks(page.store.name("style"));
-            let nodes = nodes.into_iter();
-            let (own, others): (Vec<_>, Vec<_>) =
-                nodes.partition(|(_, what)| *what == Change::Style && !asks);
-            resolver.changed(others.into_iter().map(|(r, _)| r));
-            resolver.restyled(own.into_iter().map(|(r, _)| r));
+            let all = |is: &dyn Fn(Change) -> bool| -> Vec<Ref<Node>> {
+                let all = nodes.iter().filter(|(_, what)| is(*what));
+                all.map(|(r, _)| *r).collect()
+            };
+            let (own, over) = (
+                all(&|of| of == Change::Style),
+                all(&|of| of == Change::Pointed),
+            );
+            resolver.changed(all(&|of| matches!(of, Change::State | Change::Tree)));
+            match asks {
+                true => resolver.changed(own),
+                false => resolver.restyled(own),
+            }
+            resolver.pointed((&page.store, &page.world.mem), &rules, page.document, over);
             // A sheet comes, goes, or takes the place of another, be it before one that is there.
             if random.below(5) == 0 {
                 let at = 1 + random.below(sheets.len());
                 let goes =
                     usize::from(sheets.len() > 2 && at < sheets.len() && random.below(2) == 0);
                 let new = (goes == 0 || random.below(3) == 0)
-                    .then(|| read(&page, &sheet(&mut random, 20)));
+                    .then(|| read(&page, &sheet(&mut random, 20, goes_up)));
                 sheets.splice(at..at + goes, new);
                 let machine = Machine::default();
                 let new = Arc::new(Rules::after(rules.document(), &sheets, &machine));
