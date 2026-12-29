@@ -207,5 +207,8 @@ const answers = (name, { url, res, req, text }) => {
   return text('text/html', 'server ' + req.url, { ...kept, 'x-says': '1' });
 };
 const headers = ['sec-fetch-dest', 'sec-fetch-mode', 'sec-fetch-site', 'sec-fetch-user', 'referer', 'origin', 'cookie', 'accept', 'cache-control', 'service-worker', 'service-worker-navigation-preload', 'x-own', 'upgrade-insecure-requests'];
-const { rows } = await pagesBeside(args, { name: 'service-workers', first: 'a', last: ORDER.at(-1), headers, answers }, 60);
+/* A preload is given up as its worker answers by itself. Where no connection stood by then it does not leave: of 200 the server had 196 of Chrome 159's
+   and 179 of this browser's, whose zone makes the connections in a process of its own. */
+const races = (of) => of.includes('/f?p=made') && /service-worker-navigation-preload=[^-]/.test(of);
+const { rows } = await pagesBeside(args, { name: 'service-workers', first: 'a', last: ORDER.at(-1), headers, answers, races }, 60);
 report(rows);
