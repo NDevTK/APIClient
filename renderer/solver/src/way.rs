@@ -11,6 +11,7 @@ use crate::step;
 use crate::table::Table;
 use crate::trail::Trail;
 use renderer_base::{Text, decode, json};
+use renderer_heap::Root;
 use renderer_js::store::{Name, Store};
 use renderer_page::Rest;
 use renderer_page::source::{Class, replied};
@@ -149,6 +150,8 @@ pub(crate) struct Way {
     pub makes: Makes,
     /// What `World::now` gave where it called a function that nothing had called, or 0.
     pub placed: u64,
+    /// The world as it was then, while there is memory for it.
+    pub before: Rc<RefCell<Option<Root>>>,
     /// What it took for the example's sake, unasked: see `renderer_js::assumed`.
     pub assumed: u64,
     pub requests: Requests,
@@ -589,11 +592,13 @@ impl Way {
         for of in self.sources.iter() {
             of.read.root.borrow_mut().take();
         }
+        self.before.borrow_mut().take();
     }
 
     /// The same of a side, whose path has most of its reads with others that parted from there: those behind the last that let its own go. Each side of
     /// a loop would go through all that the loop read.
     pub fn let_last_go(&self) {
+        self.before.borrow_mut().take();
         let mut last: Option<&Rc<Read>> = None;
         for of in self.sources.last_first() {
             // A value in JSON has the read of the text that it stands in.
