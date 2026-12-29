@@ -1744,6 +1744,11 @@ impl Styled {
         held(&self.resolver).has_pseudo(element, pseudo)
     }
 
+    /// Whether a rule declares the `content` of this pseudo-element of an element that has its style.
+    pub fn has_content(&self, element: Ref<Node>, pseudo: Pseudo) -> bool {
+        held(&self.resolver).has_content(&self.scopes, element, pseudo)
+    }
+
     /// The style of that, whose text is in an element that has the other style.
     pub fn letter(
         &self,
