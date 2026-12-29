@@ -94,6 +94,7 @@ use crate::process_singleton::ProcessSingleton;
 use crate::quit_watch::Rests;
 use crate::record_detail::COPY_FORMS;
 use crate::record_list::Copied;
+use crate::request_text::RequestText;
 use crate::screen::{Act, Page, Shown, TabShown};
 use crate::search_engine::SearchEngine;
 use crate::send_form;
@@ -4650,7 +4651,7 @@ impl Session {
                     "[host] @RECORD {}",
                     json_object!("url": document.url(), "identity": row.identity.to_string(), "kind": format!("{:?}", row.kind),
                                        "method": row.method.spelled(), "address": spelled(&row.address), "resolved": row.resolved.as_ref(),
-                                       "provenance": format!("{:?}", row.provenance),
+                                       "provenance": format!("{:?}", row.provenance), "asks": RequestText::new(&row).address,
                                        "endpoints": groups::endpoints(&row).iter().map(ToString::to_string).collect::<Vec<_>>())
                 );
                 let speaker = Speaker {
