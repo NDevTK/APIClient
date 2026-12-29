@@ -188,9 +188,6 @@ fn parts(store: &Store, mem: &Mem, r: Ref<Request>) -> (String, String) {
 
 /// Who asked for the file of the image, if that is an image or under way still for the same document: HTML has each ask for itself, and
 /// Chrome 159 one for all of a document, whatever fragment each names, and none for two.
-///
-/// Residual. Not covered: an image whose answer says `no-store` is another document's too. The next diff builds: an answer that states
-/// whether it may be kept. Absence shows as: one request for it, where Chrome sends one of each document.
 pub fn asked_by(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
@@ -201,8 +198,8 @@ pub fn asked_by(
     if let Some((_, first)) = listed(interpreter, mem, Of::All, file) {
         return Some(first);
     }
-    let (_, first) = listed(interpreter, mem, Of::Document, file)?;
-    (mem.get(first).answer == Value::HOLE).then_some(first)
+    let (image, first) = listed(interpreter, mem, Of::Document, file)?;
+    (image != Value::HOLE || mem.get(first).answer == Value::HOLE).then_some(first)
 }
 
 /// Who decodes the images of the page, if anyone does.
@@ -250,8 +247,15 @@ pub fn list(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, answe
     if answer == Value::NULL {
         return;
     }
+    let row = answer.as_handle::<{ tag::STATE }, Row>();
+    let is_alone = row.is_some_and(|row| ImageFile::read(mem, *mem.get(row).cells).is_alone);
+    // Of what says `no-store` Chrome 159 has each document ask for itself.
+    let of = match is_alone {
+        true => Of::Document,
+        false => Of::All,
+    };
     for address in addresses(interpreter, mem, r) {
-        note(interpreter, mem, (r, Of::All), address, answer);
+        note(interpreter, mem, (r, of), address, answer);
     }
 }
 
@@ -349,8 +353,10 @@ pub fn update(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     }
     if let Resolved::Is(address) = address::resolve(interpreter, mem, document, to.address) {
         let how = how(interpreter, mem, r);
-        let found = listed(interpreter, mem, Of::All, (address, how));
+        let found = [Of::All, Of::Document].map(|of| listed(interpreter, mem, of, (address, how)));
+        let is_there = |found: &(Value, _)| found.0 != Value::HOLE;
         // In Chrome 159 a policy judges one that is there too, which then goes the way of the others.
+        let found = found.into_iter().flatten().find(is_there);
         let found = found.map(|(size, _)| {
             let new = Request::new(interpreter, mem, address, how);
             let of = mem.edit(new);

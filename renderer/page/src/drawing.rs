@@ -186,6 +186,7 @@ impl Drawings {
             size,
             name: 0,
             bytes: file.len() as u64,
+            is_alone: false,
             sides: Some(sides(&self.store, &world, root)),
         })
     }
