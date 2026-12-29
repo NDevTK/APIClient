@@ -558,6 +558,11 @@ impl Ui {
         }
         if let Input::PointerMoved { x, y, .. } = input {
             self.pointer = (x, y);
+            let screen = self.shown.as_ref().map(|(_, screen)| screen);
+            if screen.is_some_and(|screen| screen.is_in_the_way(self.pointer)) {
+                self.lays_again();
+                self.is_other = true;
+            }
             if let Some(held) = self.dragged {
                 self.drag(held);
                 return true;
