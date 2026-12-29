@@ -115,6 +115,7 @@ use crate::web_storage::StorageAreas;
 use crate::zoom_levels::{ZoomLevels, Zooms};
 
 mod clients;
+mod databases;
 mod posts;
 mod workers;
 
@@ -473,6 +474,9 @@ pub struct Session {
     site_data: Option<SiteData>,
     listing: Option<Receiver<Lists>>,
     keeps: HashMap<u64, (solving::Owed, String)>,
+    databases: databases::All,
+    /// What the disk was asked for of these, by the numbers of `sites`.
+    on_disk: HashMap<u64, databases::OnDisk>,
     serving: workers::Serving,
     zooms: ZoomLevels,
     /// Of the splits that the record store has.
@@ -896,6 +900,8 @@ impl Session {
             site_data: None,
             listing: None,
             keeps: HashMap::new(),
+            databases: databases::All::new(),
+            on_disk: HashMap::new(),
             serving: workers::Serving::default(),
             zooms,
             visited,
@@ -3380,6 +3386,10 @@ impl Session {
                     self.asks_workers(owed, (key, document), does);
                     continue;
                 }
+                solving::Asks::Databases(does) => {
+                    self.asks_database(owed, key, does);
+                    continue;
+                }
                 solving::Asks::Script(address) => {
                     self.asks_script(owed, &address);
                     continue;
@@ -3413,6 +3423,12 @@ impl Session {
                 Answer::Kept(number, kept) => (number, kept),
                 Answer::Workers(key, bytes) => {
                     self.workers_are_known(key, bytes.as_deref());
+                    continue;
+                }
+                answer @ (Answer::Databases(number, _)
+                | Answer::Database(number, _)
+                | Answer::Committed(number, _)) => {
+                    self.disk_said(number, answer);
                     continue;
                 }
                 Answer::Reply(number, reply) => {
@@ -3896,14 +3912,16 @@ impl Session {
                 }
                 self.zone.strict.forgets(host);
                 self.local.removes(is_its.clone());
-                self.sites.removes(is_its);
+                self.sites.removes(is_its.clone());
             }
         }
+        self.databases_end(&is_its);
         self.site_data = None;
         self.listing = Some(self.sites.lists());
     }
 
-    /// The pages of the storage keys of which this is true find nothing any more in what they have of the stores, and their service workers end.
+    /// The pages of the storage keys of which this is true find nothing any more in what they have of the stores, and their service workers end. Behind it the
+    /// disk loses what it has, and then the databases end: whoever waits for its turn is to find nothing there.
     fn loses_stores(&mut self, is_its: &dyn Fn(&str) -> bool) {
         for tab in self.tabs.all().map(|(id, _)| id).collect::<Vec<_>>() {
             self.tabs[tab].session.removes(is_its);
@@ -3930,15 +3948,13 @@ impl Session {
     }
 
     /// Clear Site Data §4.2.4 "Clear DOM-accessible storage for origin".
-    ///
-    /// Residual. Not covered: databases, which each renderer has for itself. The next diff builds: databases of the zone, beside the caches of their key.
-    /// Absence shows as: a page that finds its database behind `Clear-Site-Data: "storage"`, or behind the person's "Remove" while it is open.
     fn clears_storage(&mut self) {
         for own in self.zone.take_cleared() {
             let is_its = move |key: &str| key == own;
             self.loses_stores(&is_its);
             self.local.removes(is_its.clone());
-            self.sites.removes(is_its);
+            self.sites.removes(is_its.clone());
+            self.databases_end(&is_its);
         }
     }
 
@@ -4988,6 +5004,7 @@ impl Session {
                     self.says_gone(who, &document, &gone);
                 }
             }
+            self.databases_leave();
             self.caches_go_on();
             self.hears_listed();
             let mut zone = solving::Zone {

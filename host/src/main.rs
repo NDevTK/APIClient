@@ -17,6 +17,7 @@ mod confirmation;
 mod context_menu;
 mod copied_picture;
 mod data_url;
+mod databases;
 mod document_place;
 mod download_box;
 mod download_name;
