@@ -144,6 +144,18 @@ node testing/sites.mjs out <results> --chrome /opt/chrome-for-testing-<version>/
 
 `testing/usecounters.mjs` ranks what is not built by Chrome's use counters.
 
+## What the main thread of a page costs
+
+`testing/heard.mjs` keeps all that the renderer of a visit hears in the host's window until the page rests: each message, and each look at the clock.
+`heard_renderer --again <file>` runs that visit by itself, with no host, no sandbox and nothing by chance, so valgrind counts its instructions, and two builds
+are compared by one number that no load of the machine moves. The file has the pages of who serves them, so it stays out of the repository.
+
+```
+cargo build --release -p apiclient-renderer-process --example heard_renderer
+node testing/heard.mjs out target/release/examples/heard_renderer <file> https://example.com/
+valgrind --tool=callgrind target/release/examples/heard_renderer --again <file>
+```
+
 ## Published apps, against what their servers state
 
 `testing/apps.mjs` measures how much of an app's API the solver learns logged out: it fetches published apps whose archive holds the built front
