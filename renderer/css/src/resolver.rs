@@ -116,7 +116,7 @@ pub(crate) struct Entry {
     pub is_host: bool,
     /// How many elements are around it.
     pub depth: u32,
-    /// Each state of it that a rule asks for others than itself, and whether it was in that when its last change was followed up.
+    /// Each state of it that a rule asks, and whether it was in that when its last change was followed up.
     pub states: Arc<[(Simple, bool)]>,
     /// Its style asked for its place among its siblings.
     pub placed: bool,
@@ -235,7 +235,7 @@ impl Resolver {
             if parent.is_none() {
                 self.root = Some(next);
             }
-            let root = self.root_style(of.mem, next);
+            let root = self.root_of(of.mem, next);
             if self.now != Some(next) {
                 self.gather.begin(rules, of, &self.entries, next);
                 self.now = Some(next);
@@ -450,7 +450,7 @@ impl Resolver {
         let entry = self.entries.get(element)?;
         let around = shadow::around(of.store, of.mem, element);
         let around = around.and_then(|r| self.entries.get(r));
-        let root = self.root_style(of.mem, element);
+        let root = self.root_of(of.mem, element);
         let subject = Subject {
             rules,
             of,
@@ -482,7 +482,7 @@ impl Resolver {
         let entry = self.entries.get(element)?;
         let around = shadow::around(of.store, of.mem, element);
         let around = around.and_then(|r| self.entries.get(r));
-        let root = self.root_style(of.mem, element);
+        let root = self.root_of(of.mem, element);
         let subject = Subject {
             rules,
             of,
@@ -591,6 +591,12 @@ impl Resolver {
     pub(crate) fn root_style(&self, mem: &Mem, element: Ref<Node>) -> Option<Arc<Style>> {
         let root = self.entries.get(scopes::root_of(mem, element));
         root.map(|entry| entry.style.clone())
+    }
+
+    /// What a style of the element itself has for the root's. None for the root, whose `rem` is of the font that it gets.
+    pub(crate) fn root_of(&self, mem: &Mem, element: Ref<Node>) -> Option<Arc<Style>> {
+        let is_root = scopes::root_of(mem, element) == element;
+        self.root_style(mem, element).filter(|_| !is_root)
     }
 }
 

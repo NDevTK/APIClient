@@ -1,0 +1,50 @@
+//! Seeks attacks on a saved page: `attack <file> <address> [<work>]` says each finding as it comes, with its steps, and what was not
+//! sought after as much work, in millions of units and in turns as long as the product's. No request is answered.
+
+#[path = "../../layout/tests/common/ahem.rs"]
+mod ahem;
+
+use renderer_solver::{Came, Explorer, Visit, Waits};
+
+/// How much work the product gives each turn: `QUANTUM` of renderer_process.
+const QUANTUM: u32 = 1000;
+
+fn main() {
+    let mut given = std::env::args().skip(1);
+    let (Some(file), Some(address)) = (given.next(), given.next()) else {
+        panic!("a file and an address");
+    };
+    let most = given.next().map_or(20, |of| of.parse().expect("a number"));
+    let most: u64 = most * 1_000_000;
+    let markup = std::fs::read(&file).expect("a file that is read");
+    let store = renderer_page::asked_store();
+    let visit = [("location.href", &address[..])];
+    let markup = String::from_utf8_lossy(&markup);
+    let mut explorer = Explorer::new(&store, &markup, &Visit::of(&visit));
+    explorer.measures_with(Box::new(ahem::Ahem::read()));
+    let mut done = 0;
+    while done < most {
+        let waits = explorer.turn(QUANTUM);
+        done += explorer.spent();
+        for finding in explorer.findings.drain(..) {
+            println!("found at {done}: {:?} {:?}", finding.sink, finding.steps);
+        }
+        for ask in explorer.asks() {
+            explorer.came(ask.number, Came::Unsent);
+        }
+        if matches!(waits, Waits::Nothing | Waits::Again(4..)) {
+            break;
+        }
+    }
+    let gaps = explorer.ended.iter().filter_map(|end| end.gap);
+    let gaps: std::collections::BTreeSet<&str> = gaps.collect();
+    for gap in gaps {
+        println!("gap {gap}");
+    }
+    for what in explorer.unsought() {
+        println!("not sought: {what}");
+    }
+    for (what, is_visits) in explorer.threw {
+        println!("threw {what}, on the visit: {is_visits}");
+    }
+}

@@ -79,12 +79,15 @@ fn is_rare(state: State) -> bool {
         state,
         State::Root
             | State::Active
+            | State::AnyLink
+            | State::DialogInTopLayer
             | State::Focus
             | State::FocusVisible
             | State::FocusWithin
             | State::Fullscreen
             | State::Hover
             | State::Modal
+            | State::PopoverInTopLayer
             | State::PopoverOpen
             | State::Target
             | State::WebkitFullScreen

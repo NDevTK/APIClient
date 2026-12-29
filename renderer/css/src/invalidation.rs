@@ -148,7 +148,7 @@ pub(crate) struct Invalidation {
     /// By a class, an id or an attribute that the element got or lost, or whose value is another.
     pub facts: HashMap<Key, Ways, Seeded>,
     /// By what an element is or has that is asked for this state, once that is another: as Blink's RuleFeatureSet has a set for each
-    /// pseudo-class.
+    /// pseudo-class. A state that is asked of the subject alone reaches nobody else.
     pub states: HashMap<Key, Vec<(Simple, Ways)>, Seeded>,
     /// The children of an element are others or stand in another order: by what the element has, `Key::Any` where no rule says that, and by what one
     /// of its children has, what `:nth-child()` and the like ask of that one.
@@ -416,9 +416,7 @@ impl Invalidation {
     }
 
     fn state(&mut self, ask: &Ask<'_>, state: Simple, to: To, keys: &[Key]) {
-        // An element that changes is matched again, so what is asked of itself is of no use here but where the change is of another.
-        let is_known = to == To::Itself && state != Simple::State(State::FocusWithin);
-        for key in keys.iter().filter(|_| !is_known) {
+        for key in keys {
             let all = self.states.entry(*key).or_default();
             let at = all.iter().position(|(of, _)| *of == state);
             let at = at.unwrap_or_else(|| {
