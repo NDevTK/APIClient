@@ -20,14 +20,13 @@ pub struct Facts {
     pub has_sound: bool,
 }
 
-/// Reads them, or none where the bytes are no file whose sound or video Chrome plays.
+/// Reads them, or none where the bytes are no container that Chrome knows. One of nothing that Chrome plays has neither a size nor sound.
 pub fn facts(bytes: &[u8]) -> Option<Facts> {
-    let facts = isobmff::facts(bytes)
+    isobmff::facts(bytes)
         .or_else(|| matroska::facts(bytes))
         .or_else(|| ogg::facts(bytes))
         .or_else(|| riff::facts(bytes))
-        .or_else(|| mpeg::facts(bytes))?;
-    (facts.size.is_some() || facts.has_sound).then_some(facts)
+        .or_else(|| mpeg::facts(bytes))
 }
 
 /// The number in `count` bytes there, the highest first.

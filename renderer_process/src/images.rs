@@ -10,8 +10,8 @@ use raster::image::Pixels;
 use raster::list::List;
 use renderer_base::dfail;
 use renderer_faces::Shared;
+use renderer_page::ImageFile;
 use renderer_page::drawing::Drawings;
-use renderer_page::{ImageFile, Played};
 use renderer_solver::Images;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -266,9 +266,8 @@ impl Images for Asked {
         is_whole.then_some(pixels)
     }
 
-    fn played(&self, file: &[u8]) -> Option<Played> {
-        let of = media::facts(file)?;
-        Some((of.size.unwrap_or_default(), of.duration))
+    fn played(&self, file: &[u8]) -> Option<media::Facts> {
+        media::facts(file)
     }
 }
 

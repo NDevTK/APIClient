@@ -15,6 +15,7 @@ cookies.workspace = true
 csp.workspace = true
 audio.workspace = true
 math.workspace = true
+media.workspace = true
 mime_sniff.workspace = true
 request_headers.workspace = true
 raster.workspace = true

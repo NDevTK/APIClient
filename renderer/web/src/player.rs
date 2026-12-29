@@ -4,6 +4,9 @@
 //!
 //! Chrome 159 has the whole of a small file at once, so an element goes from no data to all of it in one step here.
 //!
+//! Residual. Not covered: the sound of a file whose pictures nobody decodes, which Chrome plays alone; here such a file fails. The next diff builds:
+//! the codec of each track in what a file says of itself. Absence shows as: `error` where Chrome has a video of no size that plays.
+//!
 //! Residual. Not covered: `srcObject` and MediaSource, text tracks, the pictures of a video, and a file at a `blob:` address, which is one
 //! that fails; and a server that gives no ranges, whose file Chrome cannot seek in. The next diff builds: the text tracks. Absence shows
 //! as: a player that asks for `textTracks` ends there.
@@ -13,6 +16,7 @@ use crate::exception;
 use crate::frames;
 use crate::given::Given;
 use crate::image;
+use crate::media_types::can_play;
 use crate::member::{Built, FACTORY, attribute, does, thread, web};
 use crate::platform;
 use crate::rendering;
@@ -413,6 +417,26 @@ fn selects(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     }
 }
 
+/// The address that a source element names, and whether by that and its type it may play.
+fn candidate(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    source: Ref<Node>,
+) -> (Option<Value>, bool) {
+    let src = attribute_of(interpreter, mem, source, "src");
+    let src = src.filter(|src| !trimmed(interpreter.store, mem, *src).is_empty());
+    let to = src.map(|src| address::resolve(interpreter, mem, mem.get(source).owner(), src));
+    let Some(Resolved::Is(to)) = to else {
+        return (None, false);
+    };
+    let kind = attribute_of(interpreter, mem, source, "type");
+    let kind = kind.map(|kind| trimmed(interpreter.store, mem, kind));
+    let decodes = thread(interpreter).decodes;
+    let plays = |kind: String| !can_play(&kind, decodes).is_empty();
+    let may_play = kind.is_none_or(|kind| kind.is_empty() || plays(kind));
+    (Some(to), may_play)
+}
+
 /// The source elements from this one on have their turn, until one names a file that may play.
 fn tries(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, first: Ref<Node>) {
     let of = player(interpreter, mem, r);
@@ -420,14 +444,9 @@ fn tries(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, first: 
     let mut next = Some(first);
     while let Some(source) = next {
         mem.edit(of).source = source;
-        let src = attribute_of(interpreter, mem, source, "src");
-        let src = src.filter(|src| !trimmed(interpreter.store, mem, *src).is_empty());
-        let to = src.map(|src| address::resolve(interpreter, mem, mem.get(r).owner(), src));
-        if let Some(Resolved::Is(to)) = to {
+        if let (Some(to), may_play) = candidate(interpreter, mem, source) {
             mem.edit(of).address = to;
-            let kind = attribute_of(interpreter, mem, source, "type");
-            let kind = kind.map(|kind| trimmed(interpreter.store, mem, kind));
-            if kind.is_none_or(|kind| kind.is_empty() || !can_play(&kind).is_empty()) {
+            if may_play {
                 return fetches(interpreter, mem, r, to);
             }
         }
@@ -488,11 +507,16 @@ fn fails(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, why: &s
     let state = Row::value(Row::of(mem, state));
     let error = Value::object(platform::make(interpreter, mem, Home::MediaError, state));
     let of = player(interpreter, mem, r);
-    let of = mem.edit(of);
-    (of.error, of.network) = (error, NO_SOURCE);
+    let new = mem.edit(of);
+    (new.error, new.network) = (error, NO_SOURCE);
     fire(interpreter, mem, r, "error");
     let why = "Failed to load because no supported source was found.";
     settle(interpreter, mem, r, Some(("NotSupportedError", why)));
+    if mem.get(of).has(flag::PLAYS) {
+        // As in Chrome 159.
+        mem.edit(of).set(flag::PLAYS, false);
+        fire(interpreter, mem, r, "pause");
+    }
     delays(interpreter, mem, r, false);
 }
 
@@ -505,7 +529,15 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, asked: Ref<Req
         return;
     }
     let facts = answer.as_handle::<{ tag::STATE }, Row>();
-    let is_file = facts.is_some_and(|facts| !mem.get(facts).cells.is_empty());
+    let said = |i| facts.and_then(|facts| mem.get(facts).cells.get(mem, i));
+    let (width, sound) = (said(0), said(request::SOUND));
+    // Of a video whose pictures nobody decodes the sound alone would play, behind a picture that never comes.
+    let decodes = thread(interpreter).decodes;
+    let is_seen = is_video(mem, r) && width != Some(Value::int(0));
+    let is_file = match is_seen {
+        true => width.is_some() && decodes.iter().any(|of| of.is_video()),
+        false => sound == Some(Value::TRUE),
+    };
     let is_here = request::is_here(mem, asked);
     if facts.is_some() {
         mem.edit(of).network = IDLE;
@@ -520,6 +552,9 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, asked: Ref<Req
     let source = mem.get(of).source;
     if source.is_none() {
         let why = match facts {
+            Some(_) if width.is_some() => {
+                "PipelineStatus::DEMUXER_ERROR_NO_SUPPORTED_STREAMS: FFmpegDemuxer: no supported streams"
+            }
             Some(_) => {
                 "PipelineStatus::DEMUXER_ERROR_COULD_NOT_OPEN: FFmpegDemuxer: open context failed"
             }
@@ -532,7 +567,12 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, asked: Ref<Req
         Value::name(interpreter.store.name("error").0),
     ];
     tasks::queue(interpreter, mem, web(interpreter.store).fire, task);
-    match source_from(mem, mem.get(source).next()) {
+    // Those that are left are tried where one of them may play: Chrome's `HavePotentialSourceChild`.
+    let next = source_from(mem, mem.get(source).next());
+    let left = std::iter::successors(next, |of| source_from(mem, mem.get(*of).next()));
+    let left: Vec<_> = left.collect();
+    let may_play = left.iter().any(|of| candidate(interpreter, mem, *of).1);
+    match next.filter(|_| may_play) {
         Some(next) => tries(interpreter, mem, r, next),
         None => {
             mem.edit(of).network = NO_SOURCE;
@@ -554,7 +594,9 @@ fn begins(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     (of.ready, of.since) = (ENOUGH, now);
     fire(interpreter, mem, r, "durationchange");
     if is_video(mem, r) {
-        image::shows(interpreter, mem, r, content);
+        if facts.get(mem, 0) != Some(Value::int(0)) {
+            image::shows(interpreter, mem, r, content);
+        }
         fire(interpreter, mem, r, "resize");
     }
     fire(interpreter, mem, r, "loadedmetadata");
@@ -828,45 +870,6 @@ pub fn run(s: &mut Step<'_, '_>) -> Next {
     Next::Return(Value::UNDEFINED)
 }
 
-/// §4.8.11.3 MIME types, "canPlayType": what Chrome 159 says for a type and its codecs, on Linux.
-pub fn can_play(kind: &str) -> &'static str {
-    let mut parts = kind.split(';');
-    let essence = parts.next().unwrap_or("").trim().to_ascii_lowercase();
-    let codecs = parts.find_map(|part| {
-        let (name, value) = part.split_once('=')?;
-        name.trim().eq_ignore_ascii_case("codecs").then_some(value)
-    });
-    let codecs = codecs.unwrap_or("").trim().trim_matches('"').to_owned();
-    let mp4 = [
-        "avc1", "avc3", "av01", "vp09", "mp4a", "flac", "fLaC", "opus", "Opus", "mp3",
-    ];
-    let known: &[&str] = match &essence[..] {
-        "video/mp4" | "video/x-m4v" | "audio/mp4" | "audio/x-m4a" | "video/3gpp" => &mp4,
-        "video/webm" | "video/x-matroska" => {
-            &["vp8", "vp9", "vp08", "vp09", "av01", "vorbis", "opus"]
-        }
-        "audio/webm" => &["vorbis", "opus"],
-        "video/ogg" | "audio/ogg" | "application/ogg" => &["vorbis", "opus", "flac"],
-        "audio/wav" | "audio/x-wav" => &["1"],
-        "audio/mpeg" | "audio/mp3" => &["mp3"],
-        "audio/aac" | "audio/flac" => &[],
-        "application/vnd.apple.mpegurl" | "application/x-mpegurl" | "audio/mpegurl" => &mp4,
-        _ => return "",
-    };
-    // These say by themselves what is in them.
-    let is_whole = ["audio/mpeg", "audio/mp3", "audio/aac", "audio/flac"].contains(&&essence[..]);
-    let mut codecs = codecs
-        .split(',')
-        .map(str::trim)
-        .filter(|of| !of.is_empty())
-        .peekable();
-    if codecs.peek().is_none() {
-        return if is_whole { "probably" } else { "maybe" };
-    }
-    let is_known = |codec: &str| known.contains(&codec.split('.').next().unwrap_or(codec));
-    if codecs.all(is_known) { "probably" } else { "" }
-}
-
 /// A TimeRanges of these.
 fn ranges(call: &mut Call<'_, '_>, all: Vec<Value>) -> Value {
     let all = List::default().extend(call.mem, all);
@@ -1040,7 +1043,8 @@ pub const MEMBERS: &[Built] = &[
     ),
     does("canPlayType", |call| {
         let kind = text::whole(call.store(), call.mem, call.given(0)).to_string();
-        Ok(Value::name(call.store().name(can_play(&kind)).0))
+        let says = can_play(&kind, thread(call.interpreter).decodes);
+        Ok(Value::name(call.store().name(says).0))
     }),
     does("load", |call| {
         let r = call.this_node();

@@ -774,5 +774,5 @@ fn played(reply: &Reply) -> Answer {
         return Answer::Failed;
     }
     let facts = media::facts(&reply.body);
-    Answer::Media(facts.map(|of| (of.size.unwrap_or_default(), of.duration)))
+    Answer::Media(facts)
 }
