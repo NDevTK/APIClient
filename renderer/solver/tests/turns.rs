@@ -173,10 +173,6 @@ fn no_turn_tells_what_the_thread_keeps() {
     let rows = "<div class=row><b>one</b> two <i>three</i></div>".repeat(1500);
     let page = format!(
         "<!doctype html><style>.row {{ width: 50% }} b {{ padding: 1px }}</style><p id=p></p>{rows}<script>
-        const seen = [];
-        for (const type of ['layout-shift', 'largest-contentful-paint'])
-          new PerformanceObserver(list => seen.push(list.getEntries().length)).observe({{ type, buffered: true }});
-        new IntersectionObserver(all => seen.push(all.length)).observe(document.querySelector('b'));
         async function goes(i) {{
           const p = document.getElementById('p');
           p.style.fontSize = i + 'px';

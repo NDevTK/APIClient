@@ -9,7 +9,6 @@ pub mod acts;
 pub mod client;
 pub mod does;
 pub mod fetch_event;
-pub mod made;
 pub mod routes;
 pub mod scope;
 

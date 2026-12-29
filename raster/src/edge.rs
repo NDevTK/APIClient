@@ -1,7 +1,7 @@
 //! The edges of a shape: straight lines down the picture, those of a curve one behind the other. The ends of each lie on quarters of
 //! a pixel in y. This is Skia's `SkAnalyticEdge.cpp` with its arithmetic, since what a page reads back of a canvas shows it.
 
-use crate::fixed::{self, Dot6, Fixed, INVERSES, MOST, ONE, dot6, mul, quotient};
+use crate::fixed::{self, Dot6, Fixed, INVERSES, MOST, ONE, dot6, mul, of_dot6, quotient};
 use crate::path::Point;
 
 /// How many bits of a pixel the ends keep in y.
@@ -71,12 +71,6 @@ fn finer(v: f32) -> Dot6 {
     (v * 256.0) as i32
 }
 
-/// Such a number, or what is worked out of some, as 16.16. Skia shifts it further to the left first and draws nothing beyond 8191, where that has too
-/// many bits (`SkDrawTiler`).
-fn of_finer(v: i64) -> Fixed {
-    (v << (10 - ACCURACY)) as Fixed
-}
-
 fn distance(x: Dot6, y: Dot6) -> Dot6 {
     let (x, y) = (x.wrapping_abs(), y.wrapping_abs());
     if x > y { x + (y >> 1) } else { y + (x >> 1) }
@@ -114,7 +108,7 @@ impl Edge {
     }
 
     pub fn line([a, b]: [Point; 2]) -> Option<Edge> {
-        let of = |v: f32| of_finer(finer(v).into());
+        let of = |v: f32| of_dot6(finer(v)) >> ACCURACY;
         let (mut from, mut to) = ([of(a.x), snap(of(a.y))], [of(b.x), snap(of(b.y))]);
         let mut edge = Edge::new(1, Rest::None);
         if from[1] > to[1] {
@@ -184,13 +178,16 @@ impl Edge {
         };
         for i in [0, 1] {
             // Both are half of what they stand for.
-            let [a, b, c] = p.map(|p| i64::from(p[i]));
-            let square = (a - 2 * b + c) << 9;
-            let linear = (b - a) << 10;
-            of.at[i] = of_finer(a);
-            of.by[i] = ((linear + (square >> shift)) >> ACCURACY) as Fixed;
-            of.by_by[i] = (square >> (shift - 1) >> ACCURACY) as Fixed;
-            of.last[i] = of_finer(c);
+            let square = p[0][i]
+                .wrapping_sub(p[1][i])
+                .wrapping_sub(p[1][i])
+                .wrapping_add(p[2][i])
+                .wrapping_shl(9);
+            let linear = of_dot6(p[1][i].wrapping_sub(p[0][i]));
+            of.at[i] = of_dot6(p[0][i]) >> ACCURACY;
+            of.by[i] = linear.wrapping_add(square >> shift) >> ACCURACY;
+            of.by_by[i] = square >> (shift - 1) >> ACCURACY;
+            of.last[i] = of_dot6(p[2][i]) >> ACCURACY;
         }
         (of.at[1], of.last[1]) = (snap(of.at[1]), snap(of.last[1]));
         of.snapped = of.at;
@@ -233,17 +230,21 @@ impl Edge {
             snapped: 0,
         };
         for i in [0, 1] {
-            let [a, b, c, d] = p.map(|p| i64::from(p[i]));
-            let linear = (3 * (b - a)) << up;
-            let square = (3 * (a - 2 * b + c)) << up;
-            let cube = (d + 3 * (b - c) - a) << up;
-            let third = (3 * cube) >> (shift - 1);
-            let first = linear + (square >> shift) + (cube >> (2 * shift));
-            of.at[i] = of_finer(a);
-            of.by[i] = (first >> ACCURACY) as Fixed;
-            of.by_by[i] = ((2 * square + third) >> ACCURACY) as Fixed;
-            of.by_by_by[i] = (third >> ACCURACY) as Fixed;
-            of.last[i] = of_finer(d);
+            let [a, b, c, d] = p.map(|p| p[i]);
+            let linear = b.wrapping_sub(a).wrapping_mul(3).wrapping_shl(up as u32);
+            let square = a.wrapping_sub(b).wrapping_sub(b).wrapping_add(c);
+            let square = square.wrapping_mul(3).wrapping_shl(up as u32);
+            let cube = d
+                .wrapping_add(b.wrapping_sub(c).wrapping_mul(3))
+                .wrapping_sub(a);
+            let cube = cube.wrapping_shl(up as u32);
+            let third = (3 * i64::from(cube)) >> (shift - 1);
+            let first = linear.wrapping_add(square >> shift);
+            of.at[i] = of_dot6(a) >> ACCURACY;
+            of.by[i] = first.wrapping_add(cube >> (2 * shift)) >> ACCURACY;
+            of.by_by[i] = (2 * i64::from(square) + third) as i32 >> ACCURACY;
+            of.by_by_by[i] = third as i32 >> ACCURACY;
+            of.last[i] = of_dot6(d) >> ACCURACY;
         }
         (of.at[1], of.last[1]) = (snap(of.at[1]), snap(of.last[1]));
         of.snapped = of.at[1];
