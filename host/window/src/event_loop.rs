@@ -9,9 +9,11 @@ use std::time::Instant;
 
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
+#[cfg(not(windows))]
+use winit::event::MouseScrollDelta;
 #[cfg(target_os = "linux")]
 use winit::event::{DeviceEvent, DeviceId};
-use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, Ime, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::monitor::MonitorHandle;
 #[cfg(target_os = "macos")]
@@ -22,11 +24,16 @@ use winit::window::{CustomCursor, Fullscreen, Window, WindowId};
 
 use crate::files_over::{Does, FilesOver};
 use crate::input_method::{InputMethod, Makes, Said};
+#[cfg(not(windows))]
 use crate::keys::Keys;
 use crate::pointer_place;
+#[cfg(not(windows))]
+use crate::way_of;
+#[cfg(windows)]
+use crate::windows_keys::Keys;
 use crate::{
     Button, Buttons, Cursor, CursorIcon, Display, Frame, Frames, Input, Key, Number, Part, Rect,
-    Shell, Spec, Told, Wake, Windows, Writes, way_of,
+    Shell, Spec, Told, Wake, Windows, Writes,
 };
 
 fn rect(at: PhysicalPosition<i32>, size: PhysicalSize<u32>, scale: f64) -> Rect {
@@ -416,14 +423,38 @@ impl<S: Shell> Open<S> {
             return;
         }
         for input in inputs {
-            if self.shell.input(input) {
-                self.window.request_redraw();
+            self.does(el, input);
+        }
+    }
+
+    /// What the person did with the keys, before anything that came behind it.
+    #[cfg(windows)]
+    fn hears_keys(&mut self, el: &ActiveEventLoop) {
+        for input in crate::windows_keys::waiting(&self.window) {
+            self.does(el, input);
+        }
+    }
+
+    /// A key goes by way of what the input method has under way.
+    fn does(&mut self, el: &ActiveEventLoop, input: Input) {
+        match input {
+            Input::Key(key) if key.composes.is_none() => {
+                let keys = self.method.leaves(key, Makes::Text);
+                self.keyed(keys);
+            }
+            input => {
+                if self.shell.input(input) {
+                    self.window.request_redraw();
+                }
             }
         }
         self.dress(el);
+        self.settles();
     }
 
     fn hears(&mut self, el: &ActiveEventLoop, event: WindowEvent) {
+        #[cfg(windows)]
+        self.hears_keys(el);
         let input = match event {
             WindowEvent::CloseRequested => {
                 self.shell.closed();
@@ -448,6 +479,7 @@ impl<S: Shell> Open<S> {
                 modifiers: self.keys.modifiers(),
             },
             WindowEvent::Focused(true) => {
+                #[cfg(not(windows))]
                 self.keys.focused();
                 self.has_keys = true;
                 self.is_other();
@@ -471,6 +503,7 @@ impl<S: Shell> Open<S> {
                 }
                 return;
             }
+            #[cfg(not(windows))]
             WindowEvent::ModifiersChanged(m) => {
                 self.keys.held(m.state());
                 return;
@@ -497,6 +530,7 @@ impl<S: Shell> Open<S> {
             // valuator (a remote desktop, some virtual machines), whose notch winit hands over once for the button's
             // press and again for its release as two events that do not differ. Next diff builds: this crate's own X11
             // input, which reads the press alone. Absence shows as: such a pointer scrolls twice as far as in Chrome.
+            #[cfg(not(windows))]
             WindowEvent::MouseWheel { delta, .. } => {
                 let modifiers = self.keys.modifiers();
                 let is_wheel = matches!(delta, MouseScrollDelta::LineDelta(..));
@@ -511,7 +545,13 @@ impl<S: Shell> Open<S> {
                 };
                 Input::Wheel { delta, modifiers }
             }
-            WindowEvent::KeyboardInput { event, .. } => {
+            // Those that winit makes up as the window gets the keys or loses them are no acts of the person.
+            #[cfg(not(windows))]
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic: false,
+                ..
+            } => {
                 let key = self.keys.key(&event);
                 // Where nobody writes a dead key is a key as another.
                 let makes = match self.writes {
@@ -529,11 +569,7 @@ impl<S: Shell> Open<S> {
             WindowEvent::DroppedFile(_) => return self.files.hears(Does::Falls),
             _ => return,
         };
-        if self.shell.input(input) {
-            self.window.request_redraw();
-        }
-        self.dress(el);
-        self.settles();
+        self.does(el, input);
     }
 }
 
@@ -608,6 +644,8 @@ impl<S: Shell + 'static> ApplicationHandler<Wake<S>> for App<S> {
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         let now = Instant::now();
         for open in self.windows.values_mut() {
+            #[cfg(windows)]
+            open.hears_keys(el);
             let keys = open.method.takes(now);
             if !keys.is_empty() {
                 open.keyed(keys);
@@ -660,12 +698,13 @@ pub fn run<S: Shell + Send + 'static>(begin: impl FnOnce(Windows<S>)) {
 }
 
 /// The CSS pixels one notch of a wheel turns by. Chrome 159.0.8154.112 on Linux: 120, whatever the page.
-/// Named residual. Not covered: Windows and macOS, whose notch is the person's setting (SPI_GETWHEELSCROLLLINES, and
-/// AppKit's line height). Next diff reads both per OS in the platform layer. Absence shows as a page scrolling by
-/// another distance a notch than Chrome beside it.
+/// Residual. Not covered: macOS, whose notch is AppKit's line height. The next diff builds: that read there. Absence shows as: a page scrolls
+/// by another distance a notch than Chrome beside it.
+#[cfg(not(windows))]
 const WHEEL_NOTCH: f64 = 120.0;
 
 /// winit's wheel movement, positive towards the content's start, as WheelEvent's deltas.
+#[cfg(not(windows))]
 fn wheel_delta(delta: MouseScrollDelta, scale: f64) -> (f64, f64) {
     let (x, y) = match delta {
         MouseScrollDelta::LineDelta(x, y) => {
