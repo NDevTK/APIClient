@@ -29,6 +29,7 @@ pub enum Makes {
     /// What it enters is its text, if anything.
     Text,
     /// A dead key, which waits for the one behind it.
+    #[cfg(any(test, not(windows)))]
     Dead(char),
     /// A sign, which with the dead key before it makes no letter.
     #[cfg(any(test, target_os = "linux"))]
@@ -117,6 +118,7 @@ impl InputMethod {
             return all;
         }
         match (self.dead.take(), makes) {
+            #[cfg(any(test, not(windows)))]
             (None, Makes::Dead(sign)) => {
                 self.dead = Some(sign);
                 all.push(taken(&key));

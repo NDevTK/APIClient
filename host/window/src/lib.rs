@@ -7,6 +7,7 @@
 pub mod clipboard;
 mod event_loop;
 mod input_method;
+#[cfg(not(windows))]
 mod keys;
 mod message_box;
 mod scripted;
@@ -16,6 +17,8 @@ mod wayland;
 mod wayland_rim;
 #[cfg(windows)]
 mod windows_frame;
+#[cfg(windows)]
+mod windows_keys;
 #[cfg(target_os = "linux")]
 mod x11_key_code;
 
