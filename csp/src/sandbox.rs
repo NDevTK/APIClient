@@ -88,6 +88,12 @@ impl Flags {
         !self.has(Flags::SCRIPTS)
     }
 
+    /// Whether a document does by itself what a script could have it do, as an autofocus or a refresh: the "sandboxed automatic features browsing
+    /// context flag" goes with the one of scripts.
+    pub fn acts_alone(self) -> bool {
+        self.runs_scripts()
+    }
+
     /// §7.4.2.4 "allowed by sandboxing to navigate" the outermost window. `is_active`: whether the person did something in the document just now.
     pub fn may_go_top(self, is_active: bool) -> bool {
         !self.has(Flags::TOP) || is_active && !self.has(Flags::TOP_BY_PERSON)

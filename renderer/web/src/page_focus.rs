@@ -30,6 +30,14 @@ pub fn focused(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Ref<Frame>> {
     site.focus.some().filter(is_alive)
 }
 
+/// Whether the focused area of the outermost document is an element of it: one that has the focus, or the container of a frame that has it.
+pub fn is_in_page(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    let outermost = frames::outermost(interpreter, mem);
+    let own = frames::realm_here(mem, outermost).map(|realm| window::of_realm(mem, realm));
+    focused(interpreter, mem).is_some_and(|at| at != outermost)
+        || own.is_some_and(|own| kept::focused(mem, mem.get(own).document).is_some())
+}
+
 /// The one whose document hears the keys, or none where another renderer has it.
 pub fn hears_keys(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Ref<Frame>> {
     let is_any = mem.get(window::site(interpreter, mem)).focus.some();
