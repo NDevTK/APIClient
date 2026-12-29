@@ -61,6 +61,14 @@ impl Site {
         url.map_or(Site::NOBODY, |url| Site::of_url(&url))
     }
 
+    /// What `host` gives for its addresses.
+    pub fn host(&self) -> Option<&str> {
+        match &self.0 {
+            Of::Servers(site) => site.split_once("://").map(|(_, host)| host),
+            Of::Alone(_) | Of::Program => None,
+        }
+    }
+
     /// Whether no address is of it.
     pub fn is_alone(&self) -> bool {
         !matches!(self.0, Of::Servers(_))
@@ -84,6 +92,11 @@ impl fmt::Display for Site {
             Of::Alone(_) | Of::Program => "null",
         })
     }
+}
+
+/// Whether an address is of the site of this host.
+pub fn is_at(address: &str, of: &str) -> bool {
+    Url::parse(address, None).is_some_and(|url| host(&url) == Some(of))
 }
 
 /// The host of an address's site, whatever the scheme. None for one that has none.

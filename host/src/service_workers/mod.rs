@@ -1091,6 +1091,27 @@ impl ServiceWorkers {
         self.drops_jobs(is_its);
     }
 
+    /// The storage keys of which this is true are as they were before the profile was asked for them: their workers end, and what they were to do
+    /// fails. What the profile has of them stays.
+    pub fn forgets_keys(&mut self, is_its: impl Fn(&str) -> bool) {
+        self.drops_jobs(&is_its);
+        let keys = self.keys.keys().filter(|key| is_its(key));
+        for key in Vec::from_iter(keys.cloned()) {
+            let numbers = { self.keys[&key].all.iter() }
+                .flat_map(|of| of.versions().map(|of| of.number).collect::<Vec<_>>());
+            for worker in Vec::from_iter(numbers) {
+                self.ends(&At {
+                    key: key.clone(),
+                    worker,
+                });
+            }
+            self.keys.remove(&key);
+            let served = &mut self.served;
+            served.retain(|_, of| of.0 != key);
+            self.loading.retain(|client, _| served.contains_key(client));
+        }
+    }
+
     /// Ends the renderers that did nothing for a while, or too long one thing, and asks for the scripts again that it is time for. When the next is due.
     pub fn sweeps(&mut self, now: Instant) -> Option<Instant> {
         let (mut idle, mut late, mut old) = (Vec::new(), Vec::new(), Vec::new());

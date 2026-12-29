@@ -396,6 +396,38 @@ impl RecordStore {
         }
     }
 
+    /// Nothing stays of the pages of these origins, nor of what a server there was sent. `is_document`: whether the document of this number of the
+    /// session is one of them. What the reader split there stays split, as a setting does.
+    pub fn forgets(&mut self, is_its: impl Fn(&str) -> bool, is_document: impl Fn(usize) -> bool) {
+        let is_of = |key: &&RowKey| match key {
+            RowKey::Gap(partition, _) | RowKey::Record(partition, _) => is_its(partition),
+            RowKey::Group(_) | RowKey::Observed(_) | RowKey::Refused(_) => false,
+        };
+        let gone: Vec<RowKey> = self.feed.keys().filter(is_of).cloned().collect();
+        for key in gone {
+            self.feed.remove(&key);
+            self.seen_in.remove(&key);
+            if let RowKey::Record(partition, identity) = key {
+                let moved = self.groups.remove(&(partition, identity), &self.splits);
+                self.regroup(moved);
+            }
+        }
+        self.gap_totals
+            .retain(|(partition, _), _| !is_its(partition));
+        let is_sent = |(key, of): &(&GroupKey, &Endpoint)| {
+            is_its(&key.origin) || of.all_documents().any(&is_document)
+        };
+        let sent = self.observed.iter().filter(is_sent);
+        let sent: Vec<GroupKey> = sent.map(|(key, _)| key.clone()).collect();
+        for key in sent {
+            self.observed.remove(&key);
+            self.laid.remove(&key);
+            self.feed.remove(&RowKey::Observed(key.clone()));
+            let moved = self.groups.forget(&key, &self.splits);
+            self.regroup(moved);
+        }
+    }
+
     /// The rows `moved` names stated again.
     fn regroup(&mut self, moved: Moved) {
         for (key, group) in moved.observed {
@@ -1019,6 +1051,23 @@ mod tests {
 
     /// A file's identifier before its extension: its param holds the identifier alone, and a split of it states the file's
     /// own address.
+    #[test]
+    fn what_a_locked_site_had_is_forgotten() {
+        let mut s = store();
+        let (mine, other) = (record(1, &["https://a.test/log"]), {
+            let mut row = record(2, &["https://a.test/log"]);
+            row.partition = "https://b.test".to_owned();
+            row
+        });
+        let keys = [&mine, &other].map(|row| RowKey::Record(row.partition.clone(), row.identity));
+        s.solved(mine, 0);
+        s.solved(other, 1);
+        s.forgets(|of| of == PAGE, |_| false);
+        assert!(s.feed().get(&keys[0]).is_none() && s.feed().get(&keys[1]).is_some());
+        s.forgets(|of| of == "https://b.test", |_| false);
+        assert_eq!(s.feed().keys().count(), 0);
+    }
+
     #[test]
     fn a_split_keeps_what_stands_around_the_identifier() {
         let mut s = store();
