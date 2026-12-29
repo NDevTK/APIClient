@@ -156,7 +156,7 @@ put(PRESS);
 await expects('a site that is blocked is asked for again too', 'later changes to prompt');
 put(PRESS);
 await expects('and one that has to ask is blocked before it does', 'later changes to denied');
-put(DOWN, DOWN, DOWN, PRESS);
+put(DOWN, DOWN, DOWN, DOWN, PRESS);
 await nap(700); await picture();
 const KEPT = 'later keeps 0';
 row('the last row asks before it removes what the site keeps', !told.includes(KEPT));

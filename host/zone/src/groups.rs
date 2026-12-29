@@ -218,14 +218,9 @@ impl Groups {
         let was = self.of.insert(member.clone(), keys.clone());
         let mut touched = BTreeSet::new();
         let mut observed = Vec::new();
-        for was in was.into_iter().flatten().filter(|w| !keys.contains(w)) {
-            let g = self.groups.get_mut(&was);
-            let g = g.expect("a record's group holds it");
-            g.records.remove(&member);
-            if g.records.is_empty() {
-                self.gone(&was, &mut touched, &mut observed);
-            }
-            touched.insert(was);
+        let was = was.into_iter().flatten();
+        for was in was.filter(|was| !keys.contains(was)) {
+            self.leaves(&member, was, &mut touched, &mut observed);
         }
         for key in keys {
             if !self.groups.contains_key(&key) {
@@ -244,6 +239,31 @@ impl Groups {
             touched.insert(key);
         }
         self.moved(touched, observed, splits)
+    }
+
+    /// The record is there no more.
+    pub fn remove(&mut self, member: &Member, splits: &Splits) -> Moved {
+        let (mut touched, mut observed) = (BTreeSet::new(), Vec::new());
+        for was in self.of.remove(member).into_iter().flatten() {
+            self.leaves(member, was, &mut touched, &mut observed);
+        }
+        self.moved(touched, observed, splits)
+    }
+
+    fn leaves(
+        &mut self,
+        member: &Member,
+        was: GroupKey,
+        touched: &mut BTreeSet<GroupKey>,
+        observed: &mut Vec<(GroupKey, Option<GroupKey>)>,
+    ) {
+        let g = self.groups.get_mut(&was);
+        let g = g.expect("a record's group holds it");
+        g.records.remove(member);
+        if g.records.is_empty() {
+            self.gone(&was, touched, observed);
+        }
+        touched.insert(was);
     }
 
     /// The records of every endpoint of `key`'s template, whatever its method, operation and splits.
