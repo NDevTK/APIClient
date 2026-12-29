@@ -174,6 +174,8 @@ pub enum Outcome {
     },
     /// Fetch's network error, with why.
     NetworkError(String),
+    /// It did not leave, with why.
+    Unsent(String),
 }
 
 /// Who had a request sent.

@@ -27,19 +27,19 @@ pub enum SiteRow {
     Keeps,
 }
 
-/// From the top.
-pub fn rows(is_protected: bool) -> [SiteRow; 5] {
+/// From the top. `is_said`: whether the person said something of a permission. The network has a row only then, since a page that never asked
+/// for it is nothing to look at.
+pub fn rows(is_protected: bool, is_said: &dyn Fn(Permission) -> bool) -> Vec<SiteRow> {
     let (first, second) = match is_protected {
         true => (SiteRow::Protected, SiteRow::LocksNow),
         false => (SiteRow::Isolated, SiteRow::Protected),
     };
-    [
-        SiteRow::May(Permission::ClipboardRead),
-        first,
-        second,
-        SiteRow::Marker,
-        SiteRow::Keeps,
-    ]
+    let network = [Permission::LocalNetwork, Permission::LoopbackNetwork];
+    let network = network.into_iter().filter(|of| is_said(*of));
+    let mut all = vec![SiteRow::May(Permission::ClipboardRead)];
+    all.extend(network.map(SiteRow::May));
+    all.extend([first, second, SiteRow::Marker, SiteRow::Keeps]);
+    all
 }
 
 /// What there is to say.
@@ -79,13 +79,16 @@ impl About<'_> {
         };
         match row {
             SiteRow::May(what) => {
-                let (holds, act) = match (self.may)(what) {
-                    Permitted::Allowed => ("It may see", "Ask again"),
-                    Permitted::Blocked => ("It may not see", "Ask again"),
-                    Permitted::Asks => ("It has to ask before it sees", "Block"),
+                let may = (self.may)(what);
+                let (does, asks, what) = match what {
+                    Permission::ClipboardRead => ("see", "sees", "the text that you copied"),
+                    Permission::LocalNetwork => ("reach", "reaches", "devices on your network"),
+                    Permission::LoopbackNetwork => ("reach", "reaches", "apps on this computer"),
                 };
-                let what = match what {
-                    Permission::ClipboardRead => "the text that you copied",
+                let (holds, act) = match may {
+                    Permitted::Allowed => (format!("It may {does}"), "Ask again"),
+                    Permitted::Blocked => (format!("It may not {does}"), "Ask again"),
+                    Permitted::Asks => (format!("It has to ask before it {asks}"), "Block"),
                 };
                 of(format!("{holds} {what}"), act)
             }
@@ -142,7 +145,11 @@ impl About<'_> {
             fields: Vec::new(),
             at: 0,
             rows: Some(Rows {
-                all: rows(self.is_protected).map(|row| self.row(row)).into(),
+                all: {
+                    let is_said = |what| (self.may)(what) != Permitted::Asks;
+                    let rows = rows(self.is_protected, &is_said).into_iter();
+                    rows.map(|row| self.row(row)).collect()
+                },
                 at,
                 first: 0,
                 other: None,
@@ -191,8 +198,10 @@ mod tests {
             let rows = shown("https://a.test", may, keeps)
                 .rows
                 .expect("it has some");
-            assert_eq!((rows.at, rows.all.len()), (1, 5));
-            [0, 4].map(|at| match rows.all[at].end {
+            // The two of the network stand there once something is said of them.
+            let last = if may == Permitted::Asks { 4 } else { 6 };
+            assert_eq!((rows.at, rows.all.len()), (1, last + 1));
+            [0, last].map(|at| match rows.all[at].end {
                 End::Act(act) => act,
                 End::Note(_) => panic!("none of these"),
             })

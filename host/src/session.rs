@@ -86,7 +86,7 @@ use crate::panel::{ConfirmLink, Leaving, PanelView};
 use crate::panel_page::PanelPage;
 use crate::panel_state::Solver;
 use crate::panel_width::PanelWidth;
-use crate::permission_store::{Ended, PermissionStore, PermittedOrigin};
+use crate::permission_store::{self, Ended, PermissionStore, PermittedOrigin};
 use crate::person_send::Speaker;
 use crate::picker::Picked;
 use crate::poc_page;
@@ -122,6 +122,7 @@ mod clients;
 mod databases;
 mod locks;
 mod posts;
+mod reaching;
 mod workers;
 
 /// The memory that the machine is left: a page's work is ended before the pages together take the last of it.
@@ -342,13 +343,13 @@ const BESIDE: u32 = 4;
 /// How long a reading of the machine's free memory holds.
 const READING: Duration = Duration::from_millis(100);
 
-/// The names of what a request has in its query, its headers and its body, each parameter with what stands there or was read there.
+/// The names of what a request has in its query, its headers and its body, each parameter with what was read there and what stands there.
 fn asks(row: &ApiRow) -> Vec<String> {
     let param = |of: &Param| {
         let read = of.unknown.as_ref().map(Unknown::spelled);
         let text = of.examples.first().map(|of| of.text.clone());
-        let is = read.or(text).unwrap_or_default();
-        format!("{}={is}", of.name)
+        let is: Vec<String> = read.into_iter().chain(text).collect();
+        format!("{}={}", of.name, is.join(" "))
     };
     let headers = row.headers.iter();
     let headers = headers.map(|of| format!("{}: {}", of.name, spelled(&of.value)));
@@ -522,6 +523,8 @@ pub struct Session {
     /// The password that is tried now.
     trying: Option<locking::Tried>,
     clipboard_reads: ClipboardReads,
+    /// The requests that wait for the person's leave to reach the machine or its network.
+    reaching: Vec<reaching::Waits>,
     copied_picture: CopiedPicture,
     kept: SessionStore,
     engine: SearchEngine,
@@ -946,6 +949,7 @@ impl Session {
             walled: Vec::new(),
             trying: None,
             clipboard_reads: ClipboardReads::default(),
+            reaching: Vec::new(),
             copied_picture: CopiedPicture::default(),
             solving,
             tabs,
@@ -1615,7 +1619,9 @@ impl Session {
             return;
         };
         let is_protected = self.zone.protected.has(&Session::site_host(&origin));
-        let Some(row) = site_box::rows(is_protected).get(place).copied() else {
+        let is_said = |what| self.permits_one(&origin, what) != Permitted::Asks;
+        let rows = site_box::rows(is_protected, &is_said);
+        let Some(row) = rows.get(place).copied() else {
             return;
         };
         let dialog = self.tabs[tab].dialog.as_mut();
@@ -2499,7 +2505,7 @@ impl Session {
             self.downloads.page_goes(root);
             self.clipboard_reads.is_gone(root);
             let is_its = |of: &PageDialog| match of.by {
-                By::Permission(of, _) => of.root == root,
+                By::Permission(of, _) => of.is_some_and(|of| of.root == root),
                 by => by.asker().is_some_and(|of| of.root == root),
             };
             // What asked is gone, and nobody waits for the answer.
@@ -3032,7 +3038,7 @@ impl Session {
         }
         if let By::Permission(of, what) = dialog.by {
             let origin = dialog.origin.expect("the question is about it");
-            self.permission_ended((of, what), &origin, Ended::Ignored);
+            self.permission_ended(tab, (of, what), &origin, Ended::Ignored);
             return;
         }
         let asker = dialog.by.asker().filter(|_| !dialog.is_answered);
@@ -3066,7 +3072,7 @@ impl Session {
                     Ended::Blocked
                 };
                 let origin = dialog.origin.expect("the question is about it");
-                self.permission_ended((of, what), &origin, how);
+                self.permission_ended(tab, (of, what), &origin, how);
             }
             By::Files(of) => {
                 self.tabs[tab].chooser = None;
@@ -3132,7 +3138,7 @@ impl Session {
         self.is_changed(tab);
         if let By::Permission(of, what) = dialog.by {
             let origin = dialog.origin.expect("the question is about it");
-            self.permission_ended((of, what), &origin, Ended::Dismissed);
+            self.permission_ended(tab, (of, what), &origin, Ended::Dismissed);
         }
     }
 
@@ -3144,12 +3150,18 @@ impl Session {
 
     fn permits(&self, site: Option<&PermittedOrigin>) -> Permits {
         let of = |what| match site {
-            Some(site) => self.permissions.of(site, what, history_store::now()),
+            Some(site) => self.permits_one(site, what),
             None => Permitted::Blocked,
         };
         Permits {
             clipboard_read: of(Permission::ClipboardRead),
+            local_network: of(Permission::LocalNetwork),
+            loopback_network: of(Permission::LoopbackNetwork),
         }
+    }
+
+    fn permits_one(&self, site: &PermittedOrigin, what: Permission) -> Permitted {
+        self.permissions.of(site, what, history_store::now())
     }
 
     /// What the person says of a site has another answer now: its pages hear of it.
@@ -3161,16 +3173,24 @@ impl Session {
         self.solving.permits(&its, now);
     }
 
-    /// The question about a site ended, for which this document waits.
+    /// The question about a site ended, for which this document waits, or none where it is of what the page asked servers for.
     fn permission_ended(
         &mut self,
-        (of, what): (Asker, Permission),
+        tab: TabId,
+        (of, what): (Option<Asker>, Permission),
         site: &PermittedOrigin,
         how: Ended,
     ) {
         self.permissions
             .ended(site, what, how, history_store::now());
         self.is_permitted_anew(site);
+        let Some(of) = of else {
+            // Those that wait go by what the person said, once it is this turn's work.
+            if matches!(how, Ended::Dismissed | Ended::Ignored) {
+                self.reaches_nothing(tab, what);
+            }
+            return;
+        };
         // The document has the keys again, by which it may read.
         self.sees_hearer();
         match how {
@@ -3203,7 +3223,7 @@ impl Session {
             {
                 let what = Permission::ClipboardRead;
                 let shown = page_dialog::asks_for(what, &site);
-                let by = By::Permission(Asker { root, number }, what);
+                let by = By::Permission(Some(Asker { root, number }), what);
                 let mut dialog = PageDialog::of(shown, by);
                 dialog.origin = Some(site);
                 self.shows_dialog(tab, dialog);
@@ -4018,7 +4038,9 @@ impl Session {
         }
         if let Some(origin) = PermittedOrigin::read(name) {
             self.markers.marks(origin.clone(), None);
-            self.permissions.forgets(&origin, Permission::ClipboardRead);
+            for (what, _) in permission_store::NAMES {
+                self.permissions.forgets(&origin, what);
+            }
             self.is_permitted_anew(&origin);
         }
         self.store.forgets_splits(Some(name));
@@ -5190,6 +5212,7 @@ impl Session {
             self.downloads_go_on();
             self.files_go_on();
             self.asks_credentials();
+            self.reaches_go_on();
             let next_silent = self.asks_about_silent();
             let next_news = self.solving.tells_windows();
             let next_picture = self.take_pictures();
@@ -6969,7 +6992,7 @@ fn fold_passive(store: &mut RecordStore, zone: &mut ZoneFetch, speakers: &mut Ve
                 .expect("a new shape is the last request");
             let status = match &r.outcome {
                 ObservedOutcome::Answered { status, .. } => Some(*status),
-                ObservedOutcome::NetworkError(_) => None,
+                ObservedOutcome::NetworkError(_) | ObservedOutcome::Unsent(_) => None,
             };
             eprintln!(
                 "[host] @OBSERVED {}",

@@ -131,7 +131,7 @@ pub enum By {
     /// A control of a page, for files: see `file_chooser`.
     Files(Asker),
     /// A document, for what its page's site may not have by itself: see `permission_store`.
-    Permission(Asker, Permission),
+    Permission(Option<Asker>, Permission),
     /// The zone, about what another site began: see `stopped`.
     Stopped,
     /// The zone, whether the person waits for a page that does not answer: see `solving::silent`.
@@ -187,10 +187,22 @@ pub fn asks_for(what: Permission, origin: &PermittedOrigin) -> Shown {
     Shown {
         title: match what {
             Permission::ClipboardRead => "Share the clipboard?".to_owned(),
+            Permission::LocalNetwork => "Let it reach your network?".to_owned(),
+            Permission::LoopbackNetwork => "Let it reach this computer?".to_owned(),
         },
         said: match what {
             Permission::ClipboardRead => {
                 format!("{origin} wants to see the text that you copied, now and later.")
+            }
+            Permission::LocalNetwork => {
+                format!(
+                    "{origin} wants to access other devices on your local network, now and later."
+                )
+            }
+            Permission::LoopbackNetwork => {
+                format!(
+                    "{origin} wants to access other apps and services on this computer, now and later."
+                )
             }
         },
         ok: "Allow".into(),

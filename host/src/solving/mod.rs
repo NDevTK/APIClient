@@ -959,7 +959,11 @@ fn is_near(a: &Url, b: &Url) -> bool {
 /// What a document finds as it opens in a solver: its paths are no person's, and none is another for what the person allowed.
 fn of_no_person(opens: &Opens) -> Opens {
     let mut opens = opens.clone();
-    opens.permits.clipboard_read = Permitted::Asks;
+    opens.permits = Permits {
+        clipboard_read: Permitted::Asks,
+        local_network: Permitted::Asks,
+        loopback_network: Permitted::Asks,
+    };
     opens
 }
 
@@ -3705,6 +3709,12 @@ impl Solving {
         if is_dropped.expect("it was asked for") {
             page.drops(request, zone);
         }
+    }
+
+    /// The document of a visit whose WebSocket the network process has by this id.
+    pub fn root_of_socket(&self, id: u64) -> Option<Root> {
+        let mut pages = self.pages.iter();
+        pages.find_map(|(page, of)| Some((*page, of.sockets.all.get(&id)?.asked.document)))
     }
 
     /// This came of the socket that the network process has by this id.

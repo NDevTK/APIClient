@@ -507,6 +507,7 @@ fn answer(l: &mut Lines, o: &Outcome) {
             }
         }
         Outcome::NetworkError(why) => l.field("no answer", why),
+        Outcome::Unsent(why) => l.field("not sent", why),
     }
 }
 
