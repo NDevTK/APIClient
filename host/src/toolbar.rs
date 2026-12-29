@@ -228,6 +228,9 @@ pub fn lay_out(
     let Over { width, frame, .. } = over;
     let right = width as f32 / bar.scale;
     let beside = width.saturating_sub(buttons(frame, scale)) as f32 / bar.scale;
+    if shown.above() == Above::Nothing {
+        return bar.laid;
+    }
     if shown.above() == Above::Address {
         bar.origin(shown, [beside, right]);
         bar.frame(over, [right, POPUP as f32]);
@@ -237,9 +240,7 @@ pub fn lay_out(
     bar.fill([0.0, 0.0, right, STRIP_HEIGHT], STRIP);
     bar.fill([0.0, STRIP_HEIGHT, right, bottom], PAPER);
     bar.tabs(shown, beside);
-    if shown.above() == Above::Tabs {
-        bar.frame(over, [right, STRIP_HEIGHT]);
-    }
+    bar.frame(over, [right, STRIP_HEIGHT]);
     bar.buttons(shown);
     let left = bar.solver(shown, right);
     let left = bar.zoom(shown.zoom, left);
