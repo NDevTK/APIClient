@@ -12,6 +12,7 @@ members = [
     "host",
     "host/check",
     "host/compression",
+    "host/cookies",
     "host/fonts",
     "host/images",
     "host/modules/*",
@@ -46,6 +47,7 @@ publish = false
 [workspace.dependencies]
 apiclient-check = { path = "host/check" }
 apiclient-compression = { path = "host/compression" }
+apiclient-cookies = { path = "host/cookies" }
 apiclient-fonts = { path = "host/fonts" }
 apiclient-images = { path = "host/images" }
 apiclient-messages = { path = "messages" }
