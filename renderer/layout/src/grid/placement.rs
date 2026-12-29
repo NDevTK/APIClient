@@ -10,6 +10,7 @@ use renderer_base::hash::Seeded;
 use std::collections::HashMap;
 
 /// The lines of a grid along an axis, as its style says them.
+#[derive(Clone)]
 pub struct Axis<'a> {
     /// Each with the times that it stands there.
     runs: Vec<(u32, &'a Run)>,
@@ -17,6 +18,15 @@ pub struct Axis<'a> {
     axis: usize,
     /// How many tracks the explicit grid has.
     pub count: u32,
+    /// Of a subgrid, what the grid around it names there: it has no lines but these.
+    around: Option<Around>,
+}
+
+/// §9: the lines and the areas that the grid around a subgrid names within it, by the subgrid's own numbers.
+#[derive(Clone, PartialEq, Eq, Hash, Default, Debug)]
+pub struct Around {
+    pub lines: Vec<(Name, i32)>,
+    pub areas: Vec<(Name, Between)>,
 }
 
 /// The first and the last line.
@@ -51,6 +61,85 @@ impl<'a> Axis<'a> {
             areas: &grid.areas,
             axis,
             count: count.max(grid.areas.count[axis]),
+            around: None,
+        }
+    }
+
+    /// That of a subgrid of so many tracks.
+    pub fn within(grid: &'a Grid, axis: usize, count: u32, around: Around) -> Axis<'a> {
+        let runs = grid.subgrid[axis].as_deref().unwrap_or_default();
+        let lines = count + 1;
+        let own = |run: &Run| run.tracks.len() as u32;
+        let others = runs.iter().map(|run| match run.times {
+            Times::Of(times) => times.saturating_mul(own(run)),
+            _ => 0,
+        });
+        let left = others.fold(lines, u32::saturating_sub);
+        let runs = runs.iter().map(|run| match run.times {
+            Times::Of(times) => (times.min(lines), run),
+            // As many as there is room for, which may be none.
+            _ => (left / own(run).max(1), run),
+        });
+        Axis {
+            runs: runs.collect(),
+            areas: &grid.areas,
+            axis,
+            count,
+            around: Some(around),
+        }
+    }
+
+    /// What a subgrid that goes over these lines hears of their names. `is_turned`: its first line is the last of these.
+    pub fn around_of(&self, [start, end]: Between, is_turned: bool) -> Around {
+        let own = |line: i32| match is_turned {
+            true => end - line,
+            false => line - start,
+        };
+        let is_in = |line: &i32| (start..=end).contains(line);
+        let mut lines = Vec::new();
+        for (first, times, run) in self.runs() {
+            let count = run.tracks.len().max(1) as i32;
+            let first = first as i32;
+            let from = ((start - first).div_euclid(count) - 1).clamp(0, times as i32);
+            let to = ((end - first).div_euclid(count) + 1).clamp(0, times as i32);
+            for time in from..to {
+                for (at, names) in run.names.iter().enumerate() {
+                    let line = first + time * count + at as i32;
+                    let names = names
+                        .iter()
+                        .filter(|_| is_in(&line) && line <= self.count as i32);
+                    lines.extend(names.map(|name| (name.clone(), own(line))));
+                }
+            }
+        }
+        let areas = self.areas.named.iter().map(|(name, lines)| {
+            let [first, last] = lines[self.axis].map(|line| line as i32);
+            (name, [first, last.min(self.count as i32)])
+        });
+        let mut all: Vec<(Name, Between)> = Vec::new();
+        let around = self.around.iter();
+        let further = around.clone().flat_map(|around| &around.areas);
+        for (name, [first, last]) in areas.chain(further.map(|(name, lines)| (name, *lines))) {
+            if first < end && last > start {
+                let [first, last] = [first.max(start), last.min(end)].map(own);
+                all.push((name.clone(), [first.min(last), first.max(last)]));
+            }
+        }
+        let further = around.flat_map(|around| &around.lines);
+        let further = further.filter(|(_, line)| is_in(line));
+        lines.extend(further.map(|(name, line)| (name.clone(), own(*line))));
+        Around { lines, areas: all }
+    }
+
+    /// §9: a subgrid has no implicit lines, so what goes further ends at its own.
+    fn clamped(&self, [start, end]: Between) -> Between {
+        let count = self.count as i32;
+        match self.around.is_some() {
+            true => {
+                let start = start.clamp(0, count - 1);
+                [start, end.clamp(start + 1, count)]
+            }
+            false => [start, end],
         }
     }
 
@@ -100,15 +189,22 @@ impl<'a> Axis<'a> {
         }
         let sides = [("-start", 0), ("-end", 1)];
         for (side, end) in sides {
-            let area = name.strip_suffix(side);
-            let area =
-                area.and_then(|area| self.areas.named.iter().find(|(own, _)| **own == *area));
-            if let Some((_, lines_of)) = area {
-                let line = lines_of[self.axis][end] as i32;
-                if let Err(at) = lines.binary_search(&line) {
-                    lines.insert(at, line);
-                }
-            }
+            let Some(area) = name.strip_suffix(side) else {
+                continue;
+            };
+            let own = self.areas.named.iter().find(|(own, _)| **own == *area);
+            let own = own.map(|(_, lines)| lines[self.axis][end] as i32);
+            let around = self.around.iter().flat_map(|around| &around.areas);
+            let around = around.filter(|(own, _)| **own == *area);
+            lines.extend(own.into_iter().chain(around.map(|(_, lines)| lines[end])));
+        }
+        let around = self.around.iter().flat_map(|around| &around.lines);
+        let around = around.filter(|(own, _)| **own == *name);
+        lines.extend(around.map(|(_, line)| *line));
+        lines.sort_unstable();
+        lines.dedup();
+        if self.around.is_some() {
+            lines.retain(|line| (0..=self.count as i32).contains(line));
         }
         lines
     }
@@ -180,7 +276,11 @@ impl<'a> Axis<'a> {
         let within = |[start, end]: Between| {
             // One that is outside of what a grid can have is in its last track.
             let start = start.clamp(-MOST, MOST - 1);
-            Says::At([start, end.clamp(start + 1, MOST)])
+            Says::At(self.clamped([start, end.clamp(start + 1, MOST)]))
+        };
+        let most = match self.around {
+            Some(_) => self.count,
+            None => MOST as u32,
         };
         match (self.placed(start, 0), self.placed(end, 1)) {
             (Some(start), Some(end)) if start == end => within([start, start + 1]),
@@ -188,9 +288,9 @@ impl<'a> Axis<'a> {
             (Some(start), None) => within([start, self.off(start, end, true)]),
             (None, Some(end)) => within([self.off(end, start, false), end]),
             (None, None) => Says::Span(match (start, end) {
-                (GridLine::Span(count, None), _) => (*count).min(MOST as u32),
+                (GridLine::Span(count, None), _) => (*count).min(most),
                 (GridLine::Span(..), _) => 1,
-                (_, GridLine::Span(count, None)) => (*count).min(MOST as u32),
+                (_, GridLine::Span(count, None)) => (*count).min(most),
                 _ => 1,
             }),
         }
@@ -373,9 +473,14 @@ pub fn place(grid: &Grid, axes: &[Axis<'_>; 2], items: &[&Lines]) -> Placed {
         ends[major][1] = ends[major][1].max(at[1]);
         *found = Some(whole(at, to));
     }
+    let within = |lines: [Between; 2]| [0, 1].map(|axis: usize| axes[axis].clamped(lines[axis]));
     let items = found
         .into_iter()
-        .map(|own| own.expect("each has its place"))
+        .map(|own| within(own.expect("each has its place")))
         .collect();
-    Placed { items, grid: ends }
+    let grid = [0, 1].map(|axis: usize| match axes[axis].around {
+        Some(_) => [0, axes[axis].count as i32],
+        None => ends[axis],
+    });
+    Placed { items, grid }
 }
