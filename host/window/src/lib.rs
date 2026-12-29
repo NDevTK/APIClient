@@ -8,7 +8,6 @@ pub mod clipboard;
 mod event_loop;
 mod input_method;
 mod keys;
-mod message_box;
 mod scripted;
 #[cfg(target_os = "linux")]
 mod wayland;
@@ -21,7 +20,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 pub use event_loop::run;
-pub use message_box::tells;
 pub use scripted::{Behind, run_scripted};
 pub use winit::window::CursorIcon;
 

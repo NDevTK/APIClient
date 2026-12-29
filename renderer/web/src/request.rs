@@ -495,8 +495,6 @@ pub struct Aim {
     pub other: u32,
     /// HTML §4.10.22.3 Form submission algorithm: a form is submitted by it.
     pub is_of_form: bool,
-    /// The person followed a link by it.
-    pub is_of_link: bool,
 }
 
 impl Aim {
@@ -511,7 +509,6 @@ impl Aim {
             Value::number(self.other.into()),
             Value::int(self.stands as i32),
             Value::boolean(self.is_of_form),
-            Value::boolean(self.is_of_link),
         ];
         let bounds = self.popup.into_iter().flat_map(|of| {
             let size = of.size.map(f64::from);
@@ -541,18 +538,17 @@ impl Aim {
                 1 => Disposition::Behind,
                 _ => Disposition::Window,
             },
-            popup: cells.get(mem, 9).map(|_| {
+            popup: cells.get(mem, 8).map(|_| {
                 let side = |i| at(i).as_number().expect("a side of a window");
                 Bounds {
-                    at: [9, 10].map(|i| side(i) as i32),
-                    size: [11, 12].map(|i| side(i) as u32),
+                    at: [8, 9].map(|i| side(i) as i32),
+                    size: [10, 11].map(|i| side(i) as u32),
                 }
             }),
             policy: text(at(3)),
             download: Some(at(4)).filter(|v| *v != Value::NULL).map(text),
             other: at(5).as_number().expect("the number of a window") as u32,
             is_of_form: at(7) == Value::TRUE,
-            is_of_link: at(8) == Value::TRUE,
         };
         referrer::of_aim(mem, r, aim)
     }

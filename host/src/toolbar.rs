@@ -153,21 +153,6 @@ const SITE: Sign = &[
         [-0.9, 0.95],
     ],
 ];
-/// A shield, for a site that no other one reaches.
-const WALLED: Sign = &[
-    &[
-        [0.0, -1.0],
-        [0.8, -0.7],
-        [0.8, 0.0],
-        [0.55, 0.55],
-        [0.0, 1.0],
-        [-0.55, 0.55],
-        [-0.8, 0.0],
-        [-0.8, -0.7],
-        [0.0, -1.0],
-    ],
-    &[[-0.35, 0.0], [-0.05, 0.3], [0.4, -0.3]],
-];
 /// A label on a string.
 const NO_MARKER: Sign = &[
     &[
@@ -628,10 +613,7 @@ impl Bar<'_> {
         let has_site = shown.has_site && !is_edited && area.right - area.left > 80.0 * self.scale;
         if has_site {
             let middle = f32::midpoint(sides[1], sides[3]);
-            match shown.is_isolated {
-                true => self.sign([left + 20.0, middle], 6.5, WALLED, 1.8, BLUE),
-                false => self.sign([left + 20.0, middle], 5.5, SITE, 1.5, MUTED),
-            }
+            self.sign([left + 20.0, middle], 5.5, SITE, 1.5, MUTED);
         }
         let within = Rect {
             left: area.left + if has_site { 34.0 } else { 14.0 } * self.scale,

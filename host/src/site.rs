@@ -12,18 +12,11 @@ pub struct Site(Of);
 enum Of {
     /// Its scheme and its registrable domain, or its host where it has none, as an address has them.
     Servers(String),
-    /// The zone's number of the origin, which none has that is 0.
+    /// The zone's number of the origin.
     Alone(u64),
-    /// Another program of the person's.
-    Program,
 }
 
 impl Site {
-    /// Who gives this host an address without the person's typing it here: it has no address, and is no site's own.
-    pub const PROGRAM: Site = Site(Of::Program);
-    /// One of which nothing is known but that it is none of the others.
-    pub const NOBODY: Site = Site(Of::Alone(0));
-
     /// That of an address which a request is sent to. URL §3.2 gives only a domain a public suffix, so an IP address is its own host. A WebSocket's
     /// is that of the address with the HTTP scheme, as net::SchemefulSite::ConvertWebSocketToHttp has it.
     pub fn of_url(url: &Url) -> Site {
@@ -52,18 +45,8 @@ impl Site {
         }
     }
 
-    /// That of a key of a session before. Of one that was no one else's nothing is known any more.
-    pub fn kept(key: &str) -> Site {
-        if key == Site::PROGRAM.key() {
-            return Site::PROGRAM;
-        }
-        let url = Url::parse(key, None).filter(|url| matches!(url.scheme(), "http" | "https"));
-        url.map_or(Site::NOBODY, |url| Site::of_url(&url))
-    }
-
-    /// Whether no address is of it.
     pub fn is_alone(&self) -> bool {
-        !matches!(self.0, Of::Servers(_))
+        matches!(self.0, Of::Alone(_))
     }
 
     /// The text by which what belongs to it is kept, which no other site has.
@@ -71,7 +54,6 @@ impl Site {
         match &self.0 {
             Of::Servers(site) => site.clone(),
             Of::Alone(number) => format!("opaque:{number}"),
-            Of::Program => "program:".to_owned(),
         }
     }
 }
@@ -81,7 +63,7 @@ impl fmt::Display for Site {
     fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
         to.write_str(match &self.0 {
             Of::Servers(site) => site,
-            Of::Alone(_) | Of::Program => "null",
+            Of::Alone(_) => "null",
         })
     }
 }
@@ -121,15 +103,5 @@ mod tests {
             port: Some(8),
         };
         assert_eq!(Site::of_origin(&origin), of("https://b.test/"));
-    }
-
-    #[test]
-    fn a_later_session_knows_it_by_its_key() {
-        let served = Site::of_url(&Url::parse("http://a.b.test:8/", None).expect("an address"));
-        for of in [served, Site::PROGRAM, Site::NOBODY] {
-            assert_eq!(Site::kept(&of.key()), of);
-        }
-        let own = Site::of_origin(&Origin::Opaque(7));
-        assert_eq!(Site::kept(&own.key()), Site::NOBODY);
     }
 }

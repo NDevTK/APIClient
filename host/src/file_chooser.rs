@@ -19,7 +19,7 @@ use apiclient_window::Key;
 
 use crate::download_name::kind_of;
 use crate::downloads::size;
-use crate::page_dialog::{CANCEL, Field, Row, Rows, Shown, Sign};
+use crate::page_dialog::{CANCEL, Field, Row, Rows, Shown};
 use crate::solving::Root;
 use crate::text_edit::{Points, TextEdit};
 
@@ -181,7 +181,7 @@ impl FileChooser {
         let above = self.has_above().then(|| Row {
             name: "..".to_owned(),
             note: String::new(),
-            sign: Some(Sign::Dir),
+            is_dir: true,
             mark: None,
         });
         let own = self.rows().into_iter().map(|at| {
@@ -192,7 +192,7 @@ impl FileChooser {
                     true => String::new(),
                     false => size(entry.bytes),
                 },
-                sign: Some(if entry.is_dir { Sign::Dir } else { Sign::File }),
+                is_dir: entry.is_dir,
                 mark: (self.is_several && !entry.is_dir).then_some(entry.is_on),
             }
         });
@@ -205,8 +205,8 @@ impl FileChooser {
         Shown {
             title: self.title.clone(),
             said: self.fault.clone().unwrap_or(place),
-            ok: "Open".into(),
-            cancel: Some(CANCEL.into()),
+            ok: "Open",
+            cancel: Some(CANCEL),
             is_question: false,
             on: None,
             fields: vec![Field {
@@ -220,7 +220,6 @@ impl FileChooser {
                 first: self.first,
                 other,
             }),
-            covers: false,
         }
     }
 

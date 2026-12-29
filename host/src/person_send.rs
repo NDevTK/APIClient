@@ -158,10 +158,6 @@ pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, S
         asks_redirects: true,
         is_prefetch: false,
         guards: Arc::new([]),
-        way: Default::default(),
-        travels: None,
-        around: Arc::new([]),
-        is_attack: false,
         keepalive: false,
     })
 }
