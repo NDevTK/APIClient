@@ -755,6 +755,8 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
     const SEEN: usize = OWN + 10;
     /// The text up to the last unknown, which the one in `OUT` goes on.
     const BEFORE: usize = OWN + 11;
+    /// What the replacer is given in the place of the value, or a hole.
+    const STANDS: usize = OWN + 12;
     let store = s.interpreter.store;
     match s.stage() {
         0 => {
@@ -894,8 +896,25 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
         11 => s.to(12),
         12 if s.at(REPLACER) != Value::UNDEFINED => {
             let key = s.key(KEY).value(s.mem);
-            let given = [key, s.at(VALUE)];
-            s.call(s.at(REPLACER), s.at(HOLDER), &given, VALUE, 13)
+            let v = s.at(VALUE);
+            // JSON has a text for what nobody gave, of which nothing is known, whatever a replacer would take that for: one that writes "$WINDOW" for a window
+            // looks for members, and each would be one of the value from then on. It has the text to look at.
+            let is_nobodys = spot::of(s.mem, v).is_some()
+                && unknown::known(s.mem, v).is_none()
+                && spot::may_be_function(store, s.mem, v);
+            if !is_nobodys {
+                return s.call(s.at(REPLACER), s.at(HOLDER), &[key, v], VALUE, 13);
+            }
+            let stands = unknown::without_example(store, s.mem, &[v], Sort::Text);
+            s.set(STANDS, stands);
+            s.call(s.at(REPLACER), s.at(HOLDER), &[key, stands], NOW, 19)
+        }
+        19 => {
+            let new = s.at(NOW);
+            if new != s.at(STANDS) {
+                s.set(VALUE, new);
+            }
+            s.to(13)
         }
         12 => s.to(13),
         13 => {
