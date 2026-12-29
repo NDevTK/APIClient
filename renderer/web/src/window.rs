@@ -25,6 +25,7 @@ use crate::request::Client;
 use crate::root::{self, Root};
 use crate::scheme;
 use crate::security_policy::Container;
+use crate::service_workers;
 use crate::tasks::{self, Loop};
 use crate::url_record::{self, Address, Written};
 use crate::visibility;
@@ -96,8 +97,6 @@ record! {
         pub root: Ref<Root>,
         /// `document.fonts`, once a script asked for it.
         pub fonts: Ref<FaceSet>,
-        /// The images that its document asked for: see `image::listed`.
-        pub images: Ref<Map>,
         /// Of `visit::Browser`: the user agent, the platform, and the languages with a space between two.
                 pub browser: [Value; 3],
         /// Of `visit::Hints`: see `browser::hints`.
@@ -111,6 +110,8 @@ record! {
         creator: Ref<Window>,
         /// The worker whose global object it stands for, whose document no script finds: it has the address of the worker. Else none.
         pub worker: Ref<Worker>,
+        /// What its document knows of service workers, once it asked or was served by one.
+        pub services: Ref<service_workers::Container>,
     }
 }
 
@@ -594,17 +595,6 @@ pub fn begin_worker(
 ) {
     let document = node::document(mem, Home::HTMLDocument, interpreter.realm);
     let held = placed(interpreter, mem, above, name, address);
-    // URL §4.7 Origin: that of a `blob:` address is the one within it.
-    let whole = text::whole(interpreter.store, mem, address).to_string();
-    let origin = Url::parse(&whole, None).map(|url| url.origin().to_string());
-    let origin = interpreter
-        .store
-        .name(&origin.expect("an address that was resolved"));
-    let place = SOURCES.iter().position(|of| of.0 == "location.origin");
-    let place = place.expect("one of the sources") as u32;
-    for place in [place, place + SOURCES.len() as u32] {
-        held.set(mem, place, Value::name(origin.0));
-    }
     let tasks = tasks::new(interpreter, mem);
     let shown = mem.get(mem.get(above).frame).shown;
     let frame = frames::of_worker(mem, interpreter.realm, shown);
@@ -682,6 +672,7 @@ fn stays_for(
     (of.document, of.held, of.past) = (document, held, past);
     (of.address, of.refresh, of.body) = (Value::HOLE, Value::HOLE, Ref::NONE);
     (of.creator, of.fonts, of.container) = (Ref::NONE, Ref::NONE, Ref::NONE);
+    of.services = Ref::NONE;
     of.policy = 0;
     let tasks = of.tasks;
     tasks::begins_again(interpreter.store, mem, tasks);
@@ -904,6 +895,19 @@ pub fn principal_part(interpreter: &Interpreter<'_>, mem: &Mem, name: &str) -> S
     text::whole(interpreter.store, mem, held_by(mem, window, name)).to_string()
 }
 
+/// Whether the window of this realm has its origin by a `blob:` address, which is no referrer.
+pub fn is_of_blob(interpreter: &Interpreter<'_>, mem: &Mem, realm: Ref<Realm>) -> bool {
+    let window = principal(mem, of_realm(mem, realm));
+    let protocol = held_by(mem, window, "location.protocol");
+    text::whole(interpreter.store, mem, protocol).to_string() == "blob:"
+}
+
+/// The host of its origin, by the address that says it.
+pub fn host(interpreter: &Interpreter<'_>, mem: &Mem) -> String {
+    let origin = principal_part(interpreter, mem, "location.origin");
+    address::parts(&origin)[3].1.to_string()
+}
+
 /// What the window has for one of `SOURCES`.
 pub fn held_by(mem: &Mem, window: Ref<Window>, name: &str) -> Value {
     let place = SOURCES.iter().position(|of| of.0 == name);
@@ -913,7 +917,7 @@ pub fn held_by(mem: &Mem, window: Ref<Window>, name: &str) -> Value {
 }
 
 /// `document.referrer` of a document that this window has another one go to, or that comes to the window that runs: its address without the
-/// fragment, where that is one that a server has.
+/// fragment, where that is one that a server has. A `blob:` address is of the origin of the one within it.
 pub fn referrer_by(
     interpreter: &Interpreter<'_>,
     mem: &Mem,
@@ -928,6 +932,7 @@ pub fn referrer_by(
         .split('#')
         .next()
         .filter(|of| of.starts_with("http"));
+    let to = to.strip_prefix("blob:").unwrap_or(to);
     let whole = whole.unwrap_or_default();
     let origin = match whole {
         "" => String::new(),
@@ -1218,7 +1223,7 @@ pub fn origin_of(mem: &Mem, window: Ref<Window>) -> Value {
 
 /// Whether the page's origin is one of `https:`: Mixed Content §4.3 "Does settings prohibit mixed security contexts?".
 pub fn is_of_https(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
-    principal_part(interpreter, mem, "location.protocol") == "https:"
+    principal_part(interpreter, mem, "location.origin").starts_with("https:")
 }
 
 /// HTML §8.1.3.5 "secure context": whether the page came by a way that nobody else reads or writes. A worker whose address holds its script
@@ -1235,6 +1240,10 @@ pub fn is_secure(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     match &of("location.protocol")[..] {
         // A page of no address is one of the engine's own.
         "https:" | "file:" | "about:" => true,
+        "blob:" => {
+            let origin = of("location.origin");
+            origin.starts_with("https:") || cookie::is_local(&address::parts(&origin)[3].1)
+        }
         _ => cookie::is_local(&of("location.hostname")),
     }
 }

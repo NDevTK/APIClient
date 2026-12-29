@@ -15,7 +15,9 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use url::Url;
 
 use apiclient_check::dfail;
-use apiclient_messages::{Credentials, Str};
+use apiclient_messages::service_workers::Registration;
+use apiclient_messages::visit::NavigationType;
+use apiclient_messages::{Credentials, Redirect, Str};
 use apiclient_net::server_auth::{Challenged, ServerAuth};
 use apiclient_net::stream::FromStream;
 use apiclient_net::web_socket::{FromSocket, Open as OpenSocket};
@@ -27,11 +29,12 @@ use apiclient_net_stack::base::auth::{AuthChallengeInfo, AuthCredentials};
 use apiclient_net_stack::base::request_priority::RequestPriority;
 use apiclient_net_stack::json_object;
 use apiclient_sandbox::platform;
-use apiclient_view::endpoint::Outcome as ObservedOutcome;
+use apiclient_view::endpoint::{Answerer as By, Outcome as ObservedOutcome};
 use apiclient_zone::chrome_request::{
     CacheMode, Composed, Composition, PreflightComposition, SUBPROTOCOLS, WebSocketComposition,
     compose, compose_preflight, compose_websocket,
 };
+use apiclient_zone::clear_site_data;
 use apiclient_zone::cors::cors_check;
 use apiclient_zone::cors_preflight::{self, Asked, Matched, PreflightCache};
 use apiclient_zone::egress_policy::{
@@ -42,6 +45,7 @@ use apiclient_zone::egress_policy::{
 use apiclient_zone::egress_url::{NoAddress, origin_serialization, widenable};
 use apiclient_zone::observed;
 use apiclient_zone::orb;
+use apiclient_zone::strict_transport::StrictTransport;
 use apiclient_zone::subresource_integrity::Integrity;
 
 use crate::answer_record::AnswerRecord;
@@ -52,6 +56,7 @@ use apiclient_sandbox::os_crypt::{Keys, NoKey};
 use apiclient_seal::profile_files::Standing;
 
 use crate::grant_store::GrantStore;
+use crate::history_store;
 use crate::isolation::{Isolation, Stopped, Travels, Way};
 use crate::opener_policy::{self, SentOn};
 use crate::site::{self, Site};
@@ -64,6 +69,12 @@ use csp::sandbox::Flags;
 use fetch_metadata::{Destination, Mode, Origin, potentially_trustworthy};
 use http_cache::{Field, HttpCache, Key, Plan, Stale, Transaction};
 use request_headers::{has_unsafe_request_header, safelisted_method, unsafe_request_header_names};
+
+mod workers;
+
+pub use workers::{
+    BROWSERS, Brought, Navigation, News as WorkerNews, Reply as WorkerReply, headers_of, is_workers,
+};
 
 /// The zone's own record of a document it provisioned: its name, its URL, its origin and how it was reached.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -194,6 +205,12 @@ pub struct FetchRequest {
     pub keepalive: bool,
     /// Mixed Content §4.1: a picture, a sound or a video, but one of a source set.
     pub is_upgradeable: bool,
+    /// It sends a form, and the person is asked before that goes out in the clear from a page that came by `https:`.
+    pub asks_for_form: bool,
+    /// Fetch §2.2.5's "service-workers mode" is "all": one may answer it, which hears this redirect mode.
+    pub by_worker: Option<Redirect>,
+    /// Of a navigation, how it came to be.
+    pub how: NavigationType,
 }
 
 /// A reply: the final response, its URL list, its filtered type and computed MIME type.
@@ -223,6 +240,13 @@ pub struct Response {
     /// where the response varies by `Sec-Fetch-Site`, another value of that.
     pub is_for_own_site: bool,
     pub timing: Box<FetchTiming>,
+    /// The registration whose service worker serves the document or the worker that it brings, and the fetch that it came of: what the session adds.
+    pub served: Option<Box<Registration>>,
+    pub fetch: Option<FetchId>,
+    /// Whether a service worker answered. What it had of another origin has no header that the page may not read.
+    pub is_by_worker: bool,
+    /// Fetch §2.2.6 "request-includes-credentials".
+    pub is_credentialed: bool,
     /// How long the body was before its codings, or 0 of one that streams.
     ///
     /// Residual. Not covered: one that the HTTP cache had, of which this is the length behind them. The next diff builds: the length in
@@ -232,6 +256,8 @@ pub struct Response {
 
 /// How a fetch ended. `Declined` is the zone's own refusal, by the signal and its value; `NetworkError` is Fetch's network error, and
 /// `Lost` the one that the connection has the blame of and none of Fetch's rules.
+// One is there for a moment, so its size is nobody's room.
+#[allow(clippy::large_enum_variant)]
 pub enum Outcome {
     Declined(String),
     NetworkError {
@@ -241,6 +267,8 @@ pub enum Outcome {
         why: String,
     },
     /// A navigation that another site begins, to one that the person isolated: nothing was sent there.
+    /// Of a tab.
+    Form(Box<Held>),
     Walled(Box<Stopped>),
     /// The document of a frame that `mixed_content` blocks: Chrome 159 leaves the one there that was, as if there were no navigation.
     Mixed,
@@ -264,6 +292,16 @@ pub struct Paused {
     pub resumable: bool,
     /// The redirect's own response, whose body is not kept.
     pub response: Response,
+}
+
+/// A form that waits for the person's word: see `FetchRequest::asks_for_form`.
+pub struct Held(Fetch);
+
+impl Held {
+    /// Where it would go.
+    pub fn address(&self) -> &Url {
+        self.0.url_list.last().expect("a URL list is never empty")
+    }
 }
 
 /// How a hop ends its fetch before a response: the zone's refusal, or Fetch's network error with whether the
@@ -316,8 +354,8 @@ fn is_within_another(f: &Fetch, current: &Url) -> bool {
     };
     let is_other = |site: Site| site != *top_level;
     // The document that has a frame go somewhere need not be one that the frame is in: testing/wire_frame_goes_native.mjs.
-    let is_frames = f.r.destination.is_navigation();
-    f.r.destination != Destination::Document
+    let is_frames = f.brings.is_navigation();
+    f.brings != Destination::Document
         && (client.is_cross_site
             || is_other(Site::of_url(current))
             || !is_frames && is_other(Site::of_origin(client.origin())))
@@ -509,6 +547,7 @@ impl Preview {
 
 /// One exchange of a hop: its act, who answers it (the egress decision's answerer), the decision's refusal or the
 /// grant it admitted the act by, the HTTP cache key and the network partition it is sent in.
+#[derive(Clone)]
 struct Exchange {
     act: Act,
     answerer: Answerer,
@@ -523,6 +562,8 @@ struct Exchange {
 /// Which request of a hop an exchange carries: Fetch §4.8's CORS-preflight request, or the actual request.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Leg {
+    /// Neither yet: whether a service worker answers the hop.
+    Worker,
     Preflight,
     Actual,
 }
@@ -758,6 +799,11 @@ impl RefusalWitness {
 pub struct FetchId(u64);
 
 impl FetchId {
+    #[cfg(test)]
+    pub fn for_test(number: u64) -> FetchId {
+        FetchId(number)
+    }
+
     /// The fetch's number, in the order the zone began them.
     pub fn number(self) -> u64 {
         self.0
@@ -829,6 +875,8 @@ struct Fetch {
     doc: DocRecord,
     navigation: bool,
     url_list: Vec<Url>,
+    /// Which of these the browser went to by itself from the one before, as `strict` has it. Nobody led there.
+    secured: Vec<usize>,
     method: String,
     body: Option<Vec<u8>>,
     body_class: Body,
@@ -853,6 +901,14 @@ struct Fetch {
     /// A request of it had a cookie that one of another site's page has not.
     has_strict_cookies: bool,
     timing: Box<FetchTiming>,
+    /// What it brings: its own destination, or that of the navigation which a worker asks for as its own.
+    brings: Destination,
+    /// How many addresses of its list are of the navigation that it is of, before it began: no response of its own has those.
+    before: usize,
+    /// Whether its next hop asks for a service worker, where it may have one, whether one redirected it there, and the preflight that is behind that.
+    asks_worker: bool,
+    is_led_by_worker: bool,
+    behind_worker: Option<Box<Exchange>>,
 }
 
 impl Fetch {
@@ -887,6 +943,48 @@ impl Fetch {
         is_forbidden
     }
 
+    /// Fetch §4.1 Main fetch: the use-CORS-preflight flag, or a method that is not CORS-safelisted or a CORS-unsafe request-header name. The unsafe-request
+    /// flag, which has the standard look at these, is one that only what asks with neither lacks: `solving::shapes`. The person's send is the one
+    /// request they were shown, so it asks no permission first.
+    fn is_unsafe(&self) -> bool {
+        let pairs = self.page.iter().map(|h| (h.0.clone(), h.1.clone()));
+        self.r.asker != Asker::PersonSend
+            && (self.r.use_cors_preflight
+                || !safelisted_method(&self.method)
+                || has_unsafe_request_header(&pairs.collect::<Vec<_>>()))
+    }
+
+    /// Whether the person is to be asked before the next hop: security_interstitials::InsecureFormNavigationThrottle of Chrome 159. Behind a redirect
+    /// that is where what was written into the form goes along, in the body or in the query.
+    fn asks_for_form(&self) -> bool {
+        let is_secure = self.r.client.as_ref();
+        let is_secure = is_secure.is_some_and(
+            |of| matches!(of.origin(), Origin::Tuple { scheme, .. } if scheme == "https"),
+        );
+        let current = self.url_list.last().expect("a URL list is never empty");
+        let first = &self.url_list[0];
+        let has_query = |url: &Url| url.query().is_some_and(|of| !of.is_empty());
+        let is_told = self.url_list.len() == 1
+            || self.method == "POST"
+            || self.r.method == "GET" && has_query(first) && has_query(current);
+        self.r.asks_for_form
+            && is_secure
+            && is_told
+            && !potentially_trustworthy(&origin_of_url(current))
+    }
+
+    /// The addresses that somebody led to, each in the place of the one that `strict` has it go to.
+    fn led(&self) -> Vec<Url> {
+        let all = self.url_list.iter().enumerate();
+        let all = all.filter(|(place, _)| !self.secured.contains(&(place + 1)));
+        all.map(|(_, url)| url.clone()).collect()
+    }
+
+    fn own_list(&self) -> Vec<String> {
+        let own = self.url_list.iter().skip(self.before);
+        own.map(Url::to_string).collect()
+    }
+
     /// `r`, whose URL is `first`, before its first hop.
     fn new(r: FetchRequest, top_level: Option<Site>, first: Url) -> Fetch {
         let navigation = r.destination.is_navigation();
@@ -903,11 +1001,15 @@ impl Fetch {
             |c| c.record,
         );
         Fetch {
+            brings: r.destination,
+            before: 0,
+            is_led_by_worker: false,
             top_level,
             request_origin,
             doc,
             navigation,
             url_list: vec![first],
+            secured: Vec::new(),
             method: r.method.clone(),
             body: r.body.clone(),
             body_class: r.body_class,
@@ -922,6 +1024,8 @@ impl Fetch {
             came_back: None,
             has_strict_cookies: false,
             timing: FetchTiming::now(),
+            asks_worker: true,
+            behind_worker: None,
             r,
         }
     }
@@ -1011,16 +1115,19 @@ impl Fetch {
             return self.handshake(cookie);
         }
         let h = self.hop();
+        let is_no_ones = self.r.mode == Mode::Navigate && self.r.destination == Destination::None;
+        // The script of such a one Chrome asks for as the worker does the rest.
+        let is_script = matches!(
+            self.r.destination,
+            Destination::ServiceWorker | Destination::SharedWorker
+        );
         compose(&Composition {
             url: h.current.as_str(),
             destination: self.r.destination,
             is_prefetch: self.r.is_prefetch,
-            is_file: self.r.mode == Mode::Navigate && self.r.destination == Destination::None,
-            is_workers: self
-                .r
-                .client
-                .as_ref()
-                .is_some_and(|client| client.is_worker),
+            is_file: is_no_ones && !self.brings.is_navigation(),
+            is_passed: is_no_ones && self.brings.is_navigation(),
+            is_workers: self.r.client.as_ref().is_some_and(|of| of.is_worker) || is_script,
             navigation: self.navigation,
             page_headers: &h.pairs,
             body_length: h.body_length,
@@ -1095,10 +1202,14 @@ pub struct ZoneFetch {
     grants: GrantStore,
     pub cookies: CookieStore,
     pub isolation: Isolation,
+    /// The hosts that are asked by `https:` alone.
+    pub strict: StrictTransport,
     cache: HttpCache,
     /// Fetch §4.9 CORS-preflight cache, the observed world's.
     preflights: PreflightCache,
     /// Every act that was sent, or answered from the HTTP cache, with its answer.
+    /// See `take_cleared`.
+    cleared: Vec<String>,
     pub record: AnswerRecord,
     /// Every exchange of the observed world, answered or not, in the order it ended.
     passive: Vec<PassiveSend>,
@@ -1112,6 +1223,11 @@ pub struct ZoneFetch {
     refused_revision: u64,
     next: u64,
     fetches: BTreeMap<FetchId, Fetch>,
+    /// Those that stand before a service worker, of which the session was not told yet, and how many bodies came of workers.
+    at_workers: Vec<FetchId>,
+    worker_streams: u64,
+    /// What became of these bodies that their workers are to hear.
+    worker_news: VecDeque<(u64, workers::News)>,
     /// The sends out, by the network process's id.
     sends: HashMap<u64, Out>,
     /// The replies whose bodies come, by the same ids.
@@ -1148,9 +1264,11 @@ impl ZoneFetch {
             grants,
             cookies,
             isolation: Isolation::none(),
+            strict: StrictTransport::none(),
             opaque: 0,
             cache: HttpCache::new(platform::machine_memory()),
             preflights: PreflightCache::new(),
+            cleared: Vec::new(),
             record: AnswerRecord::default(),
             passive: Vec::new(),
             refused: Vec::new(),
@@ -1163,6 +1281,9 @@ impl ZoneFetch {
             writing: HashMap::new(),
             by_key: HashMap::new(),
             behind_send: Vec::new(),
+            at_workers: Vec::new(),
+            worker_streams: 0,
+            worker_news: VecDeque::new(),
             early: BTreeMap::new(),
             early_next: 0,
             leaves: Leaves::Every,
@@ -1282,6 +1403,15 @@ impl ZoneFetch {
         id
     }
 
+    /// One that has all its facts, but for a hop.
+    fn begins(&mut self, net: &mut NetProcess, f: Fetch) -> FetchId {
+        let id = FetchId(self.next);
+        self.next += 1;
+        self.fetches.insert(id, f);
+        self.hop(net, id);
+        id
+    }
+
     /// What `begin` would send first for the person's send `r`, with nothing sent: Err says why nothing would leave.
     pub fn preview(&mut self, r: FetchRequest, top_level: Site) -> Result<Preview, String> {
         assert!(
@@ -1308,6 +1438,8 @@ impl ZoneFetch {
     }
 
     fn previewed(&mut self, mut f: Fetch) -> Result<Preview, String> {
+        let outcome = self.secures(&mut f);
+        debug_assert!(outcome.is_none(), "the person's send goes on by itself");
         let (hop, preflight) = self.hop_facts(&mut f).map_err(|s| match s {
             Stop::Declined(t) => t,
             Stop::NetworkError { why } | Stop::Lost { why } => why,
@@ -1332,11 +1464,14 @@ impl ZoneFetch {
     /// `next_finished`'s, as `begin`'s is. The hop is judged by the egress decision as every hop is.
     pub fn resume(&mut self, net: &mut NetProcess, p: Paused) -> FetchId {
         assert!(p.resumable, "a redirect to {} was resumed", p.target);
-        let id = FetchId(self.next);
-        self.next += 1;
-        self.fetches.insert(id, p.f);
-        self.hop(net, id);
-        id
+        self.begins(net, p.f)
+    }
+
+    /// The person has a form go where they were asked about. It is a fetch of its own, as a redirect's target is.
+    pub fn sends(&mut self, net: &mut NetProcess, held: Held) -> FetchId {
+        let Held(mut f) = held;
+        f.r.asks_for_form = false;
+        self.begins(net, f)
     }
 
     /// A fetch that ended, with its outcome, in the order they ended: one, as what comes of it may have others given up.
@@ -1368,7 +1503,7 @@ impl ZoneFetch {
                 }
                 ObservedOutcome::Answered {
                     status: 101,
-                    from_cache: false,
+                    by: By::Server,
                     mime: String::new(),
                 }
             }
@@ -1396,6 +1531,43 @@ impl ZoneFetch {
         if let Some(place) = h.place() {
             self.cookies.sets(place, source, cookie);
         }
+    }
+
+    /// Clear Site Data §4.2 "Clear data for response", for one to the visit that a secure origin gives and that might set cookies. Whether they went.
+    fn clears(&mut self, h: &Hop, headers: &[Header]) -> bool {
+        let its = headers.iter();
+        let its = its.filter(|of| of.name.eq_ignore_ascii_case(b"clear-site-data"));
+        let all = clear_site_data::cleared(its.map(|of| &of.value[..]));
+        let origin = origin_of_url(&h.current);
+        let is_let = h.answerer == Answerer::Person
+            && h.include_credentials
+            && potentially_trustworthy(&origin);
+        if !is_let {
+            return false;
+        }
+        let within = &h.cookie_partition;
+        let site = site::host(&h.current).and_then(Str::new);
+        if let Some(site) = site.filter(|_| all.cookies) {
+            self.cookies.clears(site, within.clone());
+        }
+        let origin = serialized_origin(&origin);
+        if all.cache {
+            self.cache.clears(&h.partition, &origin);
+        }
+        if all.storage {
+            // Chrome 159 has it go by the page alone, whoever is between that and who asks.
+            let key = match Site::of_url(&h.current).key() == h.partition {
+                true => origin,
+                false => format!("{origin}^{}", h.partition),
+            };
+            self.cleared.push(key);
+        }
+        all.cookies
+    }
+
+    /// The storage keys whose servers had all go that they keep, since the last call. That is to be gone before anybody has a reply.
+    pub fn take_cleared(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.cleared)
     }
 
     /// The observed world's exchanges after the first `n` it recorded, in the order they ended.
@@ -1542,7 +1714,7 @@ impl ZoneFetch {
             fetch: id,
             leg: match leg {
                 Leg::Preflight => "preflight",
-                Leg::Actual => "actual",
+                Leg::Actual | Leg::Worker => "actual",
             },
             redirect: refusal.redirect,
             destination: f.r.destination,
@@ -1615,7 +1787,7 @@ impl ZoneFetch {
             .get(&id)
             .expect("an exchange is answered while its fetch is being made");
         let send = match (leg, outcome) {
-            (Leg::Actual, outcome) => passive_send(f, x.cookies.clone(), outcome),
+            (Leg::Actual | Leg::Worker, outcome) => passive_send(f, x.cookies.clone(), outcome),
             (Leg::Preflight, ObservedOutcome::Answered { .. }) => return,
             (Leg::Preflight, ObservedOutcome::NetworkError(why)) => passive_send(
                 f,
@@ -1647,7 +1819,7 @@ impl ZoneFetch {
                 if out.x.answerer == Answerer::Person {
                     let answered = ObservedOutcome::Answered {
                         status: a.status,
-                        from_cache: false,
+                        by: By::Server,
                         mime: computed_type(&a.headers, &[]),
                     };
                     self.record_passive(out.fetch, out.leg, &out.x, answered);
@@ -1677,7 +1849,7 @@ impl ZoneFetch {
                 if out.x.answerer == Answerer::Person {
                     let answered = ObservedOutcome::Answered {
                         status: a.status,
-                        from_cache: false,
+                        by: By::Server,
                         mime: computed_type(&a.headers, &a.body),
                     };
                     self.record_passive(out.fetch, out.leg, &out.x, answered);
@@ -1744,6 +1916,10 @@ impl ZoneFetch {
 
     /// Nobody wants the rest of the body of this send's reply.
     pub fn drop_stream(&mut self, net: &mut NetProcess, send: u64) {
+        if is_workers(send) {
+            self.worker_news.push_back((send, workers::News::Dropped));
+            return;
+        }
         self.forgets(net, send);
         net.drop_stream(send);
     }
@@ -1829,7 +2005,9 @@ impl ZoneFetch {
 
     /// When the next one leaves, or a time that is past where one ended that nobody has taken.
     pub fn next_due(&self) -> Option<Instant> {
-        match self.finished.is_empty() {
+        let is_done =
+            self.finished.is_empty() && self.at_workers.is_empty() && self.worker_news.is_empty();
+        match is_done {
             true => self.early.first_key_value().map(|(at, _)| at.0),
             false => Some(Instant::now()),
         }
@@ -2005,6 +2183,9 @@ impl ZoneFetch {
                 return;
             }
         }
+        if leg == Leg::Worker {
+            debug_assert!(x.refusal.is_none(), "it is judged behind the worker");
+        }
         if let Some(refusal) = x.refusal.clone() {
             let token = refusal.token();
             match x.answerer {
@@ -2025,6 +2206,10 @@ impl ZoneFetch {
             self.early
                 .insert((at, self.early_next), Parked { fetch: id, leg, x });
             self.early_next += 1;
+            return;
+        }
+        if leg == Leg::Worker {
+            self.at_workers.push(id);
             return;
         }
         // A preflight's act is its request, since it includes none.
@@ -2112,7 +2297,7 @@ impl ZoneFetch {
                 self.keep_answer(&x, &a);
                 let answered = ObservedOutcome::Answered {
                     status: a.status,
-                    from_cache: true,
+                    by: By::Cache,
                     mime: computed_type(&a.headers, &a.body),
                 };
                 self.record_passive(id, leg, &x, answered);
@@ -2277,6 +2462,7 @@ impl ZoneFetch {
             f.timing.answers(reply.timing, reply.protocol);
         }
         match leg {
+            Leg::Worker => unreachable!("nothing left that has an answer"),
             Leg::Preflight => match self.after_preflight(&mut f, &answer) {
                 Ok(()) => {
                     self.fetches.insert(id, f);
@@ -2383,6 +2569,18 @@ impl ZoneFetch {
             .fetches
             .remove(&id)
             .expect("a hop begins on a fetch being made");
+        // A worker is asked for the address that the page named.
+        if !f.may_have_worker()
+            && let Some(outcome) = self.secures(&mut f)
+        {
+            self.finished.push_back((id, outcome));
+            return;
+        }
+        if !f.may_have_worker() && f.asks_for_form() {
+            let held = Outcome::Form(Box::new(Held(f)));
+            self.finished.push_back((id, held));
+            return;
+        }
         match self.hop_facts(&mut f) {
             Err(s) => {
                 let outcome = s.outcome();
@@ -2391,12 +2589,77 @@ impl ZoneFetch {
             Ok((hop, preflight)) => {
                 f.hop = Some(hop);
                 self.fetches.insert(id, f);
+                let Some(preflight) = self.stops_at_worker(net, id, preflight) else {
+                    return;
+                };
                 match preflight {
                     Some(x) => self.start(net, id, Leg::Preflight, x),
                     None => self.actual(net, id),
                 }
             }
         }
+    }
+
+    /// RFC 6797 §8.3 "URI Loading and Port Mapping", by a redirect of the browser's own before anything is asked, as net::URLRequestHttpJob::Create has
+    /// it: the page sees one that no server sent. What `mixed_content` blocks or has go by `https:` is no such. An outcome is that of who follows none.
+    fn secures(&mut self, f: &mut Fetch) -> Option<Outcome> {
+        let current = f.url_list.last().expect("it is never empty");
+        if mixed(&f.r, current) != Mixed::Goes {
+            return None;
+        }
+        let to = self.strict.secures(current, history_store::now())?;
+        // Fetch §4.7 "CORS-preflight fetch" goes to no other address.
+        if f.r.mode == Mode::Cors && origin_of_url(current) != f.request_origin && f.is_unsafe() {
+            return Some(Outcome::NetworkError {
+                why: format!("the question whether {current} may be asked would be led elsewhere"),
+            });
+        }
+        let is_asked = f.r.asks_redirects && !f.is_websocket() && f.r.asker != Asker::PersonSend;
+        let response = is_asked.then(|| {
+            let header = |name: &str, value: &str| Header {
+                name: name.as_bytes().to_vec(),
+                value: value.as_bytes().to_vec(),
+            };
+            Response {
+                status: 307,
+                status_text: b"Internal Redirect".to_vec(),
+                headers: vec![
+                    header("Location", to.as_str()),
+                    header("Non-Authoritative-Reason", "HSTS"),
+                ],
+                is_posted: false,
+                is_for_own_site: false,
+                url_list: f.own_list().into(),
+                is_by_worker: false,
+                sent_on: Box::default(),
+                came_back: None,
+                body: Vec::new(),
+                stream: None,
+                tainting: f.tainting.word(),
+                computed_type: String::new(),
+                referrer: None,
+                violates: Box::default(),
+                timing: f.timing.clone(),
+                served: None,
+                fetch: None,
+                is_credentialed: f.r.credentials == Credentials::Include,
+                length: 0,
+            }
+        });
+        let target = to.to_string();
+        f.secured.push(f.url_list.len());
+        f.url_list.push(to);
+        f.timing.redirects();
+        if let Some(response) = response {
+            return Some(Outcome::Redirect(Box::new(Paused {
+                f: f.clone(),
+                target,
+                resumable: true,
+                response,
+            })));
+        }
+        f.is_forbidden()
+            .then(|| Outcome::Forbidden(std::mem::take(&mut f.violates)))
     }
 
     /// Fetch §4.6 HTTP-network-or-cache fetch of the hop's actual request.
@@ -2423,8 +2686,9 @@ impl ZoneFetch {
     /// there from where the site itself led may be.
     fn walls(&mut self, f: &mut Fetch, current: &Url) -> Option<Stopped> {
         let r = &f.r;
-        if let Some(of) = r.travels.as_ref().filter(|_| f.url_list.len() > 1) {
-            self.isolation.is_sent_on(of, &f.url_list);
+        let led = f.led();
+        if let Some(of) = r.travels.as_ref().filter(|_| led.len() > 1) {
+            self.isolation.is_sent_on(of, &led);
         }
         let is_isolated =
             site::host(current).is_some() && self.isolation.has(&Site::of_url(current));
@@ -2437,17 +2701,17 @@ impl ZoneFetch {
                 .map(|of| Site::of_origin(of.origin()))
                 .collect()
         };
-        let way = match f.url_list.len() {
+        let way = match led.len() {
             0 | 1 if r.asker == Asker::PersonSend => Way::default(),
             0 | 1 if r.way.is_empty() => client(),
             0 | 1 => r.way.clone(),
-            count => [Site::of_url(&f.url_list[count - 2])].into(),
+            count => [Site::of_url(&led[count - 2])].into(),
         };
         let stopped = self.isolation.stops(&way, current);
         let around = r.around.iter().map(Site::of_origin);
         let stopped =
             stopped.or_else(|| { around }.find_map(|by| self.isolation.stops(&[by], current)))?;
-        let index = f.url_list.len() - 1;
+        let index = led.len() - 1;
         let place = Some(u8::try_from(index).expect("no request is sent on so often"));
         if f.came_back == place {
             return None;
@@ -2524,13 +2788,7 @@ impl ZoneFetch {
         } else if r.mode == Mode::NoCors {
             Tainting::Opaque
         } else {
-            // Fetch §4.1 Main fetch: the use-CORS-preflight flag, or a method that is not CORS-safelisted or a CORS-unsafe request-header name. The
-            // unsafe-request flag, which has the standard look at these, is one that only what asks with neither lacks: `solving::shapes`.
-            // The person's send is the one request they were shown, so it asks no permission first.
-            preflight = r.asker != Asker::PersonSend
-                && (r.use_cors_preflight
-                    || !safelisted_method(&f.method)
-                    || has_unsafe_request_header(&pairs));
+            preflight = f.is_unsafe();
             Tainting::Cors
         };
         // Fetch §3.7: "cross-origin-embedder-policy allows credentials".
@@ -2595,7 +2853,7 @@ impl ZoneFetch {
                 mode_word(said),
                 current.as_str(),
                 f.policy,
-                r.destination == Destination::None && !r.is_prefetch,
+                f.brings == Destination::None && !r.is_prefetch,
             )
         };
         let referer = match &r.client {
@@ -2614,7 +2872,7 @@ impl ZoneFetch {
         }
         // RFC 6265bis-22 §5.2 "Same-site" and "cross-site" Requests: a typed navigation has no initiator; a
         // page's request is same-site when every URL of its chain is same-site with the site it compares against.
-        let top_level_navigation = r.destination == Destination::Document;
+        let top_level_navigation = f.brings == Destination::Document;
         let same_site = match (&r.client, &f.top_level) {
             (None, _) => true,
             // The "site for cookies" of a worker whose origin is no one else's is null in Chrome 159.0.8154.112: it has no site.
@@ -2816,8 +3074,16 @@ impl ZoneFetch {
         // The bytes of one that was validated are the HTTP cache's.
         let sent = network.as_ref().filter(|sent| sent.status == reply.status);
         let length = sent.map_or(reply.body.len() as u64, |sent| sent.encoded_length);
-        // Fetch §4.7 HTTP-network fetch: a request that included credentials stores the reply's cookies.
-        if let (true, Some(reply)) = (h.include_credentials, &network) {
+        let sent = network.iter().flat_map(|sent| &sent.headers);
+        let mut stated =
+            sent.filter(|of| of.name.eq_ignore_ascii_case(b"strict-transport-security"));
+        if let Some(stated) = stated.next() {
+            let now = history_store::now();
+            self.strict.states(&h.current, &stated.value, now);
+        }
+        let is_cleared = self.clears(&h, &reply.headers);
+        // Fetch §4.7 HTTP-network fetch: a request that included credentials stores the reply's cookies, but for a reply that has them go.
+        if let (true, false, Some(reply)) = (h.include_credentials, is_cleared, &network) {
             for c in reply
                 .headers
                 .iter()
@@ -2880,7 +3146,11 @@ impl ZoneFetch {
                 if next.fragment().is_none() {
                     next.set_fragment(current.fragment());
                 }
-                let resumable = matches!(next.scheme(), "http" | "https");
+                let credentials_in_url = !next.username().is_empty() || !next.password().is_empty();
+                let is_far = origin_of_url(&next) != origin_of_url(current);
+                let is_refused = credentials_in_url
+                    && (f.r.mode == Mode::Cors && is_far || f.tainting == Tainting::Cors);
+                let resumable = matches!(next.scheme(), "http" | "https") && !is_refused;
                 let paused = (f.r.asks_redirects && f.url_list.len() <= 20).then(|| Response {
                     status: reply.status,
                     status_text: reply.status_text.clone(),
@@ -2895,7 +3165,7 @@ impl ZoneFetch {
                         .collect(),
                     is_posted: false,
                     is_for_own_site: false,
-                    url_list: f.url_list.iter().map(Url::to_string).collect(),
+                    url_list: f.own_list().into(),
                     body: Vec::new(),
                     stream: None,
                     tainting: f.tainting.word(),
@@ -2905,6 +3175,10 @@ impl ZoneFetch {
                     sent_on: Box::default(),
                     came_back: None,
                     timing: f.timing.clone(),
+                    served: None,
+                    fetch: None,
+                    is_by_worker: false,
+                    is_credentialed: h.include_credentials,
                     length: 0,
                 });
                 if let (false, Some(response)) = (resumable, &paused) {
@@ -2918,15 +3192,6 @@ impl ZoneFetch {
                 if !resumable || f.url_list.len() > 20 {
                     return Some(Outcome::NetworkError {
                         why: format!("a redirect to {next} that HTTP-redirect fetch refuses"),
-                    });
-                }
-                let credentials_in_url = !next.username().is_empty() || !next.password().is_empty();
-                if credentials_in_url
-                    && ((f.r.mode == Mode::Cors && origin_of_url(&next) != origin_of_url(current))
-                        || f.tainting == Tainting::Cors)
-                {
-                    return Some(Outcome::NetworkError {
-                        why: "a CORS redirect to a URL with credentials".to_owned(),
                     });
                 }
                 if ((reply.status == 301 || reply.status == 302) && f.method == "POST")
@@ -2964,6 +3229,7 @@ impl ZoneFetch {
                 });
                 let target = next.to_string();
                 f.url_list.push(next);
+                f.asks_worker = true;
                 f.timing.redirects();
                 if let Some(response) = paused {
                     return Some(Outcome::Redirect(Box::new(Paused {
@@ -2984,6 +3250,25 @@ impl ZoneFetch {
                 });
             }
         }
+        Some(self.judged(f, h, reply, length, false))
+    }
+
+    /// Fetch §4.1 Main fetch, from what blocks a response by its type on. `is_by_worker`: no server was asked, so nothing that the network's part of
+    /// the browser looks at was there.
+    fn judged(
+        &mut self,
+        f: &mut Fetch,
+        h: Hop,
+        reply: Answer,
+        length: u64,
+        is_by_worker: bool,
+    ) -> Outcome {
+        let current = &h.current;
+        let from = origin_of_url(current);
+        let embedder =
+            f.r.client
+                .as_ref()
+                .map_or_else(Default::default, |of| of.embedder);
         let headers: Vec<Header> = reply
             .headers
             .into_iter()
@@ -3016,40 +3301,32 @@ impl ZoneFetch {
                 && !essence.is_some_and(mime_sniff::javascript_essence))
                 || (destination == Destination::Style && essence != Some("text/css")));
         if mime_blocked || nosniff_blocked {
-            return Some(Outcome::NetworkError {
+            return Outcome::NetworkError {
                 why: format!("{current} is blocked by its MIME type {essence:?}"),
-            });
+            };
         }
-        // A `fetch()` hears no less of one that is blocked, since it has nothing of an opaque body anyway.
+        // A `fetch()` hears no less of one that is blocked, and what a worker answers with one has nothing of its body: `solving::opaque_bodies`.
         let is_far = |client: &DocumentRecord| *client.origin() != from;
         if f.tainting == Tainting::Opaque
+            && !is_by_worker
             && destination != Destination::None
             && f.r.client.as_ref().is_some_and(is_far)
         {
-            let mut ranges = headers.iter();
-            let range = ranges.find(|of| of.name.eq_ignore_ascii_case(b"content-range"));
-            let opaque = orb::Opaque {
-                status: reply.status,
-                essence,
-                is_nosniff: nosniff,
-                content_range: range.map(|of| &of.value[..]),
-                body: &reply.body,
-            };
-            if let Some(why) = opaque.is_blocked() {
-                return Some(Outcome::NetworkError {
+            if let Some(why) = blocked_as_opaque(reply.status, &headers, &reply.body) {
+                return Outcome::NetworkError {
                     why: format!("{current} is blocked as an opaque response: {why}"),
-                });
+                };
             }
         }
-        // HTML §7.1.4.2 "check a global object's embedder policy".
-        let destination = f.r.destination;
-        if matches!(destination, Destination::Worker | Destination::SharedWorker)
+        // HTML §7.1.4.2 "check a global object's embedder policy", which asks nothing of the other kinds of worker: each has its script's own, and that
+        // alone.
+        if f.r.destination == Destination::Worker
             && embedder.isolates()
             && !embedder_policy::stated(&headers, potentially_trustworthy(&from)).isolates()
         {
-            return Some(Outcome::NetworkError {
+            return Outcome::NetworkError {
                 why: format!("{current} is a worker without the embedder policy of its owner"),
-            });
+            };
         }
         // Fetch §4.1 Main fetch's last steps, as Chrome 159.0.8154.112 takes them: the null body of a 204 or of a HEAD is an empty
         // one, and an opaque response fails a fetch() by any metadata and an element by what names a digest.
@@ -3058,18 +3335,18 @@ impl ZoneFetch {
             && (integrity.asks()
                 || (f.r.destination == Destination::None && !f.r.integrity.is_empty()));
         if opaque_fails || !integrity.matches(&reply.body) {
-            return Some(Outcome::NetworkError {
+            return Outcome::NetworkError {
                 why: format!("{current} is not what the request's integrity metadata names"),
-            });
+            };
         }
         let computed_type = computed_type(&headers, &reply.body);
-        Some(Outcome::Response(Response {
+        Outcome::Response(Response {
             status: reply.status,
             status_text: reply.status_text,
             is_posted: f.body.is_some(),
             is_for_own_site: f.has_strict_cookies || h.varies_by_site(&headers),
             headers,
-            url_list: f.url_list.iter().map(Url::to_string).collect(),
+            url_list: f.own_list().into(),
             body: reply.body,
             stream: None,
             tainting: f.tainting.word(),
@@ -3079,9 +3356,29 @@ impl ZoneFetch {
             sent_on: std::mem::take(&mut f.sent_on).into(),
             came_back: f.came_back,
             timing: f.timing.clone(),
+            served: None,
+            fetch: None,
+            is_by_worker,
+            is_credentialed: h.include_credentials,
             length,
-        }))
+        })
     }
+}
+
+/// Opaque-response blocking: why nobody gets the answer of another origin with these headers, where that is so.
+pub fn blocked_as_opaque(status: u16, headers: &[Header], body: &[u8]) -> Option<&'static str> {
+    let supplied = supplied_type(headers).0;
+    let essence = supplied.as_ref().map(mime_sniff::MimeType::essence);
+    let mut ranges = headers.iter();
+    let range = ranges.find(|of| of.name.eq_ignore_ascii_case(b"content-range"));
+    let opaque = orb::Opaque {
+        status,
+        essence: essence.as_deref(),
+        is_nosniff: nosniff(headers),
+        content_range: range.map(|of| &of.value[..]),
+        body,
+    };
+    opaque.is_blocked()
 }
 
 /// MIME Sniffing §7 Determining the computed MIME type of a resource, of a reply with `headers` and `body`.
@@ -3213,6 +3510,7 @@ pub(crate) mod tests {
                 Url::parse(&r.url, None).unwrap(),
                 Url::parse(target, None).unwrap(),
             ],
+            secured: Vec::new(),
             method: r.method.clone(),
             body: None,
             body_class: Body::None,
@@ -3228,6 +3526,11 @@ pub(crate) mod tests {
             came_back: None,
             timing: FetchTiming::now(),
             r,
+            brings: Destination::Document,
+            before: 0,
+            is_led_by_worker: false,
+            asks_worker: true,
+            behind_worker: None,
         };
         Paused {
             f,
@@ -3250,6 +3553,10 @@ pub(crate) mod tests {
                 came_back: None,
                 timing: FetchTiming::now(),
                 length: 0,
+                served: None,
+                fetch: None,
+                is_by_worker: false,
+                is_credentialed: false,
             },
         }
     }
@@ -3450,7 +3757,7 @@ pub(crate) mod tests {
         }];
         let answered = || ObservedOutcome::Answered {
             status: 200,
-            from_cache: false,
+            by: By::Server,
             mime: computed_type(&json, b"{}"),
         };
         z.record_passive(FetchId(9), Leg::Preflight, &x, answered());

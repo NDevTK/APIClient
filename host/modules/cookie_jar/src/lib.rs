@@ -171,6 +171,15 @@ impl Jar {
         });
     }
 
+    /// Those of a site go that are not partitioned, and those that are by these pages: Clear Site Data §4.2.3 "Clear cookies for origin", as Chrome 159
+    /// does it.
+    pub fn clears(&mut self, site: &str, within: &Partition) {
+        self.revision += 1;
+        self.cookies.retain(|of| {
+            of.site() != site || of.partition.as_ref().is_some_and(|own| own != within)
+        });
+    }
+
     /// §5.7: "the user agent MUST evict all expired cookies from the cookie store if, at any time, an expired
     /// cookie exists"; a cookie is expired once its expiry date is in the past.
     fn evict_expired(&mut self, now: i64) {

@@ -2,9 +2,11 @@
 
 use crate::caches;
 use crate::images::Files;
+use crate::service_workers;
 use crate::sockets::Socket;
 use crate::visit::timing;
 use apiclient_messages::caches::Done;
+use apiclient_messages::service_workers::{Done as Serves, Registration};
 use apiclient_messages::streams::{Comes as Told, Ends as Ended, Wants as How};
 use apiclient_messages::visit::{Owner, Size, Zoom};
 use apiclient_messages::windows::Navigable;
@@ -14,6 +16,7 @@ use apiclient_messages::{
 };
 use renderer_page::ImageFile;
 use renderer_solver::caches::Does;
+use renderer_solver::service_workers::Registration as Known;
 use renderer_solver::{
     Answer, Ask, Came, Client as From, Comes, Destination as For, Ends, Filter as Seen, Heard,
     Load, Reply, Says, Sent, Sizes, Wants, fragment_of,
@@ -33,13 +36,17 @@ struct Open {
     image: Option<String>,
     is_frames: bool,
     is_media: bool,
-    /// Whether its answer is a `caches::Done`.
+    /// Whether its answer is a `caches::Done`, and a `service_workers::Done`.
     is_kept: bool,
+    is_served: bool,
     /// The answer as far as it came, and what `Violates` said of it.
     reply: Reply,
     violates: Vec<u32>,
     /// What `FrameIs` said.
     referrer: Option<String>,
+    /// The bytes of `Served` as far as they came, and what they said.
+    served: Vec<u8>,
+    registration: Option<Known>,
 }
 
 pub struct Requests {
@@ -125,10 +132,14 @@ impl Requests {
         let document = self.document(page, ask.sent.document);
         let kept = ask.sent.kept.as_ref();
         let kept = kept.map(|kept| caches::does(kept, |of| self.number(page, of - 1)));
-        let body = match kept {
-            Some(Some(kept)) => Some(kept.bytes()),
-            Some(None) => return Asks::Unsaid,
-            None => ask.sent.body.clone(),
+        let serves = ask.sent.serves.as_ref().map(service_workers::does);
+        let ahead = ask.sent.ahead_of.map(service_workers::goes_ahead);
+        let serves = serves.or(ahead.map(Some));
+        let body = match (kept, serves) {
+            (Some(None), _) | (_, Some(None)) => return Asks::Unsaid,
+            (Some(Some(kept)), _) => Some(kept.bytes()),
+            (_, Some(Some(serves))) => Some(serves.bytes()),
+            (None, None) => ask.sent.body.clone(),
         };
         let Some(messages) = asking(document, (request, by), ask, body.as_deref()) else {
             return Asks::Unsaid;
@@ -144,6 +155,9 @@ impl Requests {
             is_frames: ask.sent.destination == For::Frame,
             is_media: matches!(ask.sent.destination, For::Audio | For::Video),
             is_kept: matches!(&ask.sent.kept, Some(does) if !matches!(does, Does::Reads(_))),
+            is_served: ask.sent.serves.is_some(),
+            served: Vec::new(),
+            registration: None,
             reply: Reply::default(),
             violates: Vec::new(),
             referrer: None,
@@ -303,6 +317,7 @@ impl Requests {
                 .expect("it has its answer behind this");
             let load = Load {
                 timing: load.timing.as_ref().map(timing),
+                worker: f64::from(load.worker) / 10.0,
                 kind: load.kind.to_string(),
                 status: load.status,
                 sizes: Sizes {
@@ -403,6 +418,20 @@ impl Requests {
                 self.frames.insert(number, document);
                 None
             }
+            ToRenderer::Served {
+                request,
+                bytes,
+                last,
+            } => {
+                let open = self.open.get_mut(&request).expect(OPEN);
+                open.served.extend_from_slice(&bytes);
+                if last {
+                    let of = Registration::of(&std::mem::take(&mut open.served));
+                    let of = of.expect("the zone says which registration it is");
+                    open.registration = Some(service_workers::registration(&of));
+                }
+                None
+            }
             ToRenderer::FrameLoaded { request, took } => {
                 // None for a document that no frame came to show: the page gave it up meanwhile.
                 let was = self.far.get_mut(&request)?;
@@ -442,9 +471,15 @@ impl Requests {
                         let done = Done::of(&open.reply.body);
                         Answer::Kept(caches::done(done.expect("the zone says what came of it")))
                     }
+                    End::Whole if open.is_served => {
+                        let done = Serves::of(&open.reply.body);
+                        let done = done.expect("the zone says what came of it");
+                        Answer::Served(service_workers::done(&done))
+                    }
                     End::Whole => Answer::Reply(Reply {
                         violates: open.violates,
                         referrer: open.referrer,
+                        served: open.registration.map(Box::new),
                         ..open.reply
                     }),
                 };
@@ -464,6 +499,7 @@ fn names(message: &ToRenderer) -> Option<(Request, bool)> {
         | ToRenderer::AnswerBytes { request, .. }
         | ToRenderer::Violates { request, .. }
         | ToRenderer::Loaded { request, .. }
+        | ToRenderer::Served { request, .. }
         | ToRenderer::FrameIs { request, .. } => Some((*request, false)),
         ToRenderer::Ended { request, .. } => Some((*request, true)),
         ToRenderer::Stream { request, comes, .. } => {
@@ -522,6 +558,9 @@ fn asking(
         loads: _,
         says: _,
         kept: _,
+        serves: _,
+        ahead_of: _,
+        referrer,
         wants,
     } = &*ask.sent;
     let frame = match frame {
@@ -555,6 +594,7 @@ fn asking(
             From::Itself => Client::Itself,
             From::Blob => Client::Blob,
             From::Data => Client::Data,
+            From::Frame => Client::Frame,
         },
         request,
         way: Way {
@@ -605,6 +645,8 @@ fn asking(
             For::Events => Destination::Events,
             For::Worker => Destination::Worker,
             For::SharedWorker => Destination::SharedWorker,
+            For::ServiceWorker => Destination::ServiceWorker,
+            For::Serves => Destination::Serves,
             For::Report => Destination::Report,
             For::Kept => Destination::Kept,
             For::Document => unreachable!("a page leaves for a document"),
@@ -621,6 +663,10 @@ fn asking(
             "strict-origin-when-cross-origin" => Policy::StrictOriginWhenCrossOrigin,
             "unsafe-url" => Policy::UnsafeUrl,
             policy => unreachable!("no referrer policy is {policy}"),
+        },
+        referrer: match referrer {
+            Some(of) => Some(Str::new(&of[..])?),
+            None => None,
         },
         is_prefetch: *is_prefetch,
         keepalive: *keepalive,

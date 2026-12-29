@@ -160,7 +160,7 @@ impl Visited {
                 self.opaque_bodies.begins(request);
                 self.opaque_bodies.goes_on(request, &begun.body);
                 if begun.stream.is_none() {
-                    self.opaque_bodies.ends(request, true);
+                    self.has_opaque(request, true);
                 }
             }
             if let Some(send) = begun.stream {
@@ -184,6 +184,14 @@ impl Visited {
         }
     }
 
+    /// The body of an opaque reply is there, or failed.
+    fn has_opaque(&mut self, request: u32, is_whole: bool) {
+        self.opaque_bodies.ends(request, is_whole);
+        if let Some(had) = self.heads.get_mut(&request) {
+            self.opaque_bodies.judges(request, had);
+        }
+    }
+
     /// Tells who asked, and the solver what the visit was told.
     fn tells(&mut self, of: &Stream, comes: Comes, took: u32) {
         let is_last = matches!(comes, Comes::Ends(..) | Comes::Forbidden(_));
@@ -204,14 +212,14 @@ impl Visited {
             let request = of.request.0;
             match event {
                 FromStream::Bytes(bytes) => {
-                    zone.net.stream_taken(send, bytes.len());
+                    zone.fetch.stream_taken(zone.net, send, bytes.len());
                     if of.is_visits {
                         self.opaque_bodies.goes_on(request, &bytes);
                     }
                     self.streams.all.insert(send, of);
                 }
                 FromStream::Ended(how) if of.is_visits => {
-                    self.opaque_bodies.ends(request, how.is_ok());
+                    self.has_opaque(request, how.is_ok());
                 }
                 FromStream::Ended(_) => {}
             }
@@ -241,7 +249,7 @@ impl Visited {
                     self.tells(&of, piece, took);
                 }
                 if !of.is_visits {
-                    zone.net.stream_taken(send, bytes.len());
+                    zone.fetch.stream_taken(zone.net, send, bytes.len());
                 }
                 self.streams.all.insert(send, of);
                 return;

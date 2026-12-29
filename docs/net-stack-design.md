@@ -148,8 +148,8 @@ The zone's state:
     TransportSecurityState; an ALTSVC frame on stream 0 waits on it, since CanPool gates that frame's origin.
   - Persistence across sessions (HttpServerPropertiesManager's Network Persistent State file) lands with the
     profile's stores.
-- **HSTS** (TransportSecurityState with the preload list), **static key pins**, and **HTTPS RR results.**
-  These are read where the zone decides the send.
+- **Static key pins** and **HTTPS RR results.** These are read where the zone decides the send, as HSTS is
+  (`host/zone/src/strict_transport.rs`).
 - **The verification time, the CRLSet version and the certificate verifier's cache**
   (docs/net-stack-verify-design.md §4).
 

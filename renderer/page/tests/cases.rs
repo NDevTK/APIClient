@@ -1777,6 +1777,11 @@ fn a_document_is_opened_again_as_in_chrome() {
 }
 
 #[test]
+fn a_document_that_no_window_shows_is_written_as_in_chrome() {
+    check("write-apart");
+}
+
+#[test]
 fn a_page_loads_in_the_order_of_chrome() {
     check("load");
 }

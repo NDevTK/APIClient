@@ -147,6 +147,9 @@ const PIECE: u32 = 1 << 10;
 const NO_FONT: &str = "a font, without which nothing has a size";
 /// What a change costs behind which a place is asked for: the boxes that it reaches, their fragments and their lines.
 const CHANGE: u64 = 64;
+/// What a node of the document costs there: docs/scheduler-policy.md, "What a unit of work costs". The boxes themselves are made for all paths
+/// that have the same, so by whether they are there none is charged.
+const NODE: u64 = 2;
 
 /// How large the inside of a container is in its own pixels.
 fn inside(source: &Sized<'_>, of: Ref<Node>, size: InnerSize) -> containers::Size {
@@ -505,7 +508,15 @@ impl Source for Sized<'_> {
             true => image::shown_size(store, mem, element, self.image),
             false => None,
         };
-        if size.is_none() && mem.get(element).name() != QName::html(Name::IMG) {
+        let name = mem.get(element).name();
+        if size.is_none() && name == QName::html(Name::INPUT) {
+            return Natural {
+                shows: image::why_none(store, mem, element, self.image)
+                    .map_or(Pictured::Nothing, Pictured::Unbuilt),
+                ..Natural::default()
+            };
+        }
+        if size.is_none() && name != QName::html(Name::IMG) {
             return tree::natural(store, mem, element);
         }
         let size = size.unwrap_or_default().map(|side| side as f32);
@@ -513,7 +524,11 @@ impl Source for Sized<'_> {
         let Some((file, density)) = own else {
             return Natural::of(size.map(|side| Some(LayoutUnit::of(side))));
         };
-        let shows = Pictured::Image(file.name);
+        // That of a film, of which no picture is there: `ImageFile::of_answer`.
+        let shows = match file.name {
+            0 => Pictured::Unbuilt("a picture of a `video`"),
+            name => Pictured::Image(name),
+        };
         match file.sides {
             Some(sides) if size.contains(&0.0) || sides.size.contains(&None) => {
                 let of = |side: f32| LayoutUnit::of(side / density as f32);
@@ -633,6 +648,19 @@ pub fn styles_ready(s: &mut Step<'_, '_>) -> Result<(), Next> {
     }
 }
 
+/// How many nodes the document has, with those of its shadow trees.
+fn nodes(mem: &Mem, document: Ref<Node>) -> u64 {
+    let (mut open, mut count) = (vec![document], 0);
+    while let Some(root) = open.pop() {
+        let next = |at: &Ref<Node>| node::after(mem, root, *at).map(|(next, _)| next);
+        for r in std::iter::successors(Some(root), next) {
+            count += 1;
+            open.extend(node::shadow(mem, r).some());
+        }
+    }
+    count
+}
+
 fn made_ready(s: &mut Step<'_, '_>, until: Until) -> Result<Arc<Styled>, Next> {
     let document = window::document(s.interpreter, s.mem);
     let mut styled = sheets::styled(s.interpreter, s.mem);
@@ -644,7 +672,8 @@ fn made_ready(s: &mut Step<'_, '_>, until: Until) -> Result<Arc<Styled>, Next> {
     if changes != 0 {
         node::set_laid(s.mem, document, count);
         pointed::is_laid(s.mem, document);
-        s.work.charge(changes * CHANGE);
+        s.work
+            .charge(changes * CHANGE + nodes(s.mem, document) * NODE);
     }
     if styled.boxes.took_examples() {
         sheets::forget(s.mem);

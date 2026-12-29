@@ -290,8 +290,8 @@ fn note(
                 mem.edit(site).images = new;
             }
             Of::Document => {
-                let window = window::window(interpreter, mem);
-                mem.edit(window).images = new;
+                let frames = rendering::of(interpreter, mem);
+                mem.edit(frames).images = new;
             }
         }
         new
@@ -628,7 +628,7 @@ impl Images {
     pub fn of(interpreter: &Interpreter<'_>, mem: &Mem) -> Images {
         Images {
             all: mem.get(window::site(interpreter, mem)).images,
-            own: mem.get(window::window(interpreter, mem)).images,
+            own: mem.get(rendering::of(interpreter, mem)).images,
         }
     }
 }
@@ -692,6 +692,21 @@ pub fn is_missing(store: &Store, mem: &Mem, r: Ref<Node>, key: Name, has_text: b
     let of = mem.get(kept);
     let is_none = |of: Ref<Request>| matches!(mem.get(of).answer, Value::NULL | Value::FALSE);
     of.waits != Value::TRUE && of.content.some().is_none_or(is_none)
+}
+
+/// What an `<input type=image>` without an image has in its place, by why it has none. None while one is on its way.
+pub fn why_none(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Option<&'static str> {
+    let kept = property::kept(store, mem, r, key);
+    let kept: Option<Ref<Loader>> = kept.and_then(|kept| kept.as_handle::<{ tag::STATE }, _>());
+    let of = kept.map(|kept| mem.get(kept));
+    if of.is_some_and(|of| of.waits == Value::TRUE) {
+        return None;
+    }
+    match of.and_then(|of| of.content.some()) {
+        None => Some("the text of an `<input type=image>` that names no image"),
+        Some(asked) => (mem.get(asked).answer != Value::HOLE)
+            .then_some("the text of an `<input type=image>` whose image was refused or is broken"),
+    }
 }
 
 /// The image that an element shows, and its density. `key`: `Thread::image`.

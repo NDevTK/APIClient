@@ -3,6 +3,7 @@
 
 use crate::field::{choice, record};
 use crate::ports::{self, Goes, Port};
+use crate::service_workers::{Client, Id, Worker};
 use crate::visit::{Bounds, LONGEST};
 use crate::{Bytes, Field, List, Piece, Str, Wrong};
 
@@ -78,6 +79,13 @@ choice! {
         Window { from: Navigable, to: Navigable, target: Str<1024>, } = 1,
         /// §9.4.4 "message port post message steps", to the other end of this port.
         Port { port: Port, } = 2,
+        /// Service Workers §3.1.5 postMessage(), from the document of this window, or from the service worker that it is there for, to the worker of
+        /// this number of its storage key.
+        Worker { from: Navigable, worker: u32, } = 3,
+        /// Service Workers §4.2.6 postMessage() of a Client, from a service worker.
+        Client { client: Id, } = 4,
+        /// HTML §9.5 Broadcasting to other browsing contexts: to each other renderer that has a document of the storage key of this window's.
+        Channel { from: Navigable, name: Str<LONGEST>, } = 5,
     }
 }
 
@@ -99,6 +107,13 @@ choice! {
         Window { from: Navigable, to: Navigable, } = 1,
         /// To this port, from its other end.
         Port { port: Port, } = 2,
+        /// To the service worker that the renderer is there for, as the event of this number: from a document, and from another worker.
+        Client { number: u32, client: Client, } = 3,
+        Fellow { number: u32, worker: Worker, } = 4,
+        /// To the ServiceWorkerContainer of this window's document, from a service worker.
+        Worker { to: Navigable, worker: Worker, } = 5,
+        /// To the channels of this name in the storage partition of this window's document.
+        Channel { to: Navigable, name: Str<LONGEST>, } = 6,
     }
 }
 
@@ -135,6 +150,15 @@ impl Posted {
 }
 
 impl Post {
+    /// What this one counts for.
+    pub fn weighs(&self) -> u32 {
+        let name = match &self.to {
+            To::Channel { name, .. } => name.len(),
+            _ => 0,
+        };
+        Post::weight(name + self.value.len(), self.ports.len())
+    }
+
     /// What a message of so many bytes and ports counts for, which an empty one does too: the zone has a record of it and of each port.
     pub fn weight(bytes: usize, ports: usize) -> u32 {
         (bytes + ports * 512 + 256) as u32

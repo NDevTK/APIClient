@@ -21,6 +21,7 @@ use renderer_idl::Home;
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::Machine;
 use renderer_js::object::{ObjectValue, Row, tag};
+use renderer_js::realm::Intrinsic;
 use renderer_js::store::Store;
 use renderer_js::text;
 
@@ -361,6 +362,11 @@ fn did(interpreter: &mut Interpreter<'_>, mem: &mut Mem, row: Value, done: &Done
         let error = exception::object(interpreter, mem, "QuotaExceededError", "Quota exceeded.");
         return settles(interpreter, mem, row, Value::object(error), true);
     }
+    if *done == Done::IsPart {
+        let why = format!("Failed to execute 'put' on 'Cache': {}", super::IS_PART);
+        let error = interpreter.error(mem, Intrinsic::TypeErrorPrototype, &why);
+        return settles(interpreter, mem, row, error, true);
+    }
     let [cache, of, name] = [CACHE, OF, NAME].map(|i| cell(mem, row, i));
     let result = match act_of(mem, row) {
         Act::Open => {
@@ -581,20 +587,25 @@ pub fn of_request(store: &Store, mem: &Mem, r: Ref<Request>) -> Option<Does> {
     })
 }
 
+/// What a response is to who runs the page.
+pub fn of_response(store: &Store, mem: &Mem, r: Ref<Response>) -> Of {
+    let of = mem.get(r);
+    match (of.by_request, of.by_entry) {
+        (0, 0) => Of::Made(body::head(store, mem, r)),
+        (0, entry) => Of::Entry(entry),
+        (request, _) => Of::Reply(request),
+    }
+}
+
 fn new(store: &Store, mem: &Mem, request: Ref<Request>, response: Ref<Response>) -> New {
     let text = |v| text::whole(store, mem, v).to_string();
     let of = mem.get(request);
     let (address, headers) = (text(of.address), Headers::all(store, mem, of.headers));
     let of = mem.get(response);
-    let head = body::head(store, mem, response);
     New {
         address,
         headers,
-        of: match (of.by_request, of.by_entry) {
-            (0, 0) => Of::Made(head),
-            (0, entry) => Of::Entry(entry),
-            (request, _) => Of::Reply(request),
-        },
+        of: of_response(store, mem, response),
         body: (of.body != Value::NULL).then(|| body::bytes(store, mem, of.body)),
     }
 }

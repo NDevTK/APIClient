@@ -40,8 +40,8 @@ export function killsLate(host, ms) {
   }, ms);
 }
 
-export async function hostSession(args, seed, { done, after = 0, ms = 90000, prepare = () => {}, extra = [], line = () => {} }) {
-  const profile = mkdtempSync(join(tmpdir(), 'host-session-'));
+export async function hostSession(args, seed, { done, after = 0, ms = 90000, prepare = () => {}, extra = [], line = () => {}, profile: own }) {
+  const profile = own ?? mkdtempSync(join(tmpdir(), 'host-session-'));
   prepare(profile);
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^https?_proxy$/i.test(k)));
   const host = spawn(args.host, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', ...extra, '--seed', seed], { stdio: ['ignore', 'pipe', 'pipe'], env });
@@ -67,7 +67,7 @@ export async function hostSession(args, seed, { done, after = 0, ms = 90000, pre
   const kill = killsLate(host, 60000);
   await ended;
   clearTimeout(kill);
-  rmSync(profile, { recursive: true, force: true });
+  if (!own) rmSync(profile, { recursive: true, force: true });
   return { text, code, held };
 }
 

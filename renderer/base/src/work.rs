@@ -25,6 +25,13 @@ impl Work {
         self.rests = true;
     }
 
+    /// What is left of a turn that ended by `rest` alone, which goes on where it was: how often one rests so goes by what the instance had made
+    /// already, and nothing of a path may.
+    pub fn rested(&self) -> Option<u32> {
+        let left = u32::try_from(self.left).ok()?;
+        (self.rests && left > 0).then_some(left)
+    }
+
     #[inline(always)]
     pub fn charge(&mut self, units: u64) {
         self.left = self.left.saturating_sub_unsigned(units);
