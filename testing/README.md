@@ -54,6 +54,7 @@ what becomes of the page that they exit.
 one goes on when another is closed and the session ends with the last. `testing/window_browsers_native.mjs` opens windows as the person does, takes a tab
 off its strip and into that of another window, and looks that its page goes on as it stood. It begins with no address, as the desktop's menu starts it.
 `testing/window_frame_native.mjs` has a window that the system draws no frame for, whose buttons and strip the person uses.
+`testing/window_marker_native.mjs` gives an origin a marker, and looks for it before its address, on its tab and in its popup, and before no other address.
 
 `testing/window_clipboard_native.mjs` copies and pastes beside the system's own programs, under X11 on Linux. `cargo test -p apiclient-window --test wayland`
 has another program beside a window in a session of Wayland, whose compositor, a `sway` without a screen, it starts itself.
@@ -107,7 +108,8 @@ them, `window_typing_native` what they type and paste into fields, `window_compo
 way, `window_lines_native` the browser's own lines with texts that a renderer draws for it, and `window_zoom_native` what a page has of the zoom that the person gives it.
 `wire_partitioned_native` compares which cookies a page has under which others.
 `wire_caches_native` compares what a page has kept in its caches, in frames and once the browser was started again, and `wire_shared_workers_native` the
-workers that several documents have together, with a solver beside them that asks the server nothing.
+workers that several documents have together, with a solver beside them that asks the server nothing. `wire_service_workers_native` compares what a page hears of
+its service workers, what these answer, post and ask for, and `wire_worker_policies_native` what each kind of worker may ask for by its own embedder policy.
 `testing/ci/wire_beside_chrome.sh` runs all of these, as `programs.yml` does for each landing on main, and for a lane's revision by
 `node tools/ghtest.mjs <rev> --lane <name> --chrome`.
 
@@ -143,8 +145,10 @@ node testing/sites.mjs out <results> --chrome /opt/chrome-for-testing-<version>/
 
 `testing/apps.mjs` measures how much of an app's API the solver learns logged out: it fetches published apps whose archive holds the built front
 end and the server's endpoints, serves the files and refuses everything else with 401, and says after 20, 60 and 200 million units of work how
-many of the endpoints it named, how many of them with usable values, how many requests are whole without a value that the tool made up, and
-which requests no endpoint takes. It says also how many of the scripts that came ran, and how many of their functions some path called, since
+many of the endpoints it named, of how many of them one request is whole with values that the page names (usable), of how many it is whole but
+for what a person types, how many requests are whole without a value that the tool made up, and which requests no endpoint takes. The fields
+of queries and bodies are counted too, and those of them of which the page names a value: it sends it, compares the field with it, or has it in
+a control's list. It says also how many of the scripts that came ran, and how many of their functions some path called, since
 what stands behind a screen that no path draws is in none of the other numbers. A reply comes behind some work and not in the order of the
 requests, as in the product; `--seed` draws another order. The archives, by their addresses and
 hashes, stand in the file, and stay in the directory that `--dir` names.

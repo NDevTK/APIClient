@@ -3,6 +3,7 @@
 //! speaks as: an instance's row names no document, and a header only the user agent sets is refused in a field.
 
 use apiclient_messages::Credentials;
+use apiclient_messages::visit::NavigationType;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -159,6 +160,8 @@ pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, S
         is_prefetch: false,
         guards: Arc::new([]),
         keepalive: false,
+        by_worker: None,
+        how: NavigationType::Navigates,
     })
 }
 

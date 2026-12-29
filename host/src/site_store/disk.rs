@@ -1,5 +1,6 @@
 //! The files of a site store. `Sites` has a line for each storage key: its number, when it was used last, how many bytes it takes, and the key. The
-//! directory of that number has `Caches`, a log of what became of the caches, and the body of each entry in a file named by the number of that.
+//! directory of that number has `Caches`, a log of what became of the caches, the body of each entry in a file named by the number of that, and
+//! `Workers`, the registrations of service workers as they are.
 //! No name is of a site's own making. What a crash left half written is gone at the next start: the end of a log, and files that no line names.
 
 use std::collections::{BTreeMap, HashSet};
@@ -18,6 +19,7 @@ use crate::solving::random;
 const MAGIC: &str = "apiclient-site-storage/1";
 const SITES: &str = "Sites";
 const CACHES: &str = "Caches";
+const WORKERS: &str = "Workers";
 
 /// `kPaddingRange` of Chromium's padding_key.cc: how much more a reply may seem to take of which the site is not to know the size.
 const PADDING: u64 = 14431 * 1024;
@@ -39,6 +41,8 @@ struct Site {
     bytes: u64,
     /// None until something is asked of it in this session.
     caches: Option<Caches>,
+    /// How many of the bytes the registrations take, once that is read.
+    workers: u64,
 }
 
 #[derive(Default)]
@@ -173,7 +177,9 @@ impl Disk {
         let dir = self.dir.join(site.number.to_string());
         if site.caches.is_none() {
             let caches = Caches::read(&dir);
-            (site.used, site.bytes) = (now(), caches.bytes());
+            let workers = std::fs::metadata(dir.join(WORKERS));
+            site.workers = workers.map_or(0, |of| of.len());
+            (site.used, site.bytes) = (now(), caches.bytes() + site.workers);
             site.caches = Some(caches);
             self.is_behind = true;
         }
@@ -211,27 +217,87 @@ impl Disk {
         }
     }
 
+    /// A site that keeps nothing yet has a place for it.
+    fn adds(&mut self, key: &str) -> std::io::Result<()> {
+        let numbers: HashSet<u32> = self.sites.values().map(|of| of.number).collect();
+        let number = (1..)
+            .find(|of| !numbers.contains(of))
+            .expect("a free number");
+        let site = Site {
+            number,
+            used: now(),
+            bytes: 0,
+            caches: Some(Caches::default()),
+            workers: 0,
+        };
+        std::fs::create_dir_all(self.dir.join(number.to_string()))?;
+        self.sites.insert(key.to_owned(), site);
+        self.is_behind = true;
+        // Before anything stands in it, which the next start would take for one that nobody has.
+        self.settles();
+        Ok(())
+    }
+
+    /// All of the reply that this entry has.
+    pub fn reply(&mut self, key: &str, entry: u32) -> Option<(Head, Vec<u8>)> {
+        let (dir, site) = self.known(key)?;
+        let entry = site.caches().entry(entry)?;
+        let body = match entry.has_body {
+            true => std::fs::read(dir.join(entry.number.to_string())).ok()?,
+            false => Vec::new(),
+        };
+        Some((entry.head.clone(), body))
+    }
+
+    pub fn workers(&mut self, key: &str) -> Option<Vec<u8>> {
+        let (dir, _) = self.known(key)?;
+        std::fs::read(dir.join(WORKERS)).ok()
+    }
+
+    /// Writes them over the old ones by a rename. More than the site may keep is none of what the next session finds.
+    pub fn keeps_workers(&mut self, key: &str, bytes: Option<&[u8]>) {
+        let written = self.writes_workers(key, bytes);
+        if let Err(why) = written {
+            says("the service workers of a site", &why);
+        }
+    }
+
+    fn writes_workers(&mut self, key: &str, bytes: Option<&[u8]>) -> std::io::Result<()> {
+        if self.known(key).is_none() {
+            if bytes.is_none() {
+                return Ok(());
+            }
+            self.adds(key)?;
+        }
+        let size = bytes.map_or(0, |bytes| bytes.len() as u64);
+        let has_room = size <= self.sites[key].workers || self.has_room(key, size)?;
+        let (dir, site) = self.known(key).expect("it is there now");
+        let to = dir.join(WORKERS);
+        match bytes.filter(|_| has_room) {
+            Some(bytes) => {
+                let new = dir.join("Workers.new");
+                std::fs::write(&new, bytes)?;
+                std::fs::rename(&new, &to)?;
+                site.workers = size;
+            }
+            None => {
+                if site.workers > 0 {
+                    std::fs::remove_file(&to)?;
+                }
+                site.workers = 0;
+            }
+        }
+        site.bytes = site.caches().bytes() + site.workers;
+        self.is_behind = true;
+        Ok(())
+    }
+
     fn changes(&mut self, key: &str, does: Does) -> std::io::Result<Done> {
         if self.known(key).is_none() {
             if !matches!(does, Does::Opens { .. }) {
                 return Ok(Done::Apart);
             }
-            let numbers: HashSet<u32> = self.sites.values().map(|of| of.number).collect();
-            let number = (1..)
-                .find(|of| !numbers.contains(of))
-                .expect("a free number");
-            let site = Site {
-                number,
-                used: now(),
-                bytes: 0,
-                caches: Some(Caches::default()),
-            };
-            let dir = self.dir.join(number.to_string());
-            std::fs::create_dir_all(&dir)?;
-            self.sites.insert(key.to_owned(), site);
-            self.is_behind = true;
-            // Before anything stands in it, which the next start would take for one that nobody has.
-            self.settles();
+            self.adds(key)?;
         }
         let (dir, site) = self.known(key).expect("it is there now");
         let caches = site.caches();
@@ -296,7 +362,7 @@ impl Disk {
         log.write_all(&logged(&change, &sizes))?;
         let (_, site) = self.known(key).expect("it is there");
         let gone = site.caches().takes(&change, &sizes);
-        site.bytes = site.caches().bytes();
+        site.bytes = site.caches().bytes() + site.workers;
         for number in gone {
             let _ = std::fs::remove_file(dir.join(number.to_string()));
         }
@@ -339,6 +405,7 @@ fn site(line: &str) -> Option<(String, Site)> {
         used: number()?,
         bytes: number()?,
         caches: None,
+        workers: 0,
     };
     Some((words.next()?.to_owned(), site))
 }

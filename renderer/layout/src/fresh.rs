@@ -66,6 +66,17 @@ struct Known {
     by: u64,
 }
 
+/// What is looked for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sees {
+    /// Boxes that stand elsewhere, as if nothing was scrolled, stuck or turned.
+    Places,
+    /// As well those of which something else can be painted, since a box around was moved or cuts them off elsewhere.
+    Painted,
+    /// The same with those that are painted fully transparent.
+    All,
+}
+
 /// The boxes of the last look. A column has a part of a box of its own.
 #[derive(Default)]
 pub struct Before {
@@ -100,9 +111,10 @@ fn moved(at: Point, by: Point) -> Point {
 }
 
 impl Before {
-    /// Those that are another than at the last look, each behind the one around it, and those of them and around them that carry. `is_seen`: as
-    /// well those of which something else can be seen, since a box around was scrolled, moved or cuts them off elsewhere.
-    pub fn fresh(&mut self, laid: Laid<'_>, is_seen: bool) -> (Vec<Fresh>, Vec<Carrier>) {
+    /// Those that are another than at the last look, which was for the same, each behind the one around it, and those of them and around them that
+    /// carry. That a box was scrolled is not found where nothing else of it is another.
+    pub fn fresh(&mut self, laid: Laid<'_>, sees: Sees) -> (Vec<Fresh>, Vec<Carrier>) {
+        let is_seen = sees != Sees::Places;
         if self.all.len() > 2 * self.whole + 64 {
             // Much of it is of boxes that are gone.
             *self = Before::default();
@@ -118,7 +130,7 @@ impl Before {
                 let opacity = style.named("opacity").number();
                 opacity.is_some_and(|of| of.0 == 0.0)
             };
-            if shown.style.as_ref().is_some_and(is_clear) {
+            if sees != Sees::All && shown.style.as_ref().is_some_and(is_clear) {
                 continue;
             }
             let fragment = laid.layouter.get(next.fragment);
@@ -296,7 +308,15 @@ fn inside(names: Seeded, laid: Laid<'_>, own: &Open, style: &BoxStyle, fragment:
     if style.scrolls() {
         by = with(names, by, laid.gone(shown.of, style, fragment));
     }
+    // css-masking-1 §6.2: of these alone `clip` cuts off what is in them, and the stamp is another with any change of its style.
+    if style.is_out_of_flow() && shown.style.as_ref().is_some_and(is_clipped) {
+        by = with(names, by, laid.boxes.stamp(shown.of));
+    }
     by
+}
+
+fn is_clipped(style: &Arc<Style>) -> bool {
+    word(style, "clip") != "auto"
 }
 
 /// How far an element's box goes with what is painted with it, from its corner: not what is positioned, turned or lets what is below be seen, which

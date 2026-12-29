@@ -14,6 +14,7 @@ use apiclient_messages::picture::{
 };
 use apiclient_messages::ports::{Goes, Port};
 use apiclient_messages::records::Long;
+use apiclient_messages::service_workers;
 use apiclient_messages::sockets::Says;
 use apiclient_messages::standing::{self, Connects, Script, Stands};
 use apiclient_messages::streams::Wants;
@@ -72,6 +73,7 @@ fn ask(request: u32, address: &str) -> ToHost {
         destination: Destination::Image,
         by: None,
         policy: Policy::Unstated,
+        referrer: None,
         is_prefetch: false,
         keepalive: false,
         frame: None,
@@ -91,12 +93,17 @@ fn with(mut message: ToHost, does: impl FnOnce(&mut ToHost)) -> ToHost {
 
 /// It asks for something of its caches in these words, and hears of it where `is_heard`.
 fn keeps(request: u32, words: &[u8], is_heard: bool) -> Vec<Act> {
+    stays(request, (Destination::Kept, words), is_heard)
+}
+
+/// The same of any request that never leaves the zone.
+fn stays(request: u32, (of, words): (Destination, &[u8]), is_heard: bool) -> Vec<Act> {
     let ask = with(ask(request, "about:caches"), |message| {
         if let ToHost::Ask {
             destination, bytes, ..
         } = message
         {
-            *destination = Destination::Kept;
+            *destination = of;
             *bytes = Some(words.len() as u32);
         }
     });
@@ -105,6 +112,101 @@ fn keeps(request: u32, words: &[u8], is_heard: bool) -> Vec<Act> {
     let heard = is_heard.then_some(Hears(request.0));
     let says = [asks(ask), asks(ToHost::AskBytes { request, bytes })];
     says.into_iter().chain(heard).collect()
+}
+
+/// What it has service workers do, of which it is none and has none, at this address.
+fn serves(script: &str, far: &str) -> Vec<Act> {
+    use service_workers::{Does, Kind, ViaCache};
+    let address = |of: &str| Str::new(of).expect("short");
+    let registers = |script: &str, scope: &str| Does::Registers {
+        address: address(script),
+        scope: address(scope),
+        is_module: false,
+        via_cache: ViaCache::Imports,
+    };
+    let client = || Str::new("x").expect("short");
+    let all = [
+        Does::Finds,
+        registers(far, script),
+        registers(script, far),
+        registers("x", "x"),
+        registers("data:text/javascript,1", script),
+        registers(script, script),
+        Does::Updates { registration: 7 },
+        Does::Unregisters { registration: 7 },
+        Does::Preloads {
+            registration: 7,
+            is_enabled: true,
+        },
+        Does::SetsPreload {
+            registration: 7,
+            value: Bytes::new(*b"a\r\nb: c").expect("short"),
+        },
+        Does::SkipsWaiting,
+        Does::Claims,
+        Does::Names { client: client() },
+        Does::Matches {
+            kind: Some(Kind::Window),
+            is_of_all: true,
+        },
+        Does::Navigates {
+            client: client(),
+            address: address(far),
+        },
+    ];
+    let all = (1..).zip(&all);
+    all.flat_map(|(at, does)| stays(at, (Destination::Serves, &does.bytes()), true))
+        .collect()
+}
+
+/// Words of a service worker, which it is not, and messages to workers, clients and channels that are not there.
+fn speaks_as_a_service() -> Vec<Act> {
+    use service_workers::{Of, Says};
+    let (number, is_good) = (1, true);
+    let of = Of::Reply {
+        request: Request(9),
+    };
+    let bytes = Bytes::new(*b"abc").expect("short");
+    let says = [
+        Says::Fails,
+        Says::Ends { number, is_good },
+        Says::Answers {
+            number,
+            of,
+            has_body: true,
+        },
+        Says::Body { number, bytes },
+        Says::Whole { number, is_good },
+        Says::FailsFor { number },
+    ];
+    let says = says.map(|says| Did::Service { says });
+    let from = Navigable(7);
+    let to = [
+        To::Worker { from, worker: 0 },
+        To::Worker { from, worker: 7 },
+        To::Client {
+            client: Str::new("").expect("none"),
+        },
+        To::Channel {
+            from,
+            name: Str::new("").expect("none"),
+        },
+    ];
+    let posts = to.map(|to| Did::Posts {
+        post: Post {
+            to,
+            ports: List::new(vec![Goes {
+                port: Port(9),
+                is_new: false,
+                heard: 0,
+            }])
+            .expect("one"),
+            value: Bytes::new(*b"abc").expect("short"),
+            came: 9,
+        },
+    });
+    let all = says.into_iter().chain(posts);
+    all.map(|did| asks(did_of(did))).collect()
 }
 
 /// Something that a page may do to a cache which is not there, with a reply that nobody gave it, and with what it made and calls a server's.
@@ -804,6 +906,21 @@ fn lies(own: &str) -> Vec<Lie> {
             connects_what_it_may_not(&own("shared"), &far("shared")),
         ),
         (
+            "has service workers do what they may not",
+            true,
+            serves(&own("a"), &far("behind")),
+        ),
+        (
+            "speaks as a service worker, and to some that are not there",
+            true,
+            speaks_as_a_service(),
+        ),
+        (
+            "asks for its service workers in words that nobody knows",
+            false,
+            stays(1, (Destination::Serves, &[99, 1]), false),
+        ),
+        (
             "reports what is no report",
             false,
             crosses(&own(""), &json, |of| {
@@ -812,10 +929,17 @@ fn lies(own: &str) -> Vec<Lie> {
             }),
         ),
     ]);
-    let of_solvers = [(
-        "is gone while a request of it waits for the visit's",
-        vec![asks(ask(1, &own("unasked"))), Ends],
-    )];
+    let of_solvers = [
+        (
+            "is gone while a request of it waits for the visit's",
+            vec![asks(ask(1, &own("unasked"))), Ends],
+        ),
+        (
+            "has a service worker of its own",
+            serves(&own("behind"), &far("behind")),
+        ),
+        ("wakes a service worker", speaks_as_a_service()),
+    ];
     let of_visits = of_visits.into_iter().map(|(what, goes_on, acts)| Lie {
         what,
         goes_on,
@@ -1768,7 +1892,7 @@ fn asks_by_itself(
 }
 
 /// It leads to `/next`, or is to be closed, and does what it should not as it hears so. `what`: `goes` for a page that goes back then, `sets` for one
-/// that is in a sandbox and wrote a cookie before, or the port of a server of sockets, whose connection it gives up and says nothing more.
+/// that is in a sandbox and wrote a cookie before, `form` for one in a sandbox that leaves by one, or the port of a server of sockets, whose connection it gives up and says nothing more.
 fn does_as_it_is_left(
     channel: &mut Channel,
     mut reader: Reader<ToRenderer>,
@@ -1793,6 +1917,13 @@ fn does_as_it_is_left(
             let cookie = Str::new("left=1; Path=/; SameSite=None; Secure").expect("it is short");
             did_so(channel, Did::Cookie { cookie });
             did_so(channel, next_page.clone());
+        }
+        "form" => {
+            let to = Target {
+                method: Str::new("POST").expect("it is short"),
+                ..to(&format!("{own}/behind"))
+            };
+            did_so(channel, Did::Leaves { to });
         }
         port => {
             let asked = for_socket(ask(1, &format!("ws://localhost:{port}/")));
@@ -1876,6 +2007,29 @@ fn closes_all_the_same(programs: &Programs) -> Result<(), String> {
     }
     host.stop()?;
     Err("it is there still".to_owned())
+}
+
+/// A form of a document whose sandbox has none goes nowhere, and its renderer is one that lies.
+fn a_sandboxed_page_posts_no_form(programs: &Programs) -> Result<(), String> {
+    let server: Server = Arc::new(|_: &Asked| {
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Security-Policy: sandbox allow-scripts allow-same-origin\r\nContent-Length: 3\r\n\r\nabc";
+        Sends {
+            bytes: head.into(),
+            closes: false,
+        }
+    });
+    let path = "/left-by/form";
+    let mut host = Host::start(programs, "form", server, path, Has::default());
+    loop {
+        match host.next(Duration::from_secs(20)) {
+            None => return Err(host.states("nothing came of it".to_owned())),
+            Some(Seen::Asked(path)) if path == "/behind" => {
+                return Err("the form was sent".to_owned());
+            }
+            Some(Seen::Ended(status)) => return host.is_well(status),
+            Some(_) => {}
+        }
+    }
 }
 
 /// A document whose origin is no one's writes no cookie for the host that it came from.
@@ -2402,6 +2556,9 @@ fn main() {
     }));
     if let Err(why) = closes_all_the_same(&programs) {
         failed.push(format!("a page that goes back as its window closes: {why}"));
+    }
+    if let Err(why) = a_sandboxed_page_posts_no_form(&programs) {
+        failed.push(format!("a page in a sandbox that posts a form: {why}"));
     }
     if let Err(why) = a_sandboxed_page_sets_no_cookie(&programs) {
         failed.push(format!("a page in a sandbox that sets a cookie: {why}"));

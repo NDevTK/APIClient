@@ -1,11 +1,12 @@
-// Runs the body of an async function in a page of real Chrome, and gives its result. `at`: the host and the path of the page.
+// Runs the body of an async function in a page of real Chrome, and gives its result. `at`: the host and the path of the page. `scripts`: what its server
+// has at other paths.
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-export async function ask(chrome, body, at = "127.0.0.1/") {
+export async function ask(chrome, body, at = "127.0.0.1/", scripts = {}) {
   const [, host, path] = at.match(/^([^/]*)(.*)$/);
   const page = `<!doctype html><meta charset=utf-8><body><script>(async () => {
     let answer;
@@ -16,7 +17,9 @@ export async function ask(chrome, body, at = "127.0.0.1/") {
   const answer = new Promise(resolve => { answered = resolve; });
   const server = createServer((request, response) => {
     if (request.method !== "POST") {
-      response.setHeader("content-type", "text/html");
+      const script = scripts[request.url];
+      response.setHeader("content-type", script ? "text/javascript" : "text/html");
+      if (script) return response.end(script);
       return response.end(request.url === path ? page : "<!doctype html><body>");
     }
     const parts = [];

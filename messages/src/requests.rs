@@ -170,6 +170,10 @@ choice! {
         Report = 15,
         /// Of no resource: what a script does to its caches, a `caches::Does`, and what came of it. It never leaves the zone.
         Kept = 16,
+        /// The same of its service workers, a `service_workers::Does`.
+        Serves = 18,
+        /// Of the script of a service worker and of the modules that it imports. The zone has them, and asks no server where it does.
+        ServiceWorker = 19,
     }
 }
 

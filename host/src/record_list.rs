@@ -1116,7 +1116,8 @@ mod tests {
     use crate::panel_state::Field;
     use crate::panel_state::Mark;
     use apiclient_view::endpoint::{
-        Basis, GroupParam, GroupRow, ObservedRequest, ObservedRow, Operation, Outcome, Part,
+        Answerer, Basis, GroupParam, GroupRow, ObservedRequest, ObservedRow, Operation, Outcome,
+        Part,
     };
     use apiclient_view::identity::{Identity, Kind};
     use apiclient_view::surface::{
@@ -1399,7 +1400,7 @@ mod tests {
                 cookies: vec!["session".to_owned()],
                 outcome: Outcome::Answered {
                     status: 200,
-                    from_cache: false,
+                    by: Answerer::Server,
                     mime: "application/json".to_owned(),
                 },
             }],

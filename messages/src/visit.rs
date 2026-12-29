@@ -5,6 +5,7 @@ use crate::caches;
 use crate::custom_data::CUSTOM;
 use crate::field::{choice, record};
 use crate::ports::{self, Port};
+use crate::service_workers::{self, Registration, Runs};
 use crate::standing::{self, Connects, Stands, Thrown};
 use crate::timing::Timing;
 use crate::windows::{Change, Navigable, Post};
@@ -76,6 +77,10 @@ record! {
         pub popups: bool,
         /// The worker that it is there for: no script is to see the document, which the zone made for that.
         pub stands: Option<Stands>,
+        /// What a service worker is, of one that has this renderer: the document is there for it alone.
+        pub runs: Option<Runs>,
+        /// The registration whose active worker serves the document.
+        pub served: Option<Registration>,
         /// Of a document that a frame shows what is around it, or none of the page's own.
         pub within: Option<Within>,
         /// The other windows that it can reach, each as it is there, and who opened its own.
@@ -604,6 +609,10 @@ choice! {
         Connects { to: Connects, } = 57,
         /// What became of the worker that this renderer is there for.
         Worker { does: standing::Does, } = 56,
+        /// The service worker of this renderer says this.
+        Service { says: service_workers::Says, } = 58,
+        /// The dedicated worker that has this document ended.
+        WorkerEnds = 59,
         /// To an `Input::Finds`, and then to each `Input::FindsNext`: how many places there are, and at which the person is, from 1 on, or 0.
         Found { number: u32, count: u32, active: u32, } = 46,
         /// A script moves or resizes the window that its page is in, which it may where that is a popup.
@@ -819,6 +828,10 @@ choice! {
         Stored { area: Area, key: Option<Text>, value: Option<Text>, by: Text, } = 2,
         /// What another renderer's document, or the person, did to its caches.
         Caches { change: caches::Change, } = 3,
+        /// This became of a registration of service workers of the origin.
+        Workers { change: service_workers::Change, } = 4,
+        /// The service worker of this renderer is to do this.
+        Event { event: service_workers::Event, } = 5,
     }
 }
 
@@ -928,6 +941,8 @@ impl Opens {
             isolated: false,
             popups: false,
             stands: None,
+            runs: None,
+            served: None,
             within: None,
             others: List::new(Vec::new())?,
             seed: 0,

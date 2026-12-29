@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use apiclient_view::asked::From;
 use apiclient_view::body::{Encoding, LeafKind, NodeValue};
-use apiclient_view::endpoint::{Basis, ObservedRow, Outcome, Part};
+use apiclient_view::endpoint::{Answerer, Basis, ObservedRow, Outcome, Part};
 use apiclient_view::surface::{
     ApiRow, Attacked, Body, BodyContent, Cookies, Domain, FindingRow, InputClass, LeftRequest,
     Location, Param, Provenance, Reached, RecordClass, Row, UrlAuthority,
@@ -21,7 +21,7 @@ use crate::poc_steps::{self, Actor};
 use crate::question_words;
 use crate::question_words::Check;
 use crate::record_row::{self, counted};
-use crate::request_text::{Input, Mark, Member, RequestText, part_name};
+use crate::request_text::{Input, MADE_TEXT, Mark, Member, RequestText, part_name};
 use crate::row_parts;
 use crate::send_form::LineAct;
 use apiclient_view::attack::{Gesture, Step};
@@ -397,6 +397,8 @@ fn member(l: &mut Lines, of: &Member, (request, offers): (usize, Offers<'_>)) {
     };
     let value = match (&of.value[..], of.mark, of.kind) {
         ("", Some(_), "text") => "(empty)",
+        // Its kind says as much as a made text does.
+        (MADE_TEXT, Some(Mark::Made), "text") => "",
         (value, ..) => value,
     };
     l.part((&of.name, value), tone, None, part);
@@ -449,7 +451,15 @@ fn request(
     if !r.address_values.is_empty() {
         l.heading("Values in the address");
         for (name, value, mark) in &r.address_values {
-            l.part((name, value), toned(*mark), None, Piece::default());
+            let (said, kind) = match (&value[..], mark) {
+                (MADE_TEXT, Mark::Made) => ("", "text"),
+                (value, _) => (value, ""),
+            };
+            let piece = Piece {
+                kind,
+                ..Piece::default()
+            };
+            l.part((name, said), toned(*mark), None, piece);
             l.offers(offers(Spot::Address(name), value));
         }
     }
@@ -477,17 +487,18 @@ fn encoding(b: Option<&Body>) -> Option<Encoding> {
 fn answer(l: &mut Lines, o: &Outcome) {
     l.heading("What came back");
     match o {
-        Outcome::Answered {
-            status,
-            from_cache,
-            mime,
-        } => {
+        Outcome::Answered { status, by, mime } => {
             l.field("status", &status.to_string());
             if !mime.is_empty() {
                 l.field("type", mime);
             }
-            if *from_cache {
-                l.field("from", "the browser's cache");
+            match by {
+                Answerer::Server => {}
+                Answerer::Cache => l.field("from", "the browser's cache"),
+                Answerer::Worker => l.field(
+                    "from",
+                    "the site's own worker: the request never left this machine",
+                ),
             }
         }
         Outcome::NetworkError(why) => l.field("no answer", why),

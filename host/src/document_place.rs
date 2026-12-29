@@ -3,12 +3,15 @@
 
 use crate::fetch::origin_of_url;
 use fetch_metadata::Origin;
+use std::sync::Arc;
 use url::Url;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocumentPlace {
     url: String,
     origin: Origin,
+    /// HTML §8.1.3.1 "creation URL", where it is another.
+    created: Option<Arc<str>>,
 }
 
 impl DocumentPlace {
@@ -24,7 +27,11 @@ impl DocumentPlace {
                 "a document of this origin stands at {url:?}"
             );
         }
-        DocumentPlace { url, origin }
+        DocumentPlace {
+            url,
+            origin,
+            created: None,
+        }
     }
 
     pub fn url(&self) -> &str {
@@ -35,9 +42,17 @@ impl DocumentPlace {
         &self.origin
     }
 
+    pub fn created(&self) -> &str {
+        self.created.as_deref().unwrap_or(&self.url)
+    }
+
     /// The same document at another URL.
     pub fn at(&self, url: String) -> DocumentPlace {
-        DocumentPlace::new(url, self.origin.clone())
+        let created = Some(self.created().into());
+        DocumentPlace {
+            created: created.filter(|of: &Arc<str>| **of != url),
+            ..DocumentPlace::new(url, self.origin.clone())
+        }
     }
 }
 
@@ -57,6 +72,8 @@ mod tests {
             place.at("https://a.test/c".into()).url(),
             "https://a.test/c"
         );
+        let other = place.at("https://a.test/c".into());
+        assert_eq!(other.at("https://a.test/d".into()).created(), place.url());
         DocumentPlace::new("about:blank".into(), own);
         DocumentPlace::new("https://a.test/".into(), Origin::Opaque(1));
     }

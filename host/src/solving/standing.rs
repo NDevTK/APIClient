@@ -274,7 +274,7 @@ impl Solving {
 
     /// Whether the page is there for a worker.
     pub fn is_workers(&self, page: PageId) -> bool {
-        self.standing.there.iter().any(|of| of.page == page)
+        self.standing.there.iter().any(|of| of.page == page) || self.service_at(page).is_some()
     }
 
     /// The renderer of a worker says this of it. That of any other page says nothing by it.
@@ -359,7 +359,7 @@ impl Solving {
     }
 
     /// Whether the document is shown, and has not heard that it goes.
-    fn is_there(&self, (page, document): Root) -> bool {
+    pub fn is_there(&self, (page, document): Root) -> bool {
         let Some(page) = self.pages.get(&page) else {
             return false;
         };

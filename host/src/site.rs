@@ -45,6 +45,11 @@ impl Site {
         }
     }
 
+    /// That which has this for its `key`, of one that others have too.
+    pub fn of_key(key: &str) -> Site {
+        Site(Of::Servers(key.to_owned()))
+    }
+
     pub fn is_alone(&self) -> bool {
         matches!(self.0, Of::Alone(_))
     }

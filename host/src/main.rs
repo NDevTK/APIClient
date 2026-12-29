@@ -36,6 +36,7 @@ mod history_page;
 mod history_store;
 mod hover;
 mod lettering;
+mod marker;
 mod navigation_controller;
 mod opener_policy;
 mod own_page;
@@ -66,6 +67,7 @@ mod row_parts;
 mod screen;
 mod search_engine;
 mod send_form;
+mod service_workers;
 mod session;
 mod session_store;
 mod site;
@@ -432,7 +434,8 @@ fn host_main(
     let windows = SessionStore::at(&profile.session());
     let engine = SearchEngine::at(&profile.search_engine());
     let permissions = permission_store::PermissionStore::at(&profile.permissions());
-    let kept = (zooms, visited, windows, engine, permissions);
+    let markers = marker::MarkerStore::at(&profile.markers());
+    let kept = (zooms, visited, windows, engine, permissions, markers);
     let sites = site_store::SiteStore::start(profile.site_storage(), pump.waker());
     let mut session = Session::new(pump, net, zone, store, (fonts, sites), downloads, kept);
     // A test switch: pages run as the person has them and nothing solves them (testing/wpt).
