@@ -1,6 +1,9 @@
 //! The keys that the person's own system keeps for this browser, as Chromium's components/os_crypt has them: what the profile holds of the person's
 //! logins is sealed with one, so that who has its files alone has nothing. Windows seals the key by the person's login (CryptProtectData), macOS
 //! keeps it in their Keychain, and Linux in the service of org.freedesktop.secrets, where one runs.
+//!
+//! Residual. Not covered: the memory that the key came through here, the answers of the Keychain and of the bus, which is freed and not overwritten. The
+//! next diff builds: those answers read into bytes that are overwritten. Absence shows as: the key in an image of this process's memory.
 
 use std::path::Path;
 

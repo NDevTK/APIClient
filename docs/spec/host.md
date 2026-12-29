@@ -10,6 +10,7 @@
 - A session has several windows of the system, one profile and one zone behind them, and ends with the last. A tab goes from one window to another with its page as it stands. A window has tabs, or it is a popup that a page asked for as such: one page, with its address above it, of which the host is always seen and which nobody edits there. A popup takes an act of the person, as each window that a page opens does. A page places, sizes and raises its popups alone, on the screen that its opener is on and no smaller than its address needs, and none while the browser itself asks the person something in any window: that window comes to the front, and no page has one of its own cover it.
 - Editing text (caret, selection, words, undo, the clipboard, the input method) is one component, which the address bar and the text controls of pages use.
 - What the person types in the address bar goes nowhere before Enter: what it proposes is made of the history and the open tabs, with no request, lookup or connection for it. Words go to a search engine that the person chose, and to none before. The profile keeps the pages that they opened and the tabs of the window; a path of the solver and an attack that the panel shows enter neither.
+- Cookies stand on the disk sealed alone, by a key that the system keeps, and in a process that has nothing else. A request whose cookies are not to be had does not leave. What a site keeps, in whichever store, the person sees in one list and takes away in one act.
 
 ## What a person does in the window
 
