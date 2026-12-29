@@ -338,6 +338,54 @@ impl Matching<'_> {
         self.is_host(r) || self.selectors.of(list).iter().any(of)
     }
 
+    /// The first part of the subject of a selector that is alone in its list of which `has_key` can say who may match it. An id says most of an
+    /// element, then a class, an attribute and a tag.
+    pub fn key(self, list: ListId) -> Option<Simple> {
+        let [complex] = self.selectors.of(list) else {
+            return None;
+        };
+        let parts = self.selectors.parts(*complex).iter().copied();
+        let subject = parts.take_while(|part| !matches!(part, Simple::Combinator(_)));
+        let rank = |part: &Simple| match part {
+            Simple::Id(_) if !self.quirks => Some(0),
+            Simple::Class(_) if !self.quirks => Some(1),
+            // A change of the attribute `style` is none of the tree.
+            Simple::Attribute(at) => {
+                let of = &self.selectors.attributes[*at as usize];
+                let is_plain = matches!(of.space, Prefix::Implied(_) | Prefix::None);
+                let is_style = self.store.text(of.lower).is("style");
+                (is_plain && of.name == of.lower && !is_style).then_some(2)
+            }
+            Simple::Tag(_) => Some(3),
+            _ => None,
+        };
+        let ranked = subject.filter_map(|part| Some((rank(&part)?, part)));
+        ranked.min_by_key(|(rank, _)| *rank).map(|(_, part)| part)
+    }
+
+    /// The number of what `key` gave, the same in each selector that has it.
+    pub fn number_of(self, key: Simple) -> u64 {
+        let (sort, name) = match key {
+            Simple::Id(name) => (0, name),
+            Simple::Class(name) => (1, name),
+            Simple::Attribute(at) => (2, self.selectors.attributes[at as usize].name),
+            Simple::Tag(name) => (3, name),
+            _ => unreachable!("a key"),
+        };
+        sort << 32 | u64::from(name.0)
+    }
+
+    /// Whether the element has a key, or may have it by an answer that is still to come.
+    pub fn has_key(self, r: Ref<Node>, key: Simple) -> bool {
+        let Simple::Attribute(at) = key else {
+            return self.may_be(r, key);
+        };
+        let element = self.mem.get(r).name();
+        let of = &self.selectors.attributes[at as usize];
+        let mut all = Attributes::all(self.mem, node::attributes(self.mem, r));
+        all.any(|(name, _)| self.is_called(element, name, of))
+    }
+
     fn may_be(self, r: Ref<Node>, part: Simple) -> bool {
         let element = self.mem.get(r).name();
         let mut all = Attributes::all(self.mem, node::attributes(self.mem, r));
