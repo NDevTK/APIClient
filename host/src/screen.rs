@@ -15,6 +15,7 @@ use crate::edit_line::{EditLine, Field};
 use crate::find_bar;
 use crate::hover;
 use crate::lettering::{Sheet, plain};
+use crate::marker::{self, Colour};
 use crate::own_text::OwnTexts;
 use crate::page_dialog::{self, Part};
 use crate::page_view::Place;
@@ -64,6 +65,8 @@ pub struct Shown {
     pub find: Option<find_bar::Shown>,
     /// Whether the page is of a site that the person can allow something.
     pub has_site: bool,
+    /// What stands before the address for the page's origin, where it has one.
+    pub marker: Option<marker::Shown>,
     /// How large the site before the person is, in hundredths of what it is by itself.
     pub zoom: u32,
     /// How many attacks and how many requests the solver has.
@@ -84,6 +87,8 @@ pub struct TabShown {
     /// The page's own title, which is text that it wrote.
     pub title: String,
     pub is_loading: bool,
+    /// That of the marker of its page's origin.
+    pub marker: Option<Colour>,
 }
 
 impl Shown {
@@ -130,6 +135,10 @@ pub enum Act {
     TogglePanel,
     /// Shows what the person allows the site.
     Site,
+    /// Has the marker of the page's origin be written, in its place, and by a colour for it.
+    Marker,
+    MarkerField,
+    MarkerColour(Colour),
     /// Ends the download of this number, or takes the line of one that is over away, or that of a text that was copied.
     EndsLine(Option<u32>),
     /// Acts in the bar that finds words.
@@ -271,6 +280,7 @@ pub struct Screen {
     downloads: Option<download_box::Layout>,
     find: Option<find_bar::Layout>,
     suggestions: Option<suggestions::Layout>,
+    marker: Option<marker::Layout>,
     hover: hover::Layout,
     /// Its pixels, once they were made.
     drawn: RefCell<Option<Vec<u32>>>,
@@ -290,6 +300,7 @@ impl Screen {
             downloads: None,
             find: None,
             suggestions: None,
+            marker: None,
             hover: hover::Layout::default(),
             drawn: RefCell::default(),
         };
@@ -309,8 +320,16 @@ impl Screen {
             width: page.width.saturating_sub(beside),
             ..page
         };
-        let mut bar = screen.bar.places.iter();
-        let below = bar.find(|(_, act)| *act == Act::Address);
+        let area_of = |act: Act| {
+            let mut bar = screen.bar.places.iter();
+            bar.find(|(_, own)| *own == act)
+        };
+        if let Some(marker::Shown::Written(_, colour)) = shown.marker
+            && let Some((below, _)) = area_of(Act::MarkerField)
+        {
+            screen.marker = Some(marker::Layout::of(colour, *below, parts.scale));
+        }
+        let below = area_of(Act::Address);
         let suggestions = shown.suggestions.as_ref().zip(below);
         screen.suggestions = suggestions
             .map(|(of, (area, _))| suggestions::Layout::of(of, *area, parts.scale, texts));
@@ -369,6 +388,9 @@ impl Screen {
         if let Some(suggestions) = suggestions.filter(|of| of.holds((x, y))) {
             return suggestions.at((x, y)).map(Act::Suggestion);
         }
+        if let Some(colours) = self.marker.as_ref().filter(|of| of.holds((x, y))) {
+            return colours.at((x, y)).map(Act::MarkerColour);
+        }
         if let Some(find) = self.find.as_ref().filter(|of| of.holds((x, y))) {
             return find.at((x, y)).map(Act::Find);
         }
@@ -404,6 +426,7 @@ impl Screen {
     pub fn field_at(&self, at: (f64, f64)) -> Option<Field> {
         match self.at(at)? {
             Act::Address => Some(Field::Address),
+            Act::MarkerField => Some(Field::Marker),
             Act::Find(find_bar::Part::Field) => Some(Field::Find),
             Act::DialogField(place) => Some(Field::Dialog(place)),
             _ => None,
@@ -413,7 +436,7 @@ impl Screen {
     fn lines(&self) -> impl Iterator<Item = &EditLine> {
         let dialog = self.dialog.iter().flat_map(|of| &of.lines);
         let find = self.find.iter().filter_map(|of| of.line.as_ref());
-        self.bar.line.iter().chain(find).chain(dialog)
+        self.bar.lines.iter().chain(find).chain(dialog)
     }
 
     /// Which char of its text is there.
@@ -436,6 +459,7 @@ impl Screen {
             || self.downloads.is_some()
             || self.find.is_some()
             || self.suggestions.is_some()
+            || self.marker.is_some()
             || !self.hover.is_empty()
     }
 
@@ -444,6 +468,7 @@ impl Screen {
         self.downloads.as_ref().is_some_and(|of| of.holds(at))
             || self.find.as_ref().is_some_and(|of| of.holds(at))
             || self.suggestions.as_ref().is_some_and(|of| of.holds(at))
+            || self.marker.as_ref().is_some_and(|of| of.holds(at))
     }
 
     /// Draws what stands over the page over what is there.
@@ -460,6 +485,9 @@ impl Screen {
         }
         if let Some(suggestions) = &self.suggestions {
             suggestions.paint(target, self.parts.width);
+        }
+        if let Some(colours) = &self.marker {
+            colours.paint(target, self.parts.width);
         }
     }
 
@@ -514,6 +542,7 @@ mod tests {
             is_insecure: false,
             title: "caf\u{e9}".to_owned(),
             is_loading: false,
+            marker: None,
         };
         Shown {
             tabs: tabs.tabs().into_iter().map(of).collect(),
@@ -532,6 +561,7 @@ mod tests {
             is_panel_gone: false,
             is_panel_written: false,
             has_site: false,
+            marker: None,
             zoom: 100,
             dialog: None,
             link: Some("https://c.test/".to_owned()),
