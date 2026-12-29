@@ -21,6 +21,8 @@ pub enum SiteRow {
     /// See `protected_sites`. One that is so is isolated too, and has no row for that.
     Protected,
     LocksNow,
+    /// See `solver_switch`.
+    Solved,
     /// See `marker`.
     Marker,
     /// What the site keeps in the profile, of whatever origin of it.
@@ -38,7 +40,13 @@ pub fn rows(is_protected: bool, is_said: &dyn Fn(Permission) -> bool) -> Vec<Sit
     let network = network.into_iter().filter(|of| is_said(*of));
     let mut all = vec![SiteRow::May(Permission::ClipboardRead)];
     all.extend(network.map(SiteRow::May));
-    all.extend([first, second, SiteRow::Marker, SiteRow::Keeps]);
+    all.extend([
+        first,
+        second,
+        SiteRow::Solved,
+        SiteRow::Marker,
+        SiteRow::Keeps,
+    ]);
     all
 }
 
@@ -49,6 +57,9 @@ pub struct About<'a> {
     pub may: &'a dyn Fn(Permission) -> Permitted,
     pub is_isolated: bool,
     pub is_protected: bool,
+    pub is_solved: bool,
+    /// Whether the browser's switch is on.
+    pub is_solver_on: bool,
     pub marker: Option<&'a Marker>,
     /// The host of the site, and what it keeps in words, which are empty for nothing, or none while that is not known.
     pub keeps: (&'a str, Option<&'a str>),
@@ -107,6 +118,16 @@ impl About<'_> {
                 "It is open, and locks when its last tab closes".to_owned(),
                 "Lock now",
             ),
+            SiteRow::Solved => {
+                let name = match self.is_solver_on {
+                    true => "Solver on this site",
+                    false => "Solver on this site (it is off for the whole browser)",
+                };
+                Row {
+                    mark: Some(self.is_solved),
+                    ..of(name.to_owned(), "")
+                }
+            }
             SiteRow::Marker => match self.marker {
                 Some(marker) => Row {
                     writer: Writer::Person,
@@ -172,6 +193,8 @@ mod tests {
             may: &|_| may,
             is_isolated: false,
             is_protected: false,
+            is_solved: true,
+            is_solver_on: true,
             marker: None,
             keeps: ("a.test", keeps),
             asks: false,
@@ -199,7 +222,7 @@ mod tests {
                 .rows
                 .expect("it has some");
             // The two of the network stand there once something is said of them.
-            let last = if may == Permitted::Asks { 4 } else { 6 };
+            let last = if may == Permitted::Asks { 5 } else { 7 };
             assert_eq!((rows.at, rows.all.len()), (1, last + 1));
             [0, last].map(|at| match rows.all[at].end {
                 End::Act(act) => act,

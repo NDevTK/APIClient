@@ -27,7 +27,8 @@ at the address, or Ctrl+I, shows what holds for the page's site, to change it th
 label, and what it keeps on your disk. It isolates a site too, with all below its domain: no other site can open it, show it or ask it for anything from then
 on, and you reach it as ever. There you put one behind a password of yours too, which seals what it keeps here, asks for it before the site opens, and locks it
 with its last tab, and on Windows as your screen locks or the machine goes to sleep. The count at the right of the address, or
-F12, closes and opens the solver panel, which fills in while the run goes on; drag its left edge to make it wider. The page
+F12, closes and opens the solver panel, which fills in while the run goes on; drag its left edge to make it wider. The switch in its head turns the
+solver off for all sites, and the box at the address for one, such as your bank: then it runs nothing and sends nothing there. The page
 stands beside it and takes clicks, the wheel and the keys, once you have clicked in it: select, copy and paste, find words with
 Ctrl+F, zoom with Ctrl and +, - or the wheel, the menu of the second button, downloads, and the shortcuts of Chrome. You stay signed in to a site
 from one start to the next; Ctrl+Shift+Delete lists the sites that keep something, and takes it away for one or for all. Of images it draws PNG, JPEG, GIF,

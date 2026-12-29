@@ -1620,6 +1620,12 @@ impl Solving {
         self.pages.iter().find_map(has_it)
     }
 
+    /// The sites of the tabs whose pages the person has solved.
+    pub fn solved_sites(&self) -> impl Iterator<Item = &Site> {
+        let all = self.pages.values().filter(|page| page.is_solved);
+        all.map(|page| &page.top_level_site)
+    }
+
     /// Whether the person has this page solved.
     pub fn is_solved(&self, page: PageId) -> bool {
         self.pages.get(&page).is_some_and(|page| page.is_solved)
@@ -1632,6 +1638,7 @@ impl Solving {
         let all = self.pages.iter_mut();
         for (id, page) in all.filter(|(_, page)| page.is_solved && is_off(&page.top_level_site)) {
             page.is_solved = false;
+            page.is_told |= page.solver.as_ref().is_some_and(Worker::is_done);
             page.solved_with = None;
             page.replay.is_for_none();
             page.solver.iter_mut().for_each(Worker::stop);
@@ -3893,7 +3900,8 @@ impl Solving {
         let id = self.solves(id);
         let page = self.pages.get(&id);
         match page.and_then(|page| page.solver.as_ref()) {
-            _ if page.is_some_and(|page| !page.is_solved) => Standing::Off,
+            // Of one that was done nothing is missed.
+            _ if page.is_some_and(|page| !page.is_solved && !page.is_told) => Standing::Off,
             _ if self.paused == Some(id) => Standing::Paused,
             Some(solver) if solver.state != State::Ends => match solver.is_done() {
                 true => Standing::Done,
