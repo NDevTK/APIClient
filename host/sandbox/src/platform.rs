@@ -45,6 +45,27 @@ pub fn disk(dir: &std::path::Path) -> std::io::Result<(u64, u64)> {
     backend::platform::disk(dir)
 }
 
+/// Has what this process says reach the console of who started it, where it was given nowhere to say it. A program with windows has no console of its
+/// own on Windows, and there alone. Whether it has that one now, which ends every program that has it as it is closed: see `leaves_console`.
+pub fn meets_console() -> bool {
+    backend::platform::meets_console()
+}
+
+/// Whether anything hears what this process says.
+pub fn is_heard() -> bool {
+    backend::platform::is_heard()
+}
+
+/// Lets go of the console that `meets_console` found: what this process says is heard by nobody.
+pub fn leaves_console() {
+    backend::platform::leaves_console();
+}
+
+/// Writes what this process says from now on over this file.
+pub fn says_to(file: &std::path::Path) -> std::io::Result<()> {
+    backend::platform::says_to(std::fs::File::create(file)?)
+}
+
 /// Arms the OS's requests to the host: a request to close the browser (SIGINT or SIGHUP on Linux and macOS, Ctrl+C
 /// or break on Windows), which `close_requests` counts, and the session's end (SIGTERM on Linux and macOS, a console
 /// close, logoff or shutdown on Windows), which `session_ending` reads. Each wakes every pump waiting in

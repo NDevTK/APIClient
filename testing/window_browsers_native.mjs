@@ -22,14 +22,14 @@ const PAGES = { '/': page('first', '#00f', link('/apart', 0) + link('/taken', 10
 const { origin, step, seen, holds, startsAgain, ends } = await scripted(args.host, (pathname, res) => {
   const found = PAGES[pathname];
   return res.writeHead(found ? 200 : 204, { 'content-type': 'text/html' }).end(found);
-}, [], { isSeeded: false });
+}, [], { isSeeded: false, size: [1000, 700] });
 
 const held = (name, ...acts) => [`down ${name}`, ...acts, `up ${name}`];
 const SHIFT = 'Shift ShiftLeft 16';
 const key = (name) => `key ${name} Key${name.toUpperCase()} ${name.toUpperCase().charCodeAt(0)} ${name}`;
 const drag = (from, to) => [`move ${from}`, 'press', `move ${from.split(' ')[0]} 30`, `move ${to}`, 'release'];
 
-await step('a start with no address has the person write it', ['resize 1000 700', `copied ${origin}/`, ...command('key v KeyV 86'), 'key Enter Enter 13 \\r'], ['first loads visible false true']);
+await step('a start with no address has the person write it', [`copied ${origin}/`, ...command('key v KeyV 86'), 'key Enter Enter 13 \\r'], ['first loads visible false true']);
 await step('Ctrl+N opens a window as large as the last', command('key n KeyN 78'), ['[window 2] @OPENED 0 0 1000 700'], ['first key n 1']);
 await step('whose address the person writes', ['window 2', `copied ${origin}/own`, ...command('key v KeyV 86'), 'key Enter Enter 13 \\r'], ['own loads visible false true']);
 await step('which has its keys', [key('a')], ['own key a 1']);

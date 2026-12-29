@@ -1,6 +1,7 @@
 # The browser against a renderer and servers that it cannot trust, by chance: testing/native/changed_words.rs changes what the renderer says, and
 # testing/native/every_answer.rs crosses requests with answers. The tests of each landing (tests.yml) run a little of both from the same seed;
-# this is another stretch of seeds each night. A run is red where a host ended, and its log has the seed and the fewest changes that do it.
+# this is another stretch of seeds each night. A run is red where a host ended, and its log has the seed and the fewest changes that do it. Beside them
+# the parsers of the network stack and of the zone get made-up bytes, and the cryptography the published vectors.
 name: hostile
 
 on:
@@ -67,3 +68,24 @@ jobs:
         run: |
           cargo test --locked -p apiclient-renderer-process --test changed_words -- \
             --seed $((SEED * 100000)) --seconds ${{ inputs.seconds || 1500 }}
+
+  # The fuzz targets over their checked-in corpora (testing/ci/fuzz_smoke.sh), and the cryptography on the pinned Wycheproof, ACVP and CAVP vectors
+  # (testing/net_stack_vectors.sh, gate G3).
+  parsers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - name: Toolchain
+        run: rustup toolchain install && cargo --version
+      - name: Made-up bytes
+        shell: bash
+        run: |
+          bash testing/ci/fuzz_smoke.sh "$RUNNER_TEMP/fuzz.md" 120 || red=1
+          tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/fuzz.md"
+          exit ${red:-0}
+      - name: Vectors of the cryptography
+        if: "!cancelled()"
+        run: bash testing/net_stack_vectors.sh "$RUNNER_TEMP/net-stack-vectors"

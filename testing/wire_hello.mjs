@@ -2,7 +2,7 @@
 // apiclient-net-stack's builder to a fresh testing/wire_capture.mjs endpoint, and their structure is compared with
 // Chrome's hellos (wire_capture --compare-hellos: extensions as a set, random fields by kind, and whether the
 // order is permuted per connection). Chrome's side is either a navigation captured now or a capture file, such as
-// a host-matrix measure job's artifact. `--ech 0` mirrors a Chrome whose managed EncryptedClientHelloEnabled
+// a measure job's artifact (measure-chrome.yml). `--ech 0` mirrors a Chrome whose managed EncryptedClientHelloEnabled
 // policy is false; it is stated beside the reading.
 //
 //   node testing/wire_hello.mjs (--chrome <binary> | --chrome-log <capture.jsonl>) [--ech 0|1] [--count <n>]

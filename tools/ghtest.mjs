@@ -2,9 +2,9 @@
  *
  *   node tools/ghtest.mjs <rev> --lane <name>              the release programs (programs.yml), which tools/getbuild.mjs fetches
  *   node tools/ghtest.mjs <rev> --lane <name> --chrome     the same, compared then with Chrome over the wire, in pages and in the window
- *   node tools/ghtest.mjs <rev> --lane <name> --tests      every test, clippy and the recursion census on Linux and Windows (tests.yml)
- *   node tools/ghtest.mjs <rev> --lane <name> --sandbox    the sandbox's checks on Linux, Windows and macOS (host-matrix.yml)
- *   node tools/ghtest.mjs <rev> --lane <name> --macos      a page that the programs open on macOS (macos.yml), which --tests starts too where main holds <rev>
+ *   node tools/ghtest.mjs <rev> --lane <name> --tests      every test, clippy, the sandbox's checks and the recursion census on Linux and Windows (tests.yml)
+ *
+ * macOS is tested with its package alone (packages.yml), as Macs are few.
  *
  * A run of the same kind that is at work on the same revision is not started again. The revision goes to claude/lane-<name>, whose
  * tip only moves forward: a <rev> that does not descend from it gets a commit with <rev>'s tree and both as parents, and <rev>
@@ -18,8 +18,8 @@ const ok = (...a) => spawnSync("git", a, { stdio: "ignore" }).status === 0;
 const args = process.argv.slice(2), at_lane = args.indexOf("--lane");
 const lane = at_lane < 0 ? "" : args.splice(at_lane, 2)[1] || "";
 const [rev, kind, ...rest] = args;
-const workflow = { undefined: "programs", "--chrome": "programs", "--tests": "tests", "--sandbox": "host-matrix", "--macos": "macos" }[kind];
-if (!rev || !workflow || rest.length || !/^[a-z][a-z0-9]{1,20}$/.test(lane)) die("usage: node tools/ghtest.mjs <rev> --lane <name> [--chrome | --tests | --sandbox | --macos]");
+const workflow = { undefined: "programs", "--chrome": "programs", "--tests": "tests" }[kind];
+if (!rev || !workflow || rest.length || !/^[a-z][a-z0-9]{1,20}$/.test(lane)) die("usage: node tools/ghtest.mjs <rev> --lane <name> [--chrome | --tests]");
 const sha = git("rev-parse", "--verify", `${rev}^{commit}`);
 /* The runs of this revision that `are`, by a jq condition, each by its title. */
 const runs = (of, are) => {
@@ -34,8 +34,6 @@ const starts = (of, at, inputs) => {
   console.log(`[ghtest] started ${of}: ${JSON.stringify(inputs)}`);
 };
 git("fetch", "-q", "origin", "main");
-/* One such run for each revision of main. A cancelled one is one that no Mac took. */
-if (kind === "--tests" && ok("merge-base", "--is-ancestor", sha, "origin/main") && !runs("macos", '.conclusion!="cancelled"').length) starts("macos", "main", { ref: sha });
 const same = runs(workflow, '.status!="completed"').find((title) => kind !== "--chrome" || title.endsWith(" beside Chrome"));
 if (same) { console.log(`[ghtest] at work already: ${same}`); process.exit(0); }
 
@@ -55,9 +53,8 @@ if (send !== old) {
                       { stdio: "inherit", env: { ...process.env, APICLIENT_PUBGATE: `${send}:${n}` } });
   if (r.status !== 0 || remoteTip() !== send) die(`the push of ${send.slice(0, 9)} to ${branch} did not land`);
 }
-/* host-matrix.yml is run as the lane's branch holds it, so a change to its steps is what the run reads, and so is another that the lane has changed.
- * The others are run as main holds them, whose kept build every lane finds. */
+/* A workflow that the lane has changed is run as its branch holds it, and else as main does, whose kept build every lane finds. */
 const changes = !ok("diff", "--quiet", `origin/main...${sha}`, "--", `.github/workflows/${workflow}.yml`);
-const at = kind === "--sandbox" || changes ? branch : "main";
-const inputs = { programs: { ref: sha, lane, beside_chrome: kind === "--chrome" }, tests: { ref: sha }, macos: { ref: sha }, "host-matrix": { ref: sha, lane, part: "sandbox" } }[workflow];
+const at = changes ? branch : "main";
+const inputs = { programs: { ref: sha, lane, beside_chrome: kind === "--chrome" }, tests: { ref: sha } }[workflow];
 starts(workflow, at, inputs);

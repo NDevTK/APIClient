@@ -682,7 +682,11 @@ impl Layout {
             let line = [from, own.baseline(area.top, area.bottom)];
             sheet.text(own, line, field.label, INK);
             let has_keys = place == shown.at;
-            let edge = if has_keys { (2.0, BLUE) } else { (1.0, FAINT) };
+            let edge = if has_keys && !texts.is_behind {
+                (2.0, BLUE)
+            } else {
+                (1.0, FAINT)
+            };
             sheet.frame_round(area, 8.0 * by, edge.0 * by, edge.1);
             let hidden = field.edit.hidden('\u{2022}');
             let edit = if field.is_secret {

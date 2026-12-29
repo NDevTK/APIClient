@@ -8,7 +8,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { hostArguments } from './host_session.mjs';
 import { BLUE, FIELD, nap, panelWindow, until } from './panel_window.mjs';
-import { type } from './window_places.mjs';
+import { TOP, type } from './window_places.mjs';
 
 const args = hostArguments('window_composes_native.mjs', ['host'], ' [--picture <file.ppm>]');
 const PAGE = `<!doctype html><title>Till</title><h1>Till</h1><input id=amount><script>
@@ -49,14 +49,14 @@ const rows = [];
 const holds = (name, is, said = '') => { rows.push(!!is); console.log(`  ${is ? 'PASS' : 'FAIL'} ${name}${is ? '' : ` (${said || 'it does not'})`}`); };
 holds('the solver has the request that the page did not make', await until(() => /@RECORD [^\n]*\/api\/pay/.test(text()), 60000));
 // Nobody clicks on what is not there yet.
-await until(async () => !await isBare([780, 90, 1000, 112]));
-click([890, 100]);
-holds('the list has rows', await until(async () => !await isBare([780, 200, 1380, 420])));
-click([950, 146]);
+await until(async () => !await isBare([780, TOP + 10, 1000, TOP + 32]));
+click([890, TOP + 20]);
+holds('the list has rows', await until(async () => !await isBare([780, TOP + 120, 1380, TOP + 340])));
+click([950, TOP + 66]);
 put(...type('pay'));
-holds('the filter leaves the request alone', await until(() => isBare([780, 300, 1380, 600])));
-click([950, 231]);
-const button = [762, 180, 1384, 225];
+holds('the filter leaves the request alone', await until(() => isBare([780, TOP + 220, 1380, TOP + 520])));
+click([950, TOP + 151]);
+const button = [762, TOP + 100, 1384, TOP + 145];
 const opens = await first(BLUE, 20, button);
 holds('its detail can be sent', opens);
 if (opens) click(opens);
