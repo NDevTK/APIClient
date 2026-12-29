@@ -64,6 +64,7 @@ mod poc_steps;
 mod pointer;
 mod process_singleton;
 mod profile;
+mod protected_sites;
 mod question_words;
 mod quit_watch;
 mod record_detail;
@@ -104,7 +105,7 @@ use apiclient_window::Behind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use apiclient_cookies::{CookieStore, cookie_process};
+use apiclient_cookies::{CookieStore, cookie_process, password};
 use apiclient_fonts::{FontTable, font_process};
 use apiclient_net::NetProcess;
 use apiclient_sandbox::os_crypt::{self, Keys, NoKey};
@@ -163,6 +164,9 @@ fn main() {
     }
     if std::env::args().nth(1).as_deref() == Some(cookie_process::SWITCH) {
         cookie_process::main(&std::env::args().collect::<Vec<_>>());
+    }
+    if std::env::args().nth(1).as_deref() == Some(password::SWITCH) {
+        password::main();
     }
     let has_console = platform::meets_console();
     apiclient_check::install();
@@ -487,6 +491,7 @@ fn host_main(
     let mut zone = fetch::ZoneFetch::new(grants, cookies);
     zone.isolation = isolation::Isolation::at(profile.isolated_sites(), with);
     zone.strict = StrictTransport::at(profile.strict_hosts(), with, history_store::now());
+    zone.protected = protected_sites::ProtectedSites::at(profile.protected_sites(), with);
     let fonts = font_service::FontService::start(profile.font_list(), pump.waker());
     // `--download-dir`, a test switch, names where files go in place of the person's own directory for them.
     let downloads = option("--download-dir").map(PathBuf::from);

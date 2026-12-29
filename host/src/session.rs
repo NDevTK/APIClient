@@ -2,6 +2,8 @@
 //! the person, and the records of both. Everything of it happens on one thread, in the order that the pump reports it, and
 //! nothing of it waits in place: a page, a server and the person are each taken when they have something.
 
+mod locking;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -80,7 +82,7 @@ use crate::opener_policy::{self, Stands};
 use crate::own_list::{self, ListPage, OwnList};
 use crate::own_page::{Own, OwnPage};
 use crate::own_text::{self, TextPage, Writer};
-use crate::page_dialog::{self, Asker, By, PageDialog, SignIn};
+use crate::page_dialog::{self, Asker, By, Locks, PageDialog, SignIn};
 use crate::page_leave::{self, Load, PageLeave, Whose, Why};
 use crate::page_view;
 use crate::panel::{ConfirmLink, Leaving, PanelView};
@@ -514,6 +516,8 @@ pub struct Session {
     markers: MarkerStore,
     /// The sites that the person had be isolated, of which the open pages are to begin anew: see `begins_anew`.
     walled: Vec<Site>,
+    /// The password that is tried now.
+    trying: Option<locking::Tried>,
     clipboard_reads: ClipboardReads,
     copied_picture: CopiedPicture,
     kept: SessionStore,
@@ -936,6 +940,7 @@ impl Session {
             permissions,
             markers,
             walled: Vec::new(),
+            trying: None,
             clipboard_reads: ClipboardReads::default(),
             copied_picture: CopiedPicture::default(),
             solving,
@@ -1133,10 +1138,18 @@ impl Session {
         if !self.views.is_empty()
             && self.tabs[tab].budget.has_visit()
             && let Some(address) = kept_as(address)
+            && !self.is_protected(&address)
         {
             self.visited
                 .visits(&address, is_typed, history_store::now());
         }
+    }
+
+    /// Whether the address is of a site that is behind the person's password: nothing keeps that they were there.
+    fn is_protected(&self, address: &str) -> bool {
+        let url = Url::parse(address, None);
+        let host = url.as_ref().and_then(site::host);
+        host.is_some_and(|host| self.zone.protected.has(host))
     }
 
     /// The tab that has the document, or has it in a frame. None for one that the person left.
@@ -1499,6 +1512,13 @@ impl Session {
             return;
         }
         self.tabs[tab].told_at_wall = Some(Instant::now());
+        if of.is_locked {
+            let site = site::host(&of.to).expect("a server of it was to be asked");
+            self.asks_password(tab, Locks::Opens, site.to_owned(), "");
+            let own = &mut self.tabs[tab].dialog;
+            own.as_mut().expect("it was just shown").stopped = Some(of);
+            return;
+        }
         let mut dialog = PageDialog::of(page_dialog::stopped(&of), By::Stopped);
         dialog.stopped = Some(of);
         self.shows_dialog(tab, dialog);
@@ -1554,6 +1574,7 @@ impl Session {
             site: &site,
             may: &|what| self.permissions.of(&origin, what, history_store::now()),
             is_isolated: self.zone.isolation.has(&site),
+            is_protected: self.zone.protected.has(&host),
             marker: self.markers.of(&origin),
             keeps: (&host, keeps.as_deref()),
             asks: self.removal.asks(tab, &host),
@@ -1589,7 +1610,8 @@ impl Session {
         let (Some(origin), Some(site)) = (self.site_of(tab), self.own_site(tab)) else {
             return;
         };
-        let Some(row) = site_box::ROWS.get(place) else {
+        let is_protected = self.zone.protected.has(&Session::site_host(&origin));
+        let Some(row) = site_box::rows(is_protected).get(place).copied() else {
             return;
         };
         let dialog = self.tabs[tab].dialog.as_mut();
@@ -1597,10 +1619,10 @@ impl Session {
             rows.at = place;
         }
         self.is_changed(tab);
-        if *row != SiteRow::Keeps {
+        if row != SiteRow::Keeps {
             self.removal.ends();
         }
-        match *row {
+        match row {
             SiteRow::May(what) => {
                 let now = history_store::now();
                 match self.permissions.of(&origin, what, now) {
@@ -1622,6 +1644,7 @@ impl Session {
                 self.closes_dialog(tab);
                 self.marks(tab);
             }
+            SiteRow::Protected | SiteRow::LocksNow => self.turns_lock(tab, row, is_protected),
             SiteRow::Keeps => self.presses_remove(tab, &Session::site_host(&origin)),
         }
     }
@@ -3020,6 +3043,10 @@ impl Session {
                 self.signs_in(of, given.as_ref());
             }
             By::Site => {}
+            By::Lock(what) => {
+                let of = (dialog.site.expect("the box is about one"), dialog.stopped);
+                self.answers_lock(tab, (what, is_ok), of, written.collect());
+            }
             By::Stopped => {
                 let of = dialog.stopped.expect("the box is about it");
                 self.begins_apart(tab, &of.first_page());
@@ -3894,6 +3921,12 @@ impl Session {
         all.waits = self.walls != Walls::Stand;
         for site in self.zone.isolation.all() {
             all.is_isolated(site);
+            if Site::kept(site)
+                .host()
+                .is_some_and(|host| self.zone.protected.has(host))
+            {
+                all.has(site, "behind your password".to_owned());
+            }
         }
         for (origin, marker) in self.markers.all() {
             let words = format!("marked \u{201c}{}\u{201d}", marker.text);
@@ -3936,8 +3969,14 @@ impl Session {
     /// The person set nothing any more for the origin, the site or the host of this name.
     fn unsets(&mut self, name: &str) {
         let site = Url::parse(name, None).map(|url| Site::of_url(&url));
-        if let Some(site) = site.filter(|site| site.key() == name && self.zone.isolation.has(site))
-        {
+        // One that is behind the password stays isolated: that goes by the box about it, which asks for the password.
+        let is_free = |site: &Site| {
+            !site
+                .host()
+                .is_some_and(|host| self.zone.protected.has(host))
+        };
+        let site = site.filter(|site| site.key() == name && self.zone.isolation.has(site));
+        if let Some(site) = site.filter(is_free) {
             self.zone.isolation.isolates(&site, false);
         }
         if let Some(origin) = PermittedOrigin::read(name) {
@@ -3957,6 +3996,11 @@ impl Session {
         let keys = os_crypt::keys_anew(&self.key_file);
         let permitted: Vec<_> = self.permissions.all().map(|(of, ..)| of.clone()).collect();
         self.zone.isolation.clears(&keys);
+        for host in self.zone.protected.all() {
+            for site in locking::sites(host) {
+                self.zone.isolation.isolates(&site, true);
+            }
+        }
         self.markers.clears(&keys);
         self.permissions.clears(&keys);
         for origin in permitted {
@@ -3982,6 +4026,13 @@ impl Session {
         let of_site = site.map(str::to_owned);
         let is_its = move |key: &str| site_data_page::is_of(key, of_site.as_deref());
         self.loses_stores(&is_its);
+        // With what it keeps the password goes, which is the one way for who forgot it.
+        let protected = self.zone.protected.all().map(str::to_owned);
+        for host in protected.collect::<Vec<_>>() {
+            if site.is_none_or(|site| site == host) {
+                self.removes_protection(&host);
+            }
+        }
         match site.map(|site| (site, SiteName::new(site))) {
             None => self.removes_all(),
             Some((host, site)) => {
@@ -4078,7 +4129,11 @@ impl Session {
                 || self.zone.strict.standing() == Standing::Unopened,
             troubles: self.zone.cookies.troubles().to_vec(),
         };
-        self.site_data = Some(SiteData::of(cookies, stored, how));
+        let mut data = SiteData::of(cookies, stored, how);
+        for site in self.zone.protected.all() {
+            data.is_protected(site, self.zone.protected.is_locked(site));
+        }
+        self.site_data = Some(data);
         let is_shown = |(id, tab): (TabId, &Tab)| {
             let is_box = tab.dialog.as_ref().is_some_and(|of| of.by == By::Site);
             (is_box || tab.page == Page::List(OwnList::SiteData)).then_some(id)
@@ -4565,6 +4620,7 @@ impl Session {
                 | By::SignIn(_)
                 | By::Files(_)
                 | By::Silent(_)
+                | By::Lock(_)
                 | By::Stopped => {}
                 By::Site => self.closes_dialog(was),
                 // It stands there when the person comes back.
@@ -4683,7 +4739,15 @@ impl Session {
             if id == self.tabs.active(at) {
                 window.active = window.tabs.len();
             }
-            let entries = entries.iter().filter(is_kept).map(Entry::as_kept);
+            let protected: Vec<&str> = self.zone.protected.all().collect();
+            let entry = |entry: &Entry| match &protected[..] {
+                [] => entry.as_kept(),
+                all => {
+                    let own = |own: Entry, host: &&str| own.without_site(host);
+                    all.iter().fold(entry.clone(), own).as_kept()
+                }
+            };
+            let entries = entries.iter().filter(is_kept).map(entry);
             window.tabs.push(session_store::Tab::of(entries, current));
         }
         window
@@ -5073,6 +5137,7 @@ impl Session {
                 }
             }
             self.walls_go_on();
+            self.locks_go_on();
             // Before the requests, which leave with the cookies that were set before them.
             let next_act = self.take_acts();
             self.zone.start_due(&mut self.net, Instant::now());

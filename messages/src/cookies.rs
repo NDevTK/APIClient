@@ -92,6 +92,10 @@ choice! {
         Removes { site: Option<SiteName>, within: Option<Partition>, drawn: [u32; 8], now: u64, } = 6,
         /// The file as it is to be now. `drawn`: numbers that nobody can guess, others each time, by which its keys and nonces are made.
         Seals { drawn: [u32; 8], now: u64, } = 7,
+        /// The site is behind a password, and open by this key from now on: what the file has of it is there, and stands in the file by this key alone.
+        Opens { site: SiteName, by: [u32; 8], drawn: [u32; 8], now: u64, } = 8,
+        /// It is open no more, or, where that is said, behind no password any more. The answer is the file as it is to be then.
+        Closes { site: SiteName, is_free: bool, drawn: [u32; 8], now: u64, } = 9,
     }
 }
 
@@ -107,6 +111,8 @@ choice! {
         Listed { sites: List<OfSite, SITES>, } = 4,
         /// None where nothing changed since the last.
         Sealed { bytes: Option<Bytes<FILE>>, } = 5,
+        /// Whether the key opened what the file has of the site.
+        Opened { is_open: bool, } = 6,
     }
 }
 

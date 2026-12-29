@@ -71,6 +71,15 @@ impl Cookie {
     }
 
     /// The registrable domain that it is of, or the host where that has none.
+    /// Whether it is one of this site, or is kept in its pages alone.
+    pub fn is_of(&self, site: &str) -> bool {
+        let host = self
+            .partition
+            .as_ref()
+            .and_then(|of| of.site.rsplit("//").next());
+        self.site() == site || host == Some(site)
+    }
+
     pub fn site(&self) -> &str {
         let domain = std::str::from_utf8(&self.domain).expect("CHAR is ASCII");
         let own = public_suffix::registrable_domain(domain).filter(|_| !self.domain_is_ip);
@@ -159,16 +168,24 @@ impl Jar {
     /// Those of a site go, and those that are kept in its pages alone, or all.
     pub fn removes(&mut self, site: Option<&str>) {
         self.revision += 1;
-        let is_in = |of: &Partition, site: &str| {
-            let host = of.site.rsplit("//").next();
-            host == Some(site)
-        };
-        self.cookies.retain(|of| match site {
-            None => false,
-            Some(site) => {
-                of.site() != site && !of.partition.as_ref().is_some_and(|own| is_in(own, site))
-            }
-        });
+        let stays = |of: &Cookie| site.is_some_and(|site| !of.is_of(site));
+        self.cookies.retain(stays);
+    }
+
+    /// Takes those of a site out, and those that are kept in its pages alone.
+    pub fn takes(&mut self, site: &str) -> Vec<Cookie> {
+        self.revision += 1;
+        let all = std::mem::take(&mut self.cookies).into_iter();
+        let (its, others) = all.partition(|of| of.is_of(site));
+        self.cookies = others;
+        its
+    }
+
+    /// Those that were taken out are there again.
+    pub fn gives(&mut self, cookies: Vec<Cookie>, now: i64) {
+        self.revision += 1;
+        self.cookies.extend(cookies);
+        self.evict_expired(now);
     }
 
     /// Those of a site go that are not partitioned, and those that are by these pages: Clear Site Data §4.2.3 "Clear cookies for origin", as Chrome 159
