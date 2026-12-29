@@ -652,7 +652,6 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             let done = s.number(DONE) as u32;
             let Some(now) = nth(s, done) else {
                 pace::ends(s.interpreter, s.mem);
-                fullscreen::is_laid(s.interpreter, s.mem);
                 return Next::Return(Value::UNDEFINED);
             };
             s.set_number(DONE, f64::from(done + 1));

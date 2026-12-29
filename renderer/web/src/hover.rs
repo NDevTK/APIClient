@@ -1,8 +1,8 @@
 //! What is said of the place under the pointer: where the link there leads, and the words of `title` (HTML §3.2.6.1 The title attribute). The
 //! browser shows the one at the edge of the page and the other beside the pointer.
 //!
-//! Residual. Not covered: what a control says without a title, as why a form does not take it, which file was chosen, or what the sign in a date is for. The
-//! next diff builds: those words, with the validation messages. Absence shows as: a required field that says nothing while the pointer rests on it.
+//! Residual. Not covered: what a control says without a title, as why a form does not take it or which file was chosen. The next diff builds:
+//! those words, with the validation messages. Absence shows as: a required field that says nothing while the pointer rests on it.
 
 use crate::context_menu::{link, resolved};
 use crate::state::States;

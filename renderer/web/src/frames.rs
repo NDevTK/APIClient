@@ -1614,11 +1614,6 @@ pub fn retires(s: &mut Step<'_, '_>) -> Next {
 
 /// What the frame showed is gone, and its window is one that no script here sees into.
 fn goes_far(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
-    if mem.get(frame).element.is_none() {
-        // Its window had the name until now, and no container is here that has it.
-        let name = target_name(interpreter, mem, frame);
-        mem.edit(frame).name = Value::name(interpreter.store.name(&name).0);
-    }
     is_left(mem, frame);
     leaves_far(interpreter, mem, frame);
     let of = mem.edit(frame);

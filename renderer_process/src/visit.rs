@@ -299,18 +299,13 @@ pub fn done(own: u32, input: &Given) -> Input {
             number: *number,
         },
         Given::DragEnds { pointer, effect } => Input::DragEnds(own, points(pointer), *effect),
-        Given::Fills { is_on, number } => Input::Fills {
+        Given::Fills { is_on } => Input::Fills {
             window: own,
             is_on: *is_on,
-            number: *number,
         },
         Given::FrameFills { window, is_on } => Input::FrameFills {
             window: window.0,
             is_on: *is_on,
-        },
-        Given::FrameSettles { window, number } => Input::FrameSettles {
-            window: window.0,
-            number: *number,
         },
         Given::Menu { choice } => Input::Menu(match choice {
             Choice::Copies => Chosen::Copies,
@@ -945,7 +940,7 @@ fn happened(of: Happened) -> Option<Did> {
         },
         Happened::LeavesKey(act) => Did::LeavesKey { act },
         Happened::HadKey(act) => Did::HadKey { act },
-        Happened::Fills(is_on, number) => Did::Fills { is_on, number },
+        Happened::Fills(is_on) => Did::Fills { is_on },
         Happened::Drags {
             texts,
             files,
@@ -980,7 +975,6 @@ fn happened(of: Happened) -> Option<Did> {
         }
         Happened::DragIs { act, effect } => Did::DragIs { act, effect },
         Happened::HadPing(number) => Did::HadPing { number },
-        Happened::FrameSettled(number) => Did::FrameSettled { number },
         Happened::LeavesWheel(act) => Did::LeavesWheel { act },
         Happened::Captures(is_held) => Did::Captures { is_held },
         Happened::Stops => Did::Stops,

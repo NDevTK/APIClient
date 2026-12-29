@@ -1,8 +1,12 @@
 //! Service workers as pages: each stands in a renderer of its own, as a SharedWorker does (`standing`), whose document no script sees and which speaks
 //! as the script of the worker. Which there are and what they are to do is `service_workers`; this has the renderers, and what the zone knows of the
 //! documents that they may serve.
+//!
+//! The first time in a session that a script runs it is solved too, as a page is: by a renderer of all paths beside that of the visit, whose unforced
+//! path hears the events that the visit hears and has the answers that it had. Its other paths hear messages and requests that nobody made
+//! (`renderer_solver::act`). It goes on once the worker has nothing to do and its visit ends.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use apiclient_messages::caches::{Head, Kind as OfReply};
 use apiclient_messages::service_workers::{
@@ -10,7 +14,7 @@ use apiclient_messages::service_workers::{
 };
 use apiclient_messages::visit::{Opens, Stores};
 use apiclient_messages::windows::{From, Navigable, Post, To};
-use apiclient_messages::{Credentials, Destination, Document, Request, Str};
+use apiclient_messages::{Credentials, Destination, Document, Paths, Request, Str};
 use apiclient_renderer::Answer;
 use apiclient_sandbox::pump::Pump;
 use apiclient_view::surface::Reached;
@@ -25,7 +29,11 @@ use crate::service_workers::At;
 use crate::site::Site;
 
 #[derive(Default)]
-pub struct Services(BTreeMap<At, PageId>);
+pub struct Services {
+    pages: BTreeMap<At, PageId>,
+    /// The scripts that a solver had: `ServiceWorkers::digest`.
+    solved: BTreeSet<[u8; 32]>,
+}
 
 /// What a worker was told of a request that it may ask for as its own: with such a referrer, and with these headers, which are no script's.
 pub struct Told {
@@ -47,7 +55,7 @@ pub enum Named {
 impl Solving {
     /// The service worker that has this page.
     pub fn service_at(&self, page: PageId) -> Option<&At> {
-        let mut all = self.services.0.iter();
+        let mut all = self.services.pages.iter();
         all.find(|(_, of)| **of == page).map(|(at, _)| at)
     }
 
@@ -55,9 +63,10 @@ impl Solving {
     pub fn begins_service(
         &mut self,
         pump: &Pump,
-        at: &At,
+        (at, script): (&At, Option<[u8; 32]>),
         (document, site): (DocumentRecord, Site),
         opens: Option<Opens>,
+        room: u64,
     ) -> bool {
         let page = opens.map(|opens| super::Page {
             document,
@@ -74,12 +83,24 @@ impl Solving {
         });
         let begun = page.and_then(|page| {
             let tab = self.windows.tab();
-            let begun = self.begin(pump, page, page_view::first([0; 2]), None, (tab, None));
+            let is_new = |script: &[u8; 32]| !self.services.solved.contains(script);
+            let script = script.filter(is_new).filter(|_| !self.is_disabled);
+            // No page's solver ends for it.
+            let memory = script.and_then(|_| self.makes_room(room, true));
+            let solver = memory.and_then(|memory| {
+                let solver =
+                    super::Worker::start(pump, Paths::All, memory, &page.opens, (&[], Some(0)));
+                solver.map_err(|why| crate::refused(&why)).ok()
+            });
+            self.services
+                .solved
+                .extend(script.filter(|_| solver.is_some()));
+            let begun = self.begin(pump, page, page_view::first([0; 2]), solver, (tab, None));
             begun.map_err(|why| crate::refused(&why)).ok()
         });
         if let Some(page) = begun {
             self.pages.get_mut(&page).expect("it began").is_service = true;
-            self.services.0.insert(at.clone(), page);
+            self.services.pages.insert(at.clone(), page);
         }
         begun.is_some()
     }
@@ -255,12 +276,12 @@ impl Solving {
     }
 
     pub fn page_of_service(&self, at: &At) -> Option<PageId> {
-        self.services.0.get(at).copied()
+        self.services.pages.get(at).copied()
     }
 
     /// `navigation`: the one that the event is for.
     pub fn tells_service(&mut self, at: &At, event: Event, navigation: Option<Navigation>) {
-        if let Some(page) = self.services.0.get(at).copied() {
+        if let Some(page) = self.services.pages.get(at).copied() {
             if let Event::Fetches { number, asked, .. } = &event
                 && let Some(of) = self.pages.get_mut(&page)
             {
@@ -277,6 +298,19 @@ impl Solving {
                 of.events.insert(*number, told);
             }
             let stores = Stores::Event { event };
+            let weight = match &stores {
+                Stores::Event {
+                    event: Event::Fetches { asked, .. },
+                } => {
+                    let headers = asked.headers.iter().map(|of| of.value.len());
+                    let body = asked.body.as_ref().map_or(0, |of| of.len());
+                    Post::weight(headers.sum::<usize>() + body, 0)
+                }
+                _ => Post::weight(0, 0),
+            };
+            if self.may_tell_solver(page, weight) {
+                self.tells_solver(page, |renderer, at| renderer.stores(DOCUMENT, at, &stores));
+            }
             self.does(page, |renderer, at| renderer.stores(DOCUMENT, at, &stores));
         }
     }
@@ -289,7 +323,7 @@ impl Solving {
     }
 
     pub fn ends_service(&mut self, at: &At) {
-        let Some(page) = self.services.0.remove(at) else {
+        let Some(page) = self.services.pages.remove(at) else {
             return;
         };
         let tab = self.tab_of((page, DOCUMENT));
@@ -309,7 +343,7 @@ impl Solving {
 
     /// Those that run in such a page.
     pub fn services_of(&self, is_such: impl Fn(PageId) -> bool) -> Vec<At> {
-        let all = self.services.0.iter();
+        let all = self.services.pages.iter();
         let such = all.filter(|(_, page)| is_such(**page));
         such.map(|(at, _)| at.clone()).collect()
     }
@@ -346,7 +380,11 @@ impl Solving {
 
     /// What the zone has of the reply to this request of the worker's.
     pub fn reply_of(&self, at: &At, request: Request) -> Named {
-        let page = self.services.0.get(at).and_then(|of| self.pages.get(of));
+        let page = self
+            .services
+            .pages
+            .get(at)
+            .and_then(|of| self.pages.get(of));
         let Some((page, had)) = page.and_then(|page| Some((page, page.heads.get(&request.0)?)))
         else {
             return Named::Nothing;

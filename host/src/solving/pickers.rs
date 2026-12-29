@@ -41,13 +41,11 @@ impl Picker {
 
 impl Solving {
     /// A document of the page asks for a picker, which takes the place of the one before. None where the person did nothing in the page a
-    /// moment ago, by the zone's own record: its renderer may say what it likes of that. One that has a picker before them may have it be of
-    /// another size or in another place at any time.
+    /// moment ago, by the zone's own record: its renderer may say what it likes of that.
     pub fn picks(&mut self, (page, of): Root, asked: &Picks) -> Option<Offer> {
         let own = self.pages.get(&page)?;
         let root = (page, own.outer_of(of));
-        let is_active = own.pressed.is_some_and(|at| at.elapsed() < ACTIVE)
-            || self.picker.as_ref().is_some_and(|own| own.root == root);
+        let is_active = own.pressed.is_some_and(|at| at.elapsed() < ACTIVE);
         self.leaves_picker();
         let tabs = self.top_of(root)?;
         self.picker = Some(Picker {

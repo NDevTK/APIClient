@@ -26,6 +26,7 @@ names=(
   wire_partitioned
   wire_pieces
   wire_ports
+  wire_push
   wire_reports
   wire_routes
   wire_scripts
