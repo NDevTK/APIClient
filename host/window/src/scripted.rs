@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 
 use crate::clipboard;
 use crate::{
-    Button, Buttons, Composes, Cursor, CursorIcon, Display, Frame, Frames, Input, Key, Modifiers,
-    Number, Rect, Shell, Told, Wake, Windows,
+    Button, Composes, Cursor, CursorIcon, Display, Frame, Frames, Input, Key, Modifiers, Number,
+    Rect, Shell, Told, Wake, Windows,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -388,7 +388,7 @@ impl<S: Shell> Screen<S> {
                     Frames::Enlarges => "@FRAMES enlarges".to_owned(),
                     Frames::Menu(x, y) => format!("@FRAMES menu {x} {y}"),
                 });
-                if let (Frames::Enlarges, Frame::Shell { is_large, .. }) = (does, &mut open.frame) {
+                if let (Frames::Enlarges, Frame::Shell { is_large }) = (does, &mut open.frame) {
                     *is_large = !*is_large;
                     open.shell.resized(open.display(self.size));
                     open.paints();
@@ -433,10 +433,7 @@ impl<S: Shell> Screen<S> {
             }
             Act::Drawn => false,
             Act::Unframed => {
-                open.frame = Frame::Shell {
-                    is_large: false,
-                    buttons: Buttons::Own,
-                };
+                open.frame = Frame::Shell { is_large: false };
                 open.shell.resized(open.display(self.size));
                 true
             }

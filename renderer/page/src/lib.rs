@@ -992,13 +992,21 @@ impl<'s> Pages<'s> {
             }
             Answer::Media(facts) => request::media(mem, facts),
             Answer::Elsewhere => Value::TRUE,
-            Answer::Kept(done) => return request::kept(&mut self.interpreter, mem, id, &done),
+            Answer::Kept(done) => {
+                request::kept(&mut self.interpreter, mem, id, &done);
+                return Pages::has_news(world);
+            }
         };
         request::numbered(&self.interpreter, mem, id, number, referrer.as_deref());
         request::answer(&mut self.interpreter, mem, id, answer);
         if let Some(row) = row.filter(|_| goes_on) {
             load_timing::is_over_later(&mut self.interpreter, mem, (id, row), sizes);
         }
+        Pages::has_news(world);
+    }
+
+    /// Something came for the page, so it may have a task before the one that it waited for.
+    fn has_news(world: &mut World) {
         let page = world.anchor::<Page>();
         world.mem.edit(page).waited = 0;
     }
@@ -1030,8 +1038,7 @@ impl<'s> Pages<'s> {
             _ => {}
         }
         request::hears(&mut self.interpreter, &mut world.mem, id, comes);
-        let page = world.anchor::<Page>();
-        world.mem.edit(page).waited = 0;
+        Pages::has_news(world);
     }
 
     /// What the page said on a socket ([`Sent::says`]) was heard, and its bytes are kept no longer.
@@ -1118,6 +1125,11 @@ impl<'s> Pages<'s> {
     /// How many elements the looks for the largest paint and for shifts of the layout came to so far, on whatever path.
     pub fn looked(&mut self) -> usize {
         thread(&mut self.interpreter).looks.came_to
+    }
+
+    /// The same of targets of IntersectionObservers that were looked at.
+    pub fn crossed(&mut self) -> usize {
+        thread(&mut self.interpreter).looks.targets
     }
 
     /// Goes on until the page rests.

@@ -1,10 +1,5 @@
 //! The frame of a window that the system draws none for (`apiclient_window::Frame::Shell`), as Chrome 159 has it on such a system: its buttons stand
-//! at the right end of the tab strip, or of a popup's address, and the rest of that is what the person takes the window by. On Windows the system does
-//! what the person asks of these parts, by where they are (`Shell::frame_laid`); on the others the shell tells it.
-//!
-//! Residual. Not covered: a contrast theme of Windows, whose colours neither these buttons nor the strip and the toolbar have. The next diff builds: the
-//! toolbar's colours from the system's for such a theme (GetSysColor), told anew with WM_SYSCOLORCHANGE. Absence shows as: a light toolbar in a black
-//! theme.
+//! at the right end of the tab strip, or of a popup's address, and the rest of that is what the person takes the window by.
 //!
 //! Residual. Not covered: which buttons the person's desktop has, and at which side (GNOME's `button-layout`, which is the closing one alone until
 //! they chose others). The next diff builds: the settings portal of the desktop, asked over D-Bus. Absence shows as: three buttons beside Chrome's
@@ -12,27 +7,27 @@
 
 use std::time::{Duration, Instant};
 
-pub use apiclient_window::FramePart as Part;
-use apiclient_window::{Buttons, Frames};
+use apiclient_window::Frames;
 
-/// How wide one of its buttons is and how high at the most, and how wide all are with what is free before them, in logical pixels. Those of Windows are
-/// `WindowFrameUtil`'s, with the pixel between them.
-pub fn button(of: Buttons) -> [f32; 2] {
-    match of {
-        Buttons::Own => [34.0, f32::INFINITY],
-        Buttons::Windows { .. } => [46.0, 29.0],
-    }
-}
-
-pub fn buttons(of: Buttons) -> f32 {
-    3.0 * button(of)[0] + 4.0
-}
+/// How wide one of its buttons is, in logical pixels, and how wide all are.
+pub const BUTTON: f32 = 34.0;
+pub const BUTTONS: f32 = 3.0 * BUTTON + 4.0;
 
 /// How far the pointer goes before it takes the window along (`View::GetHorizontalDragThreshold`), and until when and how near a second press belongs
 /// to the first (`ui::kDoubleClickTimeMs` and `MouseEvent::IsRepeatedClickEvent`).
 const FAR: f64 = 8.0;
 const TWICE: Duration = Duration::from_millis(500);
 const NEAR: f64 = 2.0;
+
+/// What of the frame is at a place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Minimises,
+    Enlarges,
+    Closes,
+    /// What the window is taken by.
+    Grip,
+}
 
 /// What comes of an act on it.
 #[derive(Clone, Copy, Debug, PartialEq)]

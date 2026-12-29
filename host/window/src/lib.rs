@@ -8,14 +8,11 @@ pub mod clipboard;
 mod event_loop;
 mod input_method;
 mod keys;
-mod message_box;
 mod scripted;
 #[cfg(target_os = "linux")]
 mod wayland;
 #[cfg(target_os = "linux")]
 mod wayland_rim;
-#[cfg(windows)]
-mod windows_frame;
 #[cfg(target_os = "linux")]
 mod x11_key_code;
 
@@ -23,7 +20,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 pub use event_loop::run;
-pub use message_box::tells;
 pub use scripted::{Behind, run_scripted};
 pub use winit::window::CursorIcon;
 
@@ -73,44 +69,8 @@ pub enum Frame {
     #[default]
     System,
     /// The shell, within the inner area, which tells `Waker::frames` what the person does there. `is_large`: maximised.
-    Shell { is_large: bool, buttons: Buttons },
+    Shell { is_large: bool },
 }
-
-impl Frame {
-    /// Whether it looks otherwise while the person writes in another window.
-    pub fn shows_keys(self) -> bool {
-        matches!(
-            self,
-            Frame::Shell {
-                buttons: Buttons::Windows { .. },
-                ..
-            }
-        )
-    }
-}
-
-/// How the buttons of a frame look.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Buttons {
-    Own,
-    /// As those of Windows, whose signs have round corners from Windows 11 on.
-    Windows {
-        is_round: bool,
-    },
-}
-
-/// A part of a frame that the shell draws.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FramePart {
-    Minimises,
-    Enlarges,
-    Closes,
-    /// What the window is taken by.
-    Grip,
-}
-
-/// The parts of it, in window pixels (left, top, right, bottom), the last one uppermost, with none for a place that is the shell's own.
-pub type FrameLaid = Vec<([i32; 4], Option<FramePart>)>;
 
 /// What the person does to a window by its frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -272,12 +232,6 @@ pub trait Shell {
     /// The window's pixels, `width` by `height` `0x00RRGGBB` words, row-major. `has_last`: they are what this gave them last. Answers which
     /// parts are others now.
     fn paint(&mut self, target: &mut [u32], width: u32, height: u32, has_last: bool) -> Vec<Part>;
-    /// The parts of the frame that it drew last, for a system that asks for them and does itself what the person does there.
-    fn frame_laid(&self) -> FrameLaid {
-        FrameLaid::new()
-    }
-    /// Such a system says which of its buttons the pointer is on now, and whether that is held down.
-    fn frame_pointed(&mut self, _at: Option<(FramePart, bool)>) {}
     /// What the pointer looks like where it is.
     fn cursor(&self) -> Cursor;
     /// Where the person writes, or none where nothing takes a text or it is a secret, of which no input method hears.

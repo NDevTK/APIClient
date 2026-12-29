@@ -5,7 +5,7 @@
 //! children against those that it had when its style was made. An element that left the tree is forgotten with all that was in it.
 
 use crate::containers;
-use crate::invalidation::{Above, Asks, Reach, Subjects, Ways};
+use crate::invalidation::{Above, Asks, Counted, Reach, Subjects, Ways};
 use crate::matching::Matching;
 use crate::memo::Own;
 use crate::motion;
@@ -660,14 +660,12 @@ impl Resolver {
             if !has_others {
                 break;
             }
-            let ways = || rules.get(set).ways();
-            let mut below = Walk::new(r, None, (sets, set));
-            ways().for_each(|ways| below.add(&ways.children));
-            self.begin(of, r, below, Walk::new(r, None, (sets, set)));
+            self.look_at_counted(rules.get(set), (sets, set), of, (r, &entry.children, &now));
             let same = entry.children.iter().zip(now.iter());
             let same = same.take_while(|(old, new)| old == new).last();
             let mut behind = Walk::new(r, same.map(|(_, new)| *new), (sets, set));
-            ways().for_each(|ways| behind.add(&ways.behind));
+            let ways = rules.get(set).ways();
+            ways.for_each(|ways| behind.add(&ways.behind));
             self.begin(of, r, behind, Walk::new(r, None, (sets, set)));
         }
         if has_others {
@@ -707,6 +705,64 @@ impl Resolver {
                 return (!entry.children.contains(&at)).then_some(false);
             }
             at = parent;
+        }
+    }
+
+    /// Whom the children of an element reach by their places among each other, which are others now: from the first one on that is another, where they
+    /// are counted from the first, and up to the last one that is, where they are from the last.
+    fn look_at_counted(
+        &mut self,
+        rules: &Rules,
+        by: (Sets, u16),
+        of: Matching<'_>,
+        (r, old, now): (Ref<Node>, &[Ref<Node>], &[Ref<Node>]),
+    ) {
+        if rules.ways().all(|ways| ways.counted.is_empty()) {
+            return;
+        }
+        let mut keys = Vec::new();
+        self.memos
+            .of(rules, of.store, by.1)
+            .own(of, r)
+            .keys(&mut keys);
+        other_keys(of, r, &mut keys);
+        let of_key = |key| rules.ways().filter_map(move |ways| ways.counted.get(key));
+        let asked: Vec<_> = keys.iter().flat_map(of_key).collect();
+        if asked.is_empty() {
+            return;
+        }
+        let same = |(old, new): &(&Ref<Node>, &Ref<Node>)| old == new;
+        let before = old.iter().zip(now).take_while(same).count();
+        let behind = old
+            .iter()
+            .rev()
+            .zip(now.iter().rev())
+            .take_while(same)
+            .count();
+        for (at, child) in now.iter().enumerate() {
+            let is_other = [at >= before, at < now.len() - behind];
+            // One that came has no style yet.
+            if is_other == [false; 2] || self.entries.get(*child).is_none() {
+                continue;
+            }
+            keys.clear();
+            self.memos
+                .of(rules, of.store, by.1)
+                .own(of, *child)
+                .keys(&mut keys);
+            other_keys(of, *child, &mut keys);
+            let own = keys
+                .iter()
+                .flat_map(|key| asked.iter().filter_map(move |all| all.get(key)));
+            let own = own.flat_map(|sides| sides.iter().zip(is_other));
+            let own: Vec<&Counted> = own.filter(|(_, is)| *is).map(|(own, _)| own).collect();
+            if own.iter().any(|own| own.is_subject) {
+                self.mark(*child, true);
+            }
+            let (mut below, mut beside) =
+                (Walk::new(*child, None, by), Walk::new(*child, None, by));
+            add(own.iter().map(|own| &own.ways), &mut below, &mut beside);
+            self.begin(of, *child, below, beside);
         }
     }
 

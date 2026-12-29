@@ -55,8 +55,6 @@ one goes on when another is closed and the session ends with the last. `testing/
 off its strip and into that of another window, and looks that its page goes on as it stood. It begins with no address, as the desktop's menu starts it.
 `testing/window_frame_native.mjs` has a window that the system draws no frame for, whose buttons and strip the person uses.
 `testing/window_marker_native.mjs` gives an origin a marker, and looks for it before its address, on its tab and in its popup, and before no other address.
-`testing/window_isolated_native.mjs` isolates a site and has others open it, frame it, ask it and hold its window in each way there is, and the site lead out and be
-come back to; each row has the same act without the isolation beside it, where it does reach the site.
 
 `testing/window_clipboard_native.mjs` copies and pastes beside the system's own programs, under X11 on Linux. `cargo test -p apiclient-window --test wayland`
 has another program beside a window in a session of Wayland, whose compositor, a `sway` without a screen, it starts itself.
@@ -146,8 +144,10 @@ node testing/sites.mjs out <results> --chrome /opt/chrome-for-testing-<version>/
 
 `testing/apps.mjs` measures how much of an app's API the solver learns logged out: it fetches published apps whose archive holds the built front
 end and the server's endpoints, serves the files and refuses everything else with 401, and says after 20, 60 and 200 million units of work how
-many of the endpoints it named, how many of them with usable values, how many requests are whole without a value that the tool made up, and
-which requests no endpoint takes. It says also how many of the scripts that came ran, and how many of their functions some path called, since
+many of the endpoints it named, of how many of them one request is whole with values that the page names (usable), of how many it is whole but
+for what a person types, how many requests are whole without a value that the tool made up, and which requests no endpoint takes. The fields
+of queries and bodies are counted too, and those of them of which the page names a value: it sends it, compares the field with it, or has it in
+a control's list. It says also how many of the scripts that came ran, and how many of their functions some path called, since
 what stands behind a screen that no path draws is in none of the other numbers. A reply comes behind some work and not in the order of the
 requests, as in the product; `--seed` draws another order. The archives, by their addresses and
 hashes, stand in the file, and stay in the directory that `--dir` names.

@@ -2,16 +2,15 @@
 //! every request leaves from the network process, once the zone allows it. The same binary is the font process when started
 //! with `--type=fonts`.
 //!
+//!   apiclient-host --user-data-dir <dir> [--seed <url>] [--window]
+//!
 //! The network process and the renderer are the programs beside this one.
-
-#![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod accelerators;
 mod answer_record;
 mod backdrop;
 mod browser_list;
 mod clipboard_reads;
-mod command_line;
 mod compose;
 mod confirmation;
 mod context_menu;
@@ -36,7 +35,6 @@ mod grant_store;
 mod history_page;
 mod history_store;
 mod hover;
-mod isolation;
 mod lettering;
 mod marker;
 mod navigation_controller;
@@ -93,16 +91,25 @@ use std::sync::Arc;
 
 use apiclient_fonts::{FontTable, font_process};
 use apiclient_net::NetProcess;
+use apiclient_sandbox::Refused;
 use apiclient_sandbox::pump::Pump;
-use apiclient_sandbox::{Refused, platform};
 use apiclient_zone::record_store::RecordStore;
 
-use command_line::{has, option};
 use history_store::HistoryStore;
 use process_singleton::{Asked, ProcessSingleton};
 use search_engine::SearchEngine;
 use session::Session;
 use session_store::SessionStore;
+
+/// The value of an option of the command line.
+fn option(name: &str) -> Option<String> {
+    let mut args = std::env::args().skip_while(|arg| arg != name);
+    args.nth(1)
+}
+
+fn has(name: &str) -> bool {
+    std::env::args().any(|arg| arg == name)
+}
 
 /// `--window-size=<width>,<height>`, as Chromium has it: the window's inner area in its own pixels, the toolbar in it.
 fn window_size() -> Option<[u32; 2]> {
@@ -134,7 +141,6 @@ fn net_process() -> PathBuf {
 fn main() {
     // The source revision that tools/host_build.mjs built this program from, and reads back of it.
     if std::env::args().nth(1).as_deref() == Some("--version") {
-        platform::meets_console();
         let revision = option_env!("APICLIENT_REVISION").unwrap_or("unknown");
         println!("apiclient-host {revision}");
         return;
@@ -143,13 +149,7 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some(font_process::SWITCH) {
         font_process::main(&std::env::args().collect::<Vec<_>>());
     }
-    let has_console = platform::meets_console();
     apiclient_check::install();
-    apiclient_check::route_person(|why| {
-        if !platform::is_heard() {
-            apiclient_window::tells("APIClient", &format!("APIClient cannot go on.\n\n{why}"));
-        }
-    });
     if has("--sandbox-selftest") {
         sandbox_selftest();
     }
@@ -158,8 +158,8 @@ fn main() {
     if let Err(why) = apiclient_zone::followed_chromium::identity() {
         panic!("{why}");
     }
-    platform::arm_stop_request();
-    if !command_line::has_window() {
+    apiclient_sandbox::platform::arm_stop_request();
+    if !has("--window") && !has(SCRIPT) {
         return host_main(None, None);
     }
     // Asked before a window opens, so a start another host takes shows none of its own.
@@ -170,13 +170,6 @@ fn main() {
             held => held,
         },
     };
-    // As Chrome's, the log is nobody's but where it is asked for: in the profile. A console that a person closes ends what has it.
-    if has("--enable-logging") {
-        let file = command_line::user_data_dir().join("apiclient_debug.log");
-        platform::says_to(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
-    } else if has_console {
-        platform::leaves_console();
-    }
     window_main(held);
 }
 
@@ -184,9 +177,9 @@ fn main() {
 fn ask_for_profile(window: bool) -> Asked {
     let start = process_singleton::Start {
         window,
-        seed: command_line::address(),
+        seed: option("--seed"),
     };
-    process_singleton::ask(&command_line::user_data_dir(), &start)
+    process_singleton::ask(Path::new(&option("--user-data-dir").expect(USAGE)), &start)
 }
 
 /// The hold `asked` came to; None for a start another host took, which then has nothing to do. A directory another
@@ -200,7 +193,6 @@ fn taken(asked: Asked) -> Option<ProcessSingleton> {
         }
         Asked::Refused(why) => {
             eprintln!("[host] the user data directory is in use: {why}");
-            apiclient_check::tells_person(&why);
             std::process::exit(1);
         }
         Asked::Finishing => unreachable!("the caller waits for a finishing host"),
@@ -212,7 +204,7 @@ fn taken(asked: Asked) -> Option<ProcessSingleton> {
 fn profile_once_free(window: bool) -> Option<ProcessSingleton> {
     loop {
         match ask_for_profile(window) {
-            Asked::Finishing if platform::stop_requested() => return None,
+            Asked::Finishing if apiclient_sandbox::platform::stop_requested() => return None,
             Asked::Finishing => std::thread::sleep(process_singleton::RETRY_EVERY),
             other => return taken(other),
         }
@@ -249,7 +241,8 @@ fn window_main(held: Option<ProcessSingleton>) -> ! {
         let file = file.unwrap_or_else(|e| panic!("the window's script {path} is unreadable: {e}"));
         (Box::new(std::io::BufReader::new(file)), Behind::Stand)
     });
-    let width = profile::Profile::open(&command_line::user_data_dir()).panel_width();
+    let dir = option("--user-data-dir").expect(USAGE);
+    let width = profile::Profile::open(Path::new(&dir)).panel_width();
     let kept = panel_width::PanelWidth::at(&width);
     let (width, is_panel_open) = (kept.read(), panel_opens(&kept));
     let mut zone = None;
@@ -382,9 +375,10 @@ pub fn refused(r: &Refused) -> ! {
         line!(),
         &r.0,
     ));
-    apiclient_check::tells_person(&r.0);
     std::process::exit(1);
 }
+
+const USAGE: &str = "usage: apiclient-host --user-data-dir <dir> [--seed <url>] [--window | --scripted-window <script | ->] [--window-size=<width>,<height>] [--restore-last-session] [--net-process <program>] [--additional-trust-anchors <pem>] [--host-resolver-rules <rules>] [--disable-solver] [--disable-popup-blocking] [--download-dir <dir>] | --sandbox-selftest | --version";
 
 /// What opens another window, and when the zone's thread rests.
 type Windowed = (apiclient_window::Windows<ui::Ui>, Arc<quit_watch::Rests>);
@@ -405,18 +399,19 @@ fn host_main(
         return;
     };
     // In a window the person may write the address.
-    let seed = command_line::address();
-    assert!(seed.is_some() || link.is_some(), "{}", command_line::USAGE);
-    let dir = command_line::user_data_dir();
-    let profile = profile::Profile::open(&dir);
+    let seed = option("--seed");
+    assert!(seed.is_some() || link.is_some(), "{USAGE}");
+    let dir = option("--user-data-dir").expect(USAGE);
+    let profile = profile::Profile::open(Path::new(&dir));
     let store = RecordStore::open(&profile.record_store());
     // The zone's one event loop over its sandboxed processes.
     let pump = Pump::new();
     // `--host-resolver-rules`, a test switch of Chromium's name, maps hosts in the zone's resolver, so a test server's names
-    // reach its listener.
-    let anchors = command_line::trust_anchors().map_or_else(Vec::new, |pem| {
-        apiclient_net::read_trust_anchors(&pem)
-            .unwrap_or_else(|why| panic!("the roots of {}: {why}", pem.display()))
+    // reach its listener. `--additional-trust-anchors` names a PEM file of roots the verifier trusts beside the Chrome Root
+    // Store, as Chrome's enterprise policy adds them: a test server's, or a TLS-intercepting proxy's.
+    let anchors = option("--additional-trust-anchors").map_or_else(Vec::new, |pem| {
+        apiclient_net::read_trust_anchors(Path::new(&pem))
+            .unwrap_or_else(|why| panic!("--additional-trust-anchors: {why}"))
     });
     let program = net_process();
     let net = match option("--host-resolver-rules") {
@@ -427,13 +422,12 @@ fn host_main(
     };
     let net = net.unwrap_or_else(|r| refused(&r));
     // The person's egress grants, which the zone states before any request is judged.
-    let mut zone = fetch::ZoneFetch::new(grant_store::GrantStore::open(&profile.egress_grants()));
-    zone.isolation = isolation::Isolation::at(&profile.isolated_sites());
+    let zone = fetch::ZoneFetch::new(grant_store::GrantStore::open(&profile.egress_grants()));
     let fonts = font_service::FontService::start(profile.font_list(), pump.waker());
     // `--download-dir`, a test switch, names where files go in place of the person's own directory for them.
     let downloads = option("--download-dir").map(PathBuf::from);
-    let downloads = downloads.or_else(platform::downloads);
-    let downloads = downloads.unwrap_or_else(|| dir.join("Downloads"));
+    let downloads = downloads.or_else(apiclient_sandbox::platform::downloads);
+    let downloads = downloads.unwrap_or_else(|| Path::new(&dir).join("Downloads"));
     let zooms = zoom_levels::ZoomLevels::at(&profile.zoom_levels());
     let visited = HistoryStore::at(&profile.history(), history_store::now());
     let windows = SessionStore::at(&profile.session());

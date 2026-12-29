@@ -4,7 +4,7 @@
 
 use std::cell::RefCell;
 
-use apiclient_window::{Frame, FrameLaid};
+use apiclient_window::Frame;
 use raster::path::{Area, Rect};
 
 use url::Url;
@@ -65,8 +65,6 @@ pub struct Shown {
     pub find: Option<find_bar::Shown>,
     /// Whether the page is of a site that the person can allow something.
     pub has_site: bool,
-    /// Whether the person isolated that: see `isolation`.
-    pub is_isolated: bool,
     /// What stands before the address for the page's origin, where it has one.
     pub marker: Option<marker::Shown>,
     /// How large the site before the person is, in hundredths of what it is by itself.
@@ -213,10 +211,6 @@ pub struct Parts {
     line: u32,
     /// Who draws the window's frame.
     pub frame: Frame,
-    /// The button of it that the system says the pointer is on, and whether that is held down.
-    pub pointed: Option<(window_frame::Part, bool)>,
-    /// The person writes in another window.
-    pub is_behind: bool,
 }
 
 impl Parts {
@@ -236,8 +230,6 @@ impl Parts {
             edge: edge.saturating_sub(line),
             line,
             frame: Frame::default(),
-            pointed: None,
-            is_behind: false,
         }
     }
 
@@ -298,12 +290,7 @@ impl Screen {
     /// `pointer`: where that is, in the window's pixels.
     pub fn of(shown: &Shown, parts: Parts, pointer: (f64, f64), texts: &mut OwnTexts) -> Screen {
         let mut sheet = Sheet::default();
-        let whole = toolbar::Over {
-            width: parts.width,
-            frame: parts.frame,
-            pointed: parts.pointed,
-            is_behind: parts.is_behind,
-        };
+        let whole = (parts.width, parts.frame);
         let bar = toolbar::lay_out(shown, whole, parts.scale, &mut sheet, texts);
         let mut screen = Screen {
             parts,
@@ -433,19 +420,6 @@ impl Screen {
             window_frame::Part::Grip if self.at(at).is_some() => None,
             part => Some(part),
         }
-    }
-
-    /// The parts of that frame for a system that asks for them.
-    pub fn frame_laid(&self) -> FrameLaid {
-        let place =
-            |area: &Rect| [area.left, area.top, area.right, area.bottom].map(|of| of as i32);
-        let is_grip = |of: &&(Rect, window_frame::Part)| of.1 == window_frame::Part::Grip;
-        let part = |of: &(Rect, window_frame::Part)| (place(&of.0), Some(of.1));
-        let own = self.bar.places.iter().map(|(area, _)| (place(area), None));
-        let frame = &self.bar.frame;
-        let grips = frame.iter().filter(is_grip).map(part);
-        let buttons = frame.iter().filter(|of| !is_grip(of)).map(part);
-        grips.chain(own).chain(buttons).collect()
     }
 
     /// The line that the person writes in at this window pixel.
@@ -587,7 +561,6 @@ mod tests {
             is_panel_gone: false,
             is_panel_written: false,
             has_site: false,
-            is_isolated: false,
             marker: None,
             zoom: 100,
             dialog: None,
@@ -662,13 +635,12 @@ mod tests {
                 dialog: Some(page_dialog::Shown {
                     title: "a.test says".to_owned(),
                     said: "one\ntwo".to_owned(),
-                    ok: "OK".into(),
-                    cancel: Some(page_dialog::CANCEL.into()),
+                    ok: "OK",
+                    cancel: Some(page_dialog::CANCEL),
                     is_question: false,
                     on: None,
                     fields: vec![page_dialog::Field::plain(TextEdit::of_all("three"))],
                     rows: None,
-                    covers: false,
                     at: 0,
                 }),
                 ..shown()

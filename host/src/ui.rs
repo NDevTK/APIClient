@@ -13,8 +13,7 @@ use apiclient_sandbox::platform;
 use apiclient_sandbox::pump::Waker;
 use apiclient_window::clipboard::Contents;
 use apiclient_window::{
-    Button, Cursor, CursorIcon, Display, Frame, FrameLaid, Frames, Input, Key, Modifiers, Part,
-    Shell, Writes,
+    Button, Cursor, CursorIcon, Display, Frame, Frames, Input, Key, Modifiers, Part, Shell, Writes,
 };
 
 use crate::confirmation::{Answer, Confirmation, Shown as Confirming};
@@ -189,10 +188,6 @@ pub struct Ui {
     frame: Frame,
     /// The pointer on the window's own frame.
     hold: Hold,
-    /// The button of it that the system says the pointer is on, and whether that is held down.
-    pointed: Option<(window_frame::Part, bool)>,
-    /// The person writes in another window.
-    is_behind: bool,
     window: apiclient_window::Waker,
     /// Something of the window is another than the pictures in it.
     is_other: bool,
@@ -256,8 +251,6 @@ pub fn ends(
         menu: None,
         frame: Frame::default(),
         hold: Hold::default(),
-        pointed: None,
-        is_behind: false,
         window: window.clone(),
         is_other: true,
         asks: 0,
@@ -389,7 +382,6 @@ impl Ui {
         self.above = shown.map_or(self.above, |(shown, _)| shown.above());
         let mut parts = Parts::of([width, height], self.scale, self.panel_width, self.above);
         parts.frame = self.frame;
-        (parts.pointed, parts.is_behind) = (self.pointed, self.is_behind);
         (self.width, self.height) = (width, height);
         if parts != self.parts {
             self.parts = parts;
@@ -1014,34 +1006,9 @@ impl Ui {
 impl Shell for Ui {
     fn input(&mut self, input: Input) -> bool {
         let is_turn = matches!(input, Input::Wheel { .. });
-        let is_behind = match input {
-            Input::Came => false,
-            Input::Left => true,
-            _ => self.is_behind,
-        };
-        let is_other = is_behind != self.is_behind && self.frame.shows_keys();
-        self.is_behind = is_behind;
-        if is_other {
-            self.lay_out(self.width, self.height);
-        }
-        let repaint = self.hears(input) || is_other;
+        let repaint = self.hears(input);
         self.is_other |= repaint && !is_turn;
         repaint
-    }
-
-    /// With a menu or an open select all of the window is the shell's, so a press on the strip closes that.
-    fn frame_laid(&self) -> FrameLaid {
-        let shown = self.shown.as_ref();
-        let shown = shown.filter(|_| self.menu.is_none() && !self.is_loose());
-        shown.map_or_else(FrameLaid::new, |(_, screen)| screen.frame_laid())
-    }
-
-    fn frame_pointed(&mut self, at: Option<(window_frame::Part, bool)>) {
-        if self.pointed != at {
-            self.pointed = at;
-            self.lay_out(self.width, self.height);
-            self.is_other = true;
-        }
     }
 
     fn woken(&mut self) -> bool {

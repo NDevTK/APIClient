@@ -21,7 +21,7 @@ use crate::poc_steps::{self, Actor};
 use crate::question_words;
 use crate::question_words::Check;
 use crate::record_row::{self, counted};
-use crate::request_text::{Input, Mark, Member, RequestText, part_name};
+use crate::request_text::{Input, MADE_TEXT, Mark, Member, RequestText, part_name};
 use crate::row_parts;
 use crate::send_form::LineAct;
 use apiclient_view::attack::{Gesture, Step};
@@ -397,6 +397,8 @@ fn member(l: &mut Lines, of: &Member, (request, offers): (usize, Offers<'_>)) {
     };
     let value = match (&of.value[..], of.mark, of.kind) {
         ("", Some(_), "text") => "(empty)",
+        // Its kind says as much as a made text does.
+        (MADE_TEXT, Some(Mark::Made), "text") => "",
         (value, ..) => value,
     };
     l.part((&of.name, value), tone, None, part);
@@ -449,7 +451,15 @@ fn request(
     if !r.address_values.is_empty() {
         l.heading("Values in the address");
         for (name, value, mark) in &r.address_values {
-            l.part((name, value), toned(*mark), None, Piece::default());
+            let (said, kind) = match (&value[..], mark) {
+                (MADE_TEXT, Mark::Made) => ("", "text"),
+                (value, _) => (value, ""),
+            };
+            let piece = Piece {
+                kind,
+                ..Piece::default()
+            };
+            l.part((name, said), toned(*mark), None, piece);
             l.offers(offers(Spot::Address(name), value));
         }
     }

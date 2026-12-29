@@ -1,6 +1,5 @@
 //! The macOS arms of crate::platform.
 
-pub(crate) use crate::unix_console::{is_heard, leaves_console, meets_console, says_to};
 pub(crate) use crate::unix_time_zone::time_zone;
 
 pub(crate) fn monotonic_ns() -> u64 {

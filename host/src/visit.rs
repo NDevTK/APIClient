@@ -25,8 +25,7 @@ use crate::fetch::{
     DocumentRecord, FetchRequest, Outcome, Response, UNASKED_REDIRECT, address_of, get,
     is_attachment, isomorphic, origin_of_url, stated_policy,
 };
-use crate::isolation::{Stopped, Travels, Way};
-use crate::opener_policy::{self, SentOn};
+use crate::opener_policy;
 use crate::page_leave::Whose;
 
 /// The name of the document at the root of the person's page.
@@ -40,10 +39,6 @@ pub struct To<'a> {
     /// The document that asked, now or when the entry was made: HTML §7.4.1.2 "initiator origin" and "request referrer". None for
     /// an address that the person named.
     pub by: Option<&'a DocumentRecord>,
-    /// See `navigation_controller::Entry`.
-    pub way: Way,
-    pub travels: Option<Travels>,
-    pub is_attack: bool,
     /// Who does it now.
     pub whose: Whose,
     pub form: Option<Form>,
@@ -113,10 +108,6 @@ pub fn request(to: To<'_>) -> FetchRequest {
         asks_redirects: false,
         is_prefetch: false,
         guards: Arc::new([]),
-        way: to.way,
-        travels: to.travels,
-        around: Arc::new([]),
-        is_attack: to.is_attack,
         keepalive: false,
     }
 }
@@ -152,9 +143,6 @@ pub fn file(address: &str, by: &DocumentRecord, is_own: bool) -> FetchRequest {
         address,
         cache_mode: CacheMode::Default,
         by: Some(by),
-        way: Way::default(),
-        travels: None,
-        is_attack: false,
         whose: Whose::Page { is_active: false },
         form: None,
     });
@@ -192,8 +180,6 @@ pub struct Document {
     /// See `permissions`.
     pub permissions: String,
     pub opener_policy: opener_policy::Policy,
-    /// The responses that sent the navigation on.
-    pub sent_on: Box<[SentOn]>,
     /// See `embedder_policy::is_isolated`.
     pub is_isolated: bool,
     pub computed_type: String,
@@ -302,7 +288,6 @@ pub fn document(
         policies,
         permissions,
         opener_policy,
-        sent_on: response.sent_on,
         is_isolated: embedder_policy::is_isolated(opener_policy, embedder),
         record: DocumentRecord {
             name: ROOT.to_owned(),
@@ -327,22 +312,14 @@ pub fn document(
     })
 }
 
-/// Why a navigation came to no response.
-#[derive(Debug)]
-pub enum Missing {
-    Error(String),
-    Walled(Box<Stopped>),
-}
-
 /// The response that a navigation came to, or why there is none.
-pub fn response(address: &str, outcome: Outcome) -> Result<Response, Missing> {
+pub fn response(address: &str, outcome: Outcome) -> Result<Response, String> {
     match outcome {
-        Outcome::Walled(of) => Err(Missing::Walled(of)),
         Outcome::Response(response) => Ok(response),
-        Outcome::Declined(why) => Err(Missing::Error(format!("the zone refused {address}: {why}"))),
-        Outcome::NetworkError { why } | Outcome::Lost { why } => Err(Missing::Error(format!(
-            "{address} is a network error: {why}"
-        ))),
+        Outcome::Declined(why) => Err(format!("the zone refused {address}: {why}")),
+        Outcome::NetworkError { why } | Outcome::Lost { why } => {
+            Err(format!("{address} is a network error: {why}"))
+        }
         Outcome::Forbidden(_) => unreachable!("nothing guards a visit"),
         Outcome::Redirect(_) => unreachable!("{UNASKED_REDIRECT}"),
     }
@@ -391,14 +368,12 @@ mod tests {
                     name: name.as_bytes().to_vec(),
                     value: value.as_bytes().to_vec(),
                 }],
-                url_list: [address.to_owned()].into(),
+                url_list: vec![address.to_owned()],
                 body: Vec::new(),
                 stream: None,
                 tainting: "basic",
                 referrer: None,
                 violates: Box::default(),
-                sent_on: Box::default(),
-                came_back: None,
                 is_posted: false,
                 is_for_own_site: false,
                 timing: crate::fetch_timing::FetchTiming::now(),

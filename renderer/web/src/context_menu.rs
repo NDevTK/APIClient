@@ -293,7 +293,6 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
                     Choice::OpensLinkApart => Disposition::Window,
                     _ => Disposition::Behind,
                 },
-                is_of_link: true,
                 ..Aim::default()
             };
             history::follow(s, to, aim, (Value::object(at), true))

@@ -13,6 +13,7 @@ use crate::flow::{
 };
 use crate::form;
 use crate::fragment::{Away, Edge, FragmentId, Loose, Point};
+use crate::grid::GivenId;
 use crate::place::Area;
 use crate::store::{BoxId, Contents};
 use crate::style::{Align, Aligned, BOTTOM, BoxStyle, ItemStyle, LEFT, Length, RIGHT, Size, TOP};
@@ -383,6 +384,7 @@ impl Layouter {
             more: [LayoutUnit::ZERO; 2],
             page: None,
             clamp: None,
+            given: [GivenId::default(); 2],
             is_item: false,
             justify: None,
             sets: [Set::Own; 2],

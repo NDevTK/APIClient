@@ -21,8 +21,7 @@ until you allow it for that origin. `SECURITY.md` has the full model.
 Each page has a tab on top, with its title: **+** or Ctrl+T opens one, its cross, the middle button or Ctrl+W closes it,
 Ctrl+Tab goes to the next, and you can drag it to another place. A link opens in one behind with Ctrl or the middle button.
 Below stand back, forward, reload or stop, and the address, which you can type in. The label before the address, or Ctrl+Shift+L,
-takes words and a colour of yours for that exact origin, which stand before its address from then on. The button
-at the address isolates a site, with all below its domain: no other site can open it, show it or ask it for anything from then on, and you reach it as ever. The count at the right of the address, or
+takes words and a colour of yours for that exact origin, which stand before its address from then on. The count at the right of the address, or
 F12, closes and opens the solver panel, which fills in while the run goes on; drag its left edge to make it wider. The page
 stands beside it and takes clicks, the wheel and the keys, once you have clicked in it: select, copy and paste, find words with
 Ctrl+F, zoom with Ctrl and +, - or the wheel, the menu of the second button, downloads, and the shortcuts of Chrome. Of images it draws PNG, JPEG, GIF,
@@ -57,24 +56,23 @@ page's editors, dragging, full screen, sound, printing, the system's own choice 
 and 11 (x64) and macOS (Apple silicon). It is built each night and put there once it opened a page on its own system. It is early software:
 use it for sites you may test. The programs are not signed, so Windows and macOS have to be told once that you want to start them.
 
-**Linux.** Unpack it and start it, with an address or without one:
+**Linux.** Unpack it and start it with an address:
 
 ```
 tar -xzf apiclient-linux-x64.tar.gz
 cd apiclient-linux-x64
-./apiclient-host
+./run.sh https://example.com/
 ```
 
 Ubuntu 23.10 and later restrict what the browser's sandbox is built on, so it says so and does not start. Allow this directory's programs once,
 as Ubuntu allows Chrome: `sudo bash apparmor/install.sh "$PWD/*"`. A minimal system may have to add `libxkbcommon-x11-0`.
 `./menu/install.sh` puts the browser with its icon in the desktop's menu, and among the browsers that the system can open links with.
 
-**Windows.** Extract the file and start `apiclient-host` with a double click. Windows marks what was downloaded, and asks about programs that are not
-signed; in PowerShell, this takes the mark from those in the directory and starts the browser:
+**Windows.** Extract the file, open PowerShell in its directory, clear the mark of a downloaded file once, and start it:
 
 ```
 Get-ChildItem | Unblock-File
-.\apiclient-host.exe
+.\run.cmd https://example.com/
 ```
 
 Smart App Control refuses programs that are not signed, so it has to be off.
@@ -85,7 +83,7 @@ Smart App Control refuses programs that are not signed, so it has to be off.
 tar -xzf apiclient-macos-arm64.tar.gz
 cd apiclient-macos-arm64
 xattr -dr com.apple.quarantine .
-./apiclient-host
+./run.sh https://example.com/
 ```
 
 The profile is kept in `~/.local/share/apiclient`, `%LOCALAPPDATA%\APIClient` or `~/Library/Application Support/APIClient`; `APICLIENT_DATA`
@@ -109,14 +107,13 @@ The downloads for Linux, Windows and macOS are built by GitHub (`.github/workflo
 ### Running it
 
 ```
-out/apiclient-host [<address>] [--user-data-dir <profile directory>] [--additional-trust-anchors <pem>]
+out/apiclient-host --user-data-dir <profile directory> [--additional-trust-anchors <pem>] --window --seed https://example.com/
 ```
 
 The page and the solver's work on it are two processes, so the page draws and scrolls while the solver runs, and either may end without
 the other.
 
-With `--seed <address>` in place of a plain address it runs without a window. `--user-data-dir` is the profile, as Chromium names it: what the host
-keeps across sessions lives there. On Windows a browser that nobody reads from says nothing: `--enable-logging` has it write `apiclient_debug.log` in the profile.
+Without `--window` it runs headless. `--user-data-dir` is the profile, as Chromium names it: what the host keeps across sessions lives there.
 
 The host writes its records to stderr as JSON lines: the requests it sends (`@SEND`), and of the pages it
 solves what was proven (`@FOUND`), the requests their code composes (`@RECORD`) and what they came to that is not built (`@GAP`).

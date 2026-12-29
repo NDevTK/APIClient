@@ -23,8 +23,8 @@ use winit::window::{CustomCursor, Fullscreen, Window, WindowId};
 use crate::input_method::{InputMethod, Makes, Said};
 use crate::keys::Keys;
 use crate::{
-    Button, Buttons, Cursor, CursorIcon, Display, Frame, Frames, Input, Key, Number, Part, Rect,
-    Shell, Spec, Told, Wake, Windows, Writes, way_of,
+    Button, Cursor, CursorIcon, Display, Frame, Frames, Input, Key, Number, Part, Rect, Shell,
+    Spec, Told, Wake, Windows, Writes, way_of,
 };
 
 fn rect(at: PhysicalPosition<i32>, size: PhysicalSize<u32>, scale: f64) -> Rect {
@@ -45,18 +45,14 @@ fn is_x11(_el: &ActiveEventLoop) -> bool {
     false
 }
 
-/// The buttons that the shell has in this session's windows, or none where the system draws their frame.
-fn buttons() -> Option<Buttons> {
+/// Who frames the windows of this session.
+fn is_framed() -> bool {
     #[cfg(target_os = "linux")]
     {
-        (!crate::wayland_rim::is_framed()).then_some(Buttons::Own)
+        crate::wayland_rim::is_framed()
     }
-    #[cfg(windows)]
-    {
-        Some(crate::windows_frame::buttons())
-    }
-    #[cfg(target_os = "macos")]
-    None
+    #[cfg(not(target_os = "linux"))]
+    true
 }
 
 /// The display `window` is on. Named residual: not covered, the operating system's work area and colour depth,
@@ -84,10 +80,12 @@ fn display_of(window: &Window, monitor: &MonitorHandle) -> Display {
         work_area: monitor,
         scale_factor: scale,
         depth: 24,
-        frame: buttons().map_or(Frame::System, |buttons| Frame::Shell {
-            is_large: window.is_maximized(),
-            buttons,
-        }),
+        frame: match is_framed() {
+            true => Frame::System,
+            false => Frame::Shell {
+                is_large: window.is_maximized(),
+            },
+        },
     }
 }
 
@@ -128,20 +126,10 @@ impl<S: Shell> Open<S> {
             .expect("the platform reports no monitor to open a window on");
         let attributes = Window::default_attributes()
             .with_title(spec.title)
-            .with_decorations(cfg!(windows) || buttons().is_none());
+            .with_decorations(is_framed());
         // WM_CLASS under X11 and the application id under Wayland, by which testing/ci/package/menu/apiclient.desktop has their name and icon.
         #[cfg(target_os = "linux")]
         let attributes = WindowAttributesExtWayland::with_name(attributes, APP, APP);
-        // The program's own, which host/build.rs puts into it.
-        #[cfg(windows)]
-        let attributes = {
-            use winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
-            let icon =
-                |side| winit::window::Icon::from_resource(1, Some(PhysicalSize::new(side, side)));
-            attributes
-                .with_window_icon(icon(16).ok())
-                .with_taskbar_icon(icon(32).ok())
-        };
         let attributes = match spec.at {
             Some((x, y)) => attributes.with_position(LogicalPosition::new(x, y)),
             None => attributes.with_position(monitor.position()),
@@ -151,28 +139,12 @@ impl<S: Shell> Open<S> {
             Some([width, height]) => attributes.with_inner_size(LogicalSize::new(width, height)),
             None => attributes
                 .with_inner_size(monitor.size())
-                .with_maximized(!cfg!(windows)),
+                .with_maximized(true),
         };
-        // It is shown once its frame is the shell's.
-        #[cfg(windows)]
-        let attributes = attributes.with_visible(false);
         let window = Rc::new(
             el.create_window(attributes)
                 .unwrap_or_else(|e| panic!("the platform refused a window: {e}")),
         );
-        #[cfg(windows)]
-        {
-            crate::windows_frame::take(&window);
-            match spec.size {
-                Some([width, height]) => {
-                    let size = LogicalSize::new(width, height);
-                    let size = size.to_physical(window.scale_factor());
-                    crate::windows_frame::fits(&window, [size.width, size.height]);
-                }
-                None => window.set_maximized(true),
-            }
-            window.set_visible(true);
-        }
         let on = window.current_monitor().unwrap_or(monitor);
         shell.opened(display_of(&window, &on));
         let context = softbuffer::Context::new(window.clone())
@@ -296,11 +268,6 @@ impl<S: Shell> Open<S> {
             }
             Told::FillsScreen(is_full) => {
                 let full = is_full.then_some(Fullscreen::Borderless(None));
-                // winit takes a window for a small one that something other than its menu had back, and then leaves its style as it is.
-                #[cfg(windows)]
-                if self.window.is_minimized() == Some(false) {
-                    self.window.set_minimized(false);
-                }
                 self.window.set_fullscreen(full);
             }
             Told::Stands(bounds) => {
@@ -313,13 +280,7 @@ impl<S: Shell> Open<S> {
                 let size = LogicalSize::new(bounds.width - across, bounds.height - down);
                 self.window
                     .set_outer_position(LogicalPosition::new(bounds.x, bounds.y));
-                #[cfg(windows)]
-                {
-                    let size = size.to_physical(scale);
-                    crate::windows_frame::fits(&self.window, [size.width, size.height]);
-                }
                 // Where the system takes it at once there is no event for it.
-                #[cfg(not(windows))]
                 if self.window.request_inner_size(size).is_some() {
                     self.is_resized(el);
                 }
@@ -365,7 +326,7 @@ impl<S: Shell> Open<S> {
 
     /// The keys came to the window or left it, by which its shadow is another.
     fn is_other(&self) {
-        if buttons().is_some() {
+        if !is_framed() {
             self.window.request_redraw();
         }
     }
@@ -385,9 +346,6 @@ impl<S: Shell> Open<S> {
             .buffer_mut()
             .unwrap_or_else(|e| panic!("the window's surface lent no buffer: {e}"));
         let has_last = buf.age() == 1;
-        #[cfg(windows)]
-        self.shell
-            .frame_pointed(crate::windows_frame::pointed(&self.window));
         let parts = self.shell.paint(&mut buf, w.get(), h.get(), has_last);
         let damage = |of: &Part| {
             Some(softbuffer::Rect {
@@ -400,8 +358,6 @@ impl<S: Shell> Open<S> {
         let damage: Vec<_> = parts.iter().filter_map(damage).collect();
         buf.present_with_damage(&damage)
             .unwrap_or_else(|e| panic!("the window's buffer was not presented: {e}"));
-        #[cfg(windows)]
-        crate::windows_frame::has(&self.window, self.shell.frame_laid());
     }
 
     fn hears(&mut self, el: &ActiveEventLoop, event: WindowEvent) {
