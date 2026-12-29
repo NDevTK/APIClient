@@ -18,6 +18,7 @@ use crate::warm::{Behind, Warm};
 use crate::way::Way;
 use renderer_base::hash::Seeded;
 use renderer_js::store::Name;
+use renderer_page::service_workers::made::Made;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::rc::Rc;
@@ -63,6 +64,8 @@ pub(crate) enum To {
     Question((u32, u32), bool),
     /// Where the page takes a message, in this round of acts: one that is loaded further does something else.
     Message(u32),
+    /// Where a service worker has a listener for this.
+    Serve(Made, u32),
     /// Where it takes a click, on an element of this kind.
     Click(Name, u32),
     /// Where it has fields that a person fills, and then clicks a button of this kind, or presses Enter in one of this kind.
@@ -664,7 +667,7 @@ impl Queue {
         for (to, arm) in &self.numbers {
             let of = match to {
                 To::Question(..) => &mut all[0],
-                To::Message(_) | To::Click(..) | To::Fill(..) => &mut all[1],
+                To::Message(_) | To::Serve(..) | To::Click(..) | To::Fill(..) => &mut all[1],
                 To::Site(_)
                 | To::Reply(_)
                 | To::Item(_)

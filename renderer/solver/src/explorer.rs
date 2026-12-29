@@ -503,6 +503,8 @@ pub struct Explorer<'s> {
     reads_name: bool,
     /// Whether a message was posted to the page.
     pub(crate) has_posted: bool,
+    /// The scope of the service worker that is solved, if one is.
+    pub(crate) scope: Option<String>,
     /// Whether the person clicked.
     pub(crate) has_clicked: bool,
     pub(crate) has_filled: bool,
@@ -678,6 +680,7 @@ impl<'s> Explorer<'s> {
             is_apart: visit.is_apart,
             reads_name: false,
             has_posted: false,
+            scope: visit.runs.map(|runs| runs.registration.scope.clone()),
             has_clicked: false,
             has_filled: false,
             unreached: BTreeSet::new(),
@@ -764,6 +767,7 @@ impl<'s> Explorer<'s> {
             let waits = |what| format!("{what} had no turn yet, and the page hears it");
             match &kind[..] {
                 "message" if self.is_apart => Some(format!("{APART}: a message to the page")),
+                "message" if self.scope.is_some() => None,
                 "message" => (!self.has_posted).then(|| waits("a message of another page")),
                 kind if CLICKS.contains(&kind) => {
                     (!self.has_clicked).then(|| waits("a click of the person"))

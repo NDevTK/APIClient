@@ -366,6 +366,8 @@ impl How {
     pub const NAVIGATE: u8 = 0;
     pub const NO_CORS: u8 = 2;
     pub const CORS: u8 = 3;
+    /// A credentials mode.
+    pub const INCLUDE: u8 = 2;
     /// Redirect modes.
     pub const FOLLOW: u8 = 0;
     pub const MANUAL: u8 = 2;
