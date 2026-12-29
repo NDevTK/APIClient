@@ -83,7 +83,7 @@ for (const [name, { acts }] of Object.entries(cases)) {
     host.stdin.write(`${act} ${own} ${code} ${number}${enters}\nwait 30\n`);
   }
   found.set(name, await says());
-  host.kill('SIGTERM');
+  host.stdin.end();
   const kill = killsLate(host, 20000);
   codes.push(await ended);
   clearTimeout(kill);

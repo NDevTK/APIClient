@@ -16,7 +16,7 @@ import { BACK, FORWARD, TOP, click, command, go } from './window_places.mjs';
 
 const args = hostArguments('window_history_native.mjs', ['chrome', 'host'], ' [--only <case,case>]');
 const SIZE = [900, 520], SPOT = [600, 440];
-/* Where Chrome 159 has its buttons in a window that begins at the corner of the screen. */
+/* Where Chrome 159 has its buttons in a window that begins at the corner of the screen, from where its page begins and from the upper edge. */
 const CHROME = { BACK: [23, 63], FORWARD: [57, 63] };
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -145,7 +145,7 @@ async function chromes() {
   const all = await drives({
     names: names.filter((of) => of !== 'last_session'),
     begins: async (address) => { await w.send('Page.navigate', { url: 'about:blank' }); await nap(500); await w.send('Page.resetNavigationHistory'); await w.send('Page.navigate', { url: address }); },
-    does: (step, home) => (step === 'CLICK' ? press(w.corner[0] + SPOT[0], w.corner[1] + SPOT[1]) : CHROME[step] ? press(...CHROME[step]) : w.send('Page.navigate', { url: home + step })),
+    does: (step, home) => (step === 'CLICK' ? press(w.corner[0] + SPOT[0], w.corner[1] + SPOT[1]) : CHROME[step] ? press(w.corner[0] + CHROME[step][0], CHROME[step][1]) : w.send('Page.navigate', { url: home + step })),
   });
   await w.stop();
   return all;
