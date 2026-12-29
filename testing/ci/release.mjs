@@ -3,7 +3,8 @@
  * changed once it is there, so each night has one of its own, whole from the start.
  *
  *   node testing/ci/release.mjs ask <sha>             `run=false` where the newest has a package of the programs of <sha>, else `run=true`
- *   node testing/ci/release.mjs publish <sha> <dir>   makes a release of the packages of <dir>
+ *   node testing/ci/release.mjs tag <sha>             `tag=` with the tag that its release is to have, which is there from then on
+ *   node testing/ci/release.mjs publish <sha> <tag> <dir>   makes a release of the packages of <dir>
  *
  * A package is there only once it opened a page on its own system. In the place of one that did not goes the last that did, so builds.json, a
  * file of the release beside them, says of each what revision it is. */
@@ -42,7 +43,21 @@ ${Object.entries(all).map(([system, of]) => `| ${SYSTEMS[system]} | ${of.file} |
 [Download](${PAGE}) and [how to start it](https://github.com/${REPO}#running-a-downloaded-build)
 `;
 
-function publish(sha, dir) {
+/* No tag of an immutable release is had twice, a deleted one's neither. */
+function tag(sha) {
+  const own = `nightly-${new Date().toISOString().slice(0, 10)}-${process.env.GITHUB_RUN_NUMBER}.${process.env.GITHUB_RUN_ATTEMPT}`;
+  gh('api', '-X', 'POST', `repos/${REPO}/git/refs`, '-f', `ref=refs/tags/${own}`, '-f', `sha=${sha}`);
+  return own;
+}
+
+/* Those of earlier days whose run ended without a release. */
+function forgets(day) {
+  const have = new Set(JSON.parse(gh('api', `repos/${REPO}/releases?per_page=100`)).map((of) => of.tag_name));
+  const tags = JSON.parse(gh('api', `repos/${REPO}/git/matching-refs/tags/nightly-`)).map((of) => of.ref.slice('refs/tags/'.length));
+  for (const old of tags.filter((of) => /^nightly-\d{4}-\d\d-\d\d-/.test(of) && of.slice(8, 18) < day && !have.has(of))) gh('api', '-X', 'DELETE', `repos/${REPO}/git/refs/tags/${old}`);
+}
+
+function publish(sha, tag, dir) {
   const all = builds(), last = releases(), files = [], out = mkdtempSync(join(tmpdir(), 'release-'));
   for (const [system] of Object.entries(SYSTEMS)) {
     const file = readdirSync(dir).find((name) => name.startsWith(`apiclient-${system}.`));
@@ -60,18 +75,18 @@ function publish(sha, dir) {
   if (!files.length) { console.error('no package to put there'); process.exit(1); }
   const notes = join(tmpdir(), 'notes.md'), day = new Date().toISOString().slice(0, 10);
   writeFileSync(join(out, 'builds.json'), JSON.stringify(all, null, 1)); writeFileSync(notes, said(all));
-  /* No tag of an immutable release is had twice, a deleted one's neither. */
-  const tag = `nightly-${day}-${process.env.GITHUB_RUN_NUMBER}.${process.env.GITHUB_RUN_ATTEMPT}`;
-  gh('release', 'create', tag, '-R', REPO, '--target', sha, '--title', `Nightly build of ${day}`, '--notes-file', notes, '--latest',
+  gh('release', 'create', tag, '-R', REPO, '--verify-tag', '--title', `Nightly build of ${day}`, '--notes-file', notes, '--latest',
     ...readdirSync(out).map((name) => join(out, name)));
   console.log(`${tag}: ${files.length} package(s) of ${sha}`);
   for (const old of last.slice(KEPT - 1)) gh('release', 'delete', old.tag_name, '-R', REPO, '--yes');
+  forgets(day);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const [act, sha, dir] = process.argv.slice(2);
+  const [act, sha, ...more] = process.argv.slice(2);
   if (act === 'ask' && sha) {
     console.log(`run=${!Object.values(builds()).some((of) => isSame(of.revision, sha))}`);
-  } else if (act === 'publish' && sha && dir) publish(sha, dir);
-  else { console.error('usage: node testing/ci/release.mjs ask <sha> | publish <sha> <dir>'); process.exit(2); }
+  } else if (act === 'tag' && sha) console.log(`tag=${tag(sha)}`);
+  else if (act === 'publish' && sha && more.length === 2) publish(sha, ...more);
+  else { console.error('usage: node testing/ci/release.mjs ask <sha> | tag <sha> | publish <sha> <tag> <dir>'); process.exit(2); }
 }
