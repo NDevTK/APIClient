@@ -8,6 +8,7 @@ use renderer_js::object::ObjectValue;
 use renderer_js::object::Row;
 use renderer_js::property;
 use renderer_js::store::{Name, Store};
+use renderer_js::text;
 
 /// Attributes a record holds itself: more are in the list its one cell names.
 const DIRECT: usize = 15;
@@ -177,7 +178,15 @@ impl Attributes {
 }
 
 /// DOM §4.9 "set an attribute value" of an element, by a name whose prefix follows from its namespace.
+///
+/// A class and an id are names of the store, as Blink has them in an `AtomicString`: the element is asked for them whenever its style is, and what
+/// a page gives them comes again and again.
 pub fn set(store: &Store, mem: &mut Mem, element: Ref<Node>, name: QName, value: Value) {
+    let is_key = name == QName::plain(Name::CLASS) || name == QName::plain(store.name("id"));
+    let value = match is_key && !text::has_parts(store, mem, value) {
+        true => Value::name(text::name(store, mem, value).0),
+        false => value,
+    };
     node::note_name(store, mem, mem.get(element).owner(), name, value);
     let old = node::attributes(mem, element);
     let was = Attributes::find(mem, old, name).unwrap_or(Value::HOLE);
