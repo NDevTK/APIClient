@@ -68,6 +68,7 @@ pub fn request(to: To<'_>) -> FetchRequest {
     });
     let headers = form.headers.into_iter();
     FetchRequest {
+        is_upgradeable: false,
         // Blink's DetermineCacheMode validates for a form that posts, which the same Chrome sends as `max-age=0`.
         cache_mode: match form.method.as_str() {
             "POST" => CacheMode::NoCache,
@@ -141,6 +142,7 @@ pub fn attackers_page() -> DocumentRecord {
         sandbox: Flags::NONE,
         embedder: embedder_policy::Policy::UnsafeNone,
         is_secure: true,
+        prohibits_mixed: true,
         permissions: Arc::default(),
     }
 }
@@ -159,6 +161,7 @@ pub fn file(address: &str, by: &DocumentRecord, is_own: bool) -> FetchRequest {
         form: None,
     });
     FetchRequest {
+        is_upgradeable: false,
         destination: match is_own {
             true => Destination::None,
             false => request.destination,
@@ -319,6 +322,7 @@ pub fn document(
             sandbox,
             embedder,
             is_secure,
+            prohibits_mixed: own_url.scheme() == "https",
             permissions: Arc::new(permits),
         },
         computed_type: response.computed_type,
@@ -343,6 +347,7 @@ pub fn response(address: &str, outcome: Outcome) -> Result<Response, Missing> {
         Outcome::NetworkError { why } | Outcome::Lost { why } => Err(Missing::Error(format!(
             "{address} is a network error: {why}"
         ))),
+        Outcome::Mixed => unreachable!("a tab goes to plain HTTP too"),
         Outcome::Forbidden(_) => unreachable!("nothing guards a visit"),
         Outcome::Redirect(_) => unreachable!("{UNASKED_REDIRECT}"),
     }
