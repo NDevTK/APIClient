@@ -19,7 +19,7 @@ on:
         default: "500"
 
 concurrency:
-  group: apps
+  group: apps-${{ inputs.ref }}-${{ inputs.app }}
   cancel-in-progress: false
 
 permissions:
