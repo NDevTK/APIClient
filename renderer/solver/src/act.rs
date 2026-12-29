@@ -139,16 +139,23 @@ impl Act {
         )
     }
 
-    /// The act as steps of a path on which it was done.
+    /// The data and the origin of the message that it posts, once a listener of the path has heard that. Until then the path is one that has none.
+    pub fn heard(&self, store: &Store, way: &Way) -> Option<[String; 2]> {
+        let Does::Post(number) = self.does else {
+            return None;
+        };
+        let held = |name: String| Some(way.source(store.name(&name))?.held.to_string());
+        let [data, from] = renderer_page::message(number).map(held);
+        data.zip(from).map(<[String; 2]>::from)
+    }
+
+    /// The act as steps of a path on which it was done: none for a message that nobody heard, by which nothing went.
     pub fn steps(&self, store: &Store, way: &Way) -> Vec<Step> {
         vec![match &self.does {
-            Does::Post(number) => {
-                let [data, from] = renderer_page::message(*number).map(|name| {
-                    let of = way.source(store.name(&name));
-                    of.expect("a message is read as it comes").held.to_string()
-                });
-                Step::Post { data, from }
-            }
+            Does::Post(_) => match self.heard(store, way) {
+                Some([data, from]) => Step::Post { data, from },
+                None => return Vec::new(),
+            },
             Does::Click(target, by) => target.click(*by),
             Does::Fill(filled, by) => {
                 let mut all = Vec::new();

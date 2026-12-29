@@ -106,8 +106,6 @@ pub(crate) struct RuleSet {
     pub counters: Vec<(String, Arc<CounterStyle>)>,
     /// Some declaration may name an image.
     pub names_images: bool,
-    /// Some value may be relative to a container.
-    pub has_container_units: bool,
     /// One of them has an animation or a transition begin.
     pub moves: bool,
 }
@@ -387,7 +385,6 @@ impl RuleSet {
             rules.moves |= sheet.declarations.iter().any(|own| motion::is_of(own.of));
             let is_url = |item: &Item| matches!(item, Item::Url(_));
             rules.names_images |= sheet.values.items.iter().any(is_url);
-            rules.has_container_units |= containers::has_unit(&sheet.values);
             while let Some(rule) = sheet.rules.get(at as usize).filter(|_| at < range.end) {
                 layers.open.retain(|(behind, _)| at < *behind);
                 within.retain(|(behind, _)| at < *behind);
@@ -404,6 +401,7 @@ impl RuleSet {
                             layer: layers.open.last().map_or(NO_LAYER, |(_, node)| *node),
                             within: around,
                             has_content: own.iter().any(|own| own.of == content),
+                            may: containers::May::of(sheet, rule, around != 0),
                         });
                         if !rule.declarations.is_empty() {
                             let of = (&lists[..], &counts);

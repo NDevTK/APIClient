@@ -501,6 +501,9 @@ fn fields(page: &mut Page, fields: &[Field]) {
             if let Some(by) = &field.attacker {
                 put!(page, " <i>by {}</i>", Plain(by));
             }
+            if let Some((has, of)) = field.among {
+                put!(page, " <i>in {has} of {of}</i>");
+            }
             put!(page, "</span>");
         }
         if of.len() > SHOWN {
@@ -763,6 +766,7 @@ mod tests {
             is_made: false,
             is_open: false,
             is_left_out: false,
+            among: None,
             values: Vec::new(),
             more: 0,
             is_list: false,
@@ -816,6 +820,7 @@ mod tests {
             is_made: false,
             is_open: false,
             is_left_out: false,
+            among: None,
             values: Vec::new(),
             more: 0,
             is_list: false,
@@ -847,6 +852,7 @@ mod tests {
             is_made: values.is_empty(),
             is_open: false,
             is_left_out: false,
+            among: None,
             values: values.iter().map(|of| (*of).to_owned()).collect(),
             more: 0,
             is_list: name == "tags",

@@ -88,6 +88,8 @@ async function told(run, looks = () => null) {
     const [host, name] = SESSIONS[session][0];
     isOver = false;
     const browser = run(profile, `http://${host}.localhost:${port}/${encodeURIComponent(name)}`);
+    // Nobody else reads what the browser says, and it waits for that.
+    browser.stderr.resume();
     const ended = new Promise((r) => browser.on('close', (code, signal) => r(signal ?? String(code))));
     for (const end = Date.now() + 40000; !isOver && browser.exitCode === null && Date.now() < end;) await new Promise((r) => setTimeout(r, 100));
     // Chrome writes to its files a moment behind what it told the page.

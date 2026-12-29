@@ -1260,7 +1260,7 @@ impl Resolver {
             (old.rules.clone(), old.pseudo.clone())
         };
         work.charge(8);
-        let asked = Cell::new(pseudo.as_ref().is_some_and(|all| may_ask(rules, all)));
+        let asked = Cell::new(false);
         let subject = Subject {
             rules,
             of,
@@ -1291,14 +1291,22 @@ impl Resolver {
         }
         let is_same = Arc::ptr_eq(&style, &old.style) && Arc::ptr_eq(&passed, &old.passed);
         if !is_same {
-            self.round.anew |= parent.is_none();
-            if node::has_shadows(of.mem, of.mem.get(r).owner()) {
-                for heir in scopes::heirs(of, r) {
+            // What goes by the font of the root goes by its style alone.
+            self.round.anew |= parent.is_none() && style.font() != old.style.font();
+            let hands = |to: &Style| to.heritage();
+            let is_alike = !self.round.anew
+                && hands(&style) == hands(&old.style)
+                && hands(&passed) == hands(&old.passed);
+            let heirs = match node::has_shadows(of.mem, of.mem.get(r).owner()) {
+                true => scopes::heirs(of, r),
+                false => old.children.to_vec(),
+            };
+            for heir in heirs {
+                let entry = self.entries.get(heir);
+                let takes =
+                    |of: &Entry| [&of.style, &of.plain, &of.passed].iter().any(|of| of.takes);
+                if !is_alike || entry.is_some_and(takes) {
                     self.mark(heir, false);
-                }
-            } else {
-                for child in old.children.iter() {
-                    self.mark(*child, false);
                 }
             }
         }
@@ -1322,6 +1330,7 @@ impl Resolver {
             true => self.states(rules, of, r),
             false => old.states.clone(),
         };
+        let asks = asked.get() || may_ask(rules, &pseudo, &style);
         let entry = self.entries.entry(r, || unreachable!("it is there"));
         *entry = Entry {
             style,
@@ -1331,7 +1340,7 @@ impl Resolver {
             rules: own,
             placed,
             states,
-            asks: asked.get(),
+            asks,
             ..old
         };
         Poll::Ready(())
