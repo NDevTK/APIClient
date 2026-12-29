@@ -3781,19 +3781,25 @@ impl Solving {
         part(all, live, has_shown.then_some(Some(page) == shown))
     }
 
-    /// Ends the solver of the page that the person sees where its paths take all the memory that there is for it.
-    pub fn end_full(&mut self, shown: Option<PageId>, room: u64) {
+    /// Where the paths of the page that the person sees take all the memory that there is for them, one of the solvers beside it ends, the oldest first, and its
+    /// own where there is none. Whether room comes back, as with `end_one`.
+    pub fn end_full(&mut self, shown: Option<PageId>, room: u64) -> bool {
         let is_full = |of: &Worker| of.state == State::Rests(Waits::Memory);
         let solver = shown.and_then(|id| self.pages.get(&id)?.solver.as_ref());
         let Some((id, solver)) = shown.zip(solver.filter(|of| is_full(of))) else {
-            return;
+            return false;
         };
-        if !solver.goes_on_with(self.part_of(id, shown, room), true) {
-            let page = self.pages.get_mut(&id).expect("just seen");
-            let solver = page.solver.as_mut().expect("just seen");
-            page.full = Some(solver.holds);
-            solver.end();
+        if solver.goes_on_with(self.part_of(id, shown, room), true) {
+            return false;
         }
+        if self.solvers().any(|(of, _)| of != id) {
+            return self.end_one(shown);
+        }
+        let page = self.pages.get_mut(&id).expect("just seen");
+        let solver = page.solver.as_mut().expect("just seen");
+        page.full = Some(solver.holds);
+        solver.end();
+        true
     }
 
     /// Has the solvers that rest and nobody sees give back what they have beyond their part, which one has that stands still, or waits for a moment

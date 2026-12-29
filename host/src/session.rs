@@ -5084,12 +5084,13 @@ impl Session {
         self.solving
             .begin_late(&self.pump, room.saturating_sub(RESERVE));
         let is_short = room < RESERVE || self.solving.is_short(room - RESERVE);
-        if is_short && self.solving.end_one(shown) {
+        if is_short && self.solving.end_one(shown)
+            || self.solving.end_full(shown, room.saturating_sub(RESERVE))
+        {
             // The room comes back as the process ends.
             self.room = None;
             return;
         }
-        (self.solving).end_full(shown, room.saturating_sub(RESERVE));
         (self.solving).give_back(shown, room.saturating_sub(RESERVE));
         while self.solving.has_slot() {
             let next = (self.solving).ready(Instant::now(), shown, room.saturating_sub(RESERVE));
