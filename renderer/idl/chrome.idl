@@ -264,4 +264,5 @@ interface CSPViolationReportBody : ReportBody {
   readonly attribute unsigned short statusCode;
   readonly attribute unsigned long? lineNumber;
   readonly attribute unsigned long? columnNumber;
+  object toJSON();
 };

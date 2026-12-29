@@ -57,12 +57,14 @@ const INTERVAL: f64 = 60_000.0;
 /// How many reports of a type the buffer has.
 const KEPT: usize = 100;
 
-/// The cells of a report: its type, its address, the `Row` of its body with the interface of that, and its object once a script had it.
+/// The cells of a report: its type, its address, the `Row` of its body with the interface of that, its object once a script had it, and the `Row` of
+/// the place of what it is about until its body has that: see `body`.
 const KIND: u32 = 0;
 const ADDRESS: u32 = 1;
 const BODY: u32 = 2;
 const HOME: u32 = 3;
 const OBJECT: u32 = 4;
+const PLACE: u32 = 5;
 
 /// The cells of an observer: its callback, the types it wants, a `Row` of names, whether it wants those from before, and its "report queue".
 const CALLBACK: u32 = 0;
@@ -70,7 +72,7 @@ const TYPES: u32 = 1;
 const BUFFERED: u32 = 2;
 const QUEUE: u32 = 3;
 
-/// What a violation of a Content Security Policy says, in the order in which Chrome 159 writes it.
+/// What a violation of a Content Security Policy says, in the order in which Chrome 159 writes it. The first three are its place: see `body`.
 pub const VIOLATION: [&str; 11] = [
     "sourceFile",
     "lineNumber",
@@ -151,12 +153,13 @@ pub fn of_reply(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Response>) 
     }
 }
 
-/// §3.4.1 "Generate and queue a report" about the window's document. `body`: a value for each of `members`, a name, a number or null.
+/// §3.4.1 "Generate and queue a report" about the window's document. `body`: a value for each of `members`, a name, a number or null. `place`: the
+/// `Row` of its first three, which `Interpreter::place_of_step` fills behind this step.
 pub fn generate(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
     (kind, destination): (&str, &str),
-    (home, body): (Home, &[Value]),
+    (home, body, place): (Home, &[Value], Ref<Row>),
 ) {
     let address = window::visited(interpreter, mem, "location.href");
     let address = match Url::parse(&address, None) {
@@ -166,6 +169,7 @@ pub fn generate(
         _ => address,
     };
     let report = made(interpreter, mem, (kind, &address), (home, body));
+    set(mem, report, PLACE, Row::value(place));
     notify(interpreter, mem, report);
     queue(interpreter, mem, report, destination);
 }
@@ -202,7 +206,14 @@ fn made(
     let body = List::default().extend(mem, body.iter().copied());
     let body = Row::value(Row::of(mem, body));
     let home = Value::int(home as i32);
-    let cells = [name(kind), name(address), body, home, Value::HOLE];
+    let cells = [
+        name(kind),
+        name(address),
+        body,
+        home,
+        Value::HOLE,
+        Value::HOLE,
+    ];
     let cells = List::default().extend(mem, cells);
     Row::of(mem, cells)
 }
@@ -214,6 +225,26 @@ fn cell(mem: &Mem, r: Ref<Row>, i: u32) -> Value {
 fn set(mem: &mut Mem, r: Ref<Row>, i: u32, v: Value) {
     let cells = *mem.get(r).cells;
     cells.set(mem, i, v);
+}
+
+/// The `Row` of its body, with the place of what it is about.
+fn body(interpreter: &Interpreter<'_>, mem: &mut Mem, report: Ref<Row>) -> Ref<Row> {
+    let body = Row::at(cell(mem, report, BODY));
+    let place = cell(mem, report, PLACE);
+    if place != Value::HOLE {
+        set(mem, report, PLACE, Value::HOLE);
+        let place: Vec<Value> = mem.get(Row::at(place)).cells.iter(mem).collect();
+        if let [address, line, column] = place[..] {
+            let address = text::whole(interpreter.store, mem, address).to_string();
+            let file = interpreter
+                .store
+                .name(&security_policy::source_file(address));
+            for (i, of) in [Value::name(file.0), line, column].into_iter().enumerate() {
+                set(mem, body, i as u32, of);
+            }
+        }
+    }
+    body
 }
 
 fn state(mem: &Mem, observer: Value) -> Ref<Row> {
@@ -269,7 +300,7 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, observer: Value) -> Va
         }
         let home = cell(mem, report, HOME).as_int().expect("a number");
         let home = Home::number(home as usize);
-        let body = cell(mem, report, BODY);
+        let body = Row::value(body(interpreter, mem, report));
         let body = Value::object(platform::make(interpreter, mem, home, body));
         let cells = [cell(mem, report, KIND), cell(mem, report, ADDRESS), body];
         let cells = List::default().extend(mem, cells);
@@ -412,17 +443,19 @@ fn said(call: &mut Call<'_, '_>, body: Ref<renderer_js::object::Object>) -> Resu
     })
 }
 
-pub const REPORT_BODY: &[Built] = &[does("toJSON", |call| {
+fn to_json(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let this = call.this.as_object().expect("checked by who calls");
     said(call, this)
-})];
+}
+
+pub const REPORT_BODY: &[Built] = &[does("toJSON", to_json)];
 
 macro_rules! parts {
     ($all:ident: $($name:literal,)*) => {
         &[$(does($name, |call| {
             let mut all = $all.iter();
             part(call, all.position(|of| *of == $name).expect("one of them") as u32)
-        }),)*]
+        }),)* does("toJSON", to_json)]
     };
 }
 
@@ -522,12 +555,14 @@ fn send(interpreter: &mut Interpreter<'_>, mem: &mut Mem, is_all: bool) {
 }
 
 /// §2.4 "Serialize a list of reports to JSON", of one, as Chrome 159 writes it: the names in the order of the alphabet, without those of nothing.
-fn serialized(interpreter: &Interpreter<'_>, mem: &Mem, report: Ref<Row>, age: f64) -> String {
+fn serialized(interpreter: &Interpreter<'_>, mem: &mut Mem, report: Ref<Row>, age: f64) -> String {
     let store = interpreter.store;
+    let body = body(interpreter, mem, report);
+    let mem = &*mem;
     let said = |v: Value| security_policy::quoted(&text::whole(store, mem, v));
     let home = cell(mem, report, HOME).as_int().expect("a number");
     let names = members(Home::number(home as usize)).iter();
-    let body = *mem.get(Row::at(cell(mem, report, BODY))).cells;
+    let body = *mem.get(body).cells;
     let mut all: Vec<(&str, Value)> = names.copied().zip(body.iter(mem)).collect();
     all.retain(|(_, value)| *value != Value::NULL);
     all.sort_unstable_by_key(|(name, _)| *name);
