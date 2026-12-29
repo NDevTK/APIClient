@@ -3,6 +3,7 @@
 #[path = "../../layout/tests/common/ahem.rs"]
 mod ahem;
 
+use renderer_solver::record::{Record, Run, Runs};
 use renderer_solver::{Answer, Came, Explorer, Visit, Waits};
 
 const ADDRESS: &str = "https://a.test/p/";
@@ -14,6 +15,27 @@ fn records(script: &str) -> Vec<String> {
 }
 
 fn within(ceiling: usize, script: &str) -> Vec<String> {
+    let all = run(ceiling, script);
+    let mut all: Vec<String> = all.iter().map(spelled).collect();
+    all.sort();
+    all.dedup();
+    all
+}
+
+fn spelled(record: &Record) -> String {
+    let text = |runs: &Runs| -> String {
+        let known = |run: &Run| run.text.clone().filter(|_| run.from.is_empty());
+        let runs = runs.iter();
+        let runs = runs.map(|run| known(run).unwrap_or("{}".to_owned()));
+        runs.collect()
+    };
+    let called = record.uncalled.as_deref().unwrap_or("nobody");
+    let called = called.split(" at ").next().expect("its name");
+    let address = text(&record.address).replace(ADDRESS, "");
+    format!("{called}: {} {address}", text(&record.method))
+}
+
+fn run(ceiling: usize, script: &str) -> Vec<Record> {
     let store = renderer_page::asked_store();
     let markup = format!("<!doctype html><script>{script}</script>");
     let visit = [("location.href", ADDRESS), ("window.name", "")];
@@ -29,25 +51,7 @@ fn within(ceiling: usize, script: &str) -> Vec<String> {
         }
     }
     assert!(explorer.findings.is_empty(), "{:?}", explorer.findings);
-    let mut all: Vec<String> = explorer
-        .records
-        .iter()
-        .map(|record| {
-            let text = |runs: &renderer_solver::record::Runs| -> String {
-                let known = |run: &renderer_solver::record::Run| run.text.clone();
-                let runs = runs.iter();
-                let runs = runs.map(|run| known(run).filter(|_| run.from.is_empty()));
-                runs.map(|text| text.unwrap_or("{}".to_owned())).collect()
-            };
-            let called = record.uncalled.as_deref().unwrap_or("nobody");
-            let called = called.split(" at ").next().expect("its name");
-            let address = text(&record.address).replace(ADDRESS, "");
-            format!("{called}: {} {address}", text(&record.method))
-        })
-        .collect();
-    all.sort();
-    all.dedup();
-    all
+    explorer.records
 }
 
 /// Each is called with arguments that may be anything, and what it asks of them leads on as with a reply.
@@ -71,6 +75,22 @@ fn a_function_that_nothing_calls_says_what_it_asks_for() {
             "search: GET search?q={}&kind=team",
         ]
     );
+}
+
+/// One request, which is said again for each further value that the function compares its argument with.
+#[test]
+fn each_value_that_a_function_takes_is_an_example() {
+    let script = "window.app = { set(role) { switch (role) {
+        case 'admin': case 'guest': case 'owner': fetch('role/' + role); } } };";
+    let all = run(1 << 33, script);
+    let role = |of: &Record| of.address[1].text.clone();
+    let mut said: Vec<_> = all.iter().map(role).collect();
+    said.sort_unstable();
+    let roles = ["admin", "guest", "owner"].map(|text| Some(text.to_owned()));
+    assert_eq!(said, roles, "{all:?}");
+    let first = all[0].number;
+    let of: Vec<_> = all.iter().map(|of| of.example_of).collect();
+    assert_eq!(of, [None, Some(first), Some(first)]);
 }
 
 /// What it is given is nobody's, so that nothing it does with that is an attack.
