@@ -35,6 +35,9 @@ row that does not hold yet says with `lacks` what is missing, and fails once it 
 `testing/window_sends_native.mjs` finds a request of the solver panel by the filter, opens it, writes a value into its Send form, takes the send
 back once and confirms it once, and compares what the server was asked with that.
 
+`testing/window_composes_native.mjs` changes a value of a request that the page signs. Its server refuses what was changed by hand, and takes what
+the page's own code made again by "Compose".
+
 `testing/window_tabs_native.mjs` does the same with several pages in one window: it opens, switches, moves and closes them, and looks which one
 stands before the person, what the server was asked and what each page knows of whether it is seen.
 
@@ -81,7 +84,7 @@ sheets that they import, faces and images, with what Chrome does. `testing/solvi
 on a visit, `testing/frame_solver_native.mjs` has a frame of another site solved under its own origin, and `testing/navigation_native.mjs` the headers of each navigation, a page's own and the person's, with those that
 Chrome sent for the same acts, and what a page finds of the cookies, the storage and the history state that another left.
 
-Nineteen more read what a server is asked by a session without a window, each run as
+These read what a server is asked by a session without a window, each run as
 `node testing/<name>.mjs --host <apiclient-host>`, all but the first two with `--chrome <binary>` too.
 `cors_preflight_native` counts the preflights of a page's cross-origin requests, and `observed_repeat_native` the sends of a
 request the page makes twice; given `--chrome` alone, each reads the same page in Chrome.
@@ -93,7 +96,8 @@ replies as they come, `wire_scripts_native` what its modules and its workers ask
 other origins in its frames find and ask for, `wire_frame_goes_native` where such documents go and have others go, `wire_clusters_native` how
 those of one origin reach each other, `wire_ports_native` what comes to the MessagePorts that they send each other, `frame_acts_native`
 where the focus and the keys go among them, `window_openers_native` what a page and the windows that it opens find of each other, by clicks in a
-window without a screen, and on Linux `frame_pictures_native` the pixels of the window that shows them and what each hears of
+window without a screen, `window_history_native` where Back and Forward lead in a page with frames and what each document finds of the one history,
+and on Linux `frame_pictures_native` the pixels of the window that shows them and what each hears of
 the pointer, `pickers_native` the lists that selects drop down, `window_keys_native` what the browser's own keys do and what a page hears of
 them, `window_typing_native` what they type and paste into fields, `window_composing_native` a letter of two keys and what an input method has under
 way, and `window_zoom_native` what a page has of the zoom that the person gives it.

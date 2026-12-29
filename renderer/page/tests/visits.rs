@@ -6,9 +6,9 @@ use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret;
 use renderer_js::store::Store;
-use renderer_page::others::{Does, To};
+use renderer_page::others::{Does, Entered, To};
 use renderer_page::{
-    Aim, Area, Around, Became, Changed, Disposition, Entry, Flags, Happened, How, Inherited,
+    Aim, Area, Around, Became, Changed, Disposition, Entry, Flags, Goes, Happened, How, Inherited,
     Leaves, Navigated, NavigationType, Pages, Rest, Sizes, TextPiece, Timing, Visit,
 };
 
@@ -49,6 +49,46 @@ fn goes_on(store: &Store, world: &mut World, rest: Rest) {
     }
 }
 
+/// The entries of the page as who shows it knows them: the address and the states of each, and at which it is.
+struct Known {
+    all: Vec<(String, Vec<u8>)>,
+    at: usize,
+}
+
+impl Known {
+    fn notes(&mut self, what: &Happened) {
+        let Happened::Entry {
+            address,
+            state,
+            how,
+        } = what
+        else {
+            return;
+        };
+        match how {
+            How::Pushed => {
+                self.at += 1;
+                self.all.truncate(self.at);
+                self.all.push(Default::default());
+            }
+            How::Replaced => {}
+            How::Went(delta) => self.at = self.at.strict_add_signed(*delta as isize),
+        }
+        self.all[self.at] = (address.clone(), state.clone());
+    }
+
+    fn goes(&self, delta: i32) -> Goes {
+        let (address, state) = self.all[self.at.strict_add_signed(delta as isize)].clone();
+        Goes::Within {
+            window: 0,
+            delta,
+            address,
+            state,
+            at: self.at.strict_add_signed(delta as isize) as u32,
+        }
+    }
+}
+
 /// Opens the page and gives it `goes`, one after the other, as buttons of who shows it that go so far in the history.
 fn run(visit: &Visit<'_>, script: &str, goes: &[i32]) -> Came {
     let store = renderer_page::asked_store();
@@ -58,11 +98,17 @@ fn run(visit: &Visit<'_>, script: &str, goes: &[i32]) -> Came {
     pages.open(&mut world, visit);
     feed(&mut world, &store, script);
     let mut came = Came::default();
+    let mut known = Known {
+        all: vec![Default::default()],
+        at: 0,
+    };
     let mut goes = goes.iter();
     loop {
         let rest = pages.run(&mut world, &mut Work::new(1 << 20));
         let noted = pages.happened(&mut world);
-        came.happened.extend(noted.into_iter().map(|of| of.what));
+        let noted = noted.into_iter().map(|of| of.what);
+        came.happened
+            .extend(noted.inspect(|what| known.notes(what)));
         match rest {
             Rest::Leaves(Leaves::To(asked)) => {
                 let sent = pages.sent(&world, asked);
@@ -73,7 +119,9 @@ fn run(visit: &Visit<'_>, script: &str, goes: &[i32]) -> Came {
             Rest::Leaves(Leaves::Reload(_)) => came.left.push(Err(0)),
             Rest::Leaves(Leaves::Go(_, delta)) => came.left.push(Err(delta)),
             Rest::Done => match goes.next() {
-                Some(delta) => pages.go(&mut world, *delta),
+                Some(delta) => {
+                    pages.changed(&mut world, &Changed::Goes(&known.goes(*delta)));
+                }
                 None => break,
             },
             rest => goes_on(&store, &mut world, rest),
@@ -193,7 +241,7 @@ fn what_a_page_does_is_noted_in_its_order() {
         key: key.map(str::to_owned),
         value: value.map(str::to_owned),
     };
-    let came = run(&plain(&sources), script, &[-1, 5, 2]);
+    let came = run(&plain(&sources), script, &[-1, 2]);
     let all = came.happened;
     let Some(Happened::Entry { state, .. }) = all.get(7) else {
         panic!("{all:?}");
@@ -358,7 +406,7 @@ fn what_leaves_the_page_is_told() {
         <script>location = 'n'; location.replace('/r'); location.reload(); history.back(); history.go(9);
         'abcd'.split('').forEach(function (id) { document.getElementById(id).click(); });
         document.getElementById('d').dispatchEvent(new MouseEvent('click', { ctrlKey: true })); location.hash = 'g'; history.go(0); print('goes on');</script>";
-    let came = run(&visit, script, &[-1, -2, 1, 1]);
+    let came = run(&visit, script, &[]);
     let to = |address: &str, aim: Aim| Ok((format!("GET https://a.test/{address}"), aim));
     let window = |window: &str| Aim {
         window: window.to_owned(),
@@ -414,11 +462,8 @@ fn what_leaves_the_page_is_told() {
         ),
         Err(0),
         Err(0),
-        // The script's way back, and those that the buttons ask for: a step of two on either side leads to nothing.
+        // A step of nine leads to nothing.
         Err(-1),
-        Err(-1),
-        Err(1),
-        Err(1),
     ];
     let (mut left, mut wanted) = (came.left, expected.to_vec());
     let key = |of: &Result<(String, Aim), i32>| format!("{of:?}");
@@ -782,17 +827,18 @@ fn a_page_has_a_thousand_frames_and_no_more() {
 /// Windows of other renderers come and go, and messages with them. As Chrome 159 has it by testing/wire_frames_native.mjs.
 #[test]
 fn windows_of_other_renderers_are_seen_and_told_of() {
-    let enters = |window, around, place, name: &str| Became::Enters {
+    let enters = |window, around, place, name: &str, entered| Became::Enters {
         window,
         around,
         place,
         name: name.to_owned(),
+        entered,
     };
     let others = &[
-        enters(OTHERS + 1, OTHERS, 0, "first"),
-        enters(OTHERS + 2, OTHERS, 2, "last"),
-        enters(OTHERS + 3, OTHERS + 2, 0, "deep"),
-        enters(OTHERS + 4, OTHERS + 9, 0, "nowhere"),
+        enters(OTHERS + 1, OTHERS, 0, "first", Entered::Rests),
+        enters(OTHERS + 2, OTHERS, 2, "last", Entered::Rests),
+        enters(OTHERS + 3, OTHERS + 2, 0, "deep", Entered::Rests),
+        enters(OTHERS + 4, OTHERS + 9, 0, "nowhere", Entered::Rests),
     ];
     let around = Around {
         origins: &["https://b.test"],
@@ -838,8 +884,8 @@ fn windows_of_other_renderers_are_seen_and_told_of() {
         name: name.to_owned(),
     };
     let expected = [
-        enters(1, 0, 0, "mine"),
-        enters(2, 0, 0, ""),
+        enters(1, 0, 0, "mine", Entered::Rests),
+        enters(2, 0, 0, "", Entered::Script),
         named(0, "me"),
         named(2, "its"),
         Became::Leaves { window: 2 },
@@ -875,6 +921,7 @@ fn a_frame_says_that_its_document_is_one_of_no_answer() {
         around: 0,
         place: 0,
         name: String::new(),
+        entered: Entered::Script,
     };
     let local = || Became::Local { window: 1 };
     assert_eq!(Vec::from_iter(windows), [entered, local(), local()]);
@@ -953,6 +1000,7 @@ fn documents_beside_each_other_are_in_one_world() {
         around: OTHERS,
         place: 1,
         name: "two".to_owned(),
+        entered: Entered::Rests,
     }];
     let around = Around {
         origins: &["https://b.test"],
@@ -1138,4 +1186,38 @@ fn a_dialog_is_answered_before_the_script_goes_on() {
     assert_eq!(asked, expected);
     let printed = std::mem::take(&mut pages.interpreter.printed);
     assert_eq!(printed, ["undefined true false z null ", "a task"]);
+}
+
+/// The history is that of the whole page, wherever the document stands: as Chrome 159 has it by testing/window_history_native.mjs.
+#[test]
+fn a_document_in_a_frame_counts_the_entries_of_the_page() {
+    let around = Around {
+        origins: &["https://b.test"],
+        windows: &[OTHERS],
+        sandbox: Flags::NONE,
+        base: "",
+        own: "",
+        withheld: Inherited::default(),
+        is_cross_site: true,
+        opens_alone: false,
+        site: "https://b.test",
+    };
+    let sources = [("location.href", ADDRESS)];
+    let visit = Visit {
+        within: Some(around),
+        entry: Entry {
+            before: 2,
+            behind: 1,
+            ..Entry::default()
+        },
+        ..plain(&sources)
+    };
+    let script = "<script>print(history.length); history.pushState(1, ''); print(history.length); history.back();</script>";
+    let came = run(&visit, script, &[]);
+    assert_eq!(came.printed, ["4", "4"]);
+    assert_eq!(
+        came.left,
+        [Err(-1)],
+        "who runs the page knows whose entry that is"
+    );
 }

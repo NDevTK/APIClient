@@ -357,6 +357,19 @@ fn solves(
                     running.push_back(document);
                 }
             }
+            Some(ToRenderer::Goes {
+                document,
+                at,
+                bytes,
+                last,
+            }) => {
+                let of = documents.get_mut(&document).expect("it was committed");
+                let was = of.runs;
+                of.goes(at, &bytes, last);
+                if of.runs && !was {
+                    running.push_back(document);
+                }
+            }
             Some(ToRenderer::Pasted {
                 document,
                 at,
@@ -476,10 +489,6 @@ fn solves(
                     of.texts.before(long).for_each(&mut say_long);
                 }
                 better.iter().map(records::better).for_each(&mut say_long);
-                for sighting in &of.sightings() {
-                    let long = records::sighting(sighting, &mut of.texts);
-                    of.texts.before(long).for_each(&mut say_long);
-                }
                 for (number, composed) in &of.composed() {
                     let long = records::composed(*number, composed, &mut of.texts);
                     of.texts.before(long).for_each(&mut say_long);

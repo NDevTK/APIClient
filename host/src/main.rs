@@ -26,6 +26,7 @@ mod embedder_policy;
 mod embeds;
 mod fetch;
 mod fetch_timing;
+mod field_values;
 mod file_chooser;
 mod find_bar;
 mod font_service;

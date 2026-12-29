@@ -2,16 +2,16 @@
 
 use crate::images::{self, Asked, Files};
 use crate::records::{Texts, renewed, set};
-use crate::visit::{Found, Told, all_of, done, filled, posted, stored};
+use crate::visit::{Found, Told, all_of, done, filled, goes_on, posted, stored};
 use apiclient_messages::records::Compose;
-use apiclient_messages::visit::{self, Content, Input as Given, Opens, Size, Stores};
+use apiclient_messages::visit::{self, Content, Goes, Input as Given, Opens, Size, Stores};
 use apiclient_messages::windows::Posted;
 use apiclient_messages::{Document as Number, On, Paths, Str, ToHost, Waits, custom_data};
 use encoding::{Decoder, Encoding};
 use renderer_faces::Shared;
 use renderer_html::encoding as sniffed;
 use renderer_js::store::Store;
-use renderer_solver::record::{Better, Question, Record, Sighting};
+use renderer_solver::record::{Better, Question, Record};
 use renderer_solver::{
     Ask, Attacked, Came, Clip, Comes, ComposeInput, Composed, Ends, Explorer, Finding, Finds,
     Input, Load, Present, Renewed, Shown, Sizes, TextPiece, Visit, Window, picker,
@@ -443,6 +443,16 @@ impl<'s> Document<'s> {
         }
     }
 
+    /// The next bytes of what it does for a traversal of its page's history.
+    pub fn goes(&mut self, at: u32, bytes: &[u8], last: bool) {
+        self.content.extend_from_slice(bytes);
+        if last {
+            let bytes = std::mem::take(&mut self.content);
+            let goes = Goes::of(&bytes).expect("the zone says where it goes");
+            self.does(at, goes_on(goes));
+        }
+    }
+
     /// The next bytes of what the stores of a document have by another, this one or one beside it.
     pub fn stores(&mut self, (document, at): (Number, u32), bytes: &[u8], last: bool) {
         self.content.extend_from_slice(bytes);
@@ -605,15 +615,6 @@ impl<'s> Document<'s> {
         match self.paths {
             Paths::Visit => (Vec::new(), Vec::new(), Vec::new()),
             Paths::All => (questions, records, better),
-        }
-    }
-
-    /// Records again with other texts, since this was asked last.
-    pub fn sightings(&mut self) -> Vec<Sighting> {
-        let sightings = std::mem::take(&mut self.solver().sightings);
-        match self.paths {
-            Paths::Visit => Vec::new(),
-            Paths::All => sightings,
         }
     }
 

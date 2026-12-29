@@ -29,8 +29,9 @@ pub use renderer_web::context_menu::Choice;
 use renderer_web::cookie;
 pub use renderer_web::editing::composition::Composes;
 use renderer_web::filling;
-pub use renderer_web::filling::Sort as Entered;
+pub use renderer_web::filling::{Offers, Sort as Entered};
 use renderer_web::frames::Frame;
+pub use renderer_web::history::Steps;
 use renderer_web::load_timing;
 use renderer_web::loading;
 pub use renderer_web::loading::Reads;
@@ -59,9 +60,9 @@ pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
 use renderer_web::uncalled;
 pub use renderer_web::visit::{
-    Act, Bounds, Browser, Changed, Clip, Copied, Entry, File, Framing, Happened, Hints, How, Key,
-    Keys, Load, Navigated, NavigationType, Noted, Permits, Permitted, Pointer, Sizes, TextPiece,
-    Timing, Visit, Window,
+    Act, Bounds, Browser, Changed, Clip, Copied, Entry, File, Framing, Goes, Happened, Hints, How,
+    Key, Keys, Load, Navigated, NavigationType, Noted, Permits, Permitted, Pointer, Sizes,
+    TextPiece, Timing, Visit, Window,
 };
 pub use renderer_web::web_socket::Heard;
 use renderer_web::{
@@ -205,12 +206,20 @@ pub fn heap(ceiling: usize) -> Arc<Heap> {
     Heap::new(&ALL_KINDS.concat(), ceiling)
 }
 
+/// A field that a person fills, by its place and its selector: how, and the name of the source that says with what.
+pub struct FilledField {
+    pub place: Vec<u32>,
+    pub selector: String,
+    pub how: Entered,
+    pub source: Name,
+    pub offers: Option<Offers>,
+}
+
 /// Fields of a page that a person fills together: see [`Pages::takes_entries`]. Each element has its place and its selector.
 pub struct Entries {
     /// What the first field is, as [`person::kind`] has it.
     pub kind: Name,
-    /// Each with how it is filled and the name of the source.
-    pub fields: Vec<(Vec<u32>, String, Entered, Name)>,
+    pub fields: Vec<FilledField>,
     /// Each with its kind.
     pub buttons: Vec<(Vec<u32>, String, Name)>,
 }
@@ -674,15 +683,6 @@ impl<'s> Pages<'s> {
         self.waits_again(world);
     }
 
-    /// Goes so many entries on in the session history, as who runs the page asks for it: a [`Rest::Leaves`] follows where that is
-    /// the entry of another document, and nothing where there is none.
-    pub fn go(&mut self, world: &mut World, delta: i32) {
-        self.at_top(world, |interpreter, mem| {
-            history::go_on(interpreter, mem, delta.into(), true);
-        });
-        self.waits_again(world);
-    }
-
     /// A page of another origin posts a message to this one: that of the number `number`, whose data and whose sender's origin are the
     /// sources of these names (`message`). `origin`: one that it may have.
     pub fn post(&mut self, world: &mut World, number: u32, origin: &str) {
@@ -788,7 +788,13 @@ impl<'s> Pages<'s> {
                 .into_iter()
                 .map(|field| {
                     let (place, selector) = placed(field.at);
-                    (place, selector, field.sort, field.source)
+                    FilledField {
+                        place,
+                        selector,
+                        how: field.sort,
+                        source: field.source,
+                        offers: field.offers,
+                    }
                 })
                 .collect(),
             buttons: { group.buttons }

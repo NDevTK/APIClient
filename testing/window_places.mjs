@@ -11,7 +11,7 @@ export const command = (...acts) => [`down ${COMMAND}`, ...acts, `up ${COMMAND}`
 
 export const click = (x, y) => [`move ${x} ${y}`, 'press', 'release'];
 const bar = (x) => click(x, 58);
-export const BACK = bar(25), RELOAD = bar(93), ADDRESS = bar(300);
+export const BACK = bar(25), FORWARD = bar(59), RELOAD = bar(93), ADDRESS = bar(300);
 export const type = (text) => [...text].map((c) => `key ${c} Unidentified 0 ${c}`);
 export const go = (address) => [...ADDRESS, ...type(address), 'key Enter Enter 13'];
 
