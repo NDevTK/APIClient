@@ -115,8 +115,8 @@ pub(crate) struct Uncalled {
     last: Option<usize>,
     before: Option<(usize, usize)>,
     pub all: BTreeMap<Place, Of>,
-    /// Each by a number that is the less the farther it is from all with a less one: its place among those of its script with the bits
-    /// turned round.
+    /// Each by a number that is the less the farther it is from all with a less one: its own among the functions of its script with the bits
+    /// turned round, whatever others wait or were found with it.
     spread: BTreeSet<(u32, Place)>,
     /// The same, of those that name an address.
     names: BTreeMap<usize, BTreeSet<(u32, Place)>>,
