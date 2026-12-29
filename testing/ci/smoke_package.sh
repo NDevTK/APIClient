@@ -89,5 +89,6 @@ step "whose page it is that the address bar says" node testing/window_address_na
 step "a window for each popup of a page" node testing/window_popups_native.mjs --host "$pkg/apiclient-host$exe"
 step "a window that the system draws no frame for" node testing/window_frame_native.mjs --host "$pkg/apiclient-host$exe"
 step "the marker that a person gives an origin" node testing/window_marker_native.mjs --host "$pkg/apiclient-host$exe"
+step "a site that no other one reaches" node testing/window_isolated_native.mjs --host "$pkg/apiclient-host$exe"
 step "the windows that a person opens" node testing/window_browsers_native.mjs --host "$pkg/apiclient-host$exe"
 report_close

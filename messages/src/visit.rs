@@ -869,6 +869,8 @@ record! {
         pub download: Option<Str<{ NAME }>>,
         /// The window that gets the document, where that is not the page's own and its container is in another renderer.
         pub other: Option<Navigable>,
+        /// The person followed a link to it, whose address another than the page's author may have written.
+        pub is_of_link: bool,
     }
 }
 

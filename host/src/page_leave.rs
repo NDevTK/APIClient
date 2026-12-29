@@ -56,13 +56,14 @@ impl Why {
         Shown {
             title: title.to_owned(),
             said: "Changes you made may not be saved.".to_owned(),
-            ok,
-            cancel: Some(CANCEL),
+            ok: ok.into(),
+            cancel: Some(CANCEL.into()),
             is_question: false,
             on: None,
             fields: Vec::new(),
             at: 0,
             rows: None,
+            covers: false,
         }
     }
 }
