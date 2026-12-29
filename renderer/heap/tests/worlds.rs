@@ -592,6 +592,11 @@ fn lists_equal_vectors_with<T: Field>(seed: u64, shift: Shift<T>) {
                 .filter_map(|i| list.get(&world.mem, i))
                 .collect();
             assert_eq!(read, plain);
+            let from = random.below(plain.len() + 1);
+            let to = from + random.below(plain.len() - from + 1);
+            let mut part = Vec::new();
+            list.each(&world.mem, from as u32..to as u32, |item| part.push(item));
+            assert_eq!(part, plain[from..to]);
         }
     }
 }
