@@ -21,8 +21,11 @@ jobs:
   ask:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: write   # the release's tag
     outputs:
       run: ${{ steps.ask.outputs.run }}
+      tag: ${{ steps.tag.outputs.tag }}
       sha: ${{ steps.ask.outputs.sha }}
       on_main: ${{ steps.ask.outputs.on_main }}
     steps:
@@ -41,6 +44,14 @@ jobs:
             git merge-base --is-ancestor "$sha" origin/main && echo "on_main=true" || echo "on_main=false"
             [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && echo "run=true" || node testing/ci/release.mjs ask "$sha"
           } | tee -a "$GITHUB_OUTPUT"
+      # Now, as this token makes no tag of a revision whose workflows are not those of the default branch, which may go on while this builds.
+      - name: Its tag
+        id: tag
+        if: steps.ask.outputs.run == 'true' && steps.ask.outputs.on_main == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node testing/ci/release.mjs tag "${{ steps.ask.outputs.sha }}" | tee -a "$GITHUB_OUTPUT"
 
   build:
     needs: ask
@@ -175,4 +186,4 @@ jobs:
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node testing/ci/release.mjs publish "${{ needs.ask.outputs.sha }}" "$RUNNER_TEMP/opened"
+        run: node testing/ci/release.mjs publish "${{ needs.ask.outputs.sha }}" "${{ needs.ask.outputs.tag }}" "$RUNNER_TEMP/opened"
