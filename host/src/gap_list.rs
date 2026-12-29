@@ -195,7 +195,8 @@ impl GapList {
             | PanelIntent::Open
             | PanelIntent::Send
             | PanelIntent::Compose
-            | PanelIntent::Line(_) => {
+            | PanelIntent::Line(_)
+            | PanelIntent::Choice(..) => {
                 return Err("a gap's detail offers no such act".to_owned());
             }
             PanelIntent::Sort | PanelIntent::Attacker => {

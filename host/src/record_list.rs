@@ -3,7 +3,8 @@
 //! (record_detail.rs) in the list's place. An unproven search stands under the proven findings, in a section that says it is no
 //! verdict. An intent is validated against the rows that the panel showed, so a click names the row that the person saw.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use apiclient_view::endpoint::{GroupKey, Part, RequestKind};
 use apiclient_view::identity::Identity;
@@ -14,13 +15,16 @@ use apiclient_window::clipboard::{self, Contents, Selection};
 use url::Url;
 
 use crate::fetch::ZoneFetch;
+use crate::field_values::{self, FieldValues, Leaf, Leaves, Request, Way};
 use crate::panel_state::{
     self, Detail, Heading, PanelIntent, PanelState, RowRef, RowTone, RowView, Section, Site, Sort,
     Tab,
 };
 use crate::person_send::{self, Adds, Speaker};
 use crate::poc_steps;
-use crate::record_detail::{self, Act, COPY_FORMS, CopyForm, DetailLine, Lines, Opened};
+use crate::record_detail::{
+    self, Act, COPY_FORMS, Choice, Choices, CopyForm, DetailLine, Lines, Opened, Spot,
+};
 use crate::record_row::{self, Record};
 use crate::request_text::RequestText;
 use crate::send_form::{Asks, Goes, Reply, SendForm, SendView, Sent};
@@ -83,6 +87,10 @@ pub struct RecordList {
     seen: u64,
     learned: u64,
     records: HashMap<RowKey, Record>,
+    /// The values of each API record, and of each request that the page sent.
+    leaves: HashMap<RowKey, Vec<Leaves>>,
+    /// The pages whose solvers have run what they can reach.
+    done: HashSet<u64>,
     /// The endpoints each record, and each address the page itself sent to, stands in: a batch is a request of several.
     grouped: HashMap<RowKey, BTreeSet<GroupKey>>,
     /// And the rows each endpoint holds.
@@ -115,6 +123,10 @@ pub struct RecordList {
     answers: HashMap<Identity, Reply>,
     /// The forms that wait for the reply of the one that is open, or of one that waits itself.
     waiting: Vec<Waits>,
+    /// The form that the next one follows, and the field of it that the person chose a value of another request for.
+    chosen: Option<(SendView, usize)>,
+    /// The value that the next form begins with, by its place among those of the endpoint.
+    with: Option<(usize, usize)>,
     send: bool,
     opening: bool,
     /// What of a detail the person has opened.
@@ -170,6 +182,8 @@ impl RecordList {
             seen: 0,
             learned: 0,
             records: HashMap::new(),
+            leaves: HashMap::new(),
+            done: HashSet::new(),
             grouped: HashMap::new(),
             held: HashMap::new(),
             words: Words::default(),
@@ -195,6 +209,8 @@ impl RecordList {
             stops: Vec::new(),
             answers: HashMap::new(),
             waiting: Vec::new(),
+            chosen: None,
+            with: None,
             send: false,
             opening: false,
             opened: Opened::default(),
@@ -339,6 +355,18 @@ impl RecordList {
         for change in feed.changes_since(self.seen) {
             if self.tab == Tab::Api {
                 endpoints.extend(self.group(&change));
+                match &change {
+                    Change::Upsert(row @ Row::Api(a)) => {
+                        self.leaves.insert(row.key(), vec![Leaves::recorded(a)]);
+                    }
+                    Change::Upsert(row @ Row::Observed(o)) => {
+                        self.leaves.insert(row.key(), Leaves::sent(o));
+                    }
+                    Change::Upsert(_) => {}
+                    Change::Removed(key) => {
+                        self.leaves.remove(key);
+                    }
+                }
             }
             match &change {
                 Change::Upsert(Row::Group(_)) => {}
@@ -350,7 +378,10 @@ impl RecordList {
             let key = RowKey::Group(g);
             // One the store removed has no row, and its removal came as a change of its own.
             if let Some(Row::Group(g)) = feed.get(&key) {
-                any |= self.put(key, Some(record_row::endpoint(g, feed)));
+                any |= self.put(
+                    key,
+                    Some(record_row::endpoint(g, feed, &self.leaves, &self.done)),
+                );
             }
         }
         // The request a person reads stays theirs where the zone groups it under another endpoint.
@@ -447,6 +478,68 @@ impl RecordList {
         rows
     }
 
+    /// Whether the solver of this page has run what it can reach, which what a person does in the page may change.
+    pub fn is_done(&mut self, page: u64, is_it: bool) {
+        let is_new = match is_it {
+            true => self.done.insert(page),
+            false => self.done.remove(&page),
+        };
+        if is_new {
+            // The values of a field may be others by that.
+            self.seen = 0;
+        }
+    }
+
+    /// What is offered in the place of a value of the shown request: the values that the field has in the other requests of the endpoint. `may_send`:
+    /// whether a form can begin with one that no request has.
+    fn offers(&self, shown: &RowKey, may_send: bool) -> impl Fn(Spot<'_>, &str) -> Option<Choices> {
+        let of = self.selected.as_ref().and_then(|key| self.records.get(key));
+        let own = self.leaves.get(shown).map_or(&[][..], Vec::as_slice);
+        // The ways of the nodes of the body, by the request of the row and the node.
+        let nodes = own.iter().enumerate().flat_map(|(k, of)| {
+            let body = of.all.iter().filter(|leaf| leaf.place.way.part == "body");
+            body.map(move |leaf| ((k, leaf.place.at), &leaf.place.way))
+        });
+        let nodes: HashMap<(usize, usize), &Way> = nodes.collect();
+        let members = of.map_or(&[][..], |of| &of.members[..]);
+        let requests: Vec<Request<'_>> = { members.iter().enumerate() }
+            .filter_map(|(at, key)| Some((at, self.leaves.get(key)?)))
+            .flat_map(|(at, all)| all.iter().map(move |of| (at, of)))
+            .collect();
+        let left = Cell::new(field_values::COMPARED);
+        move |spot, text| {
+            let is_its = |of: &FieldValues| match spot {
+                Spot::Address(name) => of.way.part != "body" && of.name == name,
+                Spot::Node(request, at) => nodes.get(&(request, at)) == Some(&&of.way),
+            };
+            let values = of.map_or(&[][..], |of| &of.values[..]);
+            let field = values.iter().position(is_its)?;
+            let of = &values[field];
+            let all = of.values.iter().enumerate().map(|(k, value)| Choice {
+                text: value.text.clone(),
+                known: value.known,
+                is_shown: value.text == text,
+                act: match value.member {
+                    Some(member) if members.len() > 1 => Some(Act::Member(member)),
+                    Some(_) => None,
+                    None => may_send.then_some(Act::With(field, k)),
+                },
+            });
+            let brought = field_values::brings(&requests, of, &left);
+            let said = of.values.iter().zip(&brought);
+            let said = said.filter(|(of, with)| !with.is_empty() && !of.text.is_empty());
+            let said = said.take(Choices::BROUGHT).map(|(value, with)| {
+                let with = with.iter().map(|(name, text)| format!("{name} {text}"));
+                format!(
+                    "with {}: {}",
+                    value.text,
+                    with.collect::<Vec<_>>().join(", ")
+                )
+            });
+            Choices::of(all.collect(), of.how(&self.done), said.collect())
+        }
+    }
+
     /// The other requests to the endpoint the request `shown` stands in, each a line that shows it.
     fn members(&self, shown: &RowKey, feed: &Feed) -> Vec<DetailLine> {
         let of = self.selected.as_ref().and_then(|k| self.records.get(k));
@@ -456,8 +549,13 @@ impl RecordList {
             && members.len() > 1
         {
             l.heading(&format!("Request {} of {} here", at + 1, members.len()));
-            // Those that read the same are one, which leads to the first of them.
-            let mut all: Vec<(&str, String, usize, u64)> = Vec::new();
+            // Those of the same fields are one, which leads to the first of them: each field has the values of them all beside its own.
+            let fields = |key: &RowKey| {
+                let all = self.leaves[key].iter().flat_map(|of| &of.all);
+                all.map(|of| &of.place.way).collect::<BTreeSet<_>>()
+            };
+            let shown = fields(&members[at]);
+            let mut all: Vec<(&str, String, BTreeSet<&Way>, usize, u64)> = Vec::new();
             for (k, m) in members.iter().enumerate().filter(|(k, _)| *k != at) {
                 let (by, row) = match feed.get(m) {
                     Some(Row::Api(a)) => ("the solver's", record_row::api(a)),
@@ -473,15 +571,38 @@ impl RecordList {
                 what.extend(row.view.attacks.into_iter().map(|of| of.said));
                 what.extend(row.said);
                 let what = what.join(" \u{B7} ");
-                match all.iter_mut().find(|of| (of.0, &of.1) == (by, &what)) {
-                    Some(of) => of.3 += 1,
-                    None => all.push((by, what, k, 1)),
+                let own = fields(m);
+                let is_it = |of: &&mut (_, _, _, _, _)| (of.0, &of.1, &of.2) == (by, &what, &own);
+                match all.iter_mut().find(is_it) {
+                    Some(of) => of.4 += 1,
+                    None => all.push((by, what, own, k, 1)),
                 }
             }
-            for (by, what, k, count) in all {
+            for (by, mut what, own, k, count) in all {
+                let names = |of: &BTreeSet<&Way>, member: usize| {
+                    let own = |leaf: &&Leaf| of.contains(&leaf.place.way);
+                    let all = self.leaves[&members[member]].iter().flat_map(|of| &of.all);
+                    let mut names: Vec<&str> = Vec::new();
+                    for leaf in all.filter(own) {
+                        if !names.contains(&&leaf.place.name[..]) {
+                            names.push(&leaf.place.name);
+                        }
+                    }
+                    names.join(", ")
+                };
+                if own == shown {
+                    what += " \u{B7} the same fields with other values";
+                }
+                let sides = [("with", &own, &shown, k), ("without", &shown, &own, at)];
+                for (word, one, other, of) in sides {
+                    let only: BTreeSet<&Way> = one.difference(other).copied().collect();
+                    if !only.is_empty() {
+                        what += &format!(" \u{B7} {word} {}", names(&only, of));
+                    }
+                }
                 let said = match count {
                     1 => what,
-                    _ => format!("{what} \u{B7} {count} that read the same"),
+                    _ => format!("{what} \u{B7} {count} of these"),
                 };
                 l.link(&format!("{}, {by}", k + 1), &said, Act::Member(k));
             }
@@ -529,13 +650,23 @@ impl RecordList {
         let key = self.shown().expect("a detail is shown of the selected row");
         let row = feed.get(key);
         let mut lists = Vec::new();
+        let send = match (&self.form, row) {
+            (Some(_), _) => Some("Send"),
+            (None, Some(Row::Api(a))) => SendForm::new(a).map(|_| "Send\u{2026}"),
+            // A page's navigation or a file's load is no request its code composes.
+            (None, Some(Row::Observed(o))) if o.kind == RequestKind::Call => {
+                SendForm::sent(&o.key.method, &o.requests[0]).map(|_| "Send\u{2026}")
+            }
+            (None, _) => None,
+        };
         let lines = match &self.form {
             None => {
                 let mut l = self.members(key, feed);
                 let (from, rows) = self.lists(list_of);
                 l.splice(0..0, from);
                 lists = rows;
-                let own = row.map(|r| record_detail::lines(r, self.opened, adds));
+                let offers = self.offers(key, send.is_some());
+                let own = row.map(|r| record_detail::lines(r, self.opened, adds, &offers));
                 l.extend(own.unwrap_or_default());
                 let of = self.selected.as_ref().and_then(|k| feed.get(k));
                 l.splice(0..0, of.map(record_detail::guesses).unwrap_or_default());
@@ -561,15 +692,7 @@ impl RecordList {
             lists,
             gone: row.is_none(),
             grant: None,
-            send: match (&self.form, row) {
-                (Some(_), _) => Some("Send"),
-                (None, Some(Row::Api(a))) => SendForm::new(a).map(|_| "Send\u{2026}"),
-                // A page's navigation or a file's load is no request its code composes.
-                (None, Some(Row::Observed(o))) if o.kind == RequestKind::Call => {
-                    SendForm::sent(&o.key.method, &o.requests[0]).map(|_| "Send\u{2026}")
-                }
-                (None, _) => None,
-            },
+            send,
             form: self.form.is_some(),
             copies: row
                 .filter(|_| self.form.is_none())
@@ -680,6 +803,18 @@ impl RecordList {
                 (self.selected, self.member, self.form) = (Some(selected), member, Some(form));
                 return true;
             }
+            Some(Goes::Chosen(at, field)) => {
+                let of = self.selected.as_ref().and_then(|key| self.records.get(key));
+                let member = of.and_then(|of| of.members.get(at)).cloned();
+                let Some((member, old)) = member.and_then(|of| Some((of, self.form.take()?)))
+                else {
+                    return false;
+                };
+                self.stops.extend(old.leaves());
+                (self.member, self.opening) = (Some(member), true);
+                self.chosen = Some((old, field));
+                return true;
+            }
             Some(Goes::To(needs)) => needs,
         };
         let is_it = |key: &&RowKey| matches!(key, RowKey::Record(_, of) if *of == needs);
@@ -740,7 +875,20 @@ impl RecordList {
             _ => None,
         };
         if let Some(form) = form {
+            let of = self.selected.as_ref().and_then(|key| self.records.get(key));
+            let values = of.map_or(&[][..], |of| &of.values[..]);
             let form = form.answered(&self.answers);
+            let form = form.offers(values, &self.done);
+            let mut form = match self.chosen.take() {
+                Some((old, field)) => form.follows(&old, field),
+                None => form,
+            };
+            if let Some((field, value)) = self.with.take()
+                && let Some(of) = values.get(field)
+                && let Some(value) = of.values.get(value)
+            {
+                form.starts_with((of.way.part, &of.name), &value.text);
+            }
             self.form = Some(match self.waiting.last() {
                 Some(waits) => form.waited_for(&waits.2),
                 None => form,
@@ -892,9 +1040,15 @@ impl RecordList {
                     _ => return Err("the panel offered no send".to_owned()),
                 }
             }
-            PanelIntent::Line(k) => {
+            PanelIntent::Line(k) | PanelIntent::Choice(k, _) => {
                 let line = seen.detail.as_ref().and_then(|d| d.lines.get(k));
-                let act = line.and_then(|l| l.act);
+                let act = match intent {
+                    PanelIntent::Choice(_, of) => {
+                        let choices = line.and_then(|l| l.choices.as_ref());
+                        choices.and_then(|all| all.all.get(of)?.act)
+                    }
+                    _ => line.and_then(|l| l.act),
+                };
                 match (act, &mut self.form) {
                     (Some(Act::Form(a)), Some(form)) => form.act(a),
                     (Some(Act::EngineRecord), None) => self.opened.engine_record ^= true,
@@ -914,6 +1068,9 @@ impl RecordList {
                             return Err("the endpoint no longer has that request".to_owned());
                         };
                         self.member = Some(m.clone());
+                    }
+                    (Some(Act::With(field, value)), None) => {
+                        (self.with, self.opening) = (Some((field, value)), true);
                     }
                     (Some(Act::List(k)), None) => {
                         let of = seen.detail.as_ref().and_then(|d| d.lists.get(k));
@@ -967,6 +1124,7 @@ mod tests {
         Param, PartKind, Provenance, RecordClass, RequestOf, RequestPart, UrlAuthority,
     };
     use apiclient_view::unknown::{Span, spelled};
+    use apiclient_zone::sent_body;
 
     /// With no endpoint that lists another's values.
     fn view(l: &RecordList, feed: &Feed) -> PanelState {
@@ -993,6 +1151,7 @@ mod tests {
             made_up: vec![],
             uncalled: None,
             is_cut: false,
+            written: Vec::new(),
             strays: 0,
             asked: Default::default(),
             made: None,
@@ -1127,6 +1286,76 @@ mod tests {
             panic!("the page makes it again at once");
         };
         assert_eq!((of.record, renewed[0].record), (5, 4));
+        std::fs::remove_dir_all(&dir).expect("it was made here");
+    }
+
+    /// A field offers the values that it has in all requests of its endpoint. A press on one shows the request with it, and in the Send form it
+    /// brings that one's fields along and leaves what the person set.
+    #[test]
+    fn a_value_of_a_field_leads_to_the_request_with_it() {
+        let of = |digest: u32, body: &str| {
+            let Row::Api(mut row) = api(digest.into(), "/roles") else {
+                unreachable!("it is a record of the solver's");
+            };
+            row.method = Span::own("POST");
+            row.body = Some(sent_body::read(Some("application/json"), body.as_bytes()));
+            row.made = Some(MadeBy {
+                page: 1,
+                document: 2,
+                record: digest,
+            });
+            row.written = ["u1", "owner", "admin"].map(str::to_owned).to_vec();
+            *row
+        };
+        let dir = std::env::temp_dir().join(format!("record-values-{}", std::process::id()));
+        let mut store = RecordStore::open(&dir);
+        store.solved(of(4, r#"{"user":"u1","role":"owner","transfer":true}"#), 0);
+        store.solved(of(5, r#"{"user":"u1","role":"admin"}"#), 0);
+        let mut l = api_list();
+        l.fold(store.feed());
+        let shown = view(&l, store.feed());
+        let is_it = |row: &RowView| row.main.contains("/roles");
+        let at = shown.rows.iter().position(is_it).expect("it is listed");
+        let role = shown.rows[at].fields.iter().find(|of| of.name == "role");
+        assert_eq!(role.expect("a field").values, ["owner", "admin"]);
+        l.act(PanelIntent::Row(at), &shown).unwrap();
+        // The line of the role, and a press on a value of it.
+        let role = |l: &RecordList| {
+            let shown = view(l, store.feed());
+            let lines = &shown.detail.as_ref().expect("a detail").lines;
+            let is_it = |of: &DetailLine| of.label == "role";
+            let at = lines.iter().position(is_it).expect("it is there");
+            (at, lines[at].clone(), shown)
+        };
+        let press = |l: &mut RecordList, text: &str| {
+            let (at, line, shown) = role(l);
+            let mut all = line.choices.expect("it has two").all.into_iter();
+            let of = all.position(|of| of.text == text).expect("it is offered");
+            l.act(PanelIntent::Choice(at, of), &shown).unwrap();
+        };
+        let (_, line, _) = role(&l);
+        let choices = line.choices.expect("it has two");
+        assert_eq!((&line.value[..], choices.how), ("owner", "for example"));
+        assert_eq!(choices.brings, ["with owner: transfer true"]);
+        l.is_done(1, true);
+        assert_eq!(role(&l).1.choices.expect("it has two").how, "one of");
+        press(&mut l, "admin");
+        assert_eq!(role(&l).1.value, "admin");
+        l.act(PanelIntent::Send, &view(&l, store.feed())).unwrap();
+        let opens = |l: &mut RecordList| {
+            l.open_form(&store);
+            let form = l.form_mut().expect("it is open");
+            form.speakers.clear();
+            let filled = form.form.filled().expect("each value is known");
+            String::from_utf8(filled.body.expect("a body")).expect("it is JSON")
+        };
+        assert_eq!(opens(&mut l), r#"{"user":"u1","role":"admin"}"#);
+        let form = l.form_mut().expect("it is open");
+        form.starts_with(("body", "user"), "u9");
+        press(&mut l, "owner");
+        assert!(l.goes(), "another request has it");
+        let body = r#"{"user":"u9","role":"owner","transfer":true}"#;
+        assert_eq!(opens(&mut l), body);
         std::fs::remove_dir_all(&dir).expect("it was made here");
     }
 
@@ -1290,10 +1519,11 @@ mod tests {
             victim_act: None,
         };
         (a.safe_method, a.class) = (false, RecordClass::SecurityApi);
-        let said: Vec<String> = record_detail::lines(&Row::Api(a.clone()), Opened::default(), None)
-            .iter()
-            .map(|l| format!("{} {}", l.label, l.value))
-            .collect();
+        let said: Vec<String> =
+            record_detail::lines(&Row::Api(a.clone()), Opened::default(), None, &|_, _| None)
+                .iter()
+                .map(|l| format!("{} {}", l.label, l.value))
+                .collect();
         for line in [
             " An attacker can trigger this",
             "method GET may change something on the server",
@@ -1473,9 +1703,17 @@ mod tests {
             assert_eq!(line.map(|l| l.value.as_str()), Some(value), "{label}");
         };
         has("GET", "https://a.test/orders?q=b%20c");
-        let q = d.lines.iter().filter(|line| line.label == "q");
-        let q: Vec<&str> = q.map(|line| &line.value[..]).collect();
-        assert_eq!(q, ["b c", "a"], "the last value and an earlier one");
+        let q = d.lines.iter().find(|line| line.label == "q");
+        let q = q
+            .and_then(|line| line.choices.as_ref())
+            .expect("it had two");
+        let texts = q.all.iter().map(|of| (&of.text[..], of.is_shown));
+        let texts: Vec<_> = texts.collect();
+        assert_eq!(
+            texts,
+            [("b c", true), ("a", false)],
+            "the last value and an earlier one"
+        );
         has("status", "200");
         has("cookies", "session");
         let copied = record_detail::copy(&sent(RequestKind::Call, "orders"), CopyForm::Curl, None);
@@ -1793,7 +2031,12 @@ mod tests {
             observed: vec![],
             split: vec![],
         };
-        let first = record_row::endpoint(&g, &feed).members.swap_remove(0);
+        let leaves = { rows.iter() }
+            .map(|a| (Row::Api(a.clone()).key(), vec![Leaves::recorded(a)]))
+            .collect();
+        let first = record_row::endpoint(&g, &feed, &leaves, &HashSet::new())
+            .members
+            .swap_remove(0);
         let nearer = RowKey::Record(rows[1].partition.clone(), rows[1].identity);
         assert_eq!(first, nearer);
     }

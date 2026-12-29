@@ -493,6 +493,8 @@ pub struct Aim {
     /// The number of the window that gets the document, where its container is in another renderer (`others`), and else 0. Of what a frame asks for
     /// it is `FrameOf::goes`.
     pub other: u32,
+    /// HTML §4.10.22.3 Form submission algorithm: a form is submitted by it.
+    pub is_of_form: bool,
 }
 
 impl Aim {
@@ -506,6 +508,7 @@ impl Aim {
             self.download.as_deref().map_or(Value::NULL, text),
             Value::number(self.other.into()),
             Value::int(self.stands as i32),
+            Value::boolean(self.is_of_form),
         ];
         let bounds = self.popup.into_iter().flat_map(|of| {
             let size = of.size.map(f64::from);
@@ -515,6 +518,11 @@ impl Aim {
         let cells = cells.extend(mem, bounds.map(Value::number));
         let aim = Row::value(Row::of(mem, cells));
         mem.edit(r).aim = aim;
+    }
+
+    fn is_of_form(mem: &Mem, r: Ref<Request>) -> bool {
+        let cells = *mem.get(Row::at(mem.get(r).aim)).cells;
+        cells.get(mem, 7) == Some(Value::TRUE)
     }
 
     pub fn of(store: &Store, mem: &Mem, r: Ref<Request>) -> Aim {
@@ -530,16 +538,17 @@ impl Aim {
                 1 => Disposition::Behind,
                 _ => Disposition::Window,
             },
-            popup: cells.get(mem, 7).map(|_| {
+            popup: cells.get(mem, 8).map(|_| {
                 let side = |i| at(i).as_number().expect("a side of a window");
                 Bounds {
-                    at: [7, 8].map(|i| side(i) as i32),
-                    size: [9, 10].map(|i| side(i) as u32),
+                    at: [8, 9].map(|i| side(i) as i32),
+                    size: [10, 11].map(|i| side(i) as u32),
                 }
             }),
             policy: text(at(3)),
             download: Some(at(4)).filter(|v| *v != Value::NULL).map(text),
             other: at(5).as_number().expect("the number of a window") as u32,
+            is_of_form: at(7) == Value::TRUE,
         };
         referrer::of_aim(mem, r, aim)
     }
@@ -1745,17 +1754,21 @@ pub struct Parts {
     pub body: Option<Value>,
     /// See [`Request::written`].
     pub written: Option<Value>,
+    /// It asks for another document in place of the page's, as a link does. The submission of a form is none of these.
+    pub is_page: bool,
 }
 
 impl Parts {
     pub fn of(mem: &Mem, r: Ref<Request>) -> Parts {
         let of = mem.get(r);
+        let is_page = of.purpose() == Use::Navigation && !Aim::is_of_form(mem, r);
         Parts {
             method: of.method,
             address: of.address,
             headers: Headers::pairs(mem, of.headers).collect(),
             body: Some(of.body).filter(|body| *body != Value::NULL),
             written: Some(of.written).filter(|v| *v != Value::HOLE),
+            is_page,
         }
     }
 }

@@ -10,6 +10,8 @@
 
 mod again;
 
+use std::collections::HashSet;
+
 use apiclient_net_stack::base::json::json_reader;
 use apiclient_net_stack::base::values::Value;
 use apiclient_view::body::{ByteSpan, Encoding, Leaf, LeafKind, Node, NodeValue};
@@ -24,9 +26,10 @@ use apiclient_window::Key;
 use url::percent;
 
 use crate::fetch::FetchRequest;
+use crate::field_values::{FieldValues, Known};
 use crate::person_send::{self, Speaker, stripped};
 use crate::plain_words;
-use crate::record_detail::{Lines, Piece, Tone};
+use crate::record_detail::{Act, Choice, Choices, Lines, Piece, Tone};
 use crate::request_text::{
     Mark, Payload, RequestText, fits, is_made as stands_for_none, is_open, kind_word,
 };
@@ -73,8 +76,9 @@ pub struct Field {
     /// Of a member of the body: how many containers of that hold it, and its kind.
     pub depth: usize,
     pub kind: &'static str,
-    /// Every other value the runs saw here.
-    pub others: Vec<String>,
+    /// The values that it has in the endpoint's requests, and what is said before them.
+    choices: Vec<Offered>,
+    how: &'static str,
     /// What the page read it from, whether it is that, whole, and whether the person set it.
     reads: Vec<Read>,
     is_read: bool,
@@ -96,7 +100,8 @@ impl Default for Field {
             is_left_out: false,
             depth: 0,
             kind: "",
-            others: Vec::new(),
+            choices: Vec::new(),
+            how: "",
             reads: Vec::new(),
             is_read: false,
             is_set: false,
@@ -172,6 +177,7 @@ pub struct Filled {
 const FIXED: &str = "written in the page's code";
 const SENT: &str = "the page sent it";
 const TYPED: &str = "what you typed";
+const CHOSEN: &str = "what you chose";
 const COMPOSES: &str = "has the page's own code make the request again, with what you change here, the present time and the present cookies";
 
 /// `from`, where a value comes from, and that the page itself sent the one shown to this address.
@@ -359,7 +365,6 @@ fn leaves(body: Option<&Body>, origin: &str, fixed: &str) -> Leaves {
                 is_open: is_open(leaf),
                 depth: n.depth.saturating_sub(1),
                 kind: kind_word(leaf),
-                others: leaf.others.clone(),
                 ..Field::default()
             });
         }
@@ -417,8 +422,7 @@ fn address_fields(row: &ApiRow) -> Vec<Field> {
             let from = plain_words::unknown(u, origin);
             plain_words::with_why(from, p.stands.as_ref())
         });
-        let mut examples = p.examples.iter().map(|e| plain_words::decoded(&e.text));
-        let first = examples.next();
+        let first = p.examples.first().map(|e| plain_words::decoded(&e.text));
         let (reads, is_read) = again::reads(p.unknown.iter(), 1);
         fields.push(Field {
             reads,
@@ -436,7 +440,6 @@ fn address_fields(row: &ApiRow) -> Vec<Field> {
             is_optional: p.is_optional,
             is_left_out: p.is_optional && p.stands.is_some(),
             attacker: p.unknown.as_ref().is_some_and(Unknown::is_attackers),
-            others: examples.collect(),
             ..Field::default()
         });
     }
@@ -446,7 +449,7 @@ fn address_fields(row: &ApiRow) -> Vec<Field> {
 /// The params of what the page sent, by the last value of each.
 fn sent_params(o: &ObservedRequest) -> Vec<Field> {
     let of = |(k, p): (usize, &Param)| {
-        let mut sent = p.examples.iter().map(|e| plain_words::decoded(&e.text));
+        let sent = p.examples.first().map(|e| plain_words::decoded(&e.text));
         Field {
             place: Place::Param(k),
             part: match p.location {
@@ -454,16 +457,33 @@ fn sent_params(o: &ObservedRequest) -> Vec<Field> {
                 Location::Query => "query",
             },
             name: plain_words::decoded(&p.name),
-            value: Some(sent.next().expect("a sent param has its value")),
+            value: Some(sent.expect("a sent param has its value")),
             from: SENT.to_owned(),
-            others: sent.collect(),
             ..Field::default()
         }
     };
     o.params.iter().enumerate().map(of).collect()
 }
 
+/// A value that a person may choose for a field, and the place of the endpoint's request that has it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Offered {
+    text: String,
+    known: Known,
+    member: Option<usize>,
+}
+
 impl Field {
+    fn offered(&self, k: usize) -> Option<Choices> {
+        let choices = self.choices.iter().enumerate().map(|(o, of)| Choice {
+            text: of.text.clone(),
+            known: of.known,
+            is_shown: self.value.as_ref() == Some(&of.text),
+            act: Some(Act::Form(LineAct::Use(k, o))),
+        });
+        Choices::of(choices.collect(), self.how, Vec::new())
+    }
+
     /// The person wrote this there. Whether that is another value; a field that held none and was left empty still holds none.
     fn types(&mut self, text: String) -> bool {
         let is_other = self.value.as_deref().unwrap_or_default() != text;
@@ -734,7 +754,7 @@ fn fill_leaf(leaf: &mut Leaf, value: String) {
 pub enum LineAct {
     /// Field `0` edited.
     Edit(usize),
-    /// Field `0` given its other value `1`.
+    /// Field `0` given the value `1` of those that it has elsewhere.
     Use(usize, usize),
     /// Field `0`, which holds nothing yet, given the empty text.
     Empty(usize),
@@ -762,6 +782,8 @@ pub enum Goes {
     /// To the form of this request.
     To(Identity),
     Back,
+    /// To that of the endpoint's request at this place, which has the value that the person chose for this field.
+    Chosen(usize, usize),
 }
 
 /// A send's reply, as the zone read it.
@@ -918,6 +940,63 @@ impl SendView {
         }
     }
 
+    /// The field has a value that no request of the endpoint has. Where the page's code makes the request, it makes it again with that.
+    fn chooses(&mut self, k: usize, text: String) {
+        let f = &mut self.form.fields[k];
+        f.value = Some(text);
+        CHOSEN.clone_into(&mut f.from);
+        (f.is_made, f.is_open, f.is_set) = (false, false, true);
+        let is_read = f.is_read;
+        self.sets(k);
+        if is_read && matches!(self.composes(), Some((_, true))) {
+            self.presses_compose();
+        }
+    }
+
+    /// The form with the values that its endpoint's fields have. `done`: the pages whose solvers have run what they can reach.
+    pub fn offers(mut self, all: &[FieldValues], done: &HashSet<u64>) -> SendView {
+        for field in &mut self.form.fields {
+            let is_its = |of: &&FieldValues| (of.way.part, &of.name) == (field.part, &field.name);
+            let Some(of) = all.iter().find(is_its) else {
+                continue;
+            };
+            field.how = of.how(done);
+            let values = of.values.iter().map(|of| Offered {
+                text: of.text.clone(),
+                known: of.known,
+                member: of.member,
+            });
+            field.choices = values.collect();
+        }
+        self
+    }
+
+    /// The person chose this for the field of that name before the form was there.
+    pub fn starts_with(&mut self, (part, name): (&str, &str), text: &str) {
+        let mut fields = self.form.fields.iter();
+        if let Some(k) = fields.position(|of| (of.part, &of.name[..]) == (part, name)) {
+            self.chooses(k, text.to_owned());
+        }
+    }
+
+    /// The form of another request of the endpoint takes the place of `old`, whose field `chosen` the person gave the value that this one has: what
+    /// they set in the others stays theirs.
+    pub fn follows(mut self, old: &SendView, chosen: usize) -> SendView {
+        for (k, field) in old.form.fields.iter().enumerate() {
+            let mut own = self.form.fields.iter();
+            let is_it = |of: &Field| (of.part, &of.name) == (field.part, &field.name);
+            let at = own.position(is_it).filter(|_| field.is_set && k != chosen);
+            if let Some((at, text)) = at.zip(field.value.clone())
+                && self.form.fields[at].types(text)
+            {
+                self.sets(at);
+            }
+        }
+        (self.speaker, self.cookies) =
+            (old.speaker.min(self.speakers.len().max(1) - 1), old.cookies);
+        self
+    }
+
     fn edit(&mut self, k: usize) {
         let held = self.form.fields[k].value.as_deref().unwrap_or_default();
         self.editing = Some((k, TextEdit::of(held)));
@@ -936,15 +1015,15 @@ impl SendView {
             LineAct::Use(k, other) => {
                 self.commit();
                 let f = &mut self.form.fields[k];
-                let chosen = f.others.remove(other);
-                // One that was made up is of no use beside one that was seen.
-                let held = f.value.replace(chosen).filter(|_| !f.is_made);
-                if let Some(held) = held {
-                    f.others.insert(other, held);
+                let Offered { text, member, .. } = f.choices[other].clone();
+                if f.value.as_ref() == Some(&text) {
+                    return;
                 }
-                "another value that was seen here".clone_into(&mut f.from);
-                (f.is_made, f.is_set) = (false, true);
-                return self.sets(k);
+                if let Some(member) = member {
+                    self.goes = Some(Goes::Chosen(member, k));
+                    return;
+                }
+                return self.chooses(k, text);
             }
             LineAct::Empty(k) => {
                 self.commit();
@@ -1050,6 +1129,7 @@ impl SendView {
                 (_, None) => ("fill in".to_owned(), Tone::Unknown),
             };
             l.part((&f.name, &value), tone, Some(LineAct::Edit(k)), part);
+            l.offers(f.offered(k));
             if f.value.is_none() && !f.is_left_out && f.place != Place::Read {
                 l.acting(
                     "  or use",
@@ -1065,9 +1145,6 @@ impl SendView {
                     Tone::Link,
                     Some(LineAct::LeaveOut(k)),
                 );
-            }
-            for (o, other) in f.others.iter().enumerate() {
-                l.acting("  or use", other, Tone::Link, Some(LineAct::Use(k, o)));
             }
         }
         for of in &self.form.more {
@@ -1234,6 +1311,7 @@ fn body_lines(l: &mut Lines, bytes: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::field_values::{self, Leaves};
     use crate::record_detail::tests_unknown;
     use apiclient_view::body::{Composed, Name, Wire, WireKind};
     use apiclient_view::endpoint::{Outcome, RequestKind};
@@ -1344,11 +1422,14 @@ mod tests {
         assert!(r.body.expect("a body").starts_with(br#"{"role":"3""#));
         typed(&mut v, 2, "3");
         typed(&mut v, 0, "7");
-        v.act(LineAct::Use(1, 0));
+        let mut named = record();
+        named.written = ["a", "b"].map(str::to_owned).to_vec();
+        let values = field_values::joined(&[(0, &Leaves::recorded(&named))]);
+        v = v.offers(&values, &HashSet::new());
+        v.act(LineAct::Use(1, 1));
         let r = v.form.filled().expect("every field holds a value");
         assert_eq!(r.address, "https://a.test/api/users/7?tab=b");
         assert!(r.body.expect("a body").starts_with(br#"{"role":3"#));
-        assert_eq!(v.form.fields[1].others, ["a"]);
     }
 
     /// What stands for a value that is not known is sent as it is, of its kind, until the person writes another; the form says of each value
@@ -1668,12 +1749,19 @@ mod tests {
         assert_eq!(r.address, "https://a.test/s?q=b%20c");
         assert_eq!(r.headers, o.headers);
         assert_eq!(r.body.as_deref(), Some(&br#"{"page":1}"#[..]));
-        v.act(LineAct::Use(0, 0));
+        let values = field_values::joined(&[(0, &Leaves::of(&o))]);
+        v = v.offers(&values, &HashSet::new());
+        v.act(LineAct::Use(0, 1));
         typed(&mut v, 2, "2");
         let r = v.form.filled().expect("every field holds a value");
         assert_eq!(r.address, "https://a.test/s?q=a");
         assert_eq!(r.body.as_deref(), Some(&br#"{"page":2}"#[..]));
-        assert_eq!(v.form.fields[0].others, ["b c"], "it is read decoded");
+        let texts: Vec<&str> = v.form.fields[0]
+            .choices
+            .iter()
+            .map(|of| &of.text[..])
+            .collect();
+        assert_eq!(texts, ["b c", "a"], "it is read decoded");
         typed(&mut v, 0, "a&b=50%");
         let r = v.form.filled().expect("every field holds a value");
         assert_eq!(r.address, "https://a.test/s?q=a%26b%3D50%25");
