@@ -581,7 +581,7 @@ impl Owed {
     pub fn is_apart(&self) -> bool {
         let frame = self.asked.frame.as_ref();
         let is_alone = frame.is_some_and(|of| Flags::held(of.sandbox).is_alone());
-        is_alone || self.asked.client != Client::Itself
+        is_alone || self.asked.client == Client::Data
     }
 
     /// Whether it is this one of that renderer.
