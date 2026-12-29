@@ -156,6 +156,8 @@ enum Then {
     Import(Box<solving::Owed>, service_workers::At),
     /// The request of the event of this number, which nobody asked for the reply of yet.
     Ahead(service_workers::At, u32),
+    /// The same request as this one, which a service worker is asked for at the same time.
+    Race(FetchId),
 }
 
 /// What stands in a tab, which is all that another one has of its own.
@@ -3250,7 +3252,8 @@ impl Session {
             | Then::Icon(..)
             | Then::WorkerScript(_)
             | Then::Import(..)
-            | Then::Ahead(..) => None,
+            | Then::Ahead(..)
+            | Then::Race(..) => None,
         }
     }
 
@@ -5036,6 +5039,7 @@ impl Session {
                 Then::WorkerScript(asks) => self.has_script(&asks, outcome),
                 Then::Import(owed, at) => self.has_import(*owed, &at, outcome),
                 Then::Ahead(at, number) => self.has_ahead(at, number, outcome),
+                Then::Race(of) => self.has_race(of, outcome),
                 Then::Seed {
                     tab,
                     entry,
