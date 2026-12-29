@@ -1,12 +1,24 @@
 //! When each part of a request was done, as a page may read it.
 
 use crate::Str;
-use crate::field::record;
+use crate::field::{choice, record};
 
 record! {
     pub struct Span {
         pub start: u32,
         pub end: u32,
+    }
+}
+
+choice! {
+    /// `deliveryType`: who had the answer.
+    #[derive(Copy)]
+    pub enum Delivery {
+        Server = 1,
+        /// The HTTP cache, or a service worker that made it itself.
+        Cache = 2,
+        /// A `Cache` of a service worker.
+        CacheStorage = 3,
     }
 }
 
@@ -29,8 +41,9 @@ record! {
         pub head: u32,
         /// `nextHopProtocol`.
         pub protocol: Str<16>,
-        /// Whether the HTTP cache had the answer.
-        pub is_cached: bool,
+        pub delivery: Delivery,
+        /// `workerStart`: when a service worker was asked for it, or 0.
+        pub worker: u32,
         /// The headers `Content-Encoding` and `Server-Timing`, several values with a comma between two.
         pub encoding: Str<64>,
         pub server: Str<8192>,
@@ -42,6 +55,8 @@ record! {
     pub struct Load {
         /// None of an answer of another origin that does not allow it: Resource Timing §4.6 "Timing-Allow-Origin".
         pub timing: Option<Timing>,
+        /// `Timing::worker` where that is none: who asks knows of its own worker.
+        pub worker: u32,
         /// The type that its headers say, as `mime_sniff::MimeType::minimized` has it, or empty, and its status, or 0.
         pub kind: Str<256>,
         pub status: u32,
@@ -55,6 +70,7 @@ impl Load {
     pub fn none() -> Load {
         Load {
             timing: None,
+            worker: 0,
             kind: Str::cut(""),
             status: 0,
             length: 0,
@@ -78,7 +94,8 @@ impl Timing {
             interim: 0,
             head: 0,
             protocol: Str::cut(""),
-            is_cached: false,
+            delivery: Delivery::Server,
+            worker: 0,
             encoding: Str::cut(""),
             server: Str::cut(""),
         }

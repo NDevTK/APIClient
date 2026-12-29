@@ -27,6 +27,7 @@ use crate::refresh;
 use crate::root::{self, Around};
 use crate::saving::Piece;
 use crate::security_policy;
+use crate::service_workers;
 use crate::shared_worker;
 use crate::simple_dialog;
 use crate::storage::{self, Kind};
@@ -86,6 +87,10 @@ pub struct Visit<'a> {
     pub encoding: Encoding,
     /// The worker that it is there for, where no script is to see the document.
     pub stands: Option<shared_worker::Stands<'a>>,
+    /// The same of a service worker.
+    pub runs: Option<&'a service_workers::Runs>,
+    /// The registration whose active worker serves the document.
+    pub served: Option<&'a service_workers::Registration>,
     /// What is around it, where a frame of another renderer shows it.
     pub within: Option<Around<'a>>,
     /// The other windows that it can reach, each as it is there, and who opened its own.
@@ -129,7 +134,10 @@ pub struct Timing {
     pub interim: f64,
     pub head: f64,
     pub protocol: String,
-    pub is_cached: bool,
+    /// `deliveryType`: empty for what a server sent.
+    pub delivery: &'static str,
+    /// When a service worker was asked for it.
+    pub worker: f64,
     /// The headers `Content-Encoding` and `Server-Timing`.
     pub encoding: String,
     pub server: String,
@@ -140,6 +148,8 @@ pub struct Timing {
 pub struct Load {
     /// None of one that its server does not allow it to.
     pub timing: Option<Timing>,
+    /// `Timing::worker` where that is none.
+    pub worker: f64,
     /// The essence of its type and its status, or nothing.
     pub kind: String,
     pub status: u32,
@@ -562,6 +572,10 @@ pub enum Happened {
     Connects(shared_worker::Connects),
     /// What such a one says of itself, whose renderer this is.
     Worker(shared_worker::Does),
+    /// What a service worker says of itself, whose renderer this is.
+    Service(service_workers::Says),
+    /// The dedicated worker that has this document ended.
+    WorkerEnds,
     /// A field has a picker of this number, for what is seen of it: see `picker`.
     Picks {
         number: u32,
@@ -706,6 +720,13 @@ pub enum Changed<'a> {
         window: u32,
         change: &'a Change,
     },
+    /// This became of a registration of service workers of the storage key of the document in this window.
+    Workers {
+        window: u32,
+        change: &'a service_workers::Change,
+    },
+    /// The service worker whose renderer this is hears this.
+    Event(&'a service_workers::Event),
     /// Another renderer of the page has another window, or one of its windows is gone or has another name.
     Windows(&'a Became),
     /// The history of the page around all, whose window is this one, has these entries, as `messages::visit::Input::History` has it.
@@ -826,6 +847,12 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
                 caches::changed(interpreter, mem, change);
             })
         }
+        Changed::Workers { window, change } => {
+            at_root(interpreter, mem, window, |interpreter, mem| {
+                service_workers::changed(interpreter, mem, change);
+            })
+        }
+        Changed::Event(event) => service_workers::scope::hears(interpreter, mem, event),
         Changed::Windows(what) => others::changed(interpreter, mem, what),
         Changed::History {
             window,
@@ -1102,6 +1129,9 @@ fn finds(
     permissions_policy::begin(interpreter, mem, withheld, header);
     clipboard_promise::permits(interpreter, mem, visit.permits);
     refresh::plan(interpreter, mem, visit.refresh);
+    if let Some(served) = visit.served {
+        service_workers::is_served(interpreter, mem, served);
+    }
     let address = visit.sources.iter().find(|of| of.0 == "location.href");
     let address = address.map(|of| of.1);
     load_timing::begins(interpreter, mem, &visit.by, (address, kind, visit.status));

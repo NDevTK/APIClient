@@ -189,6 +189,9 @@ choice! {
         /// An address that a redirect led the request to did not match the `AskGuard` of this place among its own, from 0 on. The answer comes
         /// behind these: that it failed where the guard is one to enforce. The address itself is not told.
         Violates { request: Request, guard: u32, } = 18,
+        /// The next bytes of the `service_workers::Registration` whose active worker serves the document that this request brings, and whether they are
+        /// the last. They come before its answer.
+        Served { request: Request, bytes: Bytes<{ ToRenderer::BODY }>, last: bool, } = 47,
         /// A file that the person chose for a control of this document, of this name and type, changed last so many milliseconds after 1970 began. Its
         /// bytes follow, and behind the last file `Input::Chosen`.
         File { document: Document, name: Str<1024>, kind: Str<256>, modified: u64, } = 41,
@@ -274,6 +277,9 @@ choice! {
             by: Option<Request>,
             /// What the page states for this request. Trusted.
             policy: Policy,
+            /// Fetch §2.2.5 "referrer", where a script named another than its document. Checked: it is of the document's origin, or one that the zone told
+            /// this service worker of a request.
+            referrer: Option<Str<8192>>,
             /// Fetch §2.2.5 "initiator" is "prefetch". Checked: it is a GET with nothing else.
             is_prefetch: bool,
             /// Fetch §2.2.5 "keepalive": it goes on when the document that asks is left. Derived where its body is

@@ -24,6 +24,7 @@ use crate::player;
 use crate::referrer;
 use crate::script;
 use crate::security_policy;
+use crate::service_workers;
 use crate::sheets;
 use crate::svg_files;
 use crate::tasks;
@@ -99,7 +100,7 @@ record! {
         pub keepalive: u16,
         /// 1 for that of an element's image which a style came to name as well.
         pub is_in_style: u16,
-        /// `How`, packed.
+        /// `How`, packed, and `navigation` in what that has no use for.
         how: u32,
         /// The referrer policy that is stated for it, as a text, or a hole where what its element says is.
         pub policy: Value,
@@ -118,7 +119,7 @@ record! {
         pub nonce: Value,
         pub integrity: Value,
         pub signal: Value,
-        /// Of a navigation, a `Row` that has its `Aim`, and else a hole.
+        /// Of a navigation, a `Row` that has its `Aim`, of one that a service worker is asked the word of its "destination", and else a hole.
         aim: Value,
         /// The answer: a hole before it, null for a failure, else the `Row` of an image (`image`) or a `Reply`. True for
         /// a document that is not in this renderer, and for one there that is loaded. False: nobody waits for it any more.
@@ -200,6 +201,8 @@ pub enum Use {
     Imported,
     /// Service Workers §5.4: no request of a server's, but what a script does to its caches. See `caches`.
     Kept,
+    /// The same of what it does to its service workers: see `service_workers`.
+    Serves,
 }
 
 /// What a page does with a socket that is open, or with any request ([`Says::Drops`]).
@@ -246,7 +249,7 @@ impl Use {
     }
 }
 
-const USES: [Use; 35] = [
+const USES: [Use; 36] = [
     Use::Blocks,
     Use::Deferred,
     Use::Async,
@@ -282,6 +285,7 @@ const USES: [Use; 35] = [
     Use::Worker,
     Use::Imported,
     Use::Kept,
+    Use::Serves,
 ];
 
 /// What record answers a request.
@@ -349,6 +353,9 @@ impl How {
     pub const NAVIGATE: u8 = 0;
     pub const NO_CORS: u8 = 2;
     pub const CORS: u8 = 3;
+    /// Redirect modes.
+    pub const FOLLOW: u8 = 0;
+    pub const MANUAL: u8 = 2;
     /// A cache mode, of a reload.
     pub const NO_CACHE: u8 = 3;
     /// What `fetch()` begins with.
@@ -414,8 +421,17 @@ impl Request {
             mode,
             credentials,
             cache,
-            redirect,
+            redirect: redirect & 0xf,
         }
+    }
+
+    /// Of one that a service worker is asked: 1 for a navigation that loads the document again, 2 for one within the session history.
+    pub fn navigation(&self) -> u8 {
+        (self.how >> 28) as u8
+    }
+
+    pub fn set_navigation(&mut self, which: u8) {
+        self.how = self.how & 0x0fff_ffff | u32::from(which) << 28;
     }
 
     /// The number of the request that left for it, or none where the browser answered it itself.
@@ -427,6 +443,24 @@ impl Request {
     /// Whether it is the script of a module worker, or one that this imports before it runs.
     pub fn is_of_a_worker(&self) -> bool {
         self.is_owners != 0
+    }
+
+    /// §2.2.5 "destination" as a script reads it, or none for the empty one.
+    pub fn destination(&self) -> Option<Value> {
+        text::is_text(self.aim).then_some(self.aim)
+    }
+
+    pub fn set_destination(&mut self, word: Value) {
+        self.aim = word;
+    }
+
+    /// It is that of the event of this number, which a service worker hears: `Sent::ahead_of`.
+    pub fn set_ahead_of(&mut self, event: u32) {
+        self.aim = Value::int(event as i32);
+    }
+
+    pub fn ahead_of(&self) -> Option<u32> {
+        self.aim.as_int().map(|event| event as u32)
     }
 
     pub fn set_purpose(&mut self, purpose: Use) {
@@ -576,6 +610,8 @@ pub struct Reply {
     pub is_made: bool,
     /// `document.referrer` of the document of a frame that it brings, if who runs the page says that.
     pub referrer: Option<String>,
+    /// The registration whose active worker serves that document.
+    pub served: Option<Box<service_workers::Registration>>,
 }
 
 impl Reply {
@@ -1223,6 +1259,24 @@ pub fn kept(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, done: &Do
     });
 }
 
+/// This came of what the page does to its service workers by the request of this number.
+pub fn served(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    id: u32,
+    done: &service_workers::Done,
+) {
+    let r = by_number(interpreter, mem, id);
+    if mem.get(r).answer != Value::HOLE {
+        return;
+    }
+    let realm = mem.get(r).realm;
+    frames::within(interpreter, mem, realm, |interpreter, mem| {
+        service_workers::acts::did(interpreter, mem, r, done);
+    });
+    answer(interpreter, mem, id, Value::TRUE);
+}
+
 /// Which of [`Sent::guards`] the request of this number violated behind a redirect: said before its answer.
 pub fn violated(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, which: &[u32]) {
     let r = by_number(interpreter, mem, id);
@@ -1388,6 +1442,14 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
             mem.edit(r).answer = answer;
             caches::answered(interpreter, mem, r, answer);
         }
+        Use::Serves => {
+            mem.edit(r).answer = answer;
+            // Nobody had anything to say of it.
+            if answer == Value::NULL {
+                let done = service_workers::Done::Apart;
+                service_workers::acts::did(interpreter, mem, r, &done);
+            }
+        }
         Use::Prefetch | Use::Font | Use::Track => mem.edit(r).answer = answer,
         Use::Pauses | Use::Imported => mem.edit(r).answer = answer,
         Use::Worker => {
@@ -1515,8 +1577,10 @@ pub enum Destination {
     Worker,
     SharedWorker,
     Report,
-    /// None: what it has is in `Sent::kept`.
+    ServiceWorker,
+    /// None: what they have is in `Sent::kept` and `Sent::serves`.
     Kept,
+    Serves,
 }
 
 /// Who asks, of those that are one document to who sends it: HTML §10.2.4 Processing model, steps "set up a worker environment settings
@@ -1572,8 +1636,13 @@ pub struct Sent {
     pub loads: u32,
     /// Of what the page does with a socket or another request, the number of that by the page's own count, and what it is.
     pub says: Option<(u32, Says)>,
-    /// What the page does to its caches: no server is asked.
+    /// What the page does to its caches, or to its service workers: no server is asked.
     pub kept: Option<Does>,
+    pub serves: Option<service_workers::Does>,
+    /// Of a service worker: the number of the event whose own request this is, sent beside it: Service Workers §3.6.
+    pub ahead_of: Option<u32>,
+    /// §2.2.5 "referrer", where a script named another than its document.
+    pub referrer: Option<String>,
     pub wants: Wants,
 }
 
@@ -1647,6 +1716,9 @@ impl Sent {
             loads: 0,
             says: None,
             kept: None,
+            serves: None,
+            ahead_of: None,
+            referrer: None,
             wants: Wants::Pieces,
         }
     }
@@ -1709,6 +1781,12 @@ impl Sent {
             says: Says::of(of.says).map(|says| (mem.get(of.by).id, says)),
             is_prefetch: of.purpose() == Use::Prefetch,
             kept: caches::of_request(store, mem, r),
+            serves: service_workers::acts::of_request(store, mem, r),
+            ahead_of: of.ahead_of(),
+            referrer: (of.purpose() == Use::Fetch)
+                .then_some(of.referrer)
+                .filter(|of| ![Value::HOLE, empty].contains(of))
+                .map(text),
             guards: security_policy::guards(interpreter, mem, r),
             wants: match of.purpose() {
                 Use::Events => Wants::Pieces,
@@ -1719,11 +1797,13 @@ impl Sent {
                 _ => Wants::Whole,
             },
             destination: match of.purpose() {
+                Use::Fetch if of.ahead_of().is_some() => Destination::Serves,
                 Use::Fetch | Use::Exchange | Use::Pauses | Use::Beacon | Use::Prefetch => {
                     Destination::None
                 }
                 Use::Report => Destination::Report,
                 Use::Kept => Destination::Kept,
+                Use::Serves => Destination::Serves,
                 Use::Socket | Use::Says => Destination::Socket,
                 Use::Events => Destination::Events,
                 Use::Worker => worker::destination(mem, worker::for_whom(mem, r)),
