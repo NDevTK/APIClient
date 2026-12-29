@@ -13,7 +13,7 @@ use renderer_html::encoding as sniffed;
 use renderer_js::store::Store;
 use renderer_solver::record::{Better, Question, Record};
 use renderer_solver::{
-    Ask, Attacked, Came, Clip, Comes, ComposeInput, Composed, Ends, Explorer, Finding, Finds,
+    Ask, Attacked, Came, Clip, Comes, ComposeInput, Composed, End, Ends, Explorer, Finding, Finds,
     Input, Load, Present, Renewed, Shown, Sizes, TextPiece, Visit, Window, picker,
 };
 use std::collections::HashMap;
@@ -707,7 +707,10 @@ impl<'s> Document<'s> {
         let spent = u32::try_from(explorer.price()).unwrap_or(u32::MAX);
         let of_paths = explorer.of_paths();
         let ended = explorer.ended.drain(..);
-        let gaps = ended.filter_map(|end| Some((end.gap?.to_owned(), end.is_visits)));
+        // Nothing of the page runs behind that, so an empty result is none that says something of it.
+        let held_up = "the page waits for good for a request that did not leave";
+        let gap = |end: &End| end.gap.or((end.waits && end.is_visits).then_some(held_up));
+        let gaps = ended.filter_map(|end| Some((gap(&end)?.to_owned(), end.is_visits)));
         let mut gaps: Vec<_> = gaps.collect();
         // The analysis is not whole there, as at what is not built.
         gaps.extend(explorer.assumed().map(|(what, is_visits)| {
