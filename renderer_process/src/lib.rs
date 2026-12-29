@@ -553,6 +553,7 @@ fn solves(
                         is_awaited: of.is_awaited(),
                         memory: renderer_solver::taken() as u64,
                         done: of.done,
+                        again: of.again(),
                     });
                     say_moves(document, of);
                 }

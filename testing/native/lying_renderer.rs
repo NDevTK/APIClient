@@ -2089,6 +2089,7 @@ fn asks_by_itself(
                 is_awaited: false,
                 memory: 0,
                 done: 0,
+                again: 0,
             };
             channel.write_all(&frame(&rests)).expect("the zone hears");
         }
@@ -2679,6 +2680,7 @@ fn goes_round(
                 is_awaited: false,
                 memory: 0,
                 done: 0,
+                again: 0,
             };
             channel.write_all(&frame(&rests)).expect("the zone hears");
         }

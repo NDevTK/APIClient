@@ -367,6 +367,11 @@ impl<'s> Document<'s> {
         explorer.expect("a document runs once enough of it came")
     }
 
+    /// How much of what it did went into making paths again.
+    pub fn again(&self) -> u64 {
+        self.explorer.as_ref().map_or(0, |of| of.counts.again)
+    }
+
     pub fn is_visits(&self) -> bool {
         self.paths == Paths::Visit
     }
