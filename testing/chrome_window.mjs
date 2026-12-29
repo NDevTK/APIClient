@@ -2,6 +2,7 @@
 // does in it: the page by Chrome's DevTools protocol, the pointer as `x11_pointer.mjs` has it.
 "use strict";
 import { launchChrome } from './chrome_launch.mjs';
+import { notRun } from './host_session.mjs';
 import { pointerOf } from './x11_pointer.mjs';
 
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -9,6 +10,7 @@ const until = async (what, ms) => { for (const end = Date.now() + ms; !what() &&
 
 /** `send(method, params)`, `evaluate(expression)`, `pointer`, where the page begins on the screen as `corner`, and `stop()`. */
 export async function chromeWindow(chrome, SIZE, flags = []) {
+  if (process.platform !== 'linux') notRun("the hand in Chrome's window is one of X11 (x11_pointer.mjs)");
   const devtools = 20000 + (process.pid % 20000);
   const c = launchChrome(chrome, 'about:blank', ['--no-proxy-server', '--host-resolver-rules=MAP * 127.0.0.1', '--site-per-process', '--disable-smooth-scrolling', '--disable-lcd-text', `--remote-debugging-port=${devtools}`, ...flags]);
   let target = null;

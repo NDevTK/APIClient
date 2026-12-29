@@ -9,10 +9,11 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32, deflateSync, inflateSync } from 'node:zlib';
-import { hostArguments, killsLate } from './host_session.mjs';
+import { hostArguments, killsLate, notRun } from './host_session.mjs';
 import { TOP, command, type } from './window_places.mjs';
 
 const args = hostArguments('window_clipboard_native.mjs', ['host']);
+if (process.platform === 'linux' && !process.env.DISPLAY) notRun('no X server is named by DISPLAY, whose clipboard it is about');
 const shell = (does) => ['powershell', '-NoProfile', '-Command', `[Console]::InputEncoding = [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false; ${does}`];
 const TOOL = {
   win32: { gets: shell('[Console]::Out.Write((Get-Clipboard -Raw))'), puts: shell('Set-Clipboard -Value ([Console]::In.ReadToEnd())') },
