@@ -1449,6 +1449,7 @@ name = "renderer-solver"
 version = "0.0.0"
 dependencies = [
  "fonts",
+ "math",
  "raster",
  "renderer-base",
  "renderer-compile",
