@@ -46,8 +46,6 @@ record! {
         /// How often its documents wrote to the clipboard.
         pub writes: u32,
         gap: u32,
-        /// What the path has of the leave to show notifications, a NotificationPermission, or a hole until something asks: see `notification`.
-        pub notifies: Value,
         /// What the person pastes, as `came` has it, while its event is heard.
         pub pasted: Value,
         /// Each `PermissionStatus` that may change, with its realm.
@@ -60,8 +58,7 @@ pub fn leave(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Leave> {
     if let Some(of) = mem.get(site).leave.some() {
         return of;
     }
-    let (of, new) = mem.make::<Leave>(0);
-    new.notifies = Value::HOLE;
+    let of = mem.make::<Leave>(0).0;
     mem.edit(site).leave = of;
     of
 }

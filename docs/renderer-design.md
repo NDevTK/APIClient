@@ -599,9 +599,7 @@ forced path registers, stores or answers stays in its world.
 4. Messages, clients, update, unregister, navigation preload (3.4%).
 5. Its solver, with what others reach of it.
 6. Static routes (2.3%).
-7. Push and notifications (8.4% of loads have a listener for a push). No push service has this browser as its client, so on the visit `subscribe()` says what
-   Chrome says without one. The paths that make up what a worker hears have it pushed to and its notifications clicked and closed, and a page subscribed.
-   The person's leave and a notification that they see come with the zone's `Permission`. Background sync (0.3%) stays absent until then.
+7. Push, sync and notifications stay absent until something can send one.
 
 ### Two loops
 

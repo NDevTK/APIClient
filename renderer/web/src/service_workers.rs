@@ -9,7 +9,6 @@ pub mod acts;
 pub mod client;
 pub mod does;
 pub mod fetch_event;
-pub mod made;
 pub mod routes;
 pub mod scope;
 
@@ -25,7 +24,6 @@ use crate::given::Given;
 use crate::handler;
 use crate::load_timing;
 use crate::member::{self, Built, does, steps, web};
-use crate::notification;
 use crate::others;
 use crate::platform;
 use crate::root;
@@ -104,10 +102,6 @@ record! {
         workers: [Ref<Stood>; 3],
         /// The object, once a script had it, or a hole.
         object: Value,
-        /// Its push subscription, a row of `push`, null for none, or a hole where the path did not ask.
-        pub push: Value,
-        /// Its "list of notifications", each a row of `notification`.
-        pub notifications: List<Value>,
     }
 }
 
@@ -133,22 +127,9 @@ fn container_at(v: Value) -> Ref<Container> {
     r.expect("what a realm knows")
 }
 
-pub fn registered_at(v: Value) -> Ref<Registered> {
+fn registered_at(v: Value) -> Ref<Registered> {
     let r = v.as_handle::<{ tag::STATE }, Registered>();
     r.expect("a registration")
-}
-
-/// Whether the registration has an active worker.
-pub fn has_active(mem: &Mem, r: Ref<Registered>) -> bool {
-    !mem.get(r).workers[ACTIVE].is_none()
-}
-
-/// The registrations with a push subscription that the realm knows.
-pub fn subscribed(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Vec<Ref<Registered>> {
-    let r = container_of(interpreter, mem);
-    let all = mem.get(r).all.iter(mem).map(registered_at);
-    let has = |v| v != Value::HOLE && v != Value::NULL;
-    all.filter(|of| has(mem.get(*of).push)).collect()
 }
 
 fn stood_at(v: Value) -> Ref<Stood> {
@@ -259,7 +240,7 @@ fn is(mem: &mut Mem, r: Ref<Container>, of: &Registration) -> Ref<Registered> {
     let known = registered(mem, r, of.number);
     let known = known.unwrap_or_else(|| {
         let (new, made) = mem.make::<Registered>(0);
-        (made.number, made.object, made.push) = (of.number, Value::HOLE, Value::HOLE);
+        (made.number, made.object) = (of.number, Value::HOLE);
         let all = std::mem::take(&mut mem.edit(r).all).push(mem, value(new));
         mem.edit(r).all = all;
         new
@@ -879,16 +860,6 @@ pub const REGISTRATION: &[Built] = &[
         platform::set(call.mem, r, home, state);
         Ok(object)
     }),
-    does("pushManager", |call| {
-        let (this, home) = (call.this_node(), Home::PushManager);
-        let object = platform::same(call, "pushManager", home)?;
-        let state = platform::state(call.mem, this);
-        let r = object.as_object().expect("just made");
-        platform::set(call.mem, r, home, state);
-        Ok(object)
-    }),
-    steps("showNotification", 1, notification::shows),
-    steps("getNotifications", 3, notification::gets),
     does("update", |call| does_with(call, Act::Updates, Value::HOLE)),
     does("unregister", |call| {
         does_with(call, Act::Unregisters, Value::HOLE)

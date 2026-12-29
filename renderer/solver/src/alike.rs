@@ -11,7 +11,7 @@
 use crate::record::{Body, Field, Kind, Node, Place, Run, Runs, Tag, Value, Wired};
 use crate::recorder::OPERATIONS;
 use renderer_js::store::Store;
-use renderer_page::source::{STATUS, replied_to, unnumbered};
+use renderer_page::source::{STATUS, replied_to};
 use std::collections::BTreeSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use url::percent;
@@ -64,14 +64,17 @@ fn within(way: u64, name: impl Hash) -> u64 {
     hasher.finish()
 }
 
-/// The name of a source, but for what tells which of several it was: a message, a request or a reply of the path by its number, the request that the reply
+/// The name of a source, but for what tells which of several it was: a message or a reply of the path by its number, the request that the reply
 /// is to by what tells that apart, and the function that nothing called by which of the page's it is.
 fn any(store: &Store, name: String) -> String {
     if name.starts_with("arguments of ") {
         return ARGUMENTS.to_owned();
     }
-    if let Some(heard) = unnumbered(&name) {
-        return heard;
+    if let Some(rest) = name.strip_prefix("message ") {
+        return format!(
+            "message{}",
+            rest.trim_start_matches(|c| char::is_ascii_digit(&c))
+        );
     }
     let Some((_, request)) = replied_to(&name) else {
         return name;

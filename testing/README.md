@@ -66,7 +66,7 @@ come back to; each row has the same act without the isolation beside it, where i
 the next request, the open page and the next start find nothing.
 `testing/window_drags_native.mjs` drags elements, links and texts in a page and its frame, and files from outside, beside Chrome's window, and compares what each document hears.
 `testing/window_full_screen_native.mjs` has elements of a page, and of one in its frames, take the whole screen, and looks at who gets it, what the browser
-says over it and what ends it.
+says over it and what ends it, and that each document hears of it with its size by that, however late the window or the page around it has its own.
 
 `testing/window_clipboard_native.mjs` copies and pastes beside the system's own programs, under X11 on Linux. `cargo test -p apiclient-window --test wayland`
 has another program beside a window in a session of Wayland, whose compositor, a `sway` without a screen, it starts itself. `--test x11_frame`
@@ -131,7 +131,6 @@ In Chrome's window they press and type as a person's hand does, by `testing/x11_
 workers that several documents have together, with a solver beside them that asks the server nothing. `wire_service_workers_native` compares what a page hears of
 its service workers, what these answer, post and ask for, `wire_routes_native` what their static routes have answered by whom, `wire_workers_kept_native` what the profile has of them once the browser was killed or closed in
 the middle of their work, and `wire_worker_policies_native` what each kind of worker may ask for by its own embedder policy.
-`wire_push_native` compares what a page and its service worker read of push and notifications, and has the solver find what they ask for behind each.
 `testing/ci/wire_beside_chrome.sh` runs all of these but those of the window, as `programs.yml` does for each landing on main, and for a lane's revision by
 `node tools/ghtest.mjs <rev> --lane <name> --chrome`.
 

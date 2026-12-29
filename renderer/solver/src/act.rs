@@ -8,8 +8,6 @@ use crate::step::{ATTACKER, Key, Step};
 use crate::uncalled::Called;
 use crate::way::{Acting, Way};
 use renderer_js::store::{Name, Store};
-use renderer_page::service_workers::made::Made;
-use renderer_page::source::unnumbered;
 use renderer_page::{By, Entered};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
@@ -25,11 +23,6 @@ pub(crate) struct Act {
 pub(crate) enum Does {
     /// The attacker's page, which opened this one, posts a message to it. It is the one of this number on its path.
     Post(u32),
-    /// The service worker that is solved hears this, of this number on its path among all of these.
-    ///
-    /// Residual. Not covered: whose act that is, so its path is taken for one that nobody makes, and is in no finding. The next diff builds: the
-    /// link below the scope as a step of an attack. Absence shows as: a worker that answers a link with a text of its address as HTML, of which nothing is said.
-    Serve(Made, u32),
     /// The person clicks an element, with the pointer until it is known where that stands. `None`: nobody can.
     Click(Rc<Target>, Option<By>),
     /// They fill the fields first. The way is of the click, and none else is where nobody can do it.
@@ -85,13 +78,11 @@ pub(crate) struct Filled {
 /// The name of a message or of a reply, or of a value in one, without its number; any other name as it is.
 pub(crate) fn of_any(store: &Store, name: Name) -> Name {
     let text = store.text(name).to_string();
-    let reply = |text: &str| {
-        let rest = text.strip_prefix("reply ")?;
-        let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
-        Some(format!("reply{rest}"))
-    };
-    let without = unnumbered(&text).or_else(|| reply(&text));
-    without.map_or(name, |text| store.name(&text))
+    let numbered = ["message", "reply"].iter().find_map(|kind| {
+        let rest = text.strip_prefix(kind)?.strip_prefix(' ')?;
+        Some((kind, rest.trim_start_matches(|c: char| c.is_ascii_digit())))
+    });
+    numbered.map_or(name, |(kind, rest)| store.name(&format!("{kind}{rest}")))
 }
 
 impl Way {
@@ -109,7 +100,6 @@ impl Way {
                     button.map(|of| &of.selector).hash(&mut digest);
                 }
                 Does::Post(_) => "a message".hash(&mut digest),
-                Does::Serve(of, _) => of.hash(&mut digest),
                 _ => unreachable!("nobody outside of the page does it"),
             }
         }
@@ -143,7 +133,6 @@ impl Act {
             self.does,
             Does::Click(_, None)
                 | Does::Fill(_, None)
-                | Does::Serve(..)
                 | Does::Call(_)
                 | Does::TakesUp
                 | Does::Drops
@@ -191,7 +180,7 @@ impl Act {
                 });
                 return all;
             }
-            Does::Serve(..) | Does::Call(_) | Does::TakesUp | Does::Drops => {
+            Does::Call(_) | Does::TakesUp | Does::Drops => {
                 unreachable!("a finding is made of what somebody can do")
             }
             Does::Any(_) => unreachable!("a path has the act that was done"),
@@ -277,11 +266,6 @@ impl Explorer<'_> {
                 self.has_posted = true;
                 true
             }
-            Does::Serve(of, number) => {
-                self.pages.makes(&mut self.world, *of, *number);
-                here.way.force();
-                true
-            }
             Does::Click(target, _) => {
                 self.has_clicked = true;
                 self.pages.click(&mut self.world, &target.place)
@@ -311,12 +295,10 @@ impl Explorer<'_> {
         }
         let at = self.moment(here);
         here.way.acting = match does {
-            Does::Post(_) | Does::Serve(..) | Does::Click(..) | Does::Fill(..)
-                if here.way.rounds == LOADED =>
-            {
+            Does::Post(_) | Does::Click(..) | Does::Fill(..) if here.way.rounds == LOADED => {
                 Acting::Stood
             }
-            Does::Post(_) | Does::Serve(..) | Does::Click(..) | Does::Fill(..) => Acting::Task,
+            Does::Post(_) | Does::Click(..) | Does::Fill(..) => Acting::Task,
             _ => Acting::Over,
         };
         here.way.acts.push(Act { at, does });
@@ -357,12 +339,6 @@ impl Explorer<'_> {
             let posts = acts.filter(|act| matches!(act.does, Does::Post(_)));
             let arm = self.queue.arm(To::Message(round));
             all.push((Does::Post(posts.count() as u32 + 1), arm));
-        }
-        for of in self.pages.serves(&mut self.world) {
-            let acts = here.way.acts.iter();
-            let served = acts.filter(|act| matches!(act.does, Does::Serve(..)));
-            let arm = self.queue.arm(To::Serve(of, round));
-            all.push((Does::Serve(of, served.count() as u32 + 1), arm));
         }
         // An arm that had no turn goes by its age: what a page asks a person to fill in is what they came for.
         for entries in self.pages.takes_entries(&mut self.world) {

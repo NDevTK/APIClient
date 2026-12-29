@@ -12,9 +12,7 @@ use crate::estimate::{self, To};
 use crate::given::{Given, GivenText};
 use crate::load_timing;
 use crate::member::{Built, attribute, does, next_type_error, steps, type_error, web};
-use crate::{
-    ambient, auxiliary, exception, frames, media, notification, platform, root, tasks, window,
-};
+use crate::{ambient, auxiliary, exception, frames, media, platform, root, tasks, window};
 use csp::sandbox::Flags;
 use renderer_heap::{List, Mem, Value};
 use renderer_idl::Home;
@@ -467,7 +465,6 @@ fn query(s: &mut Step<'_, '_>) -> Next {
     const READ: i32 = 1;
     const CONVERTED: i32 = 2;
     const ALONE: i32 = 3;
-    const STATED: i32 = 4;
     let store = s.interpreter.store;
     let given = s.given(0);
     let member = |name: &str| Key::Name(store.name(name));
@@ -495,7 +492,7 @@ fn query(s: &mut Step<'_, '_>) -> Next {
     if called.is_empty() {
         return next_type_error(s, state);
     }
-    if name == "push" && s.stage() != STATED {
+    if name == "push" {
         if s.stage() == CONVERTED {
             return s.get(given, member("userVisibleOnly"), ONLY, ALONE);
         }
@@ -505,20 +502,11 @@ fn query(s: &mut Step<'_, '_>) -> Next {
         }
     }
     let is_asked = name == "clipboard-read";
-    let word = |of: &str| Value::name(store.name(of).0);
-    let state = match &name[..] {
-        "push" | "notifications" if s.stage() != STATED => {
-            return notification::reads_state(s, ONLY, STATED);
-        }
-        // Notifications §3.4 has another word for a person who said nothing.
-        "push" | "notifications" => match renderer_js::need!(notification::is_open(s, ONLY)) {
-            true => word("prompt"),
-            false => s.at(ONLY),
-        },
-        _ if is_asked => word(clipboard_promise::state(s.interpreter, s.mem)),
-        _ => word(state),
+    let state = match is_asked {
+        true => clipboard_promise::state(s.interpreter, s.mem),
+        false => state,
     };
-    let state = [word(called), state];
+    let state = [*called, state].map(|word| Value::name(store.name(word).0));
     let state = List::default().extend(s.mem, state);
     let state = Row::value(Row::of(s.mem, state));
     let made = platform::make(s.interpreter, s.mem, Home::PermissionStatus, state);

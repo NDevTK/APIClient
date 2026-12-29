@@ -1,7 +1,6 @@
 //! What a script reads from outside of its page: who says what it holds, and which texts it can hold.
 
 pub use renderer_web::filling::{CHOSEN, TYPED};
-use renderer_web::{notification, push};
 
 /// Whether a cross-origin page sets it (docs/spec/attacker-sources.md).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -33,9 +32,6 @@ pub struct Source {
 
 const PATH: &str = "^(?:\\/(?:\\.{3,}|\\.*(?:[!$&-,\\-0-;=@A-\\[\\]_a-z~]|%(?:[013-9a-fA-F][\\da-fA-F]|2[\\da-dfA-DF]))\
 (?:[!$&-.0-;=@A-\\[\\]_a-z~]|%(?:[013-9a-fA-F][\\da-fA-F]|2[\\da-dfA-DF]))*)?)+$";
-
-/// A path behind the slash of a scope, but for one with a segment that begins with a dot.
-const BELOW: &str = "^(?:(?:[!$&-\\-0-;=@A-\\[\\]_a-z~]|%[\\da-fA-F]{2})(?:[!$&-;=@A-\\[\\]_a-z~]|%[\\da-fA-F]{2})*)?$";
 
 /// The origins that an attacker may have: a host whose name before the last dot begins as one that is theirs, so that it is no other's to
 /// register, whatever stands before and behind that.
@@ -82,18 +78,6 @@ pub fn replied_to(name: &str) -> Option<(u32, &str)> {
     Some((number.parse().ok()?, request))
 }
 
-/// The name of what a page or a service worker hears one after another, without its number: a message, a request that is made up, what a
-/// server pushes or a notification.
-pub fn unnumbered(name: &str) -> Option<String> {
-    ["message", "posted", "request", "pushed", "shown"]
-        .iter()
-        .find_map(|kind| {
-            let rest = name.strip_prefix(kind)?.strip_prefix(' ')?;
-            let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
-            Some(format!("{kind}{rest}"))
-        })
-}
-
 /// Whether a source of this name is an item of one of the areas of HTML §12.2 "The API", by its key.
 pub fn is_item(name: &str) -> bool {
     ["localStorage.", "sessionStorage."]
@@ -125,21 +109,6 @@ pub fn source(name: &str) -> Source {
             true => (Class::Attacker, Some(ORIGIN)),
             false => (Class::Attacker, None),
         },
-        // Service Workers §3.1.5 postMessage(): any data, of a document of the worker's own site, which no other site's page has it post.
-        name if name.starts_with("posted ") => (Class::Other, None),
-        // What a link below the scope of a worker says.
-        name if name.starts_with("request ") => match name.ends_with(" query") {
-            true => (Class::Address, Some("^(?:\\?[!$-&(-;=?-~]+)?$")),
-            false => (Class::Address, Some(BELOW)),
-        },
-        // Notifications §3.4 NotificationPermission. An answer is what the person says, or that they say nothing.
-        notification::PERMISSION | notification::ANSWER => {
-            (Class::Other, Some("^(?:default|granted|denied)$"))
-        }
-        push::HAS => (Class::Other, Some("^(?:true|false)$")),
-        // Push API §8.1: 65 bytes and 16, in the alphabet of RFC 4648 §5.
-        name if name == push::PARTS[1] => (Class::Other, Some("^B[\\w\\-]{86}$")),
-        name if name == push::PARTS[2] => (Class::Other, Some("^[\\w\\-]{22}$")),
         // HTML §8.9.1 Simple dialogs: whether a person says OK, and what they write is any text.
         name if name.starts_with("answer ") => (Class::Other, Some("^(?:true|false)$")),
         // The read says which texts pass the field's own validation.
