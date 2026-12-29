@@ -17,7 +17,7 @@ import { BACK, RELOAD, TOP, click, go, panel } from './window_places.mjs';
 
 const args = hostArguments('window_native.mjs', ['host'], ' [--pictures <dir>] [--log <file>]');
 const FIRST = `<!doctype html><title>first</title><script>
-if (new URLSearchParams(location.search).get('admin') === 'yes') fetch('/hidden?by=1');
+if (new URLSearchParams(location.search).get('admin') === 'yes') fetch('/hidden?by=1', { method: 'POST' });
 document.write('<p>' + decodeURIComponent(location.hash.slice(1)) + '</p>');
 </script>`;
 // An image of one pixel, a PNG, that the server has, and another one that stands in the page itself.
@@ -36,7 +36,7 @@ const PARTS = `<!doctype html><title>parts</title><body style="margin:0">${BANDS
 // Green and red halves of the window, which one that is narrow has blue, and each new width is told.
 const SIZED = `<!doctype html><title>sized</title><style>body { margin: 0 } div { width: 50%; height: 400px; background: #00c800; border-right: 50vw solid #c80000 }
 @media (max-width: 800px) { div { background: #0000c8 } }</style><body><div></div><script>
-addEventListener('resize', () => fetch('/width?' + innerWidth + matchMedia('(max-width: 800px)').matches));</script>`;
+addEventListener('resize', () => fetch('/width?' + innerWidth + matchMedia('(max-width: 800px)').matches, { method: 'POST' }));</script>`;
 const asked = [];
 const server = createServer((req, res) => {
   if (req.url === '/favicon.ico') { res.writeHead(404); return res.end(); }
@@ -73,7 +73,7 @@ const ACTS = [
   'key ArrowDown ArrowDown 40', 'key ArrowDown ArrowDown 40', 'key Enter Enter 13', 'wait 500', ...picture('detail'),
   ...SEND, 'wait 500', ...picture('form'), ...SEND, 'wait 4000', ...picture('asks'),
   // The window asks before it leaves, in its middle: this is the button that sends, whether the user agent takes one line there or two.
-  ...click(WIDTH / 2 + 271, 626), 'wait 1500', ...picture('sent'),
+  ...click(WIDTH / 2 + 271, 645), 'wait 1500', ...picture('sent'),
   // The panel's edge is taken to the left, F12 closes the panel and opens it again.
   `move ${PANEL.edge} 400`, 'press', 'move 400 400', 'release', 'wait 500', ...picture('wide'),
   'key F12 F12 123', 'wait 500', ...picture('closed'), 'key F12 F12 123', 'resize 700 500', 'wait 500', ...picture('small'),
@@ -116,11 +116,11 @@ const images = [25, 75].map((y) => pixel('top', 225, TOP + y)).join(', ');
 const width = join(dir, 'profile', 'Default', 'Panel Width');
 const kept = existsSync(width) ? readFileSync(width, 'utf8').trim().split('\n').pop() : 'none';
 rmSync(dir, { recursive: true, force: true });
-const visits = first.asked.filter((r) => !r.startsWith('GET /width'));
-const widths = first.asked.filter((r) => r.startsWith('GET /width')).map((r) => r.slice(11));
+const visits = first.asked.filter((r) => !r.startsWith('POST /width'));
+const widths = first.asked.filter((r) => r.startsWith('POST /width')).map((r) => r.slice(12));
 report([
   ['the first session ends with status 0', first.code === 0, `status ${first.code}`],
-  ['the server was asked what the acts lead to', JSON.stringify(visits) === JSON.stringify(['GET /', 'GET /second', 'GET /', 'GET /hidden?by=1', 'GET /tall', 'GET /pixel.png', 'GET /parts', 'GET /sized']), visits.join(', ')],
+  ['the server was asked what the acts lead to', JSON.stringify(visits) === JSON.stringify(['GET /', 'GET /second', 'GET /', 'POST /hidden?by=1', 'GET /tall', 'GET /pixel.png', 'GET /parts', 'GET /sized']), visits.join(', ')],
   ['the reload alone asks past the cache', JSON.stringify(first.caches.slice(0, 3)) === JSON.stringify(['', '', 'max-age=0']), JSON.stringify(first.caches)],
   ['the window shows the page, and the wheel scrolls it to its end', bands === [BANDS[0], BANDS[1], BANDS[2]].join(', '), bands],
   ['a link goes to a part of the page, and Back to where it was', parts === [BANDS[2], BANDS[0]].join(', '), parts],
