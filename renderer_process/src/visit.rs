@@ -135,7 +135,6 @@ impl<'a> Found<'a> {
             policies: &self.policies,
             permissions: &self.of.permissions,
             permits: permits(&self.of.permits),
-            endpoints: &self.of.endpoints,
             seed: Some(self.of.seed),
             secret: Some(self.of.secret),
             is_plain,

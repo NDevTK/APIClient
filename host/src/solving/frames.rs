@@ -405,7 +405,6 @@ impl Container<'_> {
             refresh: isomorphic(&get(&response.headers, "Refresh").unwrap_or_default()),
             policies,
             permissions,
-            endpoints: visit::endpoints(&response.headers),
             opener_policy,
             sent_on: Box::default(),
             // None in another renderer is, without a word of the page's for it.

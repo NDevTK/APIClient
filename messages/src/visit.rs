@@ -66,8 +66,6 @@ record! {
         pub policies: List<Policy, 1024>,
         /// The values of its header `Permissions-Policy`, or nothing.
         pub permissions: Text,
-        /// Those of its header `Reporting-Endpoints`, or nothing.
-        pub endpoints: Text,
         /// The parameter `charset` of its Content-Type, or empty.
         pub charset: Str<64>,
         /// Whether who opens the page has no hold on its window: no message is posted to it, and nobody gave it a name.
@@ -936,7 +934,6 @@ impl Opens {
             status: 0,
             policies: List::new(Vec::new())?,
             permissions: none(),
-            endpoints: none(),
             charset: Str::new("")?,
             apart: false,
             isolated: false,

@@ -27,7 +27,6 @@ names=(
   wire_partitioned
   wire_pieces
   wire_ports
-  wire_reports
   wire_scripts
   wire_shared_workers
   wire_timing
