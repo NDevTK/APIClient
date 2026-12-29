@@ -24,7 +24,6 @@ use crate::permissions_policy;
 use crate::picker;
 use crate::pointer;
 use crate::refresh;
-use crate::reporting;
 use crate::root::{self, Around};
 use crate::saving::Piece;
 use crate::security_policy;
@@ -67,8 +66,6 @@ pub struct Visit<'a> {
     pub permissions: &'a str,
     /// What the person allows the site of the page.
     pub permits: Permits,
-    /// The values of its header `Reporting-Endpoints`, or nothing.
-    pub endpoints: &'a str,
     pub browser: Browser<'a>,
     pub window: Window,
     /// When it opens, in milliseconds since 1970, or none for the interpreter's own time.
@@ -1104,7 +1101,6 @@ fn finds(
     let header = Some(visit.permissions).filter(|of| !of.is_empty());
     permissions_policy::begin(interpreter, mem, withheld, header);
     clipboard_promise::permits(interpreter, mem, visit.permits);
-    reporting::begin(interpreter, mem, visit.endpoints);
     refresh::plan(interpreter, mem, visit.refresh);
     let address = visit.sources.iter().find(|of| of.0 == "location.href");
     let address = address.map(|of| of.1);

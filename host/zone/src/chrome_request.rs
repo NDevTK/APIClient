@@ -138,43 +138,7 @@ pub struct Composed {
     pub priority_incremental: bool,
 }
 
-/// What Chrome sends reports as (Reporting API §3.5.2 "Attempt to deliver reports to endpoint"), which a browser makes no other request of.
-const REPORTS: &[u8] = b"application/reports+json";
-
-/// The list of a request of net::ReportingUploader, which the network stack makes and not Blink: no hints, no `Accept` and no Fetch Metadata.
-/// Measured, Chrome 159.0.8154.112 (testing/wire_reports_native.mjs); the priority is that of its source.
-fn compose_reports(own: &[(&str, &[u8])], cookie: Option<&[u8]>) -> Composed {
-    let agent = &followed_chromium::this_os().user_agent;
-    let behind = [
-        ("User-Agent", agent.as_bytes()),
-        ("Accept-Encoding", ACCEPT_ENCODING.as_bytes()),
-        ("Accept-Language", ACCEPT_LANGUAGE.as_bytes()),
-    ];
-    let cookie = cookie.map(|cookie| ("Cookie", cookie));
-    let all = own.iter().copied().chain(behind).chain(cookie);
-    let (priority, priority_incremental) = (RequestPriority::Idle, true);
-    Composed {
-        headers: all.map(|(n, v)| (n.into(), v.into())).collect(),
-        priority,
-        priority_incremental,
-    }
-}
-
 pub fn compose(c: &Composition<'_>) -> Composed {
-    if c.destination == Destination::Report
-        && let [(name, value)] = c.page_headers
-        && name.eq_ignore_ascii_case(b"content-type")
-        && value == REPORTS
-    {
-        let length = c.body_length.expect("a report has a body").to_string();
-        let origin = c.origin.expect("reports go by CORS");
-        let own: [(&str, &[u8]); 3] = [
-            ("Content-Length", length.as_bytes()),
-            ("Content-Type", REPORTS),
-            ("Origin", origin.as_bytes()),
-        ];
-        return compose_reports(&own, c.cookie);
-    }
     let id = followed_chromium::this_os();
     let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
     let mut put = |n: &str, v: &[u8]| out.push((n.as_bytes().to_vec(), v.to_vec()));
@@ -387,15 +351,6 @@ pub struct PreflightComposition<'a> {
 /// the two Access-Control-Request fields, `origin`, `user-agent`, Fetch Metadata, `referer`, `accept-encoding`,
 /// `accept-language`, with the actual request's priority; no client hints and no cookie.
 pub fn compose_preflight(c: &PreflightComposition<'_>) -> Composed {
-    if c.destination == Destination::Report {
-        let names = c.unsafe_names.join(b",".as_slice());
-        let own: [(&str, &[u8]); 3] = [
-            ("Origin", c.origin.as_bytes()),
-            ("Access-Control-Request-Method", c.method.as_bytes()),
-            ("Access-Control-Request-Headers", &names),
-        ];
-        return compose_reports(&own, None);
-    }
     let id = followed_chromium::this_os();
     let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
     let mut put = |n: &str, v: &[u8]| out.push((n.as_bytes().to_vec(), v.to_vec()));
