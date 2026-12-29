@@ -4,7 +4,6 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { crc32, deflateSync } from 'node:zlib';
 import { killsLate } from './host_session.mjs';
 
 export const BLUE = 0x1a73e8, FIELD = 0xedf1f7, CHECKED = 0xfef3d6;
@@ -50,32 +49,8 @@ export function panelWindow(program, address) {
     for (let y = top; y < bottom; y++) for (let x = left; x < right; x++) if (pixels[3 * (1400 * y + x)] < 200) return false;
     return true;
   }
-  /** What a red step has to show in a log: the panel as a PNG of few colours in base64, and what the host said last beside its records. */
-  async function shows() {
-    const pixels = await picture(), [left, top, width, height] = [762, 40, 622, 850], own = new Map(), rows = [];
-    for (let y = top; y < top + height; y++) {
-      const row = Buffer.alloc(width + 1);
-      for (let x = 0; x < width; x++) {
-        const at = 3 * (1400 * y + left + x), color = [0, 1, 2].map((i) => pixels[at + i] & 0xf8), key = color.join();
-        if (!own.has(key)) own.set(key, own.size);
-        row[x + 1] = own.get(key);
-      }
-      rows.push(row);
-    }
-    const chunk = (kind, of) => {
-      const body = Buffer.concat([Buffer.from(kind), of]), [length, sum] = [Buffer.alloc(4), Buffer.alloc(4)];
-      length.writeUInt32BE(of.length); sum.writeUInt32BE(crc32(body));
-      return Buffer.concat([length, body, sum]);
-    };
-    const head = Buffer.alloc(13);
-    head.writeUInt32BE(width, 0); head.writeUInt32BE(height, 4); head.set([8, 3], 8);
-    const colors = Buffer.from([...own.keys()].flatMap((key) => key.split(',').map((of) => of * 255 / 0xf8)));
-    const png = [Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', head), chunk('PLTE', colors), chunk('IDAT', deflateSync(Buffer.concat(rows), { level: 9 })), chunk('IEND', Buffer.alloc(0))];
-    const said = text.split('\n').filter((line) => line && !line.includes('@RECORD')).slice(-12).map((line) => `HOST ${line.slice(0, 400)}`);
-    return [...said, ...Buffer.concat(png).toString('base64').match(/.{1,980}/g).map((of) => `PNG ${of}`)].join('\n');
-  }
   return {
-    put, picture, places, isBare, shows,
+    put, picture, places, isBare,
     text: () => text,
     click: ([x, y]) => put(`move ${x} ${y}`, 'press', 'release'),
     first: (...of) => until(async () => (await places(...of))[0]),

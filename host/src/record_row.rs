@@ -462,24 +462,19 @@ pub fn endpoint(
         let (said, mark) = page_sent(&sent.iter().map(|(_, o)| *o).collect::<Vec<_>>());
         (said, Some(mark))
     };
-    let reach = row_parts::reach(&records.iter().map(|(_, a)| *a).collect::<Vec<_>>());
+    let mut requests: Vec<(&ObservedRequest, bool)> = Vec::new();
     for (key, o) in &sent {
         for (r, leaves) in o.requests.iter().zip(&leaves[key]) {
-            read.insert(as_read(
-                &RequestText::observed(&o.key.method, r),
-                leaves,
-                &[],
-            ));
+            let text = RequestText::observed(&o.key.method, r);
+            requests.push((r, read.insert(as_read(&text, leaves, &[]))));
         }
     }
     if read.len() > 1 {
-        said.push(format!("{} requests", read.len()));
+        said.push(counted(read.len() as u64, "form"));
     }
-    let (fields, others) = {
-        let records: Vec<&ApiRow> = records.iter().map(|(_, a)| *a).collect();
-        let sent: Vec<&ObservedRow> = sent.iter().map(|(_, o)| *o).collect();
-        row_parts::endpoint(g, &records, &sent)
-    };
+    let own: Vec<&ApiRow> = records.iter().map(|(_, a)| *a).collect();
+    let reach = row_parts::reach(&own);
+    let fields = row_parts::endpoint(g, &own, &requests);
     let keys = sent.iter().map(|(key, _)| key);
     let members: Vec<RowKey> = keys
         .chain(records.iter().map(|(key, _)| key))
@@ -491,9 +486,6 @@ pub fn endpoint(
     let mut values = values(&g.key.template, &requests);
     values.iter_mut().for_each(|of| of.settles(done));
     let fields = row_parts::with_values(fields, &values);
-    if others > 0 {
-        said.push(format!("other fields in {others} more"));
-    }
 
     let main = called(&best.view.main, g.key.operation.as_ref());
     let mut words: Vec<String> = rows.iter().map(|r| r.text.clone()).collect();
