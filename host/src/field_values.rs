@@ -14,6 +14,7 @@ use apiclient_view::unknown::{How, Read, Span, Stands, Why};
 use crate::plain_words;
 use crate::request_text::{RequestText, is_made, part_name};
 use crate::wire_body;
+use apiclient_zone::json_fields::is_unset;
 use url::Url;
 
 /// A step on the way to a field.
@@ -296,11 +297,11 @@ impl Made<'_> {
         /// A container around the node, and how many of each step there were in it.
         struct Around {
             depth: usize,
-            is_list: bool,
             counts: HashMap<Step, u32>,
         }
         let mut around: Vec<Around> = Vec::new();
-        let mut whole: Vec<(Step, u32, String)> = Vec::new();
+        // None for a node that is what its holder is.
+        let mut whole: Vec<Option<(Step, u32, String)>> = Vec::new();
         for (at, node) in of.nodes.iter().enumerate() {
             while around.last().is_some_and(|of| of.depth >= node.depth) {
                 around.pop();
@@ -308,31 +309,31 @@ impl Made<'_> {
             // The body itself has no step.
             whole.truncate(around.len().saturating_sub(1));
             if let Some(holder) = around.last_mut() {
-                let step = step(node, holder.is_list);
-                let count = holder.counts.entry(step.clone()).or_default();
-                let own = node.name.as_ref().map(|name| name.text.clone());
-                let own = own.or_else(|| wire_body::label(node));
-                whole.push((step, *count, own.unwrap_or_default()));
-                *count += 1;
+                whole.push(step(node).map(|step| {
+                    let count = holder.counts.entry(step.clone()).or_default();
+                    let nth = std::mem::replace(count, *count + 1);
+                    (step, nth, wire_body::label(node).unwrap_or_default())
+                }));
             }
             let place = || {
-                let names = whole.iter().map(|(.., name)| &name[..]);
-                let names: Vec<&str> = names.filter(|name| !name.is_empty()).collect();
+                let all = || whole.iter().flatten();
+                let name = wire_body::joined(all().map(|(.., name)| &name[..]));
                 Place {
                     way: Way {
                         part: "body",
-                        steps: whole.iter().map(|(step, ..)| step.clone()).collect(),
+                        steps: all().map(|(step, ..)| step.clone()).collect(),
                     },
-                    name: match names.is_empty() {
+                    name: match name.is_empty() {
                         true => "body".to_owned(),
-                        false => names.join("."),
+                        false => name,
                     },
                     at,
-                    nth: whole.iter().map(|(_, nth, _)| *nth).collect(),
+                    nth: all().map(|(_, nth, _)| *nth).collect(),
                 }
             };
             match &node.value {
                 NodeValue::Leaf(leaf) if leaf.kind == LeafKind::File => {}
+                _ if is_unset(node) => {}
                 NodeValue::Leaf(leaf) => {
                     all.push(self.leaf(place(), leaf.kind, &leaf.spans, &leaf.domain));
                     all.extend(leaf.others.iter().map(|text| self.earlier(place(), text)));
@@ -346,9 +347,8 @@ impl Made<'_> {
                         ..own_leaf(place(), known)
                     }));
                 }
-                container => around.push(Around {
+                _ => around.push(Around {
                     depth: node.depth,
-                    is_list: matches!(container, NodeValue::Array(_) | NodeValue::Frames(_)),
                     counts: HashMap::new(),
                 }),
             }
@@ -411,12 +411,14 @@ fn own_leaf(place: Place, known: Known) -> Leaf {
     }
 }
 
-fn step(node: &Node, is_item: bool) -> Step {
-    match (&node.name, node.wire) {
-        (Some(name), _) => Step::Name(name.text.clone()),
-        (None, Some(Wire::Field { number, .. })) if !is_item => Step::Number(number),
+/// The same as `apiclient_zone::json_fields::step`.
+fn step(node: &Node) -> Option<Step> {
+    Some(match (node.wire, &node.name) {
+        (Some(Wire::Within), _) => return None,
+        (Some(Wire::Field { number, .. } | Wire::Place { number }), _) => Step::Number(number),
+        (_, Some(name)) => Step::Name(name.text.clone()),
         _ => Step::Item,
-    }
+    })
 }
 
 impl Leaves {
@@ -984,8 +986,8 @@ mod tests {
         assert_eq!(
             said(&rows),
             [
-                "1: for example 7 Computed, 8 Computed; 8 with 2=1",
-                "2: for example 1 Computed, 3 Computed; 3 with 1=7",
+                "field 1: for example 7 Computed, 8 Computed; 8 with field 2=1",
+                "field 2: for example 1 Computed, 3 Computed; 3 with field 1=7",
             ]
         );
     }

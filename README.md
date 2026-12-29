@@ -8,7 +8,7 @@ own copy of the page that can be paused and resumed. One run gives two views:
 
 - **The app's API**, including endpoints the page never called, with example keys and values and the input that reaches
   each one. A single-page app ships the same code to everyone, so this shows much of the logged-in API while logged out.
-- **Security findings**: cross-site scripting and requests an attacker can redirect, each proven by running the attack
+- **Security findings**: cross-site scripting, and requests that bring an attacker's server what only the page has, each proven by running the attack
   the engine built.
 
 ![The window: the sign-in page of a Directus without an account on the left, and on the right the requests of its code that have to do with "auth", with their fields](docs/screenshots/solver-panel-surface.png)
@@ -32,12 +32,12 @@ WebP, AVIF, JPEG XL, BMP, ICO and SVG, the first picture of an animation alone.
 | Tab | What it lists |
 |---|---|
 | Findings | Attacks the solver ran in this browser and saw work. An empty list never means that a page is safe. |
-| API | The requests of the page's code, grouped by endpoint, with those it has not sent on this visit, and the pages it leads to. **attacker** leaves only what an attacker chooses a part of. |
+| API | The requests of the page's code, grouped by endpoint, with those it has not sent on this visit, and the pages it leads to. One that the page does not send by itself and that an attacker's link or message has it send is marked "Attacker reachable", with what does it, and stands first: that is information, and no finding. **Attacker’s only** leaves those. |
 | Not sent | The requests that were worked out and not sent, by origin and reason. **Grant…** allows more at that origin, after a confirmation the host draws itself. |
 | Gaps | The unbuilt engine features this page ran into. Results after one may be incomplete. |
 
 A record opens to its details: what the request needs, such as a key, cookies or its origin, each field with a value to use and
-where that comes from, what an attacker can choose, and the questions of the page that lead there. A value that nobody has is
+where that comes from, whether the page sends it by itself or an attacker has it do so, through what and by which steps, and the questions of the page that lead there. A value that nobody has is
 marked as made up. A request can be copied as an address, `curl`, `fetch()` or HTTP. **Send…** opens it as a form with a field for
 each value. Where the page signs a request or puts a token or the time in it, **Compose** has the page's own code make it again with
 what you changed. What you send goes out as the page would send it, after the window has shown it to you where it takes your cookies or

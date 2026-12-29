@@ -548,6 +548,23 @@ impl Explorer<'_> {
     /// `None` where a text of the path is none that an attacker sets, or nothing was set at all.
     pub(crate) fn finding(&self, path: &Unforced<'_>, sink: Sink) -> Option<Finding> {
         let of = path.attack().filter(|of| !of.is_empty())?;
+        let (set, steps) = self.brought_about(path, &of);
+        Some(Finding {
+            sink,
+            request: None,
+            sandbox: self.pages.sandbox(&self.world),
+            not_asked: of.iter().any(|of| of.class == Class::Address),
+            set,
+            steps,
+        })
+    }
+
+    /// The texts that an attacker sets these sources to, each by its source's name, and all that is done for the path.
+    pub(crate) fn brought_about(
+        &self,
+        path: &Unforced<'_>,
+        of: &[&Source],
+    ) -> (Vec<(String, String)>, Vec<step::Step>) {
         let named = |of: &&Source| (self.store.text(of.name).to_string(), of.held.to_string());
         let set: Vec<(String, String)> = of.iter().map(named).collect();
         let held = |name: &str| {
@@ -562,14 +579,7 @@ impl Explorer<'_> {
             referrer: held("document.referrer"),
         });
         steps.extend(path.acts(self.store));
-        Some(Finding {
-            sink,
-            request: None,
-            sandbox: self.pages.sandbox(&self.world),
-            not_asked: of.iter().any(|of| of.class == Class::Address),
-            set,
-            steps,
-        })
+        (set, steps)
     }
 
     /// The path has a script ask the attacker's server for something.
