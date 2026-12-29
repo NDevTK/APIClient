@@ -12,6 +12,8 @@ type Key = Bytes<{ Request::BODY }>;
 /// How many a store, or one commit, may have: no page of ours comes near it.
 const ENTRIES: usize = 1 << 24;
 const STORES: usize = 1 << 16;
+/// How many databases a storage key may have.
+pub const DATABASES: usize = 1 << 16;
 
 choice! {
     /// §2.5 Key path.
@@ -133,7 +135,7 @@ record! {
 
 record! {
     pub struct Names {
-        pub all: List<Named, STORES>,
+        pub all: List<Named, DATABASES>,
     }
 }
 
@@ -147,7 +149,7 @@ choice! {
         Turn { turn: u32, found: Option<Commit>, } = 3,
         /// Whether no other page has a connection open.
         Told { is_alone: bool, } = 4,
-        Lists { all: List<Listed, STORES>, } = 5,
+        Lists { all: List<Listed, DATABASES>, } = 5,
         /// It is more than the site may keep.
         TooMuch = 6,
     }

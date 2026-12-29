@@ -163,7 +163,9 @@ fn serves(script: &str, far: &str) -> Vec<Act> {
 /// What a page may not do to its databases: at a turn that is not its own, of a transaction that has no stores, and of stores that are not there.
 fn does_to_databases() -> Vec<Act> {
     use databases::{Commit, Does, Entry, Store};
-    let name = || Bytes::new(*b"d").expect("short");
+    fn name<const N: usize>() -> Bytes<N> {
+        Bytes::new(*b"d").expect("short")
+    }
     let entry = || Entry {
         key: Bytes::new(*b"?").expect("short"),
         beside: List::new(Vec::new()).expect("none"),

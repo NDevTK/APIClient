@@ -230,6 +230,10 @@ pub fn proceed(s: &mut Step<'_, '_>) -> Next {
                 let object = next.object;
                 return fire_versions(s, object, "versionchange", versions, EVENT, (GOT, TELLS));
             }
+            // The databases ended meanwhile, and it waits for its turn anew.
+            if s.mem.get(r).phase != phase::TURN {
+                return s.to(0);
+            }
             if is_shared {
                 s.mem.edit(r).phase = phase::TELLS;
                 let versions = [old, if is_open { wanted } else { 0 }];
@@ -415,6 +419,7 @@ pub fn force_close(s: &mut Step<'_, '_>) -> Next {
             return s.run(abort, [live, Value::NULL], GOT, 0);
         }
         keeping::empties(s.mem, database);
+        comes_anew(s.interpreter, s.mem, database);
         let all: Vec<Value> = s.mem.get(database).connections.iter(s.mem).collect();
         let all = List::default().extend(s.mem, all);
         let all = Row::value(Row::of(s.mem, all));
@@ -433,6 +438,19 @@ pub fn force_close(s: &mut Step<'_, '_>) -> Next {
     close(s.interpreter, s.mem, r);
     let object = s.mem.get(r).object;
     fire(s, object, "close", 0, EVENT, (GOT, 1))
+}
+
+/// The turn of the first request went with the databases, so one that did not come to its upgrade waits for another.
+fn comes_anew(interpreter: &mut Interpreter<'_>, mem: &mut Mem, database: Ref<Database>) {
+    use phase::{TELLS, TOLD, TURN, WAITS};
+    let first = mem.get(database).queue.get(mem, 0);
+    let first = first.map(of_value::<Request>);
+    let first = first.filter(|r| [TURN, TELLS, TOLD, WAITS].contains(&mem.get(*r).phase));
+    if let Some(first) = first {
+        mem.edit(first).phase = phase::NEW;
+        keeping::leaves(interpreter, mem, database);
+        queue(interpreter, mem, database);
+    }
 }
 
 /// The document or the worker of this realm is no more: §5.2 for its connections, and nobody waits for its requests.

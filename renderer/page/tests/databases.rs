@@ -257,3 +257,31 @@ fn a_page_that_nobody_keeps_anything_for_has_it_itself() {
     assert_eq!(printed, ["complete", "a d"]);
     assert_eq!(names(&does), ["Comes", "Lists"]);
 }
+
+/// All ends while the page waits at its turn for the connection of another: the turn is over, and at its next one there is nothing.
+#[test]
+fn a_request_that_has_its_turn_as_all_ends_waits_for_another() {
+    let first = made();
+    let script = "const db = await opens(7, (db) => { print(db.objectStoreNames.length); db.createObjectStore('n'); }); print(db.version, db.objectStoreNames.length);";
+    let mut alone = alone(&first);
+    let mut is_over = false;
+    let (does, printed) = run(script, |does| match does {
+        Does::Tells { .. } if !is_over => (Done::Told { is_alone: false }, Vec::new()),
+        Does::Waits { .. } => {
+            is_over = true;
+            (Done::Told { is_alone: false }, vec![Change::Ends])
+        }
+        does => alone(does),
+    });
+    assert_eq!(printed, ["blocked", "0", "7 1"]);
+    let names = names(&does);
+    let turn = ["Comes", "Tells"];
+    let wanted = [
+        &turn[..],
+        &["Waits", "Leaves"],
+        &turn,
+        &["Commits", "Leaves"],
+    ]
+    .concat();
+    assert_eq!(names, wanted);
+}

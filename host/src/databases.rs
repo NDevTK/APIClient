@@ -29,6 +29,8 @@ pub struct Commits<P, O> {
     /// As `Does::Commits` has it.
     pub number: u32,
     pub commit: Commit,
+    /// `Databases::ended` as it began.
+    ended: u32,
 }
 
 /// What came of that.
@@ -71,6 +73,8 @@ struct Database<P, O> {
     /// The requests to open or to delete it, of which the first has the turn of this number, or 0 while its page was not told yet.
     queue: VecDeque<Comes<P, O>>,
     turn: u32,
+    /// Whether the disk is to say for that turn what the database has.
+    is_read: bool,
     /// The pages that did not say yet that their connections heard of the version that is wanted.
     told: BTreeSet<P>,
     /// Who waits for that, or, where it is true, for the end of all connections of others.
@@ -83,6 +87,8 @@ pub struct Databases<P, O> {
     all: BTreeMap<Units, Database<P, O>>,
     /// The number of the last turn.
     last: u32,
+    /// How often all of them ended.
+    ended: u32,
 }
 
 impl<P, O> Default for Databases<P, O> {
@@ -90,6 +96,7 @@ impl<P, O> Default for Databases<P, O> {
         Databases {
             all: BTreeMap::new(),
             last: 0,
+            ended: 0,
         }
     }
 }
@@ -103,6 +110,7 @@ impl<P: Copy + Ord, O> Database<P, O> {
             known: BTreeSet::new(),
             queue: VecDeque::new(),
             turn: 0,
+            is_read: false,
             told: BTreeSet::new(),
             waits: None,
             locks: Vec::new(),
@@ -147,6 +155,7 @@ impl<P: Copy + Ord, O> Database<P, O> {
         {
             *last += 1;
             self.turn = *last;
+            self.is_read = first.reads;
             let owed = first.owed.take().expect("its turn did not come yet");
             acts.push(match first.reads {
                 true => Act::Reads(owed, name.clone(), self.turn),
@@ -176,7 +185,7 @@ impl<P: Copy + Ord, O> Database<P, O> {
         let done = Done::Told { is_alone: false };
         acts.extend(waits.map(|owed| Act::Answers(owed, done)));
         self.queue.pop_front();
-        self.turn = 0;
+        (self.turn, self.is_read) = (0, false);
         self.told.clear();
     }
 
@@ -293,13 +302,15 @@ impl<P: Copy + Ord, O> Databases<P, O> {
                 stores,
                 writes,
                 ..
-            } => of.locks.push(Lock {
+            } if of.holders.contains(&page) => of.locks.push(Lock {
                 page,
                 number,
                 stores: stores.iter().copied().collect(),
                 writes,
                 owed: Some(owed),
             }),
+            // All ended, of which the page is to hear yet: it may go on, and nothing is kept of it.
+            Does::Locks { .. } => acts.push(Act::Answers(owed, Done::Did)),
             Does::Commits { number, commit, .. } => {
                 acts.push(match of.may_keep(page, number, &commit) {
                     true => Act::Keeps(Commits {
@@ -308,6 +319,7 @@ impl<P: Copy + Ord, O> Databases<P, O> {
                         name: name.clone(),
                         number,
                         commit,
+                        ended: self.ended,
                     }),
                     // The database went meanwhile, of which the page is to hear yet.
                     false => Act::Answers(owed, Done::Did),
@@ -341,9 +353,14 @@ impl<P: Copy + Ord, O> Databases<P, O> {
     ) -> Acts<P, O> {
         let mut acts = Vec::new();
         let of = self.all.get_mut(name);
-        let of = of.filter(|of| of.is_at(page, turn));
+        let of = of.filter(|of| of.is_at(page, of.turn));
         match (of, found) {
+            // It ended meanwhile, and what was read is what there was before.
+            (Some(of), _) if of.is_read && of.turn != turn => {
+                acts.push(Act::Reads(owed, name.clone(), of.turn));
+            }
             (Some(of), Some(found)) => {
+                of.is_read = false;
                 of.known.insert(page);
                 let found = Some(found);
                 acts.push(Act::Answers(owed, Done::Turn { turn, found }));
@@ -367,9 +384,12 @@ impl<P: Copy + Ord, O> Databases<P, O> {
             name,
             number,
             commit,
+            ended,
         } = of;
         let mut acts = Vec::new();
-        let Some(of) = self.all.get_mut(&name) else {
+        // What ended meanwhile is no change to those that begin.
+        let of = self.all.get_mut(&name).filter(|_| ended == self.ended);
+        let Some(of) = of else {
             acts.push(Act::Answers(owed, Done::Did));
             return acts;
         };
@@ -406,9 +426,11 @@ impl<P: Copy + Ord, O> Databases<P, O> {
         acts
     }
 
-    /// All of them are gone from the disk, and the pages close their connections as they hear of it.
+    /// All of them are gone from the disk, and the pages close their connections as they hear of it. What a page says before it does comes to
+    /// nothing: it has no turn, no connection and no lock from here on.
     pub fn ends(&mut self) -> Acts<P, O> {
         let mut acts = Vec::new();
+        self.ended += 1;
         for page in self.pages() {
             acts.push(Act::Tells(page, Change::Ends));
         }
@@ -417,6 +439,15 @@ impl<P: Copy + Ord, O> Databases<P, O> {
             of.told.clear();
             for of in of.locks.drain(..) {
                 acts.extend(of.owed.map(|owed| Act::Answers(owed, Done::Did)));
+            }
+            match of.is_read {
+                // The page did not hear of its turn yet, and has it with what the disk has now.
+                true => {
+                    self.last += 1;
+                    of.turn = self.last;
+                }
+                false if of.turn != 0 => of.ends_turn(&mut acts),
+                false => {}
             }
             of.goes_on(name, &mut self.last, &mut acts);
         }
@@ -658,5 +689,63 @@ mod tests {
             commit: commit(1, &[1]),
         };
         assert_eq!(all.does(1, commits, 3), [Act::Answers(3, Done::Did)]);
+    }
+
+    fn commits(version: u64, number: u32, stores: &[u32]) -> Does {
+        Does::Commits {
+            name: name(),
+            number,
+            commit: commit(version, stores),
+        }
+    }
+
+    /// The page that upgrades did not hear of it yet as it says what it made.
+    #[test]
+    fn nothing_is_kept_of_an_upgrade_that_was_there_at_the_end_of_all() {
+        let mut all = All::default();
+        comes(&mut all, 1, 1);
+        assert_eq!(comes(&mut all, 2, 2), 0);
+        // The next has the turn, for which the disk is asked behind what it lost.
+        let acts = all.ends();
+        assert!(matches!(
+            &acts[..],
+            [Act::Tells(1, _), Act::Tells(2, _), Act::Reads(2, ..)]
+        ));
+        let nothing = [Act::Answers(3, Done::Did)];
+        assert_eq!(all.does(1, commits(2, 0, &[1]), 3), nothing);
+        assert_eq!(leaves(&mut all, 1, 1, true), [Act::Answers(90, Done::Did)]);
+        // It has no connection either, so no lock and nothing to change by one.
+        assert!(locks(&mut all, 1, 1, &[1], true));
+        assert_eq!(all.does(1, commits(2, 1, &[1]), 3), nothing);
+    }
+
+    #[test]
+    fn what_was_read_or_kept_before_the_end_of_all_is_not_told_behind_it() {
+        let mut all = two();
+        assert!(locks(&mut all, 1, 1, &[1], true));
+        let Ok([Act::Keeps(kept)]) = <[_; 1]>::try_from(all.does(1, commits(1, 1, &[1]), 3)) else {
+            panic!("it has the lock");
+        };
+        let does = Does::Comes {
+            name: name(),
+            reads: true,
+        };
+        let [Act::Reads(4, _, turn)] = all.does(3, does, 4)[..] else {
+            panic!("its turn comes");
+        };
+        all.ends();
+        assert_eq!(
+            all.was_kept(kept, Came::IsKept),
+            [Act::Answers(3, Done::Did)]
+        );
+        let old = Some(commit(1, &[1]));
+        let [Act::Reads(4, _, again)] = all.was_read((3, 4), (&name(), turn), old)[..] else {
+            panic!("the disk is asked again");
+        };
+        let acts = all.was_read((3, 4), (&name(), again), Some(commit(0, &[])));
+        let found = Some(commit(0, &[]));
+        let done = Done::Turn { turn: again, found };
+        assert_eq!(acts, [Act::Answers(4, done)]);
+        assert!(all.does(3, commits(1, 0, &[1]), 5).len() == 1);
     }
 }

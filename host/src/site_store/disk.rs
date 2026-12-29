@@ -435,7 +435,9 @@ impl Disk {
         if self.known(key).is_none() && !self.adds(key)? {
             return Ok(Came::Apart);
         }
-        let (more, is_deleted) = (site_databases::weighs(commit), commit.version == 0);
+        let is_deleted = commit.version == 0;
+        let (_, site) = self.known(key).expect("it is there now");
+        let more = site.databases.weighs(name, commit);
         // What it takes away is still there beside it.
         if !is_deleted && !self.has_room(key, more)? {
             return Ok(Came::TooMuch);
@@ -1084,6 +1086,32 @@ mod tests {
             disk.keeps_database("https://b.test", &name, &of),
             Came::IsKept
         );
+    }
+
+    /// So does the file of the names, which is written whole and so has an end of its own.
+    #[test]
+    fn the_names_of_databases_count_and_are_no_more_than_some() {
+        let dir = Dir::new("databases-names");
+        let mut disk = dir.disk();
+        let of = commit(1, true, 1, b"one");
+        let mut kept = 0;
+        for at in 0..20 {
+            let mut name = vec![at; 1 << 20];
+            name[0] = 1;
+            let name = Bytes::new(name).unwrap();
+            match disk.keeps_database(KEY, &name, &of) {
+                Came::IsKept => kept += 1,
+                came => assert_eq!(came, Came::TooMuch),
+            }
+        }
+        assert_eq!((kept, disk.lists_databases(KEY).len()), (15, 15));
+        assert!(disk.sites[KEY].bytes > 15 << 20);
+        let another = Bytes::new(&b"a"[..]).unwrap();
+        assert_eq!(disk.keeps_database(KEY, &another, &of), Came::IsKept);
+        disk.settles();
+        let mut disk = dir.disk();
+        assert_eq!(disk.lists_databases(KEY).len(), 16);
+        assert!(disk.sites[KEY].bytes > 15 << 20);
     }
 
     #[test]

@@ -6,7 +6,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use apiclient_messages::databases::{
-    Beside, Commit, Entry, Head, Listed, Named, Names, Store, Units,
+    Beside, Commit, DATABASES, Entry, Head, Listed, Named, Names, Store, Units,
 };
 use apiclient_messages::{Bytes, List, Request};
 use apiclient_sandbox::platform::replaces;
@@ -20,6 +20,9 @@ const SPARE: u64 = 64 * 1024;
 /// How long a log is at least before it is looked at for that.
 const ROOM: u64 = 1 << 20;
 
+/// How long `Databases` may be, whatever its site may keep: it is written whole as a version changes.
+const LARGEST_NAMES: u64 = 16 << 20;
+
 /// How much one database may keep, whatever its site may: a page that opens it has all of it in its memory, and so has this as it reads it.
 const LARGEST: u64 = 512 << 20;
 
@@ -28,7 +31,7 @@ struct One {
     /// The length of its log, and how long that may be before it is written anew.
     bytes: u64,
     most: u64,
-    /// Where the next commit goes, once the log was read.
+    /// Where the next commit goes, once the log was read, or while nothing went wrong as it was written.
     place: Option<Option<Place>>,
 }
 
@@ -48,6 +51,8 @@ impl Files<'_> {
 #[derive(Default)]
 pub struct Databases {
     all: Vec<One>,
+    /// The length of `Databases`.
+    names: u64,
 }
 
 /// What a database has, as its commits leave it.
@@ -136,8 +141,9 @@ impl State {
 impl Databases {
     /// Those that stand there. A log that `Databases` does not name is of one that never came to be, and goes.
     pub fn read(files: &Files<'_>) -> Databases {
-        let names = apiclient_seal::read(&files.dir.join(NAMES), MOST).ok();
-        let names = names.and_then(|bytes| opened(files.key, &files.name(NAMES), &bytes));
+        let sealed = apiclient_seal::read(&files.dir.join(NAMES), MOST).unwrap_or_default();
+        let names = Some(&sealed).filter(|bytes| !bytes.is_empty());
+        let names = names.and_then(|bytes| opened(files.key, &files.name(NAMES), bytes));
         let names: Option<Names> = names.and_then(|text| value_of(&text));
         let mut all: Vec<One> = Vec::new();
         for of in names.iter().flat_map(|names| names.all.iter()) {
@@ -159,17 +165,38 @@ impl Databases {
                 let _ = std::fs::remove_file(of.path());
             }
         }
-        Databases { all }
+        Databases {
+            all,
+            names: sealed.len() as u64,
+        }
     }
 
     pub fn bytes(&self) -> u64 {
-        self.all.iter().map(|of| of.bytes).sum()
+        self.all.iter().map(|of| of.bytes).sum::<u64>() + self.names
     }
 
-    /// Whether so much more is too much for this one.
+    /// How many bytes more this commit takes, with the name of a database that is new.
+    pub fn weighs(&self, name: &Units, commit: &Commit) -> u64 {
+        text_of(commit).len() as u64 + self.adds(name)
+    }
+
+    fn adds(&self, name: &Units) -> u64 {
+        let of = Named {
+            name: name.clone(),
+            number: 0,
+            version: 0,
+        };
+        let is_new = self.at(name).is_none();
+        if is_new { text_of(&of).len() as u64 } else { 0 }
+    }
+
+    /// Whether so much more is too much for this one, or its name for those of all.
     pub fn is_full(&self, name: &Units, more: u64) -> bool {
-        let bytes = self.at(name).map_or(0, |at| self.all[at].bytes);
+        let at = self.at(name);
+        let bytes = at.map_or(0, |at| self.all[at].bytes);
         bytes.saturating_add(more) > LARGEST
+            || at.is_none() && self.all.len() >= DATABASES
+            || self.names + self.adds(name) > LARGEST_NAMES
     }
 
     pub fn lists(&self) -> Vec<Listed> {
@@ -231,14 +258,19 @@ impl Databases {
         Ok(whole)
     }
 
-    /// Behind this the commit is on the disk. The page had the database before (`found`), but where another took its place meanwhile.
+    /// Behind this the commit is in its file, so the next session has it whatever becomes of the browser.
+    ///
+    /// Residual. Not covered: §2.7 Transactions, a `durability` of "strict", for which Chrome has the system write the file out before
+    /// `complete`; a page is told "strict" and gets what "relaxed" is. The next diff builds: the transaction's durability in
+    /// `Does::Commits`, and `sync_data` for it on a thread that no other site waits for. Absence shows as: the last commits of such a page
+    /// are gone after the power went.
     pub fn keeps(
         &mut self,
         files: &Files<'_>,
         name: &Units,
         commit: &Commit,
     ) -> std::io::Result<()> {
-        let at = self.at(name);
+        let mut at = self.at(name);
         if commit.version == 0 {
             if let Some(at) = at {
                 let one = self.all.remove(at);
@@ -247,13 +279,13 @@ impl Databases {
             }
             return Ok(());
         }
+        if at.is_some_and(|at| self.all[at].place.is_none()) {
+            self.found(files, name)?;
+            // It is none any more where its file says nothing.
+            at = self.at(name);
+        }
         let at = match at {
-            Some(at) => {
-                if self.all[at].place.is_none() {
-                    self.found(files, name)?;
-                }
-                at
-            }
+            Some(at) => at,
             None => {
                 let is_free = |number: &u32| !self.all.iter().any(|of| of.of.number == *number);
                 self.all.push(One {
@@ -272,7 +304,7 @@ impl Databases {
         let one = &mut self.all[at];
         let file = log(one.of.number);
         let mut record = Vec::new();
-        let mut place = one.place.clone().expect("the log was read");
+        let mut place = one.place.take().expect("the log was read");
         let sealed = files.name(&file);
         puts(
             &mut record,
@@ -282,12 +314,18 @@ impl Databases {
             &text_of(commit),
         );
         let mut log = std::fs::OpenOptions::new();
-        let mut log = log.create(true).append(true).open(files.dir.join(&file))?;
-        if one.bytes == 0 {
-            // One that a crash left may have stood here.
-            log.set_len(0)?;
+        let log = match one.bytes {
+            // One that a crash left may stand here.
+            0 => log.create(true).write(true).truncate(true),
+            _ => log.append(true),
+        };
+        let file = log.open(files.dir.join(&file));
+        if let Err(why) = file.and_then(|mut file| file.write_all(&record)) {
+            if one.of.version == 0 {
+                self.all.remove(at);
+            }
+            return Err(why);
         }
-        log.write_all(&record)?;
         one.place = Some(place);
         one.bytes += record.len() as u64;
         let is_long = one.bytes > one.most;
@@ -300,7 +338,7 @@ impl Databases {
         Ok(())
     }
 
-    fn names(&self, files: &Files<'_>) -> std::io::Result<()> {
+    fn names(&mut self, files: &Files<'_>) -> std::io::Result<()> {
         let all = self.all.iter().map(|of| of.of.clone()).collect();
         let Some(all) = List::new(all) else {
             return Err(std::io::Error::other("too many databases"));
@@ -308,7 +346,9 @@ impl Databases {
         let text = text_of(&Names { all });
         let sealed = whole(files.key, &files.name(NAMES), &text);
         let to: PathBuf = files.dir.join(NAMES);
-        replaces(&to, &sealed)
+        replaces(&to, &sealed)?;
+        self.names = sealed.len() as u64;
+        Ok(())
     }
 }
 
@@ -319,9 +359,4 @@ fn log(number: u32) -> String {
 /// What a database has that is not there.
 pub fn nothing() -> Commit {
     State::default().whole().expect("it is short")
-}
-
-/// How many bytes more a commit takes.
-pub fn weighs(commit: &Commit) -> u64 {
-    text_of(commit).len() as u64
 }

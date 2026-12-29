@@ -3912,14 +3912,16 @@ impl Session {
                 }
                 self.zone.strict.forgets(host);
                 self.local.removes(is_its.clone());
-                self.sites.removes(is_its);
+                self.sites.removes(is_its.clone());
             }
         }
+        self.databases_end(&is_its);
         self.site_data = None;
         self.listing = Some(self.sites.lists());
     }
 
-    /// The pages of the storage keys of which this is true find nothing any more in what they have of the stores, and their service workers end.
+    /// The pages of the storage keys of which this is true find nothing any more in what they have of the stores, and their service workers end. Behind it the
+    /// disk loses what it has, and then the databases end: whoever waits for its turn is to find nothing there.
     fn loses_stores(&mut self, is_its: &dyn Fn(&str) -> bool) {
         for tab in self.tabs.all().map(|(id, _)| id).collect::<Vec<_>>() {
             self.tabs[tab].session.removes(is_its);
@@ -3940,7 +3942,6 @@ impl Session {
                 Session::storage_key(document, site).is_some_and(|key| is_its(&key))
             });
         }
-        self.databases_end(is_its);
         self.serving.clears(is_its);
         // The pages hear of it before a reply that has them look.
         self.acts_of_workers();
@@ -3952,7 +3953,8 @@ impl Session {
             let is_its = move |key: &str| key == own;
             self.loses_stores(&is_its);
             self.local.removes(is_its.clone());
-            self.sites.removes(is_its);
+            self.sites.removes(is_its.clone());
+            self.databases_end(&is_its);
         }
     }
 
