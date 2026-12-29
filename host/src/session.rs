@@ -3669,11 +3669,14 @@ impl Session {
         };
         let is_over = |at: BrowserId| {
             let view = self.views.get(&at).filter(|view| !view.is_popup)?;
-            let own = view.display?.inner;
+            let Display {
+                inner: own, frame, ..
+            } = view.display?;
             let is_on = (0.0..own.width).contains(&(x - own.x))
                 && (0.0..f64::from(toolbar::STRIP_HEIGHT)).contains(&(y - own.y));
             let count = self.tabs.strip(at).ids().count() + 1;
-            is_on.then(|| (at, toolbar::tab_at(own.width as u32, 1.0, x - own.x, count)))
+            let width = (own.width as u32).saturating_sub(toolbar::buttons(frame, 1.0));
+            is_on.then(|| (at, toolbar::tab_at(width, 1.0, x - own.x, count)))
         };
         let all = self.tabs.ids().into_iter().rev();
         let to = all.filter(|at| *at != from).find_map(is_over);
