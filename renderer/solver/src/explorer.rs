@@ -37,7 +37,7 @@ use renderer_js::object::Row;
 use renderer_js::spot::is_of_code;
 use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{Holds, Question};
-use renderer_js::{interpret, machine, pattern, text};
+use renderer_js::{Reading, interpret, machine, pattern, text};
 use renderer_page::source::{Class, STATUS, TYPED, replied_to, source as source_of};
 use renderer_page::{Faces, Noted, Offers, Pages, ReadsImage, Rest, Says, Visit};
 use renderer_regexp::{Match, Outcome, Program};
@@ -78,7 +78,12 @@ struct Begun {
     ticks: bool,
     /// Where it was asked something.
     asked: HashSet<Vec<(u32, u32)>>,
+    /// The text that it evaluates next, as far as that is read.
+    reading: Option<Reading>,
 }
+
+/// The work of a piece of a text that is read between two looks at what else there is to do. The path paid for the text as it asked.
+const READS: u32 = 8_192;
 
 impl Waiting {
     /// A path that goes on from where it stands, and seeks the other answers of what it is asked from now on.
@@ -1539,6 +1544,7 @@ impl<'s> Explorer<'s> {
             brings: here.brings,
             ticks: here.ticks,
             asked,
+            reading: None,
             path: Some(Self::parted(root, here, work)),
         };
     }
@@ -1635,9 +1641,13 @@ impl<'s> Explorer<'s> {
         } = *waiting;
         let mut here = self.stand(stand, from, others, aim);
         here.rank = rank;
-        self.leaves_station(&mut here);
-        self.is_way_back = here.is_made_again();
         let mut asked = std::mem::take(&mut self.begun.asked);
+        let mut reading = self.begun.reading.take();
+        // A world that waits for a text to be read is none to begin at, as the reading is not in it.
+        if reading.is_none() {
+            self.leaves_station(&mut here);
+        }
+        self.is_way_back = here.is_made_again();
         self.pages.interpreter.printed = std::mem::take(&mut here.way.printed);
         #[cfg(debug_assertions)]
         if self.forgets && !self.begun.is_on {
@@ -1677,6 +1687,24 @@ impl<'s> Explorer<'s> {
             let of_picture = work.charged() - before;
             counted += of_picture;
             self.painted += of_picture;
+            if painted.is_ready()
+                && let Some(mut text) = reading.take()
+            {
+                let piece = &mut Work::new(READS);
+                match text.goes_on(self.store, &mut self.world, piece) {
+                    Poll::Pending => {
+                        let left = u32::try_from(work.left()).unwrap_or(0).max(1);
+                        self.goes_on_in(here, asked, (left, false), work);
+                        self.begun.reading = Some(text);
+                        return;
+                    }
+                    Poll::Ready(Ok(())) => {}
+                    Poll::Ready(Err(what)) => {
+                        gap = Some(what);
+                        break Pages::thrown(&self.world);
+                    }
+                }
+            }
             let rest = match painted {
                 Poll::Pending => Rest::Quantum,
                 Poll::Ready(()) => self.pages.run(&mut self.world, work),
@@ -1704,6 +1732,13 @@ impl<'s> Explorer<'s> {
                         gap = Some(NO_ROOM);
                         break Pages::thrown(&self.world);
                     }
+                }
+                // The picture before it is not done yet.
+                Rest::Quantum if reading.is_some() => {
+                    let left = u32::try_from(work.left()).unwrap_or(0).max(1);
+                    self.goes_on_in(here, asked, (left, false), work);
+                    self.begun.reading = reading;
+                    return;
                 }
                 Rest::Quantum | Rest::Script(Script::Quantum) => {
                     if let Some(left) = work.rested().filter(|_| self.is_ranked(&here)) {
@@ -1760,12 +1795,7 @@ impl<'s> Explorer<'s> {
                 }
                 Rest::Script(Script::Read { text, entry, given }) => {
                     self.compiles(&here, &entry, &text, given);
-                    let quantum = u32::MAX >> 1;
-                    let read = renderer_js::read(self.store, &mut self.world, text, entry, quantum);
-                    if let Err(what) = read {
-                        gap = Some(what);
-                        break Pages::thrown(&self.world);
-                    }
+                    reading = Some(Reading::of(text, entry));
                 }
                 Rest::Script(Script::Gap(what)) => {
                     gap = Some(what);
