@@ -1089,6 +1089,21 @@ impl<'s> Explorer<'s> {
         (self.worked, self.walked)
     }
 
+    /// What each lane of the queue did, the one with the most work first: its kind with the acts and the repeats of its paths, the units of its work,
+    /// the requests that no path had made, and its turns.
+    pub fn lanes(&self) -> Vec<String> {
+        let mut all: Vec<_> = self.queue.did().collect();
+        all.retain(|(_, did)| did[0] > 0);
+        all.sort_by_key(|(_, did)| std::cmp::Reverse(did[0]));
+        let mut says = Vec::new();
+        for ((acts, kind, repeats), [work, asked, turns]) in all {
+            says.push(format!(
+                "{kind:?} {acts}.{repeats}: {work} units, {asked} requests, {turns} turns"
+            ));
+        }
+        says
+    }
+
     fn is_done(&self, aim: Option<&Aim>) -> bool {
         let Some(aim) = aim else {
             return false;
