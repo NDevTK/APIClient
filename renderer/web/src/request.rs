@@ -709,6 +709,8 @@ pub enum Comes {
     Ends(Ends),
     /// Of the text of the page's own document. No request of the page waits for it.
     Markup(TextPiece<Name>),
+    /// Of what the page hears of other renderers, as who runs it counts that. No request of the page waits for it.
+    Told(u32),
     /// It is a network error since an address behind a redirect did not match these of [`Sent::guards`].
     Forbidden(Vec<u32>),
 }
@@ -719,7 +721,7 @@ impl Comes {
         match self {
             Comes::Socket(heard) => heard.is_last(),
             Comes::Ends(_) | Comes::Forbidden(_) | Comes::Markup(TextPiece::End(_)) => true,
-            Comes::Head(_) | Comes::Bytes(_) | Comes::Markup(_) => false,
+            Comes::Head(_) | Comes::Bytes(_) | Comes::Markup(_) | Comes::Told(_) => false,
         }
     }
 }
@@ -1485,7 +1487,7 @@ pub fn hears(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, comes: &
         Comes::Head(reply) => event_source::begins(interpreter, mem, r, reply),
         Comes::Bytes(bytes) => event_source::goes_on(interpreter, mem, r, bytes),
         Comes::Ends(how) => event_source::ends(interpreter, mem, r, *how),
-        Comes::Markup(_) => unreachable!("it is for no request of the page"),
+        Comes::Markup(_) | Comes::Told(_) => unreachable!("it is for no request of the page"),
         Comes::Forbidden(_) => unreachable!("told as what it ends with"),
     }
     if comes.is_last() {
@@ -1502,7 +1504,7 @@ fn reads(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, come
     let is_exchange = mem.get(r).purpose() == Use::Exchange;
     let body = mem.get(r).coming.some();
     match comes {
-        Comes::Socket(_) | Comes::Markup(_) | Comes::Forbidden(_) => {
+        Comes::Socket(_) | Comes::Markup(_) | Comes::Told(_) | Comes::Forbidden(_) => {
             unreachable!("not what comes of a reply")
         }
         Comes::Head(head) => {
