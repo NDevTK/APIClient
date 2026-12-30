@@ -9,7 +9,8 @@ import { pageOf, pagesBeside } from './pages_beside.mjs';
 const args = hostArguments('wire_routes_native.mjs', ['host', 'chrome']);
 
 const HELPS = `const c = navigator.serviceWorker, plain = (of) => String(of).replaceAll(/:\\d+/g, '');
-const timed = (of) => of && [of.workerMatchedRouterSource, of.workerFinalRouterSource, of.workerRouterEvaluationStart > 0, of.workerCacheLookupStart > 0, of.workerMatchedSourceType === of.workerMatchedRouterSource && of.workerFinalSourceType === of.workerFinalRouterSource, of.workerStart > 0, of.workerFinalRouterSource === 'network' || of.workerStart <= of.fetchStart || !of.workerStart, of.deliveryType, of.transferSize > 0].join('|');
+/* What another server says nothing of has a fetchStart that is its start, and the worker begins behind that, within one tick of the clock or not. */
+const timed = (of) => of && [of.workerMatchedRouterSource, of.workerFinalRouterSource, of.workerRouterEvaluationStart > 0, of.workerCacheLookupStart > 0, of.workerMatchedSourceType === of.workerMatchedRouterSource && of.workerFinalSourceType === of.workerFinalRouterSource, of.workerStart > 0, of.workerFinalRouterSource === 'network' || !of.workerStart || (of.workerRouterEvaluationStart ? of.workerStart <= of.fetchStart : of.workerStart < of.fetchStart), of.deliveryType, of.transferSize > 0].join('|');
 const shot = async (what, url, options) => { const to = new URL(url, location).href; let is; try { const r = await fetch(to, options); is = [r.type, r.status, plain(await r.text())]; } catch (e) { is = [e.name, e.message]; }
   /* What nobody reads is taken 50 ms behind its head. */
   await wait(is[0] === 'opaque' ? 300 : 30); say(what, ...is, timed(performance.getEntriesByName(to).at(-1))); };
@@ -65,7 +66,8 @@ const PAGES = {
     await shot('a redirect', '/race/moves?slow');
     /* Where the handler leaves a redirect, and where it is over before what it asked for came, Chrome 159 has no answer at all; WPT has the first. */
     await shot('a handler that asks for a redirect', '/race/moves?asks');
-    await shot('handler asks for a copy', '/race/slow?asks copy');
+    /* The handler has the server's answer as the race has it, and either is first: in Chrome 159 the handler in 7 of 28 runs. */
+    say('handler asks for a copy', (await (await fetch('/race/slow?asks copy')).text()).replace('asked: ', ''));
     await shot('handler fails', '/race/slow?fails');
     await shot('handler asks', '/race/slow?asks');
     await shot('post', '/race/quick?slow', { method: 'POST', body: 'b' });`,

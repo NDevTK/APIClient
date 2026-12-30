@@ -32,7 +32,7 @@ use renderer_css::media::Media;
 use renderer_css::motion;
 use renderer_css::numeric::Unit;
 use renderer_css::pseudo::Element as Pseudo;
-use renderer_css::recalc::{Moved, Past};
+use renderer_css::recalc::{Moved, Past, Told};
 use renderer_css::resolver::{Maker, Resolver, Said};
 use renderer_css::rules::{InLayer, Rules, Used};
 use renderer_css::scheme::Schemes;
@@ -766,7 +766,8 @@ fn whole(store: &Store, text: &Text, quirks: bool) -> Sheet {
 /// What a world has of the styles of its documents: those that were asked last, or, where they are made again from none, what they were.
 #[derive(Clone)]
 enum Of {
-    Now(Arc<Styled>),
+    /// With what as many hold as worlds have these styles: who asks a style holds that as well, and is no world.
+    Now(Arc<Styled>, Arc<()>),
     Before(Arc<Past>),
 }
 
@@ -799,7 +800,7 @@ fn canvases_in(store: &Store, mem: &Mem, mut open: Vec<Ref<Node>>, all: &mut Vec
 pub fn forget(mem: &mut Mem) {
     let mut all = taken(mem);
     for (_, of) in &mut all {
-        if let Of::Now(old) = of {
+        if let Of::Now(old, _) = of {
             let past = held(&old.resolver).past();
             *of = Of::Before(Arc::new(past));
         }
@@ -816,7 +817,7 @@ pub fn is_between(mem: &Mem) -> bool {
     let all = mem.derived::<All>();
     let mut all = all.iter().flat_map(|all| &all.0);
     all.any(|(document, of)| match of {
-        Of::Now(styled) => mem.stands(*document) && styled.boxes.is_between(),
+        Of::Now(styled, _) => mem.stands(*document) && styled.boxes.is_between(),
         Of::Before(_) => false,
     })
 }
@@ -873,7 +874,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         is_so && old.trees.iter().all(|of| of.adopted.is_now(mem))
     };
     if let Some(all) = mem.derived::<All>()
-        && let Some((_, Of::Now(old))) = all.0.iter().find(|(of, _)| *of == document)
+        && let Some((_, Of::Now(old, _))) = all.0.iter().find(|(of, _)| *of == document)
         && is_now(old)
     {
         return old.clone();
@@ -881,12 +882,12 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     let adopted = Adopted::of(interpreter.store, mem, document);
     let mut all = taken(mem);
     all.retain(|(of, what)| {
-        let is_staged = matches!(what, Of::Now(of) if of.is_staged);
+        let is_staged = matches!(what, Of::Now(of, _) if of.is_staged);
         mem.stands(*of) && (is_staged || window::showing(mem, *of).is_some())
     });
     let own = all.iter().position(|(of, _)| *of == document);
     let (old, mut before) = match own.map(|own| all.swap_remove(own).1) {
-        Some(Of::Now(old)) => (Some(old), None),
+        Some(Of::Now(old, _)) => (Some(old), None),
         Some(Of::Before(past)) => (None, Some(past)),
         None => (None, None),
     };
@@ -894,13 +895,17 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         .as_ref()
         .filter(|old| old.sizes == sizes && !old.boxes.took_examples());
     let told = sound.map(|old| Changes::told(mem, document, old.seen));
-    // Those of which nothing but their own style changed, apart.
-    let (mut changed, mut restyled) = (None, Vec::new());
-    if let Some(told) = told {
-        let is_own = |(_, what): &Changed| *what == Change::Style;
-        let (own, others): (Vec<_>, Vec<_>) = told.into_iter().partition(is_own);
-        restyled = own.into_iter().map(|(r, _)| r).collect();
-        changed = Some(others);
+    let mut changed = told.is_some().then(Vec::new);
+    // Apart those of which no more is another than their own style.
+    let (mut restyled, mut animated, mut pointed) = (Vec::new(), Vec::new(), Vec::new());
+    for (r, what) in told.into_iter().flatten() {
+        let others = changed.get_or_insert_default();
+        match what {
+            Change::Style => restyled.push(r),
+            Change::Animated => animated.push(r),
+            Change::Pointed => pointed.push(r),
+            _ => others.push((r, what)),
+        }
     }
     let tree = Changes::of_tree(mem, document);
     // The other trees may be gone, and have others in their places.
@@ -1038,7 +1043,8 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
                 changed.extend(restyled.drain(..).map(|r| (r, Change::Style)));
             }
             resolver.changed(changed.into_iter().map(|(r, _)| r));
-            resolver.restyled(restyled);
+            resolver.restyled(restyled.into_iter().chain(animated));
+            resolver.pointed((interpreter.store, mem), &scopes, document, pointed);
             if let Some(by) = &by {
                 resolver.exchange(mem, &scopes, document, by);
             }
@@ -1077,9 +1083,28 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         canvases,
         arrows: Mutex::new(arrows),
     });
-    all.push((document, Of::Now(new.clone())));
+    all.push((document, Of::Now(new.clone(), Arc::default())));
     mem.keep_derived(Arc::new(All(all)));
     new
+}
+
+/// The same as `styled`, which this is, for who makes the style of an element that had none or takes what a change moved. Worlds share the styles from a
+/// fork on, and what is made and taken there says which animations begin, so one that is not alone with them goes on with its own: else that
+/// went by what other paths did before.
+pub fn alone(interpreter: &mut Interpreter<'_>, mem: &mut Mem, styled: Arc<Styled>) -> Arc<Styled> {
+    let mut all = taken(mem);
+    let of = all.iter_mut().find(|(of, _)| *of == styled.document);
+    let Some((_, Of::Now(own, held_by))) = of else {
+        unreachable!("the world has these styles");
+    };
+    debug_assert!(Arc::ptr_eq(own, &styled), "they are those of now");
+    if Arc::strong_count(held_by) > 1 {
+        *own = Arc::new(styled.apart(&mut thread(interpreter).sheets.layouts));
+        *held_by = Arc::default();
+    }
+    let own = own.clone();
+    mem.keep_derived(Arc::new(All(all)));
+    own
 }
 
 /// The window of a document that nobody sees: CreateStagingDocumentForMarkupSanitization, which tells markup nothing of the real one.
@@ -1094,7 +1119,7 @@ pub fn staged(
 ) -> Arc<Styled> {
     let seen = Changes::count(mem, document);
     if let Some(all) = mem.derived::<All>()
-        && let Some((_, Of::Now(old))) = all.0.iter().find(|(of, _)| *of == document)
+        && let Some((_, Of::Now(old, _))) = all.0.iter().find(|(of, _)| *of == document)
         && old.seen == seen
     {
         return old.clone();
@@ -1151,7 +1176,7 @@ pub fn staged(
     });
     let mut all = taken(mem);
     all.retain(|(of, _)| *of != document);
-    all.push((document, Of::Now(new.clone())));
+    all.push((document, Of::Now(new.clone(), Arc::default())));
     mem.keep_derived(Arc::new(All(all)));
     new
 }
@@ -1387,6 +1412,38 @@ fn set(
 }
 
 impl Styled {
+    fn apart(&self, layouts: &mut Option<Arc<Mutex<Layouts>>>) -> Styled {
+        Styled {
+            document: self.document,
+            is_staged: self.is_staged,
+            seen: self.seen,
+            rules: self.rules.clone(),
+            scopes: self.scopes.clone(),
+            trees: self.trees.clone(),
+            maker: self.maker.clone(),
+            resolver: Mutex::new(held(&self.resolver).clone()),
+            boxes: Making::new(layouts, Some(&self.boxes)),
+            base: self.base.clone(),
+            is_quirky: self.is_quirky,
+            schemes: self.schemes,
+            sizes: self.sizes,
+            owners: self.owners.clone(),
+            given: self.given.clone(),
+            faces: self.faces.clone(),
+            fonts: self.fonts.clone(),
+            adopted: self.adopted.clone(),
+            tree: self.tree,
+            ids: Mutex::new(held(&self.ids).of(self.document)),
+            canvases: self.canvases.clone(),
+            arrows: Mutex::new(held(&self.arrows).clone()),
+        }
+    }
+
+    /// Whether the element has a style, be it one that a change reaches.
+    pub fn has_style(&self, element: Ref<Node>) -> bool {
+        held(&self.resolver).has(element)
+    }
+
     /// A font was measured that it asked for, by which the document has other styles.
     pub fn is_old(&self) -> bool {
         self.fonts.is_old()
@@ -1540,7 +1597,7 @@ impl Styled {
     }
 
     /// `Resolver::take_told`, once all changes are followed up.
-    pub fn told(&self, answers: &Answers<'_>, work: &mut Work) -> Poll<Option<Vec<Ref<Node>>>> {
+    pub fn told(&self, answers: &Answers<'_>, work: &mut Work) -> Poll<Option<Told>> {
         let (mut resolver, mut maker) = (held(&self.resolver), held(&self.maker));
         let of = self.matching(answers);
         let step = resolver.follow(&mut maker, &self.scopes, of, work);

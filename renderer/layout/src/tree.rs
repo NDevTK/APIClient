@@ -35,6 +35,7 @@ use renderer_content::store::Name;
 use renderer_css::counter_style::{CounterStyles, Mark};
 use renderer_css::motion;
 use renderer_css::pseudo::Element as Pseudo;
+use renderer_css::recalc::Told;
 use renderer_css::resolver::rows;
 use renderer_css::style::Style;
 use renderer_css::value::Item as Value;
@@ -336,6 +337,28 @@ pub struct ShownId {
     pub part: u32,
 }
 
+/// What the box of an element shows and has its place in it, as it was made.
+pub struct Made(Arc<Vec<Shown>>, Arc<Vec<Ref<Node>>>);
+
+impl Made {
+    /// Whether both say the same, be it that they were made apart, where two styles are one that `alike` says are.
+    pub fn is(&self, other: &Made, alike: fn(&Style, &Style) -> bool) -> bool {
+        let is_one = |(own, other): (&Shown, &Shown)| {
+            let is_styled = match (&own.style, &other.style) {
+                (Some(own), Some(other)) => Arc::ptr_eq(own, other) || alike(own, other),
+                (own, other) => own.is_none() && other.is_none(),
+            };
+            is_styled
+                && (own.of, own.number) == (other.of, other.number)
+                && own.kids == other.kids
+                && own.drawn == other.drawn
+        };
+        let is_shown = Arc::ptr_eq(&self.0, &other.0)
+            || self.0.len() == other.0.len() && self.0.iter().zip(&*other.0).all(is_one);
+        is_shown && (Arc::ptr_eq(&self.1, &other.1) || self.1 == other.1)
+    }
+}
+
 /// What was made with the box of an element.
 #[derive(Clone, Default)]
 struct Row {
@@ -538,6 +561,12 @@ impl Boxes {
         std::iter::successors(self.place_of(r), |place| self.place_of(place.of))
     }
 
+    /// What was made with the box of an element.
+    pub fn made(&self, r: Ref<Node>) -> Made {
+        let row = self.rows.get(r).expect("it was made");
+        Made(row.shown.clone(), row.placed.clone())
+    }
+
     /// The elements and the texts whose place is in the box of an element, in no order of theirs.
     pub fn placed(&self, r: Ref<Node>) -> impl Iterator<Item = Ref<Node>> + '_ {
         let all = self
@@ -637,22 +666,71 @@ impl Boxes {
         }
     }
 
-    /// Lets go of what a change of these elements reaches: see `Resolver::take_told`.
-    pub fn changed(&mut self, store: &Store, mem: &Mem, told: &[Ref<Node>]) {
-        let mut seen: HashSet<Ref<Node>, Seeded> = HashSet::default();
+    /// Lets go of what a change of these elements reaches. Whether each box stands as it did.
+    pub fn changed(
+        &mut self,
+        source: &mut dyn Source,
+        contents: &mut Contents,
+        Told { changed, restyled }: &Told,
+    ) -> bool {
         let new = stamp();
-        for r in told {
+        let mut seen: [HashSet<Ref<Node>, Seeded>; 2] = Default::default();
+        let mut reach = |boxes: &mut Boxes, source: &dyn Source, r: Ref<Node>, stands: bool| {
+            let (store, mem) = (source.store(), source.mem());
+            // One that is gone was taken out of its parent, which is told of as well.
+            let own = Some(r).filter(|r| mem.stands(*r));
+            let above = std::iter::successors(own, |r| shadow::around(store, mem, *r));
+            for r in above.take_while(|r| seen[usize::from(stands)].insert(*r)) {
+                if !stands {
+                    boxes.kept.remove(r);
+                }
+                boxes.put_stamp(r, new);
+            }
+        };
+        for r in changed {
             self.clear(*r);
             self.put_stamp(*r, new);
-            // One that is gone was taken out of its parent, which is told of as well.
-            let own = Some(*r).filter(|r| mem.stands(*r));
-            let above = std::iter::successors(own, |r| shadow::around(store, mem, *r));
-            for r in above.take_while(|r| seen.insert(*r)) {
-                self.kept.remove(r);
-                self.put_stamp(r, new);
+            reach(self, source, *r, false);
+        }
+        let mut all_stand = changed.is_empty();
+        for r in restyled {
+            let stands = self.restyle(source, contents, *r);
+            if !stands {
+                self.clear(*r);
             }
+            reach(self, source, *r, stands);
+            all_stand &= stands;
         }
         self.lines.clear();
+        all_stand
+    }
+
+    /// Gives what an element shows its new style, where it has a box of its own that both are laid out the same by.
+    fn restyle(&mut self, source: &mut dyn Source, contents: &mut Contents, r: Ref<Node>) -> bool {
+        let has_own = self.kept.get(r).is_some_and(|own| own.holds.is_none());
+        let is_root = self.first_shown.of == r;
+        if !source.mem().stands(r) || !has_own || is_root || self.containers.get(r).is_some() {
+            return false;
+        }
+        let Poll::Ready(new) = source.style(r, &mut Work::new(u32::MAX)) else {
+            return false;
+        };
+        let row = self.rows.get(r).expect("it has a box");
+        let old = row.shown[0].style.clone().expect("the box is its own");
+        let is_its = |shown: &Shown| shown.style.as_ref().is_none_or(|of| Arc::ptr_eq(of, &old));
+        if !row.shown.iter().all(is_its) {
+            return false;
+        }
+        let [was, now] = [&old, &new].map(|style| contents.styles.of(source.store(), style));
+        if was.own != now.own || was.text != now.text || was.counts != now.counts {
+            return false;
+        }
+        self.wants.image(&new);
+        let row = self.rows.entry(r, || unreachable!("it was just there"));
+        for shown in Arc::make_mut(&mut row.shown) {
+            shown.style = shown.style.take().map(|_| new.clone());
+        }
+        true
     }
 
     /// Gives those that are placed in an element's box the ways that they have now, by the numbers that they had. One that has none has no

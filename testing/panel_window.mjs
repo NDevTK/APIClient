@@ -7,13 +7,14 @@ import { join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 import { killsLate } from './host_session.mjs';
 
-export const BLUE = 0x1a73e8, FIELD = 0xedf1f7, CHECKED = 0xfef3d6;
+export const BLUE = 0x1a73e8, FIELD = 0xedf1f7, UNSENT = 0xeceff3;
 export const nap = (time) => new Promise((r) => setTimeout(r, time));
 export const until = async (done, time = 15000) => { let found; for (const end = Date.now() + time; !(found = await done()) && Date.now() < end;) await nap(50); return found; };
 
-/** A window of 1400 by 900 pixels at this address of this machine, which can reach nothing else, with these further arguments. */
-export function panelWindow(program, address, more = []) {
-  const profile = mkdtempSync(join(tmpdir(), 'window-'));
+/** A window of 1400 by 900 pixels at this address of this machine, which can reach nothing else, with these further arguments. A profile that is given
+ *  stays when it closes. */
+export function panelWindow(program, address, more = [], kept = null) {
+  const profile = kept ?? mkdtempSync(join(tmpdir(), 'window-'));
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^https?_proxy$/i.test(k)));
   const host = spawn(program, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', ...more, '--scripted-window', '-', '--seed', address], { env, stdio: ['pipe', 'ignore', 'pipe'] });
   let text = '', taken = 0;
@@ -85,7 +86,7 @@ export function panelWindow(program, address, more = []) {
       const stop = killsLate(host, 10000);
       await ended;
       clearTimeout(stop);
-      rmSync(profile, { recursive: true, force: true });
+      if (!kept) rmSync(profile, { recursive: true, force: true });
       return /panicked at[^\n]*/.exec(text)?.[0];
     },
   };

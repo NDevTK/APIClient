@@ -11,6 +11,7 @@ mod selected;
 pub mod source;
 mod workers;
 
+use media::Facts;
 use renderer_base::Work;
 use renderer_dom::{Changes, Node, Tree, node};
 use renderer_heap::{Heap, Kind, List, Mem, Ref, Value, World, record};
@@ -33,6 +34,7 @@ pub use renderer_web::estimate::Weighs;
 use renderer_web::filling;
 pub use renderer_web::filling::{Offers, Sort as Entered};
 use renderer_web::frames::Frame;
+pub use renderer_web::headers::is_method;
 pub use renderer_web::history::Steps;
 pub use renderer_web::indexed_db::does as databases;
 use renderer_web::load_timing;
@@ -40,7 +42,9 @@ use renderer_web::loading;
 pub use renderer_web::loading::Reads;
 pub use renderer_web::locks::does as locks;
 pub use renderer_web::markup::Gives;
-pub use renderer_web::member::{Faces, Images, Played, ReadsImage};
+pub use renderer_web::media_types;
+use renderer_web::media_types::{DECODED, Family};
+pub use renderer_web::member::{Faces, Images, ReadsImage};
 use renderer_web::member::{thread, web};
 pub use renderer_web::others::{self, Became, Post};
 pub use renderer_web::own_page::Edit;
@@ -109,7 +113,8 @@ record! {
         title: Value,
         /// The address of the icon that it was told, or a hole.
         icon: Value,
-        /// How many tasks and scripts of the parser began.
+        /// How many tasks and scripts of the parser began, and in workers how many began, ended or stood still: the page is asked for its next task
+        /// between any two of these.
         begun: u64,
                         titled_at: u32,
         /// 1 where another document is about to take its place: see `Pages::hides`.
@@ -315,7 +320,7 @@ pub enum Answer {
     Reply(Reply),
     Image(ImageFile),
     /// A file of sound or video that has a picture of so many pixels and so many seconds, or one that is none.
-    Media(Option<([u32; 2], f64)>),
+    Media(Option<Facts>),
     /// What came of what the page does to its caches.
     Kept(caches::Done),
     /// The same of its service workers.
@@ -346,6 +351,8 @@ pub struct Pages<'s> {
     pub notes: bool,
     /// Whether a person has the page before them: what it asks them in a dialog waits for [`Pages::answers_dialog`].
     pub has_person: bool,
+    /// The codecs whose sound and pictures it is shown: what its elements and its questions go by.
+    pub decodes: &'static [Family],
     /// Whether the page rests behind each frame of its documents, with [`Rest::Frame`].
     pub frame: bool,
     /// Has the page rest once as soon as none of its tasks runs and at least so many began, with [`Rest::Between`].
@@ -388,6 +395,7 @@ impl<'s> Pages<'s> {
             prints_errors: false,
             notes: false,
             has_person: false,
+            decodes: DECODED,
             frame: false,
             between: None,
             now: None,
@@ -755,7 +763,7 @@ impl<'s> Pages<'s> {
         })
     }
 
-    /// How many tasks and scripts of the parser began, all documents together.
+    /// How many tasks and scripts of the parser began, all documents together, and how often one of a worker began or came to a stop.
     pub fn begun(&self, world: &World) -> u32 {
         world.mem.get(world.anchor::<Page>()).begun as u32
     }
@@ -1193,7 +1201,7 @@ impl<'s> Pages<'s> {
         self.interpreter.stand(&world.mem, Self::path(world));
         let of = thread(&mut self.interpreter);
         (of.prints_errors, of.notes) = (self.prints_errors, self.notes);
-        of.has_person = self.has_person;
+        (of.has_person, of.decodes) = (self.has_person, self.decodes);
         self.interpreter.real = self.now.unwrap_or(f64::NEG_INFINITY);
         loop {
             if let Some(missed) = thread(&mut self.interpreter).missed.pop() {

@@ -43,8 +43,8 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
 
 - What the sites keep is on the disk sealed alone, by AES-256-GCM: their cookies (`host/cookies/src/sealed.rs`), and their local storage and caches
   (`host/seal`), whose names and storage keys are in the seal too. So are the pages that the person visited, the tabs of the last session, and what they set
-  for sites: isolated ones, markers, permissions, what the solver may send, how its list is split, and zoom. The font list, the width of the panel and the search
-  engine say nothing of a site and are open. Each store has a key of its own, drawn from one that the person's own system keeps:
+  for sites: isolated ones, those that are not solved, markers, permissions, how the solver's list is split, and zoom. The font list, the width of the panel, the
+  switch of the solver and the search engine say nothing of a site and are open. Each store has a key of its own, drawn from one that the person's own system keeps:
   Windows by their login, macOS in the Keychain, Linux in the service of `org.freedesktop.secrets` (`host/sandbox/src/os_crypt.rs`). Where a Linux
   system has no such service that key is a file of the profile that the person alone can read, and who copies the whole profile then has both. The
   browser goes on without what it cannot open, says so, writes nothing beside it and leaves it as it is, until the person removes all. An
@@ -64,6 +64,8 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
 - The solver sends requests of its own to the servers that a page's code names: scripts and data by GET, as you, with your cookies where the
   browser's rules have them go along, and also from code that your visit never runs. A POST and its like it lists and does not send
   (`Fetch::is_asked` in `host/src/fetch.rs`).
+- The person turns the solver off for all sites or for one, and only they do, in the window (`host/src/solver_switch.rs`). Then no process runs a page but
+  that of its visit, and nothing leaves but what the visit and the person's Send ask for; what was found stays, and what a server did before is done.
 - That is no protection. A server may do something at a GET, such as signing you out, and does it then, and the cookies that it answers with are kept.
   A page chooses what its code asks for. A path of one document can send a message to another, whose solver then asks for something by it.
 - The renderers are not believed about who asks: which of them runs the visit is the host's own record. One that lies can ask for what the page's
@@ -101,12 +103,13 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
 ## A site behind the person's password
 
 - What it keeps is sealed twice: by the system's key as all is, and by one that the password alone makes (`host/seal`, `Lock`; `host/cookies/src/sealed.rs`). The
-  password's key is scrypt's (RFC 7914, N = 2^18, r = 8, p = 1, in 256 MB; what it cost stands beside its check value, so that a later version may raise it) in a
+  password's key is scrypt's (RFC 7914, N = 2^18, r = 8, p = 1, in 256 MB, about half a second for each try: 0.44 to 0.5 s on GitHub's Windows machines and 0.63 to 0.81 s on its Linux ones; what it cost stands beside its check value, so that a later version may raise it) in a
   process of its own, which answers with one key for each store of the one site that was asked for (`host/cookies/src/password.rs`). A wrong password takes
   the time of a right one and says no more than that it is wrong; no count of tries locks the person out.
 - Until the person opened it no request goes there, whoever begins it (`ZoneFetch::hop_facts`). It is isolated too. The box that asks for the password
   comes only as the person goes there, and stands over the edge of the toolbar, where no page draws.
-- It is open until its last tab closes, the person locks it or the browser ends. Its workers do not hold it open. Then its
+- It is open until its last tab closes, the person locks it, their screen locks, the machine goes to sleep (these two on Windows alone yet) or the
+  browser ends. Its workers do not hold it open. Then its
   renderers, solvers and workers end, and the zone lets go of their records, the replies, the storage, what servers were given as a name and a password,
   the downloads that are over and each connection that rests, with all TLS sessions (`host/src/session/locking.rs`). A download that still comes goes on,
   and what came is the person's file. For what its pages sent as they went (`sendBeacon`, `keepalive`) the site waits up to 30 seconds with that where its

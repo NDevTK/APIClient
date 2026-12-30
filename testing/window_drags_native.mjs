@@ -80,6 +80,10 @@ const ALONE = {
 };
 const names = Object.keys(CASES).filter((name) => !args.only || args.only.split(',').includes(name));
 
+/* The most that a step waits for a word of the page: of some there is none, and a machine with much to do has it come late. */
+const LATE = 2000;
+/* The most that the end of a drag may take, which comes in every case: in the system's loop Chrome says it with a later way of the pointer. */
+const ENDS = 20000;
 /** What the documents of a browser said by each step of each case. `does(step)` does one of the person's and `opens(address)` shows the page. */
 async function drives({ opens, does, names }) {
   /* Each line with the time that the page has of it, and the step in which it came. */
@@ -107,13 +111,21 @@ async function drives({ opens, does, names }) {
       at = began.push([step, Date.now()]) - 1;
       await does(step);
       await nap(250);
+      for (const end = Date.now() + LATE; said.length === count && Date.now() < end;) await nap(50);
+      // Of a drag that is under way its source hears the end.
+      const has = (kind) => said.some(([, line]) => line.split(' ')[1] === kind);
+      if (step === 'UP' && has('drag')) {
+        for (const end = Date.now() + ENDS; !has('dragend') && Date.now() < end;) await nap(100);
+        if (!has('dragend')) said.push([Date.now(), `page: no dragend within ${ENDS / 1000} s of the button`, at]);
+      }
       // What comes of files is said late where the machine has much to do.
       for (const end = Date.now() + 5000; step === 'FALLS' && Date.now() < end && !said.slice(count).some(([, line]) => / (drop|dragleave) /.test(line));) await nap(100);
     }
-    // On Windows Chrome is in the system's loop for a drag, and hands on what the page said of its beginning with the next way of the pointer: what was said long
-    // before the step in which it came is of the one before that.
+    // On Windows Chrome is in the system's loop for a drag, and hands on what the page said of its beginning with a later way of the pointer: a line is of the
+    // step in which the page said it, whenever it came.
+    const stepOf = (time, came) => { while (came && time < began[came][1] - 100) came -= 1; return came; };
     for (const [i, [step]] of began.entries()) {
-      const its = said.filter(([time, , came]) => i === (came && time < began[came][1] - 100 ? came - 1 : came));
+      const its = said.filter(([time, , came]) => i === stepOf(time, came));
       // Each document in the order of its own: two of them say things in one part of a millisecond.
       const own = (line) => (line.startsWith('page') ? 0 : 1);
       const lines = its.toSorted((a, b) => own(a[1]) - own(b[1]) || a[0] - b[0]).map(([, line]) => line.replace(/a\.test:\d+/, 'a.test'));
@@ -199,6 +211,13 @@ const compared = (steps) => {
     return [step, own];
   });
 };
+/* What each document heard from where the button was let go on is one row, in its order: in which step Chrome says it is the system's. */
+const ended = (steps) => {
+  const up = steps.findIndex(([step]) => step === '"UP"');
+  if (up < 0) return steps;
+  const lines = steps.slice(up).flatMap(([, all]) => all), isPage = (line) => line.startsWith('page');
+  return [...steps.slice(0, up), ['"UP"', [...lines.filter(isPage), ...lines.filter((line) => !isPage(line))]]];
+};
 /* By the protocol files come over the page late, with no button down and no pointer behind them, and leave it at a place: all of a case is one row. */
 const whole = (steps) => {
   const lines = steps.flatMap(([, all]) => all).filter((line) => !/ (pointer|mouse)\w+ /.test(line));
@@ -224,8 +243,8 @@ for (const name of names) {
     rows.push([name, of === got && / dragenter /.test(of), of === got ? of : `Chrome ${of}\n      host   ${got}`]);
     continue;
   }
-  const host = compared(found[name]);
-  for (const [i, [step, lines]] of compared(chrome[name]).entries()) {
+  const host = ended(compared(found[name]));
+  for (const [i, [step, lines]] of ended(compared(chrome[name])).entries()) {
     const [of, got] = [lines.join('; '), host[i][1].join('; ')];
     rows.push([`${name}: ${i} ${step}`, of === got, of === got ? `${lines.length} events` : `Chrome ${of}\n      host   ${got}`]);
   }

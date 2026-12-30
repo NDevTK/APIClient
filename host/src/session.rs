@@ -84,7 +84,7 @@ use crate::page_leave::{self, Load, PageLeave, Whose, Why};
 use crate::page_view;
 use crate::panel::{ConfirmLink, Leaving, PanelView};
 use crate::panel_page::PanelPage;
-use crate::panel_state::Solver;
+use crate::panel_state::{Solver, Switch};
 use crate::panel_width::PanelWidth;
 use crate::permission_store::{self, Ended, PermissionStore, PermittedOrigin};
 use crate::person_send::Speaker;
@@ -107,6 +107,7 @@ use crate::site_box::{self, SiteRow};
 use crate::site_data_page::{self, Keeping, SiteData};
 use crate::site_settings_page::{self, SiteSettings};
 use crate::site_store::{self, Answer, Asks, Kept, Lists, SiteStore};
+use crate::solver_switch::SolverSwitch;
 use crate::solving::{self, Framed, Hearer, Root, Solving, WindowId};
 use crate::suggestions::{Does as OfBar, Known, Omnibox};
 use crate::tab_icon::{self, TabIcon};
@@ -492,6 +493,7 @@ struct Head {
 }
 
 pub struct Session {
+    switch: SolverSwitch,
     pump: Pump,
     net: NetProcess,
     zone: ZoneFetch,
@@ -662,6 +664,15 @@ impl View {
             self.is_panel_due = false;
             self.given = Some(Instant::now());
         }
+    }
+
+    fn is_under(&mut self, link: String, title: &str) {
+        self.under = Under {
+            link,
+            title: title.trim().to_owned(),
+            due: Instant::now() + RESTS,
+        };
+        self.changed = true;
     }
 
     fn toggle_panel(&mut self) {
@@ -903,18 +914,20 @@ impl Session {
             (PathBuf, ProfileFiles, StoreFile),
         ),
         downloads: PathBuf,
-        (zooms, visited, kept, engine, permissions, markers): (
+        (zooms, visited, kept, engine, permissions, markers, switch): (
             ZoomLevels,
             HistoryStore,
             SessionStore,
             SearchEngine,
             PermissionStore,
             MarkerStore,
+            SolverSwitch,
         ),
     ) -> Session {
         let mut solving = Solving::default();
         let tabs = BrowserList::new(Tab::new(solving.tab()));
         Session {
+            switch,
             downloads: Downloads::new(downloads, pump.waker()),
             key_file,
             profile_files,
@@ -1583,6 +1596,8 @@ impl Session {
             may: &|what| self.permissions.of(&origin, what, history_store::now()),
             is_isolated: self.zone.isolation.has(&site),
             is_protected: self.zone.protected.has(&host),
+            is_solved: !self.switch.has(&host),
+            is_solver_on: self.switch.is_on(),
             marker: self.markers.of(&origin),
             keeps: (&host, keeps.as_deref()),
             asks: self.removal.asks(tab, &host),
@@ -1648,6 +1663,12 @@ impl Session {
                 self.zone.isolation.isolates(&site, !was_on);
                 self.walled.retain(|of| *of != site);
                 self.walled.extend((!was_on).then_some(site));
+            }
+            SiteRow::Solved => {
+                let host = Session::site_host(&origin);
+                let is_on = self.switch.has(&host);
+                self.switch.turns_site(&host, is_on);
+                self.is_switched();
             }
             // It is written in its place at the address.
             SiteRow::Marker => {
@@ -2233,9 +2254,48 @@ impl Session {
         self.orphans.values().min().copied()
     }
 
-    /// Every page from now on has its visit and nobody who solves it.
+    /// The solver is off for this run.
     pub fn disable_solver(&mut self) {
-        self.solving.is_disabled = true;
+        self.switch.is_off_for_now();
+        self.is_switched();
+    }
+
+    /// The person turns the solver on or off for the browser.
+    fn turns_solver(&mut self, is_on: bool) {
+        self.switch.turns(is_on);
+        self.is_switched();
+    }
+
+    /// The switch stands otherwise: what it is off for is solved no further, from this moment on.
+    fn is_switched(&mut self) {
+        let sites = self.solving.solved_sites();
+        let off: Vec<Site> = sites
+            .filter(|site| !self.is_solved(site))
+            .cloned()
+            .collect();
+        self.ends_solvers(|site| off.contains(site));
+        self.are_changed();
+    }
+
+    /// Whether a page is solved that a tab of this site has from now on, or a service worker of it.
+    fn is_solved(&self, site: &Site) -> bool {
+        self.switch.off(site).is_none()
+    }
+
+    /// The pages below a top-level site that `is_off` says are solved no more, those in frames and those of workers too: their solvers end, with what these
+    /// asked for. The records stay, and the visits are as they were.
+    fn ends_solvers(&mut self, is_off: impl Fn(&Site) -> bool) {
+        let gone = self.solving.ends_solvers(is_off);
+        let is_solvers =
+            |owed: &solving::Owed| owed.visits().is_none() && gone.contains(&owed.page());
+        let is_its = |then: &Then| match then {
+            Then::Solving(owed) => is_solvers(owed),
+            Then::Import(owed, _) => is_solvers(owed),
+            _ => false,
+        };
+        let waiting = self.waiting.iter().filter(|(_, then)| is_its(then));
+        let fetches: Vec<FetchId> = waiting.map(|(fetch, _)| *fetch).collect();
+        fetches.into_iter().for_each(|fetch| self.gives_up(fetch));
     }
 
     /// `--disable-popup-blocking`.
@@ -2261,8 +2321,10 @@ impl Session {
         let is_served = document.served.is_some();
         // An address that no message holds is one that no server takes.
         if let Some(opens) = self.opens(tab, &document, (kind, state), None) {
+            let top_level_site = Site::of_origin(document.record.origin());
+            let is_solved = self.is_solved(&top_level_site);
             let page = solving::Page {
-                top_level_site: Site::of_origin(document.record.origin()),
+                top_level_site,
                 document: document.record,
                 opens,
                 from,
@@ -2273,6 +2335,7 @@ impl Session {
                 is_for_own_site: document.is_for_own_site,
                 is_unstored: document.is_unstored,
                 reached: document.reached,
+                is_solved,
             };
             let area = self.view(tab).map_or([0; 2], |view| view.areas[0]);
             let room = platform::commit_room().saturating_sub(RESERVE);
@@ -3707,12 +3770,7 @@ impl Session {
     fn is_under(&mut self, root: Root, link: &str, title: &str) {
         let seen = self.tab_of(root).filter(|tab| self.tabs.is_active(*tab));
         if let Some(view) = seen.and_then(|tab| self.view_mut(tab)) {
-            view.under = Under {
-                link: kept_as(link).unwrap_or_default(),
-                title: title.trim().to_owned(),
-                due: Instant::now() + RESTS,
-            };
-            view.changed = true;
+            view.is_under(kept_as(link).unwrap_or_default(), title);
         }
     }
 
@@ -3923,6 +3981,7 @@ impl Session {
         match (own.did(did), of) {
             (None, _) => {}
             (Some(Own::Points(cursor)), _) => (view.link.point)(area, cursor),
+            (Some(Own::Says(title)), _) => view.is_under(String::new(), &title),
             (Some(Own::Asks(words)), OwnOf::Panel) => self.panel_asks(at, &words),
             (Some(Own::Asks(words)), OwnOf::List(of)) => self.list_asks(at, of, &words),
             (Some(Own::Asks(_)), OwnOf::Text(_)) => unreachable!("it was left above"),
@@ -3942,7 +4001,25 @@ impl Session {
             view.panel_page.own.refuses(&format!("{intent:?}"), &why);
         }
         view.changed = true;
+        if let Some(what) = view.panel.take_switched() {
+            self.switches(self.tabs.active(at), what);
+        }
         self.keeps_splits();
+    }
+
+    /// The person did this with the solver, before anything of it is shown.
+    fn switches(&mut self, tab: TabId, what: Switch) {
+        match what {
+            Switch::Everywhere(is_on) => self.turns_solver(is_on),
+            Switch::Here => {
+                let site = self.own_site(tab);
+                if let Some(host) = site.as_ref().and_then(Site::host) {
+                    self.switch.turns_site(host, true);
+                    self.is_switched();
+                }
+            }
+            Switch::Reload => self.reloads(tab, CacheMode::NoCache),
+        }
     }
 
     /// What the person split of the endpoints that the panel shows is kept.
@@ -3964,6 +4041,7 @@ impl Session {
             (own_list::Asked::To(list), _) => return self.opens_list(at, list),
             (own_list::Asked::Turns, _) => _ = self.removal.ends(),
             (own_list::Asked::GoesOn, _) => return self.begins_without_walls(),
+            (own_list::Asked::Solves(is_on), _) => self.turns_solver(is_on),
             (own_list::Asked::Removes(address), OwnList::History) => self.visited.forgets(&address),
             (own_list::Asked::RemovesAll, OwnList::History) => {
                 let keys = os_crypt::keys_anew(&self.key_file);
@@ -3993,6 +4071,10 @@ impl Session {
                 all.has(site, "behind your password".to_owned());
             }
         }
+        all.is_unsolved = !self.switch.is_on();
+        for host in self.switch.sites() {
+            all.is_unsolved_at(host);
+        }
         for (origin, marker) in self.markers.all() {
             let words = format!("marked \u{201c}{}\u{201d}", marker.text);
             all.has(&origin.to_string(), words);
@@ -4014,6 +4096,7 @@ impl Session {
         }
         for (what, standing) in [
             ("markers", self.markers.standing()),
+            (site_settings_page::SITES_WITHOUT, self.switch.standing()),
             ("permissions", self.permissions.standing()),
             ("split address parts", self.splits_file.standing()),
             ("zoom", self.zooms.standing()),
@@ -4046,6 +4129,9 @@ impl Session {
         self.store.forgets_splits(Some(name));
         self.keeps_splits();
         self.zooms.forgets(name);
+        if self.switch.has(name) {
+            self.switch.turns_site(name, true);
+        }
         self.are_changed();
     }
 
@@ -4068,6 +4154,7 @@ impl Session {
         self.keeps_splits();
         self.splits_file.clears(&keys);
         self.zooms.clears(&keys);
+        self.switch.clears(&keys);
         self.are_changed();
     }
 
@@ -5100,13 +5187,16 @@ impl Session {
             self.room = None;
             return;
         }
+        (self.solving).end_full(shown, room.saturating_sub(RESERVE));
+        (self.solving).give_back(shown, room.saturating_sub(RESERVE));
         while self.solving.has_slot() {
-            let next = self.solving.ready(Instant::now());
+            let next = (self.solving).ready(Instant::now(), shown, room.saturating_sub(RESERVE));
             let Some((page, _)) = next.min_by_key(|(page, had)| (Some(*page) != shown, *had))
             else {
                 return;
             };
-            self.solving.solve(page, room.saturating_sub(RESERVE));
+            self.solving
+                .solve(page, shown, room.saturating_sub(RESERVE));
         }
     }
 
@@ -5421,15 +5511,25 @@ impl Session {
     /// Where the work on the page before the person stands.
     fn solver(&self, at: BrowserId) -> Solver {
         let of = &self.tabs[self.tabs.active(at)];
+        if !self.switch.is_on() {
+            return Solver::Off;
+        }
+        let site = self.own_site(self.tabs.active(at));
+        if site.is_some_and(|site| self.switch.off(&site).is_some()) {
+            return Solver::OffHere;
+        }
         match of.solved.map(|(page, _)| self.solving.standing(page)) {
             None if of.history.is_loading() => Solver::Running,
             None => Solver::None,
-            Some(_) if self.solving.is_disabled => Solver::None,
+            Some(solving::Standing::Off) => Solver::Unsolved,
             Some(solving::Standing::Done) => Solver::Done,
             Some(solving::Standing::Works) => Solver::Running,
             Some(solving::Standing::Gone) => Solver::Stopped,
             Some(solving::Standing::Paused) => Solver::Paused,
-            Some(solving::Standing::Full) => Solver::Full,
+            // The one before the person goes on with what it has.
+            Some(solving::Standing::Stands) if at == self.tabs.front() => Solver::Running,
+            Some(solving::Standing::Stands) => Solver::Stands,
+            Some(solving::Standing::Full(memory)) => Solver::Full(memory),
         }
     }
 
@@ -5712,6 +5812,7 @@ impl Session {
                 }
             }
             PersonAct::Closes => self.window_closes(at),
+            PersonAct::Away => self.locks_all(),
             PersonAct::Display(display) => view.display = Some(display),
             PersonAct::Areas(sizes) => view.areas = sizes,
             PersonAct::Follows(asked) => view.full.follows(asked),
@@ -6761,7 +6862,7 @@ impl Session {
         let own = own.map(|page| (page, solving::DOCUMENT));
         let front = of.solved.or(own);
         let [findings, requests, ..] = view.panel.counts().map(|(held, _)| held);
-        let is_early = view.panel.solver().is_early();
+        let solver = view.panel.solver();
         let is_panel_gone = view.panel_page.own.is_gone();
         let is_live = |root: Root| self.solving.is_live(root.0);
         let tabs = self.tabs.strip(at).all();
@@ -6815,7 +6916,7 @@ impl Session {
             find: of.find.as_ref().map(Find::shown),
             findings,
             requests,
-            is_early,
+            solver,
         }));
     }
 }

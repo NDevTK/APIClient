@@ -217,7 +217,10 @@ impl GapList {
             PanelIntent::Sort | PanelIntent::Attacker => {
                 return Err("the Gaps list has one order".to_owned());
             }
-            PanelIntent::Tab(_) | PanelIntent::Filter | PanelIntent::FilterClear => {
+            PanelIntent::Tab(_)
+            | PanelIntent::Filter
+            | PanelIntent::FilterClear
+            | PanelIntent::Switch(_) => {
                 unreachable!(
                     "the panel's tabs and its filter are the session's PanelView's to answer"
                 )

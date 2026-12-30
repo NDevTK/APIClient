@@ -4,6 +4,7 @@
 use crate::animation;
 use crate::convert::{self, Now};
 use crate::editing::text_finder;
+use crate::media_types::{DECODED, Family};
 use crate::remote;
 use crate::request::ImageFile;
 use crate::security_policy;
@@ -16,6 +17,7 @@ use crate::{
     intersection, iterable, module, named, picker, platform, popover, reflect, rendering, resize,
     script, search_params, service_workers, sheets, svg, tasks, toggling, url_record, window,
 };
+use media::Facts;
 use raster::image::Pixels;
 use renderer_base::Text;
 use renderer_base::hash::Seeded;
@@ -509,6 +511,8 @@ pub struct Thread {
     pub notes: bool,
     /// Whether a person has the page before them, who answers its dialogs.
     pub has_person: bool,
+    /// The codecs that who runs the page decodes.
+    pub decodes: &'static [Family],
     /// A frame of a document is over, and nobody has its picture yet.
     pub has_frame: bool,
     /// The boxes of each document by whose sizes no ResizeObserver has anything new to hear.
@@ -590,13 +594,10 @@ pub trait Images {
         None
     }
     /// What a file of sound or video says of itself.
-    fn played(&self, _file: &[u8]) -> Option<Played> {
+    fn played(&self, _file: &[u8]) -> Option<Facts> {
         None
     }
 }
-
-/// The width and the height of its pictures and its length in seconds.
-pub type Played = ([u32; 2], f64);
 
 /// One that has sizes only.
 impl<F: Fn(Vec<u8>, Option<&str>) -> Option<ImageFile>> Images for F {
@@ -1477,7 +1478,7 @@ pub fn tables(is_asked: bool) -> Tables {
         crate::indexed_db::open::force_close,
     );
     let player = machine(&mut tables, "player", 2, crate::player::run);
-    let fill = machine(&mut tables, "fill", 2, crate::own_page::fill);
+    let fill = machine(&mut tables, "fill", 4, crate::own_page::fill);
     let nears = machine(&mut tables, "nears", 2, crate::own_page::nears);
     let image_updates = machine(&mut tables, "image_updates", 0, crate::image::updates);
     let drawn = machine(&mut tables, "drawn", 1, crate::svg_files::drawn);
@@ -1911,6 +1912,7 @@ pub fn tables(is_asked: bool) -> Tables {
     tables.thread = |store| {
         Box::new(Thread {
             prints_errors: false,
+            decodes: DECODED,
             threw: Vec::new(),
             missed: Vec::new(),
             listens: Vec::new(),

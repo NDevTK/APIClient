@@ -6,7 +6,7 @@ mod ahem;
 /// What a file of sound or video says of itself.
 fn media(body: &[u8]) -> Answer {
     let facts = media::facts(body);
-    Answer::Media(facts.map(|of| (of.size.unwrap_or_default(), of.duration)))
+    Answer::Media(facts)
 }
 
 use ahem::Ahem;
@@ -21,8 +21,8 @@ use renderer_page::drawing::Drawings;
 use renderer_page::{
     Act, Answer, Asked, Changed, Clip, Comes, Composes, Copied, Destination, Ends, File, Filter,
     Happened, Heard, ImageFile, Images, Key, Keys, Leaves, Load, Navigated, Pages, Permits,
-    Permitted, Played, Pointer, Reply, Rest, Says, Sent, Sizes, TextPiece, Timing, Use, Visit,
-    Wants, Window, picker,
+    Permitted, Pointer, Reply, Rest, Says, Sent, Sizes, TextPiece, Timing, Use, Visit, Wants,
+    Window, picker,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -414,9 +414,8 @@ impl Images for Files {
         Some(Pixels::of(size, rgba.as_chunks().0.to_vec()))
     }
 
-    fn played(&self, file: &[u8]) -> Option<Played> {
-        let of = media::facts(file)?;
-        Some((of.size.unwrap_or_default(), of.duration))
+    fn played(&self, file: &[u8]) -> Option<media::Facts> {
+        media::facts(file)
     }
 }
 
@@ -533,6 +532,9 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     let mut pages = Pages::new(&store);
     pages.measures_with(Box::new(Ahem::read()));
     pages.reads_images_with(Box::<Files>::default());
+    if name != "media-none" {
+        pages.decodes = renderer_page::media_types::ALL;
+    }
     let is_served = name.starts_with("picker") || name.starts_with("file");
     pages.notes = is_served
         || [
@@ -1450,6 +1452,11 @@ fn transitions_and_animations_go_and_are_told_of_as_in_chrome() {
 }
 
 #[test]
+fn what_moves_leaves_a_control_the_look_that_the_page_gave_it() {
+    check("animated-look");
+}
+
+#[test]
 fn a_script_animates_as_in_chrome() {
     check("web-animations");
 }
@@ -1462,6 +1469,22 @@ fn no_frame_comes_before_the_sheets_of_the_head() {
 #[test]
 fn shadow_trees_and_frames_animate_as_in_chrome() {
     check("animations-in-trees");
+}
+
+#[test]
+fn a_shadow_tree_asks_what_is_around_its_host_as_in_chrome() {
+    check("host-context");
+}
+
+#[test]
+fn a_wheel_scrolls_the_box_that_chrome_does() {
+    check("wheels");
+    check("wheels-body");
+}
+
+#[test]
+fn animations_are_listed_by_their_elements_in_all_trees() {
+    check("animations-in-order");
 }
 
 #[test]
@@ -1517,6 +1540,17 @@ fn rsa_and_ed25519_do_what_they_do_in_chrome() {
 #[test]
 fn media_say_what_they_do_in_chrome() {
     check("media");
+}
+
+#[test]
+fn types_of_media_are_what_chrome_takes_them_for() {
+    check("media-types");
+}
+
+/// Chrome has none for the pictures of one file, and this browser for those of any.
+#[test]
+fn a_video_that_nobody_decodes_fails_as_in_chrome() {
+    check("media-none");
 }
 
 /// Files that the page has itself, by a `data:` and a `blob:` address.
@@ -1850,6 +1884,11 @@ fn what_a_page_fetches_is_what_chrome_gives_it() {
 }
 
 #[test]
+fn a_request_names_the_address_space_of_its_target_as_in_chrome() {
+    check("address-space");
+}
+
+#[test]
 fn inserted_scripts_run_in_the_order_of_chrome() {
     check("inserted");
 }
@@ -1883,6 +1922,20 @@ fn a_page_hears_which_picture_is_the_largest() {
 #[test]
 fn a_page_hears_which_boxes_moved() {
     check("layout-shifts");
+}
+
+#[test]
+fn a_page_hears_which_boxes_moved_in_one_that_stands_as_it_did() {
+    check("layout-shifts-lines");
+}
+
+#[test]
+fn a_page_hears_which_boxes_moved_while_they_were_transparent() {
+    const APART: Apart = &[(
+        "it moves as it comes, one in it: 0.00061 l [0 0 300 20 > 0 60 300 20]",
+        "Chrome 159 has a box with a layer of its own be known on where one around it is wholly transparent",
+    )];
+    check_apart("layout-shifts-clear", &MODES, APART);
 }
 
 #[test]

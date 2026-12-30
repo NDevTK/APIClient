@@ -15,7 +15,7 @@ use crate::pattern;
 use crate::property::{Descriptor, Key, array_elements};
 use crate::realm::Intrinsic::*;
 use crate::spot::{self, Sort, Spot};
-use crate::store::{Name, PLAIN};
+use crate::store::{Name, PLAIN, Store};
 use crate::text::{self, Flat, View};
 use crate::unknown::{self, Question, as_unknown};
 use renderer_heap::{List, Mem, Ref, Value};
@@ -755,6 +755,8 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
     const SEEN: usize = OWN + 10;
     /// The text up to the last unknown, which the one in `OUT` goes on.
     const BEFORE: usize = OWN + 11;
+    /// What the replacer is given in the place of the value, or a hole.
+    const STANDS: usize = OWN + 12;
     let store = s.interpreter.store;
     match s.stage() {
         0 => {
@@ -894,8 +896,25 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
         11 => s.to(12),
         12 if s.at(REPLACER) != Value::UNDEFINED => {
             let key = s.key(KEY).value(s.mem);
-            let given = [key, s.at(VALUE)];
-            s.call(s.at(REPLACER), s.at(HOLDER), &given, VALUE, 13)
+            let v = s.at(VALUE);
+            // JSON has a text for what nobody gave, of which nothing is known, whatever a replacer would take that for: one that writes "$WINDOW" for a window
+            // looks for members, and each would be one of the value from then on. It has the text to look at.
+            let is_nobodys = spot::of(s.mem, v).is_some()
+                && unknown::known(s.mem, v).is_none()
+                && spot::may_be_function(store, s.mem, v);
+            if !is_nobodys {
+                return s.call(s.at(REPLACER), s.at(HOLDER), &[key, v], VALUE, 13);
+            }
+            let stands = unknown::without_example(store, s.mem, &[v], Sort::Text);
+            s.set(STANDS, stands);
+            s.call(s.at(REPLACER), s.at(HOLDER), &[key, stands], NOW, 19)
+        }
+        19 => {
+            let new = s.at(NOW);
+            if new != s.at(STANDS) {
+                s.set(VALUE, new);
+            }
+            s.to(13)
         }
         12 => s.to(13),
         13 => {
@@ -976,7 +995,7 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
                 None => None,
             };
             if depth > 0 {
-                let mut before = Vec::new();
+                let mut before = Vec::with_capacity(units.len() + 32);
                 if s.at(ANY) == Value::TRUE {
                     before.push(u16::from(b','));
                 }
@@ -1037,6 +1056,20 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
         18 => {
             let open = s.row(OPEN);
             let array = s.at(NOW) == Value::HOLE;
+            if s.at(LENGTH).as_number() == Some(0.0)
+                && let Some(of) = nobodys(store, s.mem, s.at(VALUE))
+            {
+                // The brackets are of what nobody has, and none of the page's own.
+                let brackets = text::of_str(s.mem, if array { "[]" } else { "{}" });
+                let piece = unknown::derived_text(s.mem, &[of], brackets);
+                need!(append(s, OUT, BEFORE, piece));
+                let inside = s.at(INSIDE).as_handle::<{ tags::STATE }, Map>();
+                let inside = inside.expect("what is open");
+                let position = Map::find(store, s.mem, inside, s.at(VALUE));
+                Map::remove(store, s.mem, inside, position.expect("it was put there"));
+                s.set(ANY, Value::TRUE);
+                return s.to(20);
+            }
             for v in [s.at(VALUE), s.at(NOW), s.at(LENGTH), Value::int(0)] {
                 Row::push(s.mem, open, v);
             }
@@ -1089,6 +1122,13 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
             s.to(20)
         }
     }
+}
+
+/// The value as an unknown that stands where it does, of an object or an array which a path goes on with in the place of one that nobody gave.
+fn nobodys(store: &Store, mem: &mut Mem, v: Value) -> Option<Value> {
+    let of = spot::stands_at(mem, v)?;
+    let of = spot::held(mem, of, Value::HOLE);
+    spot::may_be_function(store, mem, of).then_some(of)
 }
 
 /// The text up to here: what stands in the cell `before`, if anything does, and the units in `out`.
@@ -1203,34 +1243,36 @@ fn write(s: &mut Step<'_, '_>, out: usize, units: &[u16]) {
 /// §25.5.2.3 QuoteJSONString ( value ).
 pub fn quote(units: &[u16], out: &mut Vec<u16>) {
     let quote = u16::from(b'"');
+    out.reserve(units.len() + 2);
     out.push(quote);
-    let say = |out: &mut Vec<u16>, text: &str| out.extend(text.bytes().map(u16::from));
-    for (i, unit) in units.iter().enumerate() {
-        match *unit {
-            0x08 => say(out, "\\b"),
-            0x09 => say(out, "\\t"),
-            0x0A => say(out, "\\n"),
-            0x0C => say(out, "\\f"),
-            0x0D => say(out, "\\r"),
-            0x22 => say(out, "\\\""),
-            0x5C => say(out, "\\\\"),
-            unit @ 0..=0x1F => say(out, &format!("\\u{unit:04x}")),
-            unit @ 0xD800..=0xDFFF => {
-                let trails =
-                    |unit: Option<&u16>| unit.is_some_and(|u| (0xDC00..0xE000).contains(u));
-                let leads = |unit: Option<&u16>| unit.is_some_and(|u| (0xD800..0xDC00).contains(u));
-                let paired = if unit < 0xDC00 {
-                    trails(units.get(i + 1))
-                } else {
-                    i > 0 && leads(units.get(i - 1))
-                };
-                if paired {
-                    out.push(unit);
-                } else {
-                    say(out, &format!("\\u{unit:04x}"));
-                }
+    let ends = |unit: &u16| matches!(*unit, 0..=0x1F | 0x22 | 0x5C | 0xD800..=0xDFFF);
+    let mut at = 0;
+    while at < units.len() {
+        let rest = &units[at..];
+        let run = rest.iter().position(ends).unwrap_or(rest.len());
+        out.extend_from_slice(&rest[..run]);
+        at += run;
+        let mut say = |text: &str| out.extend(text.bytes().map(u16::from));
+        match units.get(at..) {
+            None | Some([]) => {}
+            // A surrogate pair stands as it is.
+            Some([lead @ 0xD800..=0xDBFF, trail @ 0xDC00..=0xDFFF, ..]) => {
+                out.extend([*lead, *trail]);
+                at += 2;
             }
-            unit => out.push(unit),
+            Some([unit, ..]) => {
+                match *unit {
+                    0x08 => say("\\b"),
+                    0x09 => say("\\t"),
+                    0x0A => say("\\n"),
+                    0x0C => say("\\f"),
+                    0x0D => say("\\r"),
+                    0x22 => say("\\\""),
+                    0x5C => say("\\\\"),
+                    unit => say(&format!("\\u{unit:04x}")),
+                }
+                at += 1;
+            }
         }
     }
     out.push(quote);

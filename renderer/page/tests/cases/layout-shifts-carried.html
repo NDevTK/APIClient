@@ -1,11 +1,11 @@
 <!doctype html>
-<!-- lasts 11000 -->
+<!-- lasts 12000 -->
 <title>what moved in a box that carries it</title>
 <style>body { margin: 0; font: 20px/20px Ahem; } #h { position: relative; height: 500px; } #h div { background: #ccc; }</style>
 <div id="h"></div>
 <script>/*print*/
 const rect = (r) => [r.x, r.y, r.width, r.height].join(" ");
-let got = [];
+let got = [], x;
 new PerformanceObserver((list) => list.getEntries().forEach((of) => got.push(of.value.toFixed(5) + " " + of.sources.map((s) => `${s.node && (s.node.id || s.node.nodeName)} [${rect(s.previousRect)} > ${rect(s.currentRect)}]`).join(" ")))).observe({ type: "layout-shift" });
 const nap = (time) => new Promise((done) => setTimeout(done, time));
 const S = 'style="overflow:auto;width:200px;height:200px"', K = "position:relative;width:100px;height:100px;";
@@ -36,6 +36,7 @@ const T = {
     const own = `<div id=r style="position:relative;top:0;width:100px;height:50px;${style}"><div style="height:400px;width:10px"></div><div id=k style="${K}position:absolute;top:10px;width:20px;height:30px"></div></div>`;
     return [[`moves ${style}`, [own, () => { r.style.top = "50px"; }]], [`moves with its own ${style}`, [own, () => { r.style.top = "50px"; k.style.top = "20px"; }]], [`stays in ${style}`, [own, () => { r.style.top = "50px"; k.style.top = "-40px"; }]]];
   })),
+  "out of one that is clear by now": [`<div id=s style="transform:translateY(5px);height:150px">x</div><div id=b style="height:60px"></div><div id=k style="${K}">word`, () => { x = k; k.remove(); }, () => { s.append(x); }, () => { s.style.opacity = 0; }, () => { b.append(x); }],
   "a text in a scroller": [`<div id=s ${S}><p id=p style="margin:0;height:20px"></p>word<p style="height:900px">`, () => { s.scrollTop = 30; }, () => { p.style.height = "50px"; s.scrollTop = 60; }],
 };
 document.body.style.height = "3000px";

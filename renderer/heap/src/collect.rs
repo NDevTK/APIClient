@@ -11,7 +11,7 @@ use crate::block;
 use crate::mem::{Mem, PLACES, RUN_PLAIN, RUN_VALUES, run_blocks};
 use crate::record::{Head, Kind, Record, Ref, words_as};
 use crate::stack::Stack;
-use crate::table::{BITS, ENTRIES, Entry, Table, below, set_entry};
+use crate::table::{BITS, ENTRIES, Entry, Table, below, entry, set_entry};
 use crate::value::Value;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -244,8 +244,28 @@ impl Tracer<'_> {
         }
     }
 
-    /// Reads every block before the traced places that this world alone holds, below `unit` of `level` levels, whose
-    /// first block is `first`.
+    /// Reads every block before the traced places that is another than in the table `before`, `unit` of `level` levels being the top of what is
+    /// looked at and `first` its first block. What two tables share is passed over whole.
+    fn changed(&mut self, unit: u32, level: u32, first: u64, before: (u32, u32)) {
+        if first * PLACES >= self.from || (unit, level) == before {
+            return;
+        }
+        if level == 0 {
+            return self.whole(unit, first);
+        }
+        let (top, height) = before;
+        for (i, below) in below(self.arena, unit) {
+            let there = match (height == level, i) {
+                (true, _) if top != ZERO => (entry(self.arena, top, i), level - 1),
+                (false, 0) => before,
+                _ => (ZERO, 0),
+            };
+            let first = first + ((i as u64) << (BITS * (level - 1)));
+            self.changed(below, level - 1, first, there);
+        }
+    }
+
+    /// The same of those that this world alone holds.
     fn own(&mut self, unit: u32, level: u32, first: u64) {
         if first * PLACES >= self.from || !self.arena.alone(unit) {
             return;
@@ -357,12 +377,14 @@ impl Sweep<'_> {
 /// Shows every record of the type `T` that the world can reach, in the order in which they were made. `roots` are the places of the records
 /// the host holds. How many records of any type it reached.
 ///
-/// `from`: only those made from this place on, as far as the stack, the roots, one another or a block that no other world shares names them.
+/// `from`: only those made from this place on, as far as the stack, the roots, one another or a block that is another than in `before` names them,
+/// or without that one that no other world shares.
 pub(crate) fn each<T: Record + ?Sized>(
     mem: &Mem,
     stack: &Stack,
     roots: &[u64],
     from: u64,
+    before: Option<&Table>,
     show: &mut dyn FnMut(Ref<T>, &T),
 ) -> usize {
     let arena = &mem.heap.arena;
@@ -384,8 +406,12 @@ pub(crate) fn each<T: Record + ?Sized>(
     for place in cells.iter().filter_map(|cell| cell.place()) {
         tracer.reach(place);
     }
-    if from > 0 && mem.table.top != ZERO {
-        tracer.own(mem.table.top, mem.table.height, 0);
+    let Table { top, height } = mem.table;
+    if from > 0 && top != ZERO {
+        match before {
+            Some(before) => tracer.changed(top, height, 0, (before.top, before.height)),
+            None => tracer.own(top, height, 0),
+        }
     }
     let others = stack.others(mem);
     for (from, to) in std::iter::once((below.start, below.end)).chain(others) {

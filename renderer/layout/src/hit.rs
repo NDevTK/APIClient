@@ -76,8 +76,6 @@ pub struct Places {
     /// The space of what is fixed in the window, and what else a scroll moves.
     still: Option<u32>,
     scrolls: Scrolls,
-    /// What the walk cost, which each path pays that asks for it.
-    work: u64,
     /// What the page was laid out as, the styles by which each box is where it is among the others, and the stamp of each element with one:
     /// see `Boxes::stamp`.
     of: Option<(BoxId, FragmentId)>,
@@ -175,7 +173,6 @@ impl Places {
         }));
         places.scrolls = Scrolls::of(laid, &mut found);
         places.of = laid.boxes.root.map(|root| (root, laid.run.fragment()));
-        places.work = work.charged();
         places
     }
 
@@ -243,8 +240,11 @@ impl Places {
         true
     }
 
+    /// What each path pays that asks for it, whether this list was there or not: by what it holds, since the walk has more steps for styles that
+    /// it outlives, as for an outline.
     pub fn work(&self) -> u64 {
-        self.work
+        const EACH: u64 = 3;
+        self.all.len() as u64 * EACH
     }
 
     /// Where a point of the page is in the space of an element's box, from the corner of that, whether it is on it or not. None where it has none,

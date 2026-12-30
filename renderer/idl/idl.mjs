@@ -199,6 +199,7 @@ const INTERFACES = `
   Lock
   LockManager
   MathMLElement
+  MediaCapabilities
   MediaDevices
   MediaMetadata
   MediaSession

@@ -40,7 +40,7 @@ pub fn member(interpreter: &mut Interpreter<'_>, mem: &mut Mem, of: Value, name:
     };
     let key = Key::Name(name);
     let own = interpreter.own(mem, object, key).map(|own| own.value);
-    let value = own.or_else(|| Spot::lacks(mem, object, key));
+    let value = own.or_else(|| Spot::lacks(interpreter.store, mem, object, key));
     value.unwrap_or(Value::UNDEFINED)
 }
 
@@ -78,6 +78,28 @@ pub fn function_named(store: &Store, mem: &Mem, of: Ref<Object>, binding: u32) -
         .is(Class::Function)
         .then(|| object.own_cell(function::CODE))?;
     Some(code.as_int()? as u32)
+}
+
+/// What names of the scopes around the function are, by any that its text reads there: none for one of a scope that is not around it.
+pub fn values_of(store: &Store, mem: &Mem, of: Ref<Object>, names: &[u32]) -> Vec<Value> {
+    let code = mem.get(of).own_cell(function::CODE).as_int();
+    let (source, number) = store.source_of(code.expect("a function has its code") as u32);
+    let mut at = environment_of(mem.get(of).own_cell(function::ENVIRONMENT));
+    let mut environments = HashMap::new();
+    for scope in around(source, number) {
+        environments.insert(scope, at);
+        if source.plan.sizes[scope as usize] != 0 {
+            at = mem.get(at).outer;
+        }
+    }
+    environments.insert(0, at);
+    let value = |name: &u32| {
+        let scope = source.tree.bindings[*name as usize].scope;
+        let home = source.plan.homes[*name as usize]?;
+        let of = *environments.get(&scope)?;
+        Some(imported(mem, Environment::get(mem, of, home)))
+    };
+    names.iter().filter_map(value).collect()
 }
 
 impl Interpreter<'_> {

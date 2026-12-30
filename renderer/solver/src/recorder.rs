@@ -1,8 +1,10 @@
 //! What is said of the requests that the paths of a page make: `record.rs`'s facts, taken from a path at the moment it asks.
 
-use crate::alike::Alike;
+use crate::alike::{Alike, folded};
+use crate::callers::Callers;
 use crate::explorer::{Explorer, Here};
 use crate::fact::{self, Asks, Fact, Held, Wanted};
+use crate::filled::Lacking;
 use crate::network::Marks;
 use crate::protobuf;
 use crate::record::{
@@ -21,7 +23,7 @@ use renderer_js::spot::Sort;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_page::source::replied_to;
-use renderer_page::{Asked, RequestParts as Parts, name_in};
+use renderer_page::{Asked, RequestParts as Parts, is_method, name_in};
 use renderer_string_domain::{Place as Stands, Test};
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -142,7 +144,31 @@ fn plain(runs: &Runs) -> String {
         (Some(text), true) => text.clone(),
         _ => "{}".to_owned(),
     };
-    runs.iter().map(of).collect()
+    folded(runs).into_iter().map(of).collect()
+}
+
+/// Whether it is the text that a script has for no value, or for an object.
+fn is_none(text: &str) -> bool {
+    matches!(text, "undefined" | "null" | "NaN" | "[object%20Object]")
+}
+
+/// Whether the path of the address has nothing where a value goes: a part that is empty between two others, one that a text has for no value or for
+/// an object, or the page's own template with its braces.
+///
+/// Such a request comes of a path where the value is missing, beside that where it is there. It says no endpoint: on crates.io a third of what was said
+/// of its clients had one of these, as `/api/v1/crates//%7Bversion%7D/dependencies`.
+fn lacks_value(address: &str) -> bool {
+    let path = address.split(['?', '#']).next().unwrap_or_default();
+    let path = path.split_once("://").map_or(path, |(_, rest)| rest);
+    let mut parts = path.split('/').skip(1).peekable();
+    while let Some(part) = parts.next() {
+        let is_template = part.starts_with("%7B") && part.ends_with("%7D");
+        let is_between = part.is_empty() && parts.peek().is_some();
+        if is_between || is_template || part.split(',').any(is_none) {
+            return true;
+        }
+    }
+    false
 }
 
 /// The members that say which operation of its server a request is for, as host/view/src/endpoint.rs has them.
@@ -215,6 +241,8 @@ struct Told<'w> {
     /// Of a body with parts the text of each that the path has.
     texts: Option<Vec<Option<String>>>,
     is_page: bool,
+    /// The path has no method for it, or no name for one of its headers. What such a word is says no other place of the run, so it does not go.
+    is_nameless: bool,
 }
 
 impl<'w> Told<'w> {
@@ -315,7 +343,8 @@ impl<'w> Told<'w> {
             }
             body => body,
         });
-        self.body = body.map(|body| structure::with_open(body, &self.named.names, way));
+        self.body =
+            body.map(|body| structure::with_open(self.named.store, body, &self.named.names, way));
         self
     }
 }
@@ -741,9 +770,9 @@ fn what_of_value(what: &Asks) -> What {
 }
 
 /// What the path knows of a run without a text.
-fn knows(named: &Named<'_>, run: &Run) -> Knows {
+fn knows(named: &Named<'_>, values: &stands::Values<'_>, callers: &Callers, run: &Run) -> Knows {
     let mut of = match named.holes.get(&run.from) {
-        Some(name) => stands::knows(named.way, *name),
+        Some(name) => stands::knows(named.way, values, *name),
         None => Knows::default(),
     };
     let [place] = &run.from[..] else {
@@ -760,16 +789,53 @@ fn knows(named: &Named<'_>, run: &Run) -> Knows {
         of.called = names.next().map(str::to_owned);
         return of;
     };
-    let (script, number) = store.source_of(called.code());
-    let parameter = stands::parameter(store, &script.tree, number, pointer);
+    let parameter = stands::parameter(store, callers, called.code(), pointer);
     of.called = parameter.called;
+    let words = || called.words(store);
     let default = parameter.default;
-    let default = default.map(|(kind, text)| (kind, text, Why::Page(called.words(store))));
-    of.asked = of.asked.or(default);
+    let default = default.map(|(kind, text)| (kind, text, Why::Page(words())));
+    let given = parameter.given;
+    let given = given.map(|(kind, text)| (kind, text, Why::Page(format!("a call of {}", words()))));
+    of.asked = of.asked.or(default).or(given);
     of
 }
 
 impl Explorer<'_> {
+    /// The address and the headers of what the path asks for, if it has no value for a part of them, the address has a word for none, or nobody gave
+    /// its method.
+    pub(crate) fn told_lacking(&self, here: &Here, asked: Asked) -> Option<Lacking> {
+        let (store, mem) = (self.store, &self.world.mem);
+        let parts = self.pages.parts(&self.world, asked);
+        let headers = parts
+            .headers
+            .iter()
+            .flat_map(|(name, value)| [*name, *value]);
+        let texts = [parts.method, parts.address];
+        let mut all = texts.into_iter().chain(headers);
+        let has_parts = all.any(|v| text::has_parts(store, mem, v));
+        let of = |v: Value| text::whole(store, mem, v).to_string();
+        let has_no_name = parts.headers.iter().any(|(name, _)| is_none(&of(*name)));
+        if !has_parts && !has_no_name && !lacks_value(&of(parts.address)) {
+            return None;
+        }
+        let (way, parts, made) = self.reads_request(here, asked);
+        let Told {
+            address,
+            headers,
+            is_nameless,
+            ..
+        } = self.told(&way, parts, &made);
+        let runs = headers.iter().map(|(_, runs)| runs).chain([&address]);
+        let has_none = runs.flatten().any(|run| run.text.is_none());
+        let is_lacking = is_nameless || has_none || lacks_value(&plain(&address));
+        is_lacking.then_some(Lacking { address, headers })
+    }
+
+    /// The number of the record that says the request of this entry.
+    pub(crate) fn recorded(&self, entry: u32) -> Option<u32> {
+        self.recorder.record_of(entry)
+    }
+
     /// Says the request that the path asks for, unless one like it was said: then only where a source has a text in it that it had in none
     /// before, and the page asked for it. That is another example of the one that was said. One is said again of a path that needed less for it.
     /// `number` is that of the `Ask`. Whether it goes where none went, or has a name that none had there.
@@ -787,6 +853,10 @@ impl Explorer<'_> {
         let way = &way;
         let told = self.told(way, parts, &made);
         if (self.scope.as_ref()).is_some_and(|scope| told.passes_on(scope)) {
+            return false;
+        }
+        let is_forced = way.called().is_some() || Marks::of(way).forced;
+        if is_forced && lacks_value(&plain(&told.address)) {
             return false;
         }
         let found = told.found();
@@ -832,8 +902,13 @@ impl Explorer<'_> {
         for name in all {
             brings |= known.insert((to.clone(), name));
         }
+        let is_nameless = told.is_nameless;
         let record = self.states(way, told, (next, number), true);
         self.keeps_recipe(here, asked, &record);
+        let held = number.filter(|entry| self.network.is_held(*entry));
+        if let Some(held) = held.filter(|_| !is_nameless) {
+            self.may_fill(&record, held);
+        }
         if let Some(called) = here.way.called().cloned() {
             self.asks_callers(&called, &record);
         }
@@ -892,7 +967,10 @@ impl Explorer<'_> {
         let mut values = fact::Named::default();
         let held = |name| here.way.source(name).map(|of| of.held.clone());
         let mut made = HashMap::new();
-        let headers = parts.headers.iter().map(|(_, value)| *value);
+        let headers = parts
+            .headers
+            .iter()
+            .flat_map(|(name, value)| [*name, *value]);
         let texts = [parts.method, parts.address].into_iter().chain(headers);
         for v in texts.chain(parts.body) {
             made.insert(v, units::parts(store, mem, v, &held, &mut values));
@@ -910,6 +988,14 @@ impl Explorer<'_> {
         let mut named = Named::of(store, way);
         let mut runs = |v: Value| spelled(named.runs(made[&v].clone()));
         let (method, address) = (runs(parts.method), runs(parts.address));
+        let has_none = |runs: &Runs| runs.iter().any(|run| run.text.is_none());
+        // What a pattern of the page is asked with in the place of one may be none.
+        let mut is_nameless =
+            has_none(&method) || !is_method(&text::whole(store, mem, parts.method).to_string());
+        for (name, _) in &parts.headers {
+            is_nameless |= text::has_parts(store, mem, *name) && has_none(&runs(*name));
+            is_nameless |= is_none(&text::whole(store, mem, *name).to_string());
+        }
         let headers = parts.headers.into_iter();
         let headers =
             headers.map(|(name, value)| (text::whole(store, mem, name).to_string(), runs(value)));
@@ -957,6 +1043,7 @@ impl Explorer<'_> {
             body,
             texts,
             is_page: parts.is_page,
+            is_nameless,
         }
     }
 
@@ -978,6 +1065,7 @@ impl Explorer<'_> {
             body,
             texts: _,
             is_page,
+            is_nameless: _,
         } = told;
         let (needs, given) = self.chain(&mut named, way);
         let mut record = Record {
@@ -1032,16 +1120,39 @@ impl Explorer<'_> {
             .written_values(is_written, |pair| store.is_written_pair(pair))
             .into_iter()
             .collect();
-        let knows = |run: &Run| knows(&named, run);
+        let values = stands::values_of(way);
+        let callers = &self.uncalled.inside.callers;
+        let knows = |run: &Run| knows(&named, &values, callers, run);
         let better = (self.examples).says(&mut record, knows, learns);
-        self.better.extend(better);
+        self.is_better(better);
         record
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::members;
+    use super::{lacks_value, members};
+
+    #[test]
+    fn an_address_without_its_values_is_told_apart() {
+        let all = [
+            "/a/{}",
+            "https://a.test/",
+            "https://a.test/a/",
+            "/a?b=//c",
+            "/a/{},{}",
+            "/nullable",
+        ];
+        assert!(all.iter().all(|address| !lacks_value(address)));
+        let none = [
+            "https://a.test/a//b",
+            "/a/undefined",
+            "/a/{},null",
+            "/a/%7Bid%7D/b",
+            "/[object%20Object]?a=1",
+        ];
+        assert!(none.iter().all(|address| lacks_value(address)));
+    }
 
     #[test]
     fn the_members_of_json_are_found() {

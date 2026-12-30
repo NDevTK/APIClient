@@ -91,6 +91,15 @@ impl Profile {
         self.dir.join("Protected Sites")
     }
 
+    /// It is there while the solver is off, and the sites that it is off for (solver_switch.rs).
+    pub fn solver_off(&self) -> PathBuf {
+        self.dir.join("Solver Off")
+    }
+
+    pub fn unsolved_sites(&self) -> PathBuf {
+        self.dir.join("Unsolved Sites")
+    }
+
     /// What the person writes before the address of an origin (marker.rs).
     pub fn markers(&self) -> PathBuf {
         self.dir.join("Markers")

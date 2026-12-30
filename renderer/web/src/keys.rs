@@ -524,7 +524,7 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
                     let Some(by) = of.scrolls(height) else {
                         return of.is_left(s);
                     };
-                    if !need!(view::turn(s, at, by)) {
+                    if need!(view::turn(s, (at, None), by)).is_none() {
                         pointer::turns_around(s, by);
                     }
                     Next::Return(Value::UNDEFINED)

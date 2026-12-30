@@ -52,7 +52,7 @@ const PAINTED: u32 = OWN + 5;
 /// One more than how many changes the document and its pictures had, and never 0. What an animation made as the time went on is none, so that
 /// a page whose animations are all that happens has no frame for this.
 pub fn count(interpreter: &Interpreter<'_>, mem: &Mem) -> u32 {
-    let pictures = mem.get(rendering::of(interpreter, mem)).pictured;
+    let pictures = image::pictures(mem, mem.get(window::window(interpreter, mem)));
     let count = rendering::changes_of_page(interpreter, mem).wrapping_add(pictures);
     count.wrapping_add(1).max(1)
 }

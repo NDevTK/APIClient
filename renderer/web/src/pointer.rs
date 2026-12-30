@@ -23,7 +23,7 @@ use crate::{frames, hover, others, pace, picker, rendering, scroll_bar, tasks, w
 use renderer_dom::focus as kept;
 use renderer_dom::fragment;
 use renderer_dom::node::{self, Node};
-use renderer_dom::pointed;
+use renderer_dom::pointed::{self, Turned};
 use renderer_dom::raised;
 use renderer_dom::{Kind, Tree, shadow};
 use renderer_heap::{List, Mem, Ref, Value};
@@ -699,7 +699,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     let is_its = |r: &Ref<Node>| frames::is_free(s.interpreter, s.mem, *r);
                     let is_turn = far.is_some() && !key_bindings::resizes(act.keys);
                     if let Some(r) = over.filter(|_| is_turn).filter(is_its)
-                        && !need!(view::turn(s, r, delta))
+                        && !need!(wheels(s, r, delta, Some(act.screen)))
                     {
                         turns_around(s, delta);
                     }
@@ -960,7 +960,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                 .cells
                 .get(s.mem, s.number(DONE) as u32 * 3 - 2);
             let at = at.expect("a target");
-            let is_taken = need!(view::turn(s, node::of_value(at), delta));
+            let is_taken = need!(wheels(s, node::of_value(at), delta, Some(act.screen)));
             if !is_taken {
                 turns_around(s, delta);
             }
@@ -1046,6 +1046,26 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
     s.run(web(s.interpreter.store).points, [given], OWN, 1)
 }
 
+/// The wheel was turned over this element, with the pointer there on the screen where that is known. Whether the document has a use for it.
+fn wheels(
+    s: &mut Step<'_, '_>,
+    over: Ref<Node>,
+    by: [f64; 2],
+    place: Option<[f64; 2]>,
+) -> Early<bool> {
+    let document = window::document(s.interpreter, s.mem);
+    let turned = Turned {
+        at: tasks::now(s.interpreter, s.mem),
+        place,
+    };
+    let latched = pointed::latched(s.mem, document, turned);
+    let took = view::turn(s, (over, latched), by)?;
+    if let Some(r) = took {
+        pointed::latches(s.mem, document, turned, r);
+    }
+    Ok(took.is_some())
+}
+
 /// What a document has no use for of a turn of the wheel is for the one around it, in a task of that.
 pub fn turns_around(s: &mut Step<'_, '_>, delta: [f64; 2]) {
     let own = frames::current(s.interpreter, s.mem);
@@ -1093,7 +1113,7 @@ pub fn turns(s: &mut Step<'_, '_>) -> Next {
     let zoom = window::sizes(s.interpreter, s.mem).zoom;
     let delta = [s.number(B) / zoom, s.number(C) / zoom];
     let at = s.object(A);
-    if !need!(view::turn(s, at, delta)) {
+    if !need!(wheels(s, at, delta, None)) {
         turns_around(s, delta);
     }
     Next::Return(Value::UNDEFINED)

@@ -68,11 +68,13 @@ pub enum Axis {
     Y,
 }
 
-/// So many pixels and percent.
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub struct Offset {
-    pub pixels: f64,
-    pub percent: f64,
+/// A length or a percentage.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Offset {
+    Pixels(f64),
+    Percent(f64),
+    /// By what a hundred percent are.
+    Calculation(Computed),
 }
 
 /// `animation-range-start` or `-end`: a place in the timeline, or in a part of that by its name. Both are none for `normal`.
@@ -95,102 +97,86 @@ impl Axis {
 }
 
 impl Offset {
-    /// Of a computed length or percentage.
-    ///
-    /// Residual. Not covered: one that is both and more than their sum, by `min()` and its like. The next diff builds: the calculation kept as it is,
-    /// with the range that it is a share of. Absence shows as: a range that ends at `min(50%, 200px)` and goes to the end.
-    fn of(text: &str) -> Option<Offset> {
-        let text = text.trim();
-        let mut all = Offset::default();
-        let sum = text
-            .strip_prefix("calc(")
-            .and_then(|of| of.strip_suffix(')'));
-        let mut sign = 1.0;
-        for word in sum.unwrap_or(text).split_whitespace() {
-            match word {
-                "+" => sign = 1.0,
-                "-" => sign = -1.0,
-                "0" => {}
-                word => {
-                    if let Some(percent) = word.strip_suffix('%') {
-                        all.percent += sign * percent.parse::<f64>().ok()?;
-                    } else {
-                        all.pixels += sign * word.strip_suffix("px")?.parse::<f64>().ok()?;
-                    }
-                }
+    fn of(value: &Computed, items: &[Item]) -> Option<Offset> {
+        match items {
+            [item] => match value.values().number(*item)? {
+                (percent, Unit::Percent) => Some(Offset::Percent(percent)),
+                (pixels, _) => Some(Offset::Pixels(pixels)),
+            },
+            items => {
+                let mut values = value.values().clone();
+                values.items = items.to_vec();
+                Some(Offset::Calculation(Computed::of(values)))
             }
         }
-        Some(all)
+    }
+
+    pub fn within(&self, whole: f64) -> f64 {
+        match self {
+            Offset::Pixels(pixels) => *pixels,
+            Offset::Percent(percent) => whole * percent / 100.0,
+            Offset::Calculation(value) => value.length_in(whole),
+        }
     }
 }
 
-/// The words of a text, each function with what is in it as one.
-fn words(text: &str) -> Vec<&str> {
-    let (mut all, mut from, mut depth) = (Vec::new(), 0, 0);
-    for (at, c) in text.char_indices() {
-        match c {
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            ' ' if depth == 0 => {
-                all.push(&text[from..at]);
-                from = at + 1;
-            }
-            _ => {}
-        }
-    }
-    all.push(&text[from..]);
-    all.retain(|word| !word.is_empty());
-    all
+/// The items one by one, each function with what is in it.
+fn words(items: &[Item]) -> impl Iterator<Item = &[Item]> {
+    let mut left = items;
+    std::iter::from_fn(move || {
+        let end = (!left.is_empty()).then(|| value_text::behind(left, 0))?;
+        let (one, rest) = left.split_at(end);
+        left = rest;
+        Some(one)
+    })
 }
 
-fn line(text: &str) -> Line {
-    let inside = |name: &str| text.strip_prefix(name)?.strip_suffix(')');
-    if let Some(inside) = inside("scroll(") {
-        let (mut scroller, mut axis) = (Scroller::Nearest, Axis::Block);
-        for word in words(inside) {
-            match word {
-                "root" => scroller = Scroller::Root,
-                "self" => scroller = Scroller::Own,
-                word => axis = Axis::of(word).unwrap_or(axis),
-            }
-        }
-        return Line::Scroll(scroller, axis);
+fn keyword(items: &[Item]) -> Option<&'static str> {
+    match items {
+        [Item::Keyword(word)] => Some(name_of(*word)),
+        _ => None,
     }
-    if let Some(inside) = inside("view(") {
-        let mut axis = Axis::Block;
-        let mut insets = String::new();
-        for word in words(inside) {
-            match Axis::of(word) {
-                Some(own) => axis = own,
-                None => insets = format!("{insets} {word}"),
-            }
-        }
-        return Line::View(axis, inset(&insets));
+}
+
+fn line(store: &Store, (value, items): (&Computed, &[Item])) -> Line {
+    let [Item::Function(..), inside @ ..] = items else {
+        return match keyword(items) {
+            Some("auto") => Line::Document,
+            Some("none") => Line::None,
+            _ => Line::Named(written_part(store, value, items)),
+        };
+    };
+    let axis = words(inside).filter_map(|of| Axis::of(keyword(of)?)).next();
+    let axis = axis.unwrap_or(Axis::Block);
+    if written_part(store, value, items).starts_with("view(") {
+        let insets = words(inside).filter(|of| keyword(of).and_then(Axis::of).is_none());
+        return Line::View(axis, inset(value, insets));
     }
-    match text {
-        "auto" | "" => Line::Document,
-        "none" => Line::None,
-        name => Line::Named(name.to_owned()),
-    }
+    let scroller = words(inside)
+        .filter_map(keyword)
+        .find_map(|word| match word {
+            "root" => Some(Scroller::Root),
+            "self" => Some(Scroller::Own),
+            _ => None,
+        });
+    Line::Scroll(scroller.unwrap_or(Scroller::Nearest), axis)
 }
 
 /// `view-timeline-inset`: from the start and from the end, none of `auto`.
-fn inset(text: &str) -> [Option<Offset>; 2] {
-    let all: Vec<Option<Offset>> = words(text).into_iter().map(Offset::of).collect();
-    match all[..] {
-        [] => [None; 2],
-        [one] => [one; 2],
-        [first, last, ..] => [first, last],
-    }
+fn inset<'a>(value: &Computed, words: impl Iterator<Item = &'a [Item]>) -> [Option<Offset>; 2] {
+    let mut all = words.map(|of| Offset::of(value, of));
+    let first = all.next().flatten();
+    let last = all.next().unwrap_or_else(|| first.clone());
+    [first, last]
 }
 
-fn edge(text: &str) -> Edge {
+fn edge((value, items): (&Computed, &[Item])) -> Edge {
     let mut edge = Edge::default();
-    for word in words(text) {
-        match Offset::of(word) {
-            Some(at) => edge.at = Some(at),
-            None if word != "normal" => edge.part = Some(word.to_owned()),
-            None => {}
+    for word in words(items) {
+        match keyword(word) {
+            Some("normal") => {}
+            Some(part) => edge.part = Some(part.to_owned()),
+            None => edge.at = Offset::of(value, word),
         }
     }
     edge
@@ -213,7 +199,7 @@ pub fn declared(store: &Store, style: &Style, name: &str) -> Option<Declared> {
     let axis = |property: &str, at| Axis::of(word(style, property, at)).unwrap_or(Axis::Block);
     if let Some(at) = place("view-timeline-name") {
         let (value, items) = part(style, "view-timeline-inset", at);
-        let insets = inset(&written_part(store, value, items));
+        let insets = inset(value, words(items));
         return Some(Declared::View(axis("view-timeline-axis", at), insets));
     }
     let at = place("scroll-timeline-name")?;
@@ -529,16 +515,13 @@ pub fn animations(store: &Store, style: &Style) -> Vec<Named> {
         };
         let (value, count) = part(style, "animation-iteration-count", at);
         let count = count.first().and_then(|item| value.values().number(*item));
-        let written = |name: &str| {
-            let (value, items) = part(style, name, at);
-            written_part(store, value, items)
-        };
         Some(Named {
             name,
             timing: timing(store, style, "animation", at),
             is_auto: word(style, "animation-duration", at) == "auto",
-            line: line(&written("animation-timeline")),
-            range: ["animation-range-start", "animation-range-end"].map(|of| edge(&written(of))),
+            line: line(store, part(style, "animation-timeline", at)),
+            range: ["animation-range-start", "animation-range-end"]
+                .map(|of| edge(part(style, of, at))),
             iterations: count.map_or(f64::INFINITY, |(count, _)| count),
             direction: word(style, "animation-direction", at),
             fill: word(style, "animation-fill-mode", at),

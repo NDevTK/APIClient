@@ -150,7 +150,7 @@ impl Resolver {
         }
         let around = shadow::around(of.store, of.mem, element);
         let around = around.and_then(|r| self.entries.get(r));
-        let root = self.root_style(of.mem, element);
+        let root = self.root_of(of.mem, element);
         let subject = Subject {
             rules,
             of,
