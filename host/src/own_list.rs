@@ -7,7 +7,7 @@
 
 use apiclient_sandbox::pump::Pump;
 
-use crate::own_page::{OwnPage, Written};
+use crate::own_page::{OwnPage, Stands, Written};
 use crate::solving::{PageId, Solving};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,14 +165,14 @@ impl ListPage {
         }
     }
 
-    /// Has it show this in an area of this size, or stand empty until it is known what.
+    /// Has it show this as it stands, or stand empty until it is known what.
     pub fn show(
         &mut self,
         (pump, solving): (&Pump, &mut Solving),
-        size: ([u32; 2], f64),
+        stands: Stands,
         new: Option<Given>,
     ) {
-        if self.own.stands((pump, solving), size) {
+        if self.own.stands((pump, solving), stands) {
             if let Some(new) = new {
                 self.late = Some(new).filter(|new| *new != self.given);
             }
