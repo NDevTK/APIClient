@@ -26,7 +26,7 @@ fn asked_behind(turns: usize, script: &str, says: &[(&str, &str)]) -> Vec<String
             let (status, body) = known.map_or((401, r#"{"error":"sign in"}"#), |of| (200, of.1));
             let reply = Reply {
                 status,
-                body: body.into(),
+                body: body.as_bytes().into(),
                 url,
                 headers: vec![("content-type".to_owned(), "application/json".to_owned())],
                 ..Reply::default()
