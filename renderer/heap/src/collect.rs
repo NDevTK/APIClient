@@ -458,18 +458,16 @@ pub(crate) fn each<T: Record + ?Sized>(
         if arena.state(unit) & CONTENT != RECORDS {
             continue;
         }
-        let whole = block::copy(arena, unit);
-        let heads = block::heads(&whole);
-        let mut found = heads.filter(|(at, kind, _)| *kind == T::KIND && live >> at & 1 != 0);
-        let Some(first) = found.next() else {
-            continue;
-        };
-        let words = whole.map(AtomicU64::new);
-        for (at, _, places) in std::iter::once(first).chain(found) {
-            show(
-                Ref::at(block * PLACES + at as u64),
-                words_as(&words[at..at + places]),
-            );
+        let words = arena.words(unit);
+        let mut left = live;
+        while left != 0 {
+            let at = left.trailing_zeros() as usize;
+            left &= left - 1;
+            let head = Head::of(words[at].load(Relaxed));
+            if head.kind == T::KIND {
+                let of = words_as(&words[at..at + head.places as usize]);
+                show(Ref::at(block * PLACES + at as u64), of);
+            }
         }
     }
     count
