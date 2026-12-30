@@ -1,0 +1,33 @@
+# Google Chrome for Testing 159.0.8154.112
+begun resize: 
+begun query: 
+begun sizes: observed 284 10
+begun resize-query-sizes: observed 284 10
+narrow resize: resize
+narrow query: wide false
+narrow sizes: observed 84 10
+narrow resize-query-sizes: observed 84 10, resize, wide false
+dark resize: 
+dark query: dark true
+dark sizes: observed 84 30
+dark resize-query-sizes: observed 84 30, dark true
+lower resize: resize
+lower query: 
+lower sizes: observed 69 30
+lower resize-query-sizes: observed 69 30, resize
+both resize: resize
+both query: dark false, wide true
+both sizes: observed 234 10
+both resize-query-sizes: observed 234 10, resize, dark false, wide true
+not there resize: 
+not there query: 
+not there sizes: observed 0 0
+not there resize-query-sizes: observed 0 0
+nested resize: resize
+nested query: 
+nested sizes: observed 616 10
+nested resize-query-sizes: observed 616 10, resize
+by its page resize: resize
+by its page query: wide false
+by its page sizes: observed 134 10
+by its page resize-query-sizes: observed 134 10, resize, wide false
