@@ -12,6 +12,8 @@
 //! that fails; and a server that gives no ranges, whose file Chrome cannot seek in. The next diff builds: the text tracks. Absence shows
 //! as: a player that asks for `textTracks` ends there.
 
+use std::sync::Arc;
+
 use crate::address::{self, Resolved};
 use crate::exception;
 use crate::frames;
@@ -179,7 +181,7 @@ pub enum Does {
     /// It is new, and its pictures are in what follows.
     Opens,
     /// This is all of its file.
-    Whole(Vec<u8>),
+    Whole(Arc<[u8]>),
     /// What a decoder needs for the pictures of the pieces that name this: see `media::track::Codec`.
     Head {
         head: u32,

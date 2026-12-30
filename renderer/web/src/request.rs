@@ -1110,7 +1110,11 @@ fn here(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Option
 }
 
 /// The bytes of a request that the browser answers itself, which was sent just now.
-pub fn file_here(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Option<Vec<u8>> {
+pub fn file_here(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Request>,
+) -> Option<Arc<[u8]>> {
     if mem.get(r).is_here != 1 {
         return None;
     }

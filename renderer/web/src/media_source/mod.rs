@@ -25,7 +25,7 @@ use renderer_js::object::{Object, ObjectValue, Row, tag};
 use renderer_js::text;
 
 record! {
-    pub struct Source = 186 {
+    pub struct Source = 191 {
         /// "readyState", by its number.
         state: u16,
         gap: u32,
