@@ -676,6 +676,15 @@ fn a_member_of_json_in_an_address_runs() {
             format!("?q&o={{%22url%22:%22{theirs}%22}}#a"),
             theirs,
         ),
+        // A frame that an empty address sends nowhere.
+        (
+            format!(
+                "{hash} const f = document.createElement('iframe'); f.src = o.url; document.body.append(f);"
+            ),
+            Sink::Frame,
+            "?q#{%22url%22:%22javascript:alert(1)//%22}".to_owned(),
+            "",
+        ),
         // What another parameter has to be stays.
         (
             format!(
@@ -1261,9 +1270,10 @@ fn what_is_not_sought_is_said() {
     let load = "var s = document.createElement('script'); s.src = '/p/' + name; p.append(s);";
     assert_eq!(of(load), []);
     let framed = "var f = document.createElement('iframe'); f.src = name.slice(0, 5); p.append(f);";
-    assert_eq!(of(framed), []);
     let comes =
         "an attacker's text comes to where a program could run, and none was found that does";
+    // Five units are no program, and no search says so.
+    assert_eq!(of(framed), one(comes, "iframe.src"));
     let found = of("p.innerHTML = name.toUpperCase()");
     assert_eq!(found, one(comes, "innerHTML"));
     let hears = "the page hears what only a person does, and the solver cannot do it";
