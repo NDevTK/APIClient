@@ -47,6 +47,16 @@ pub fn head(bytes: &[u8]) -> Option<Head> {
     Some(Head { name, head, size })
 }
 
+/// What is in each box of this name that no other is around, with where the box begins: of the last as much as there is.
+pub fn outer<'a>(file: &'a [u8], name: &'static [u8; 4]) -> impl Iterator<Item = (u64, &'a [u8])> {
+    let mut boxes = Boxes(file);
+    let all = std::iter::from_fn(move || {
+        let at = file.len() - boxes.0.len();
+        boxes.next().map(|(own, content)| (at as u64, own, content))
+    });
+    all.filter_map(move |(at, own, content)| (own == name).then_some((at, content)))
+}
+
 /// The first box of that way of names.
 pub(crate) fn find<'a>(mut bytes: &'a [u8], way: &[&[u8; 4]]) -> Option<&'a [u8]> {
     for name in way {

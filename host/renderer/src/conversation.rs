@@ -3,7 +3,7 @@
 use crate::requests::{Asked, Asking, is_first_of_worker, stays};
 use crate::sockets::Socket;
 use apiclient_messages::fonts::File;
-use apiclient_messages::picture::{Frame, Ground, TILES, UNSHOWN};
+use apiclient_messages::picture::{Frame, UNSHOWN};
 use apiclient_messages::records::{Composed, Content, Long, Record, Step, Words};
 use apiclient_messages::streams::Comes;
 use apiclient_messages::visit::{Did, Input};
@@ -151,61 +151,6 @@ enum Asks {
     Nothing,
     Asked,
     Has,
-}
-
-/// Whether each place among the parts of a frame that it names is one that it has: the window looks there without another look. Every field stands
-/// here, so that one more is not forgotten. The others are numbers, of which the window takes any.
-fn names_what_it_has(frame: &Frame) -> bool {
-    let Frame {
-        scrollers,
-        stickies,
-        layers,
-        tiles,
-        backdrops,
-        embeds,
-        groups,
-        number: _,
-        at: _,
-        width: _,
-        height: _,
-        left: _,
-        top: _,
-        wheels: _,
-        across: _,
-        down: _,
-        thumb: _,
-        track: _,
-        holds: _,
-        writes: _,
-        lines: _,
-        letters: _,
-        map: _,
-        ground: _,
-    } = frame;
-    // Each is moved by one that is before it, or by what sticks in one that is, so that no two move each other.
-    let is_scroller = |on: &Ground, before: usize| match on {
-        Ground::Page => true,
-        Ground::Scroller { at } => (*at as usize) < before,
-        Ground::Window | Ground::Sticky { .. } => false,
-    };
-    let stands = |on: &Ground, before: usize| match on {
-        Ground::Window => true,
-        Ground::Sticky { at } => {
-            let own = stickies.get(*at as usize);
-            own.is_some_and(|own| is_scroller(&own.on, before))
-        }
-        on => is_scroller(on, before),
-    };
-    let is_layer = |of: u32| (of as usize) < layers.len();
-    (scrollers.iter().enumerate()).all(|(at, of)| stands(&of.on, at))
-        && stickies.iter().all(|of| is_scroller(&of.on, scrollers.len()))
-        && layers.iter().all(|of| stands(&of.on, scrollers.len()))
-        && (tiles.iter()).all(|of| (of.place as usize) < TILES && is_layer(of.layer))
-        && backdrops.iter().all(|of| is_layer(of.layer))
-        && embeds.iter().all(|of| is_layer(of.layer))
-        // Each group ends before the next begins.
-        && groups.is_sorted_by(|a, b| a.end <= b.first)
-        && groups.iter().all(|of| of.first < of.end && of.end as usize <= layers.len())
 }
 
 impl Conversation {
@@ -771,7 +716,7 @@ impl Conversation {
         let [last, shown] = self.frames.entry(document).or_default();
         let is_next = last.checked_add(1) == Some(frame.number);
         let is_in_time = frame.number.wrapping_sub(*shown) <= UNSHOWN;
-        if !is_next || !is_in_time || !names_what_it_has(frame) {
+        if !is_next || !is_in_time || !frame.names_what_it_has() {
             return Err(Broken::Frame(frame.number));
         }
         *last = frame.number;
@@ -833,7 +778,7 @@ impl Conversation {
 mod tests {
     use super::*;
     use apiclient_messages::picture::{
-        Area, Cut, Held, Layer, Number, Scroller, Sticky, Tile, Wanted,
+        Area, Cut, Ground, Held, Layer, Number, Scroller, Sticky, TILES, Tile, Wanted,
     };
     use apiclient_messages::sockets::{Hears, Says};
     use apiclient_messages::streams::{Ends, Wants};
