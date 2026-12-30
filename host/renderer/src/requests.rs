@@ -101,7 +101,7 @@ impl Asking {
             unreachable!("only an Ask begins a request");
         };
         let count = bytes.unwrap_or(0) as usize;
-        let is_frames = destination == Destination::Frame;
+        let is_frames = matches!(destination, Destination::Frame | Destination::Document);
         let is_one = is_frames == frame.is_some()
             && match mode {
                 // A service worker has the request of a navigation, and asks for that, or has it sent beside the event.
