@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use apiclient_messages::List;
-use apiclient_messages::films::{Break, Clock, Does};
+use apiclient_messages::films::{self, Break, Clock, Does};
 use apiclient_messages::picture::{
     Area, Frame, Ground, Layer, Number, TILE, TILE_BYTES, TILES, Tile, UNSHOWN, Wanted,
 };
@@ -88,6 +88,9 @@ pub struct Screen {
     /// The places of the frames that may be seen.
     frames: VecDeque<(u32, Vec<u32>)>,
     drawn: Option<Drawn>,
+    /// The pictures that canvases are to have, by a time of the film and a size, and the places of those that the zone has not taken yet.
+    asked: VecDeque<(u64, Size)>,
+    given: VecDeque<Vec<u32>>,
 }
 
 /// What came of drawing a picture.
@@ -130,6 +133,8 @@ impl Screen {
             shown: 0,
             frames: VecDeque::new(),
             drawn: None,
+            asked: VecDeque::new(),
+            given: VecDeque::new(),
         }
     }
 
@@ -165,6 +170,7 @@ impl Screen {
                 // What is drawn may have another number, or be gone.
                 self.clocks += 1;
             }
+            Does::Shows { at, size } => self.asked.push_back((*at, size.clone())),
             Does::File { .. } | Does::Goes { .. } | Does::Opens | Does::Ends => {
                 unreachable!("the zone says them by itself")
             }
@@ -209,6 +215,49 @@ impl Screen {
     pub fn lets_go(&mut self, wall: &Wall) {
         self.drawn = None;
         self.frees(u32::MAX, wall);
+    }
+
+    /// The first picture that was given for a canvas is taken.
+    pub fn is_taken(&mut self, wall: &Wall) {
+        wall.gives(self.given.pop_front().unwrap_or_default());
+    }
+
+    /// Whether a canvas waits for a picture.
+    pub fn has_asks(&self) -> bool {
+        !self.asked.is_empty()
+    }
+
+    /// The places of the next picture that a canvas is to have, or none where there is none, or no room for it now. One that is not has no places.
+    pub fn shows(&mut self, wall: &Wall) -> Option<Vec<u32>> {
+        let (at, size) = self.asked.front()?;
+        let tiles = films::tiles_of(size).filter(|_| !self.reel.is_empty());
+        let Some([across, down]) = tiles else {
+            self.asked.pop_front();
+            self.given.push_back(Vec::new());
+            return Some(Vec::new());
+        };
+        let places = wall.takes((across * down) as usize)?;
+        let (at, size) = (*at, [size.width, size.height]);
+        self.asked.pop_front();
+        self.reel.lingers();
+        let number = self.reel.at(at);
+        let Some(picture) = self.reel.picture(number) else {
+            wall.gives(places);
+            self.given.push_back(Vec::new());
+            return Some(Vec::new());
+        };
+        let look = Look::new(picture, size, self.reel.is_file());
+        let (memory, own) = (wall.memory.clone(), places.clone());
+        self.crew.all(places.len(), move |i| {
+            let corner = [i as u32 % across, i as u32 / across].map(|at| at * TILE);
+            let mut pixels: Box<Pixels> = Box::new([[0; 4]; _]);
+            look.tile(corner, &mut pixels);
+            memory.write(own[i] as usize * TILE_BYTES, &pixels[..]);
+        });
+        // A page that draws a film goes on to its next pictures.
+        while self.reel.goes_ahead(number + 1..number + 1 + DECODED) {}
+        self.given.push_back(places.clone());
+        Some(places)
     }
 
     /// Does what is next, at this moment of the page's clock: a frame, if one comes of that, and when there is more.

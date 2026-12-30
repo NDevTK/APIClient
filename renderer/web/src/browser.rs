@@ -11,7 +11,7 @@ use crate::editing::clipboard_promise;
 use crate::estimate::{self, To};
 use crate::given::{Given, GivenText};
 use crate::load_timing;
-use crate::member::{Built, attribute, does, next_type_error, steps, type_error, web};
+use crate::member::{Act, Built, attribute, does, next_type_error, steps, type_error, web};
 use crate::{
     ambient, auxiliary, exception, frames, media, notification, platform, root, tasks, window,
 };
@@ -81,14 +81,11 @@ pub const BARS: &[Built] = bars![
 ];
 
 pub const WINDOW: &[Built] = &[
-    attribute(
-        "opener",
-        |call| {
-            let own = frames::current(call.interpreter, call.mem);
-            Ok(auxiliary::opener(call.interpreter, call.mem, own))
-        },
+    Built {
+        name: "opener",
+        does: Act::Steps(1, auxiliary::own_opener),
         // Chrome 159 defines the property for null too (dom_window.cc, setOpenerForBindings).
-        |call| {
+        sets: Some(Act::Now(|call| {
             let (this, given) = (call.this_node(), call.given(0));
             if given == Value::NULL {
                 auxiliary::disowns(call.interpreter, call.mem);
@@ -97,8 +94,8 @@ pub const WINDOW: &[Built] = &[
             call.interpreter
                 .define_own(call.mem, this, key, given, PLAIN);
             Ok(Value::UNDEFINED)
-        },
-    ),
+        })),
+    },
     attribute(
         "status",
         |call| {

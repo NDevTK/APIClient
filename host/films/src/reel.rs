@@ -31,6 +31,8 @@ pub struct Reel {
     /// When the last picture that was asked for is shown, and the one that the decoder began with.
     floor: i64,
     began: i64,
+    /// How long before that one the pictures are kept, in microseconds.
+    behind: i64,
     /// The first of which the decoder made nothing, behind which it makes none.
     broken: Option<Break>,
 }
@@ -161,9 +163,14 @@ impl Reel {
         }
         let strip = &self.strip;
         self.ready
-            .retain(|name, _| strip.find(*name).shot.shown >= shown);
+            .retain(|name, _| strip.find(*name).shot.shown >= shown.saturating_sub(self.behind));
         let picture = self.ready.get(&name);
         picture.filter(|of| of.is_whole()).cloned()
+    }
+
+    /// Canvases have pictures of it too, by the page's own time, which is behind that of the pictures that the window is given ahead.
+    pub fn lingers(&mut self) {
+        self.behind = 200_000;
     }
 
     /// Which picture is seen next of one that is behind its time: none of these but the last has its moment yet. The latest that is made already, or else one from
@@ -241,7 +248,7 @@ impl Reel {
             if is_first {
                 decoder.resets();
             }
-            if shown < self.floor && decoder.is_last(bytes) {
+            if shown < self.floor.saturating_sub(self.behind) && decoder.is_last(bytes) {
                 // Its time is over, and nobody else needs it.
                 self.last = Some(name);
                 return true;
@@ -270,7 +277,10 @@ impl Reel {
             is_cut: next.is_none(),
         });
         let (frame, work) = begun.ok().unzip();
-        if let Some(frame) = frame.as_ref().filter(|_| shown >= self.floor) {
+        if let Some(frame) = frame
+            .as_ref()
+            .filter(|_| shown >= self.floor.saturating_sub(self.behind))
+        {
             self.ready.insert(name, frame.clone());
         }
         let is_end = frame.is_none() && breaks.is_some();

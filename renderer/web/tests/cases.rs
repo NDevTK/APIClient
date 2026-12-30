@@ -12,10 +12,6 @@ use renderer_js::store::Store;
 use renderer_web::visit::Visit;
 use std::path::Path;
 
-fn run(source: &str, at: &[(&str, &str)], quantum: u32) -> Vec<String> {
-    run_with(source, &Visit::of(at), quantum, &[])
-}
-
 /// What the script prints in a new page of this visit, given `quantum` units of work at a time, with a trace and a fork that is dropped at every rest.
 fn run_with(source: &str, visit: &Visit<'_>, quantum: u32, answers: &[bool]) -> Vec<String> {
     let mut answers = answers.iter();
@@ -70,6 +66,11 @@ fn run_with(source: &str, visit: &Visit<'_>, quantum: u32, answers: &[bool]) -> 
 }
 
 fn check(name: &str) {
+    check_for(name, &[]);
+}
+
+/// The same on a path that answers so.
+fn check_for(name: &str, answers: &[bool]) {
     let of = |end: &str| {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/cases/{name}.{end}"));
         std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
@@ -90,7 +91,7 @@ fn check(name: &str) {
     });
     let expected: Vec<&str> = expected.lines().skip(1).collect();
     for quantum in [1 << 20, 100] {
-        let found = run(&source, &parts, quantum).join("\n");
+        let found = run_with(&source, &Visit::of(&parts), quantum, answers).join("\n");
         let found: Vec<&str> = found.split('\n').collect();
         let wrong = expected.iter().enumerate().filter_map(|(i, line)| {
             let found = found.get(i).map_or("nothing", |line| line);
@@ -239,7 +240,8 @@ fn styles_are_those_of_chrome() {
 
 #[test]
 fn media_queries_are_those_of_chrome() {
-    check("media");
+    // A person who prefers no dark scheme, as Chrome's was.
+    check_for("media", &[false]);
 }
 
 #[test]

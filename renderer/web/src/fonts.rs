@@ -37,7 +37,7 @@ use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_layout::style::{Float, PageFace, PageFaces};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 record! {
     pub struct Face = 120 {
@@ -430,7 +430,8 @@ fn new_face(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     call.mem.edit(r).object = Value::object(object);
     if !own.is_empty() {
         let kept = text::of_latin1(call.mem, &own);
-        has_bytes(call.mem, r, &own, kept);
+        let of = call.mem.edit(r);
+        (of.bytes, of.number) = (kept, number(&own));
     }
     if let Some(why) = wrong {
         call.mem.edit(r).status = Status::Error as u16;
@@ -567,15 +568,25 @@ fn changes(interpreter: &Interpreter<'_>, mem: &mut Mem) {
     Changes::note(mem, document);
 }
 
-/// Keeps a font's bytes, which `kept` has as a body, by a number of which no two fonts have the same.
-fn has_bytes(mem: &mut Mem, r: Ref<Face>, bytes: &[u8], kept: Value) {
+/// A number of which no two fonts have the same.
+fn number(bytes: &[u8]) -> [u32; 2] {
     let digest = EvpMd::Sha256.digest(bytes);
     let half = |at: usize| {
         let half = digest[at..].first_chunk().expect("32 bytes");
         u32::from_le_bytes(*half)
     };
-    let of = mem.edit(r);
-    (of.bytes, of.number) = (kept, [half(0), half(4) | 1]);
+    [half(0), half(4) | 1]
+}
+
+/// That of a body. The font of a site comes to each of its paths, and is one content of the store.
+fn number_of(store: &Store, mem: &Mem, body: Value) -> [u32; 2] {
+    let new = || number(&body::bytes(store, mem, body));
+    let Some(name) = body.as_name() else {
+        return new();
+    };
+    let known = web(store).fonts.lock();
+    let mut known = known.unwrap_or_else(PoisonError::into_inner);
+    *known.entry(Name(name)).or_insert_with(new)
 }
 
 /// What a rule says, for a face.
@@ -854,8 +865,9 @@ pub fn answered(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, i
     let face = mem.get(r).promise;
     if is_good {
         let body = mem.get(body::of(mem.get(r).answer)).body;
-        let bytes = body::bytes(interpreter.store, mem, body);
-        has_bytes(mem, face_of(face), &bytes, body);
+        let number = number_of(interpreter.store, mem, body);
+        let of = mem.edit(face_of(face));
+        (of.bytes, of.number) = (body, number);
     }
     let ended = web(interpreter.store).font_ended;
     tasks::queue(interpreter, mem, ended, [face, Value::boolean(is_good)]);

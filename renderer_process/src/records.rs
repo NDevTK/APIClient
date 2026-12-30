@@ -469,10 +469,12 @@ fn step(of: &renderer_solver::Step) -> Option<Step> {
             address,
             name,
             referrer,
+            is_opener,
         } => Step::Open {
             address: text(address)?,
             name: maybe(name.as_ref(), |of| text(of))?,
             referrer: maybe(referrer.as_ref(), |of| text(of))?,
+            is_opener: *is_opener,
         },
         renderer_solver::Step::Serve {
             method,
