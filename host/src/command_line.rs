@@ -4,10 +4,10 @@
 
 use std::path::PathBuf;
 
-pub const USAGE: &str = "usage: apiclient-host [<address>] [--user-data-dir <dir>] [--window-size=<width>,<height>] [--restore-last-session] [--download-dir <dir>] [--net-process <program>] [--additional-trust-anchors <pem>] [--host-resolver-rules <rules>] [--disable-solver] [--disable-popup-blocking] [--enable-logging] [--seed <url> [--window] | --scripted-window <script | -> [--seed <url>]] | --sandbox-selftest | --version\nThe address is one of the web: a file is not opened yet.";
+pub const USAGE: &str = "usage: apiclient-host [<address>] [--user-data-dir <dir>] [--window-size=<width>,<height>] [--restore-last-session] [--download-dir <dir>] [--net-process <program>] [--additional-trust-anchors <pem>] [--host-resolver-rules <rules>] [--disable-solver] [--solver-work <millions>] [--disable-popup-blocking] [--enable-logging] [--seed <url> [--window] | --scripted-window <script | -> [--seed <url>]] | --sandbox-selftest | --version\nThe address is one of the web: a file is not opened yet.";
 
 /// The switches that take the argument behind them.
-const VALUED: [&str; 7] = [
+const VALUED: [&str; 8] = [
     "--user-data-dir",
     "--seed",
     "--scripted-window",
@@ -15,6 +15,7 @@ const VALUED: [&str; 7] = [
     "--additional-trust-anchors",
     "--host-resolver-rules",
     "--download-dir",
+    "--solver-work",
 ];
 
 /// The arguments behind the program's name up to a `--`, behind which none is a switch.
