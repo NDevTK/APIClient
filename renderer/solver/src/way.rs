@@ -493,7 +493,10 @@ impl Way {
             |of| (of.class, of.read.clone()),
         );
         let json = self.made(&held.steps);
-        let text = json.and_then(|json| json::text(&json, &held.pointer));
+        let text = match held.is_name {
+            true => json::name(&held.pointer),
+            false => json.and_then(|json| json::text(&json, &held.pointer)),
+        };
         let text = Text::from_units(&text.unwrap_or_default());
         self.sources.push(Source {
             name: held.name,

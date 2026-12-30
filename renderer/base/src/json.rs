@@ -346,6 +346,41 @@ pub fn text(json: &[u16], pointer: &str) -> Option<Vec<u16>> {
     is(json, of.start, b'"').then(|| units_of(&json[of.start + 1..of.end - 1]))
 }
 
+/// The units of the name of the member at a place, if it is one of an object.
+pub fn name(pointer: &str) -> Option<Vec<u16>> {
+    keys(pointer).last().map(|key| key.encode_utf16().collect())
+}
+
+/// The units of the string that names the member at a place, if it is one of an object.
+pub fn named_at(text: &[u16], pointer: &str) -> Option<Range<usize>> {
+    match find(text, pointer)? {
+        Found::Value(_, begin) => begin.map(|begin| begin..behind_value(text, begin)),
+        Found::Absent { .. } => None,
+    }
+}
+
+/// The text with another name for the member at a place, a string of JSON, or with one of that name and no value where the object has none there.
+pub fn renamed(text: &[u16], pointer: &str, name: &[u16]) -> Option<Vec<u16>> {
+    let (from, to, member) = match find(text, pointer)? {
+        Found::Value(_, begin) => {
+            let begin = begin?;
+            (begin, behind_value(text, begin), name.to_vec())
+        }
+        Found::Absent {
+            end,
+            is_empty,
+            is_object,
+            ..
+        } if is_object => {
+            let before = if is_empty { "" } else { "," };
+            let member = before.encode_utf16().chain(name.iter().copied());
+            (end, end, member.chain(":null".encode_utf16()).collect())
+        }
+        Found::Absent { .. } => return None,
+    };
+    Some([&text[..from], &member, &text[to..]].concat())
+}
+
 /// The text with another value there, or with no such member. `None` where the text cannot have that.
 pub fn with(text: &[u16], pointer: &str, value: Option<&[u16]>) -> Option<Vec<u16>> {
     let units = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
@@ -454,10 +489,38 @@ fn units_of(units: &[u16]) -> Vec<u16> {
 
 #[cfg(test)]
 mod tests {
-    use super::{at, is_json, with};
+    use super::{at, is_json, name, named_at, renamed, with};
 
     fn units(text: &str) -> Vec<u16> {
         text.encode_utf16().collect()
+    }
+
+    #[test]
+    fn a_member_has_a_name_and_takes_another() {
+        let text = units(r#" {"a/b": [1, {"c" : 2}], "d":{}} "#);
+        for (pointer, had, expected) in [
+            ("/a~1b", Some("a/b"), r#" {"n": [1, {"c" : 2}], "d":{}} "#),
+            (
+                "/a~1b/1/c",
+                Some("c"),
+                r#" {"a/b": [1, {"n" : 2}], "d":{}} "#,
+            ),
+            ("/d/x", None, r#" {"a/b": [1, {"c" : 2}], "d":{"n":null}} "#),
+            ("/x", None, r#" {"a/b": [1, {"c" : 2}], "d":{},"n":null} "#),
+        ] {
+            let of = named_at(&text, pointer).map(|of| &text[of.start + 1..of.end - 1]);
+            assert_eq!(
+                of.map(String::from_utf16_lossy).as_deref(),
+                had,
+                "{pointer}"
+            );
+            assert!(of.is_none_or(|of| name(pointer).as_deref() == Some(of)));
+            let other = renamed(&text, pointer, &units(r#""n""#)).expect("it takes one");
+            assert_eq!(String::from_utf16_lossy(&other), expected, "{pointer}");
+        }
+        for none in ["", "/a~1b/0", "/a~1b/2"] {
+            assert!(renamed(&text, none, &units(r#""n""#)).is_none(), "{none}");
+        }
     }
 
     #[test]

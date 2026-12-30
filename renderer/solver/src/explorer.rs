@@ -2763,7 +2763,11 @@ pub(crate) fn is_visits(way: &Way) -> bool {
 /// The JSON that the value stands in with another one there, or with none, as a text of what it is made of.
 fn within(way: &Way, value: &Held, literal: Option<&Text>) -> Option<Put> {
     let literal: Option<Vec<u16>> = literal.map(|text| text.units().collect());
-    let json = json::with(&way.made(&value.steps)?, &value.pointer, literal.as_deref())?;
+    let json = way.made(&value.steps)?;
+    let json = match (value.is_name, literal) {
+        (true, Some(name)) => json::renamed(&json, &value.pointer, &name)?,
+        (_, literal) => json::with(&json, &value.pointer, literal.as_deref())?,
+    };
     let json = Text::from_units(&json);
     if let [Step::Of(source)] = value.steps[..] {
         return Some(Put::Source(source, json));
