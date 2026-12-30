@@ -32,15 +32,25 @@ use renderer_solver::{Further, OwnLine, Picture as Page, ScrollArea, Shown as Ne
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 /// How many pictures of a page wait to be drawn at most, the last of them the newest. The page's own clock may be ahead of the person's,
 /// who sees each when it is due.
 const WAITING: usize = 8;
 
+/// When a page was as a picture has it.
+#[derive(Clone, Copy)]
+pub struct Moment {
+    /// In milliseconds of its own clock.
+    pub at: u32,
+    /// When the person is to see it so. None where nothing says that.
+    pub due: Option<Instant>,
+}
+
 /// What the thread is told.
 pub enum Told {
-    /// The document looks so at this moment of its own clock, in milliseconds.
-    Looks(Document, u32, New),
+    /// The document looks so at this moment.
+    Looks(Document, Moment, New),
     /// The window shows this frame of it, and is to have this part, or nothing of it until it asks again.
     Shown(Document, u32, Wanted),
     /// It is to say under this number when it is drawn as it was at this moment.
@@ -57,7 +67,7 @@ type At = [u32; 3];
 
 #[derive(Default)]
 struct Drawing {
-    waiting: VecDeque<(u32, New)>,
+    waiting: VecDeque<(Moment, New)>,
     /// The page that is there now.
     page: Option<Arc<Now>>,
     /// What is drawn of it, which is itself but where it is wanted by a map, and the place of each of its tiles that are, or none where a layer
@@ -1012,7 +1022,7 @@ impl Drawing {
         self.last - self.shown < UNSHOWN
     }
 
-    fn told(&mut self, new: New, at: u32) {
+    fn told(&mut self, new: New, at: Moment) {
         let new = match (new, self.waiting.back_mut()) {
             (New::Moves(new), Some((was, New::Moves(moves)))) => {
                 *was = at;
@@ -1026,6 +1036,16 @@ impl Drawing {
         self.waiting.push_back((at, new));
     }
 
+    /// Lets go of the pictures that come late, of which the person sees the last alone: those behind it go on from that.
+    fn skips(&mut self, now: Instant) {
+        let is_late = |of: &Moment| of.due.is_some_and(|due| due <= now);
+        let last = self.waiting.iter().rposition(|(at, new)| {
+            let is_whole = matches!(new, New::Page(_));
+            is_whole && is_late(at)
+        });
+        self.waiting.drain(..last.unwrap_or(0));
+    }
+
     /// The next frame, where there is something new to be seen.
     fn draw(
         &mut self,
@@ -1035,6 +1055,9 @@ impl Drawing {
         art: &mut Art,
     ) -> Option<Frame> {
         let has_next = !self.waiting.is_empty() && (self.page.is_none() || !self.is_new);
+        if has_next {
+            self.skips(Instant::now());
+        }
         let map_of = |of: &Arc<Now>| of.mapped.as_ref().map(|of| of.map);
         let map = match &self.wants {
             Some(wants) => wants.map,
@@ -1043,8 +1066,8 @@ impl Drawing {
         if has_next || self.now.as_ref().is_some_and(|now| map_of(now) != map) {
             let next = has_next.then(|| self.waiting.pop_front()).flatten();
             let page = match (next, self.page.take()) {
-                (Some((at, New::Page(page))), _) => Now::of((at, page), art),
-                (Some((at, New::Moves(moves))), Some(old)) => old.moved(at, &moves),
+                (Some((Moment { at, .. }, New::Page(page))), _) => Now::of((at, page), art),
+                (Some((Moment { at, .. }, New::Moves(moves))), Some(old)) => old.moved(at, &moves),
                 (None, Some(page)) => Now::clone(&page),
                 (_, None) => return None,
             };
