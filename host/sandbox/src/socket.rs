@@ -11,7 +11,7 @@ use std::net::{TcpStream, UdpSocket};
 
 use crate::backend;
 
-/// One socket, or one piece of memory (read_only.rs), on its way to a peer: the bytes its frame carries for it (empty where the OS moves it beside the
+/// One socket, or one piece of memory (read_only.rs, region.rs), on its way to a peer: the bytes its frame carries for it (empty where the OS moves it beside the
 /// bytes) and, where it does, the descriptor that goes with the frame.
 pub struct HandOff {
     pub bytes: Vec<u8>,

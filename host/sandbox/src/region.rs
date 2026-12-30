@@ -1,10 +1,12 @@
-//! Memory that the zone makes and shares with one sandboxed process, of one size from beginning to end: a renderer draws its pictures
-//! into it and the zone composes them (docs/renderer-design.md §12 "Shared memory and its writer"). Either side may write at any time, so
-//! neither ever has a reference to what is in it: both copy, by words that no write tears.
+//! Memory that the zone makes and shares with a sandboxed process, or has two of them share, of one size from beginning to end: a renderer draws its
+//! pictures into it and the zone composes them (docs/renderer-design.md §12 "Shared memory and its writer"). Each side may write at any time, so
+//! none ever has a reference to what is in it: all copy, by words that no write tears. A process has it from its start, or is handed it over the channel
+//! as a socket is (socket.rs), in the order of the frames that name it.
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use crate::backend;
+use crate::socket::{HandOff, Inbox};
 
 /// This process's view of a region, which stands as long as it does.
 pub struct Region {
@@ -80,6 +82,27 @@ impl Region {
         for (from, to) in from.iter().zip(self.words(at, from.len())) {
             to.store(u32::from_ne_bytes(*from), Ordering::Relaxed);
         }
+    }
+}
+
+impl HandOff {
+    /// Prepares the region for the process whose pid is `target`. Err where the OS could not give it that (it has ended).
+    pub fn region(of: &Region, target: u32) -> std::io::Result<HandOff> {
+        let (bytes, os) = of.memory.hand_off(target)?;
+        Ok(HandOff { bytes, os })
+    }
+}
+
+impl Inbox {
+    /// The region of so many bytes that a frame carrying `bytes` for it was handed. The sender, the zone, is trusted to say how many there are.
+    pub fn take_region(&mut self, bytes: &[u8], len: usize) -> Region {
+        let region = backend::handed_region(&mut self.0, bytes, len);
+        assert!(
+            region.len >= len,
+            "a region of {} bytes and not {len}",
+            region.len
+        );
+        region
     }
 }
 

@@ -15,9 +15,11 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use apiclient_messages::films::{Break, Clock, Does, Film, FromFilms, Times, ToFilms, tiles_of};
+use apiclient_messages::films::{
+    Break, Clock, Does, Film, FromFilms, SHEET, Times, ToFilms, tiles_of,
+};
 use apiclient_messages::fonts::Shared;
-use apiclient_messages::picture::{Frame, Ground, Layer, TILE, TILE_BYTES, TILES, UNSHOWN, Wanted};
+use apiclient_messages::picture::{Frame, Ground, Layer, TILES, UNSHOWN, Wanted};
 use apiclient_messages::sounds;
 use apiclient_messages::visit::Size;
 use apiclient_messages::{Bytes, Reader, frame};
@@ -46,7 +48,8 @@ pub enum Heard {
     Drawn(Film, Frame),
     /// The film stops at this picture, which is broken. Once of each.
     Breaks(Film, Break),
-    /// What a canvas is to have: the time that was named, the size, where the tiles are until `Films::takes`, or none of a picture that is not, and its times.
+    /// What a canvas is to have: the time that was named, the size, where the tiles are in the sheet until `Does::Took`, or none of a picture that is not, and its
+    /// times.
     Shows(Film, u64, Size, Vec<u32>, Times),
 }
 
@@ -316,25 +319,18 @@ impl Films {
         }
     }
 
-    /// The pixels of a picture that it gave, row by row, whose places are free with this.
-    pub fn takes(&mut self, of: Film, size: &Size, places: &[u32]) -> Vec<u8> {
-        let [across, _] = tiles_of(size).expect("it was asked for");
-        let [width, height] = [size.width, size.height].map(|side| side as usize);
-        const WIDE: usize = TILE as usize;
-        let mut all = vec![[0; 4]; width * height];
-        for (at, place) in places.iter().enumerate() {
-            let [left, top] = [at % across as usize, at / across as usize].map(|at| at * WIDE);
-            let count = WIDE.min(width - left);
-            for y in 0..WIDE.min(height - top) {
-                let from = *place as usize * TILE_BYTES + y * WIDE * 4;
-                let to = &mut all[(top + y) * width + left..][..count];
-                self.memory.read(from, to);
-            }
+    /// Makes the memory that it gives the pictures of canvases in, for it and for the renderer of the page.
+    pub fn shares(&mut self) -> Region {
+        let sheet = Region::new(SHEET);
+        if let Ok(beside) = self.peer.hand_region(&sheet) {
+            let shared = Shared {
+                length: u32::try_from(SHEET).expect("a sheet of a few tiles"),
+                handle: Bytes::new(&beside.bytes[..]).expect("a handle has 8 bytes at most"),
+            };
+            let message = frame(&ToFilms::Sheet { sheet: shared });
+            self.peer.send_handing(message, beside);
         }
-        if let Some(film) = self.said.numbers.get(&of).copied() {
-            self.say(&ToFilms::Took { film });
-        }
-        all.into_flattened()
+        sheet
     }
 
     /// Tells it the clock of a film.

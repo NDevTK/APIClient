@@ -4,6 +4,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 
 use crate::backend::nameless_memory;
 use crate::region::Region;
+use crate::unix_socket::{Attached, Inbox};
 
 /// The descriptor that a sandboxed program's region sits at until it is mapped.
 pub(crate) const REGION_FD: RawFd = 4;
@@ -53,6 +54,12 @@ impl Shared {
         let object = self.object.as_ref();
         object.expect("the zone's side has the object").as_raw_fd()
     }
+
+    pub(crate) fn hand_off(&self, _target: u32) -> std::io::Result<(Vec<u8>, Attached)> {
+        let object = self.object.as_ref();
+        let object = object.expect("the zone's side has the object");
+        Ok((Vec::new(), Some(object.try_clone()?)))
+    }
 }
 
 impl Drop for Shared {
@@ -61,6 +68,12 @@ impl Drop for Shared {
         let r = unsafe { libc::munmap(self.start, self.len) };
         debug_assert_eq!(r, 0, "a mapping is unmapped as it was made");
     }
+}
+
+/// All of the region, whose descriptor is closed.
+fn whole(object: &OwnedFd, len: usize) -> Region {
+    let (start, object) = (mapped(object, len), None);
+    Region::of(Shared { start, len, object }, len)
 }
 
 /// The region that the spawner placed, mapped, with its descriptor closed; none where it placed none.
@@ -74,7 +87,9 @@ pub(crate) fn take() -> Option<Region> {
     // SAFETY: the spawner placed it for this program, and this is its one owner.
     let object = unsafe { OwnedFd::from_raw_fd(REGION_FD) };
     let len = usize::try_from(st.st_size).expect("the size of a region");
-    let start = mapped(&object, len);
-    let object = None;
-    Some(Region::of(Shared { start, len, object }, len))
+    Some(whole(&object, len))
+}
+
+pub(crate) fn handed(inbox: &mut Inbox, bytes: &[u8], len: usize) -> Region {
+    whole(&inbox.take(bytes), len)
 }

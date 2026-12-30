@@ -4,7 +4,7 @@
 use crate::field::choice;
 use crate::films::{self, Film, Times};
 use crate::fonts::{File, Font, Question, Shared as SharedFont};
-use crate::picture::{Frame, Wanted};
+use crate::picture::{Frame, TILES, Wanted};
 use crate::requests::{
     AddressSpace, Cache, Client, Credentials, Destination, End, Filter, FrameOf, Mode, Policy,
     Redirect, Request, Way,
@@ -14,7 +14,7 @@ use crate::streams::{Comes, Wants};
 use crate::timing::Load;
 use crate::visit::{Input, Owner, Size, Zoom};
 use crate::windows::Navigable;
-use crate::{Bytes, Field, Piece, Str, Wrong};
+use crate::{Bytes, Field, List, Piece, Str, Wrong};
 
 /// The number that the host gave a document of this renderer. A renderer names one that it was given, or it breaks the conversation.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -117,14 +117,17 @@ choice! {
             file: File,
             bytes: Option<SharedFont>,
         } = 10,
-        /// What a film shows at a time that `films::Does::Shows` named, in that size, and how long: its pixels come beside this, row by row, or it is none.
+        /// The memory comes beside this in which the pictures of `FilmPicture` are from now on: `films::SHEET`.
+        FilmSheet { sheet: SharedFont, } = 50,
+        /// What a film shows at a time that `films::Does::Shows` named, in that size, and how long: the places of its tiles, row by row, which are its until
+        /// `films::Does::Took`, or none of one that is not.
         FilmPicture {
             document: Document,
             film: Film,
             at: u64,
             size: Size,
             times: Times,
-            pixels: Option<SharedFont>,
+            places: List<u32, TILES>,
         } = 49,
         /// The window shows this frame, and this part of the page is to be drawn from now on. Where that is nothing, it shows none of the frames so
         /// far any more.
