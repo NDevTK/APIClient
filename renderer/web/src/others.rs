@@ -284,6 +284,24 @@ pub fn opens(
     frame
 }
 
+/// The window of a page of another site that has a hold on this one: who opened the page, and who a message from outside is of. A path has one, which
+/// stands in none of the lists, and what is posted there nobody hears.
+pub fn attackers(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Frame> {
+    let site = window::site(interpreter, mem);
+    if let Some(frame) = mem.get(site).attackers.some() {
+        return frame;
+    }
+    let number = next(interpreter, mem);
+    let frame = frames::other(mem, Ref::NONE, number);
+    mem.edit(site).attackers = frame;
+    frame
+}
+
+/// Whether such a page posted to this one on the path.
+pub fn has_posted(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    !mem.get(window::site(interpreter, mem)).attackers.is_none()
+}
+
 /// A frame came into the document whose realm runs.
 pub fn enters(
     interpreter: &mut Interpreter<'_>,

@@ -130,19 +130,32 @@ impl Table {
         at
     }
 
-    /// The same for who asks for blocks that lie together: `near` keeps the node that has the entry of the last one.
+    /// The node that has the entry of `block`, or the zero unit.
+    pub fn lowest(&self, arena: &Arena, block: u64) -> u32 {
+        if !self.covers(block) {
+            return ZERO;
+        }
+        (1..self.height).rev().fold(self.top, |at, level| match at {
+            ZERO => ZERO,
+            at => entry(arena, at, index(block, level)),
+        })
+    }
+
+    /// The units of the `ENTRIES` blocks one of which is `block`.
+    pub fn row(&self, arena: &Arena, block: u64) -> [u32; ENTRIES] {
+        let node = self.lowest(arena, block);
+        std::array::from_fn(|i| match node {
+            ZERO => ZERO,
+            node => entry(arena, node, i),
+        })
+    }
+
+    /// The same as `find` for who asks for blocks that lie together: `near` keeps the node that has the entry of the last one.
     #[inline]
     pub fn find_near(&self, arena: &Arena, block: u64, near: &mut Near) -> u32 {
         let first = block >> BITS;
         if near.first != first || near.node == ZERO {
-            near.first = first;
-            near.node = match self.covers(block) && self.height > 0 {
-                true => (1..self.height).rev().fold(self.top, |at, level| match at {
-                    ZERO => ZERO,
-                    at => entry(arena, at, index(block, level)),
-                }),
-                false => ZERO,
-            };
+            (near.first, near.node) = (first, self.lowest(arena, block));
         }
         match near.node {
             ZERO => ZERO,

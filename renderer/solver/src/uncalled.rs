@@ -19,14 +19,15 @@ use crate::way::{Makes, Way};
 use renderer_base::{Text, json};
 use renderer_content::code::{Compare, Op};
 use renderer_content::tree::FunctionKind;
-use renderer_heap::{Reached, Ref, Value};
+use renderer_heap::{Ref, Value};
 use renderer_js::closures::{Closure, closures};
 use renderer_js::inside::values_of;
 use renderer_js::interpret;
-use renderer_js::object::ObjectValue;
+use renderer_js::object::{Object, ObjectValue};
 use renderer_js::operate;
 use renderer_js::property::Key;
 use renderer_js::spot::{self, ARGUMENTS, SCOPE, Sort, Spot, is_of_code};
+use renderer_js::state::OneValue;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{self, Question, as_unknown};
@@ -200,8 +201,9 @@ const METHODS: [&str; 9] = [
     "valueOf",
 ];
 
-/// How many records a walk through a world looks at for a unit of work.
-const LOOKS: u64 = 4;
+/// How many units of the work of others lie between two walks through a world, for each record that the first of them came to:
+/// docs/scheduler-policy.md.
+const WALK: u64 = 4;
 
 impl Uncalled {
     /// The next: of one that is far from all that were called, and of one beside a function that led to a request, that of which more is said.
@@ -236,8 +238,10 @@ impl Uncalled {
         let waits = |place: &Place| matches!(self.all[place], Of::Waits(_));
         let reads = self.readers.next(waits, tally);
         let reads = reads.map(|(kind, place)| (For::Reads(kind), place));
-        let value =
-            |(why, place): &(For, Place)| tally.value(Stage::of(self.kind(*why, *place), false, 0));
+        let valued = |(why, place)| {
+            let stage = Stage::of(self.kind(why, place), false, 0);
+            (tally.value(stage), (why, place))
+        };
         let all = itself
             .into_iter()
             .chain(names)
@@ -246,7 +250,8 @@ impl Uncalled {
             .chain(elsewhere)
             .chain(inside)
             .chain(reads);
-        all.max_by(|a, b| value(a).total_cmp(&value(b)))
+        let best = all.map(valued).max_by(|(a, _), (b, _)| a.total_cmp(b));
+        best.map(|(_, next)| next)
     }
 
     /// What is counted of its calls: those of one that names an address by themselves, whatever they are made for.
@@ -455,19 +460,27 @@ impl Explorer<'_> {
         if from > 0 && !makes.iter().any(|code| self.is_unknown(code)) {
             return;
         }
-        let is_wanted = |code: u32| self.is_unknown(code);
         let before = here.way.before.clone();
-        let (found, mut looked, reached) =
-            closures(&self.world, from, before.borrow().as_ref(), is_wanted);
         // Another path of the page's own is as good until the visit comes there.
         self.uncalled.has_visits_state |= here.is_visits();
-        if here.is_visits() || from == 0 && !self.uncalled.has_visits_state {
-            looked += self.sees_state(&reached.expect("all of it was looked through"));
+        let is_wanted = |code: u32| self.is_unknown(code);
+        let sees = here.is_visits() || from == 0 && !self.uncalled.has_visits_state;
+        let mut state = sees.then(|| OneValue::new(self.store, &self.world.mem));
+        let also = &mut |r, object: &Object| {
+            if let Some(state) = &mut state {
+                state.sees(r, object);
+            }
+        };
+        let (found, looked) =
+            closures(&self.world, from, before.borrow().as_ref(), is_wanted, also);
+        if let Some(state) = state {
+            let state = state.ends().collect();
+            self.sees_state(state);
         }
         self.looked += looked as u64;
-        // As much work of others lies between two walks as twice what this one was. What one of a call made it paid for itself.
+        // What one of a call made it paid for itself.
         match from {
-            0 => self.walks_at = self.worked + 2 * looked as u64 / LOOKS,
+            0 => self.walks_at = self.worked + looked as u64 * WALK,
             _ => self.walked += looked as u64,
         }
         if found.is_empty() {
@@ -503,10 +516,9 @@ impl Explorer<'_> {
         self.uncalled.is_missed || self.uncalled.is_owed
     }
 
-    /// What the page's own objects have is an example for what nobody gave. How many records were looked at.
-    fn sees_state(&mut self, reached: &Reached) -> usize {
+    /// What the page's own objects have is an example for what nobody gave: see [`OneValue`].
+    fn sees_state(&mut self, all: Vec<(Name, Value, u32)>) {
         let (store, mem) = (self.store, &self.world.mem);
-        let (all, looked) = renderer_js::state::of_one_value(store, &self.world, reached);
         // What a file of the app says under a name is one of all that may stand there, and no value of this page: its numbers for errors, its words for a
         // sort. What a server said, be it in a script of the page's markup, is.
         let of = |(name, v, _): (Name, Value, u32)| {
@@ -534,7 +546,6 @@ impl Explorer<'_> {
         };
         let better = self.examples.sees(all.into_iter().filter_map(of).collect());
         self.is_better(better);
-        looked
     }
 
     /// Looks the visit through as it stood last, where that was put off for the work of others and there is none. Whether anything is to be called now.
@@ -553,8 +564,11 @@ impl Explorer<'_> {
         let mine = self.world.switch(root);
         self.has_stood = true;
         let is_wanted = |code: u32| self.is_unknown(code);
-        let (found, looked, reached) = closures(&self.world, 0, None, is_wanted);
-        let looked = looked + self.sees_state(&reached.expect("all of it was looked through"));
+        let mut state = OneValue::new(self.store, &self.world.mem);
+        let also = &mut |r, object: &Object| state.sees(r, object);
+        let (found, looked) = closures(&self.world, 0, None, is_wanted, also);
+        let state = state.ends().collect();
+        self.sees_state(state);
         self.looked += looked as u64;
         let has_found = !found.is_empty();
         if has_found {

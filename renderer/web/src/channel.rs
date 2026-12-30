@@ -212,8 +212,8 @@ pub fn deliver(s: &mut Step<'_, '_>) -> Next {
 /// sent it are, and `C`: an origin that may be. What a page posts is held as the JSON text that spells it. Neither is read where nobody listens any
 /// more, so a path that has read them has a message that somebody heard.
 ///
-/// Residual: `source` is null, where it is the window of who sent it. The diff that has windows of other agents gives it. It shows as a
-/// handler that throws where it answers with `event.source.postMessage()`. What no JSON spells, as undefined or a Map, is not sent.
+/// Residual. Not covered: data that no JSON spells, as undefined or a Map. The next diff builds: a message that is made of such values. Absence shows
+/// as: a listener that asks for one of them and is never led there.
 pub fn from_outside(s: &mut Step<'_, '_>) -> Next {
     const DATA: usize = OWN;
     const ORIGIN: usize = OWN + 1;
@@ -231,9 +231,12 @@ pub fn from_outside(s: &mut Step<'_, '_>) -> Next {
         2 => s.run(Machine::ReadSource, [s.at(B), s.at(C)], ORIGIN, 3),
         _ => {
             let ports = Row::value(Row::of(s.mem, List::default()));
+            let by = others::attackers(s.interpreter, s.mem);
+            let by = frames::global(s.interpreter, s.mem, by);
             let given = [
                 ("data", s.at(DATA)),
                 ("ports", ports),
+                ("source", by),
                 ("origin", s.at(ORIGIN)),
             ];
             let home = Home::MessageEvent;

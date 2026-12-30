@@ -402,11 +402,21 @@ impl Interpreter<'_> {
             }
         }
         if let (Some(r), Some((_, example))) = (from.as_object(), known)
-            && (text::is_text(example) || self.has_objects(mem, r, example))
+            && (text::is_text(example)
+                || self.has_objects(mem, r, example)
+                || self.may_name(mem, r, key))
         {
             return Err(Leave::Call(Machine::MemberOf, operands([from, key])));
         }
         Ok(self.item_by_example(mem, from, key))
+    }
+
+    /// Whether the key is a value in JSON that may be another one than the text at hand has, so that the page asks which of the properties it names. Of a
+    /// list only where that has objects: see `has_objects`.
+    fn may_name(&self, mem: &Mem, r: Ref<Object>, key: Value) -> bool {
+        let is_list = mem.get(r).is(Class::Array);
+        let is_open = spot::of(mem, key).is_some() && unknown::sort(mem, key).is_none();
+        is_open && (!is_list || self.has_objects(mem, r, Value::int(0)))
     }
 
     /// Whether the element at `index` or the first one is an object. Which of the objects an unknown number names is asked, since each is itself;

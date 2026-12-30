@@ -39,7 +39,7 @@ use renderer_js::spot::is_of_code;
 use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{Holds, Question};
 use renderer_js::{Reading, interpret, machine, pattern, text};
-use renderer_page::source::{Class, STATUS, TYPED, replied_to, source as source_of};
+use renderer_page::source::{Class, OPENER, STATUS, TYPED, replied_to, source as source_of};
 use renderer_page::{Faces, Noted, Offers, Pages, ReadsImage, Rest, Says, Visit};
 use renderer_regexp::{Match, Outcome, Program};
 use renderer_string_domain::{Alphabet, Answer, Search, Test};
@@ -1263,25 +1263,32 @@ impl<'s> Explorer<'s> {
         }
         let from = aim.question.saturating_add(1);
         let others = of.asked();
+        let mut rank = aim.rank.clone();
+        (rank.is_on_way, rank.goes_on) = (true, true);
         self.queue.put(Item::World(Box::new(Waiting {
             stand,
             from,
             others,
-            rank: aim.rank.clone(),
+            rank,
             aim: Some(aim),
         })));
     }
 
+    /// Another world that stands where this one does, if one does.
+    pub(crate) fn other_of(&mut self, stands: &mut Option<Root>) -> Option<Root> {
+        let other = stands.as_ref()?.beside();
+        other.or_else(|| {
+            self.enter(stands.take().expect("just seen"));
+            let other = self.world.fork();
+            *stands = Some(self.leave());
+            Some(other)
+        })
+    }
+
     /// Another path that goes on from where this one stands.
     pub(crate) fn beside(&mut self, stand: &mut Stand) -> Stand {
-        let root = stand.root.take().map(|root| {
-            self.enter(root);
-            let other = self.world.fork();
-            stand.root = Some(self.leave());
-            other
-        });
         Stand {
-            root,
+            root: self.other_of(&mut stand.root),
             tells: stand.tells,
             way: stand.way.clone(),
             replay: stand.replay.clone(),
@@ -1293,14 +1300,12 @@ impl<'s> Explorer<'s> {
     pub(crate) fn back(&mut self, of: &Way, source: Name, held: Text) -> Stand {
         let read = of.source(source).expect("a plan is for a source");
         let read = read.read.clone();
-        let Some(kept) = read.root.borrow_mut().take() else {
+        let Some(other) = self.other_of(&mut read.root.borrow_mut()) else {
             return Stand::behind(&read.way, of, source, held);
         };
-        self.enter(kept);
-        let other = self.world.fork();
+        self.enter(other);
         self.find(held.clone());
         let root = self.leave();
-        *read.root.borrow_mut() = Some(other);
         let mut way = read.way.clone();
         // The sources it read later hold what the path found there, not what they held on the visit.
         way.later = Later::behind(&way, of, source, held.clone());
@@ -1585,7 +1590,11 @@ impl<'s> Explorer<'s> {
         let (way, rank) = (&here.way, &mut here.rank);
         rank.had_turn(here.brings, here.ticks);
         // Half a script brings nothing, as half an act does.
-        rank.goes_on = way.acting != Acting::Over || rank.loads;
+        rank.is_on_way = here
+            .aim
+            .as_ref()
+            .is_some_and(|aim| way.questions() <= aim.question);
+        rank.goes_on = way.acting != Acting::Over || rank.loads || rank.is_on_way;
         // One that is led to an arm is there for that until it came.
         if here.aim.is_none() {
             rank.asked = way.questions();
@@ -2169,7 +2178,7 @@ impl<'s> Explorer<'s> {
         let name = self.store.text(source).to_string();
         let is_name = name == "window.name";
         self.reads_name |= is_name;
-        match self.is_apart && is_name {
+        match self.is_apart && (is_name || name == OPENER) {
             true => Class::Other,
             false => source_of(&name).class,
         }

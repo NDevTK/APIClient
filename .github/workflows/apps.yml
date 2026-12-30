@@ -9,11 +9,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        is: [before, after]
+        app: [open-webui airflow, nocodb directus]
         include:
-          - { is: told, ref: 7e6d8e724acc2d74a47ac80ccd4e63ab9aa47af4 }
-          - { is: did, ref: "" }
-          - { is: does, ref: 4cfdc0f4cb3a29a76597eeb37cae0cedd513e5dd }
-    name: ${{ matrix.is }}
+          - { is: before, ref: ec63b29d5c4418ec2ac43c4efb0fe537ca4f19d0 }
+          - { is: after, ref: "" }
+    name: ${{ matrix.is }} ${{ matrix.app }}
     runs-on: ubuntu-24.04
     timeout-minutes: 170
     steps:
@@ -25,7 +26,7 @@ jobs:
           cargo build --locked --profile corpus -p renderer-solver --example explore
       - run: |
           mkdir -p "$RUNNER_TEMP/apps"
-          for app in open-webui nocodb directus; do
+          for app in ${{ matrix.app }}; do
             echo "TABLE ${{ matrix.is }} $app $(git rev-parse HEAD)"
-            node testing/apps.mjs --explore target/corpus/examples/explore --dir "$RUNNER_TEMP/apps" --memory 10000 --seed 0,1 --at 40,100 "$app" 2>&1 | sed "s,^,${{ matrix.is }} $app: ," || true
+            node testing/apps.mjs --explore target/corpus/examples/explore --dir "$RUNNER_TEMP/apps" --memory 10000 --seed 0,1 --at 40,100,200 "$app" 2>&1 | sed "s,^,${{ matrix.is }} $app: ," || true
           done

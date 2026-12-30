@@ -138,6 +138,8 @@ record! {
         pub frames: List<Value>,
         /// Those whose containers are in other renderers, and the outermost, each behind those before it in its document: see `others`.
         pub others: List<Value>,
+        /// The window of a page of another site, for a path that such a page opened or sent something to: see `others::attackers`.
+        pub attackers: Ref<Frame>,
         pub posting: Ref<Posting>,
         /// See `page_focus`.
         pub focus: Ref<Frame>,

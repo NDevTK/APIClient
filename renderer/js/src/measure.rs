@@ -93,10 +93,8 @@ pub fn length(store: &Store, mem: &mut Mem, of: Value) -> Value {
     measure(mem, length, of, None);
     let root = as_unknown(length).expect("just made");
     if unknown::holds(mem, of) == Holds::ForEvery {
-        let units = text::len(store, mem, text);
-        let runs = text::runs(store, mem, text, 0, units);
-        let open: u32 = runs.iter().map(|run| run.len).sum();
-        unknown::at_least(mem, root, f64::from(units - open));
+        let least = origin::edges(store, mem, text).least;
+        unknown::at_least(mem, root, f64::from(least));
     }
     let (own, new) = mem.make::<Measure>(0);
     (new.of, new.sought, new.root) = (Value::HOLE, Value::HOLE, root);
@@ -136,8 +134,8 @@ pub fn settled(mem: &Mem, r: Ref<Unknown>) -> Option<Value> {
 }
 
 /// The question about the root, and whether its answer is the other one; or `None` where the question is no comparison of
-/// such a number with a known one.
-pub fn behind(mem: &Mem, question: Question) -> Option<(Question, bool)> {
+/// such a number with a known one, nor of two such numbers of one text.
+pub fn behind(store: &Store, mem: &Mem, question: Question) -> Option<(Question, bool)> {
     let (compare, a, b) = match question {
         Question::Truth(v) => (Compare::StrictNotEqual, v, Value::int(0)),
         Question::Compare(compare, a, b) => (compare, a, b),
@@ -145,10 +143,14 @@ pub fn behind(mem: &Mem, question: Question) -> Option<(Question, bool)> {
             return None;
         }
     };
-    let (compare, of, k) = match (measured(mem, a), measured(mem, b)) {
-        (Some(of), None) => (compare, of, known(mem, b)?),
-        (None, Some(of)) => (unknown::turned(compare), of, known(mem, a)?),
-        _ => return None,
+    let (compare, of, k) = match (known(mem, a), known(mem, b)) {
+        (None, Some(k)) => (compare, measured(mem, a)?, k),
+        (Some(k), None) => (unknown::turned(compare), measured(mem, b)?, k),
+        (None, None) => {
+            let places = [measured(mem, a)?, measured(mem, b)?];
+            return between(store, mem, compare, places);
+        }
+        (Some(_), Some(_)) => return None,
     };
     let k = k.as_number().filter(|k| !k.is_nan())? - f64::from(of.plus);
     let root = Value::handle::<{ tag::UNKNOWN }, _>(of.root);
@@ -173,6 +175,96 @@ pub fn behind(mem: &Mem, question: Question) -> Option<(Question, bool)> {
         Compare::Equal | Compare::StrictEqual => equal,
         Compare::NotEqual | Compare::StrictNotEqual => (equal.0, !equal.1),
     })
+}
+
+/// The question about a text that compares two numbers of it, and whether its answer is the other one; or `None` where they are no
+/// numbers of one text, or the same one with something added.
+fn between(
+    store: &Store,
+    mem: &Mem,
+    compare: Compare,
+    [a, b]: [Measured; 2],
+) -> Option<(Question, bool)> {
+    if !is_same(store, mem, a.of, b.of) || a.sought.is_none() && b.sought.is_none() {
+        return None;
+    }
+    // Each unit is spelled by its number, so that none is an operator.
+    let spelled = |of: &Measured| {
+        let units = text::units(store, mem, of.sought?);
+        Some(units.iter().map(|unit| format!("\\u{unit:04x}")).collect())
+    };
+    let sides: [Option<String>; 2] = [spelled(&a), spelled(&b)];
+    let [first, second] = [0, 1].map(|at| sides[at].as_deref());
+    let more = i64::from(a.plus) - i64::from(b.plus);
+    let less = |is_turned| match is_turned {
+        false => is_less(first, second, more),
+        true => is_less(second, first, -more),
+    };
+    let (source, negated) = match compare {
+        Compare::Less => less(false),
+        Compare::GreaterEqual => not(less(false)),
+        Compare::Greater => less(true),
+        Compare::LessEqual => not(less(true)),
+        Compare::Equal | Compare::StrictEqual => (is_equal(first, second, more), false),
+        Compare::NotEqual | Compare::StrictNotEqual => (is_equal(first, second, more), true),
+    };
+    let pattern = pattern::ready(store, &source, "");
+    Some((Question::Match(pattern, a.of, 0), negated))
+}
+
+fn not((source, negated): (String, bool)) -> (String, bool) {
+    (source, !negated)
+}
+
+/// A pattern of the texts in which the first place of `a` and `more` is less than that of `b`, or its length where that is `None`, or
+/// of all others if so. A text that stands nowhere has the place -1.
+fn is_less(a: Option<&str>, b: Option<&str>, more: i64) -> (String, bool) {
+    let (Some(a), 0..) = (a, more) else {
+        // The numbers are whole: a + more < b where b - more - 1 < a is not.
+        return match (a, b) {
+            (Some(a), None) => (longer(a, more), false),
+            (None, Some(b)) => (longer(b, -more - 1), true),
+            _ => not(is_less(b, a, -more - 1)),
+        };
+    };
+    let Some(b) = b else {
+        return (longer(a, more), false);
+    };
+    let source = format!(
+        "^(?:(?:(?!{a}|{b})[^])*(?={a})(?:(?!{b})[^]){{{}}}|(?![^]*{a})(?:(?!{b})[^]){{{more}}})[^]*{b}",
+        more + 1
+    );
+    (source, false)
+}
+
+/// A pattern of the texts in which the first place of `a` and `more` is less than the length.
+fn longer(a: &str, more: i64) -> String {
+    let [behind, all] = [more + 1, more].map(|units| units.max(0));
+    format!("^(?:(?:(?!{a})[^])*(?={a})[^]{{{behind}}}|(?![^]*{a})[^]{{{all}}})")
+}
+
+/// A pattern of the texts in which the first place of `a` and `more` is that of `b`, or the length for the one that is `None`.
+fn is_equal(a: Option<&str>, b: Option<&str>, more: i64) -> String {
+    let (a, b, more) = match (a, b) {
+        (Some(a), Some(b)) if more >= 0 => (a, b, more),
+        (Some(a), Some(b)) => (b, a, -more),
+        (Some(place), None) | (None, Some(place)) => {
+            let more = if b.is_none() { more } else { -more };
+            let units = |units: i64| match units {
+                0.. => format!("[^]{{{units}}}$"),
+                // No text has less than none.
+                _ => "[]".to_string(),
+            };
+            let (behind, all) = (units(more), units(more - 1));
+            return format!("^(?:(?:(?!{place})[^])*(?={place}){behind}|(?![^]*{place}){all})");
+        }
+        (None, None) => unreachable!("one of them is a place"),
+    };
+    let absent = match more {
+        0 => format!("(?![^]*{b})"),
+        _ => format!("(?:(?!{b})[^]){{{}}}{b}", more - 1),
+    };
+    format!("^(?:(?:(?!{a}|{b})[^])*(?={a})(?:(?!{b})[^]){{{more}}}{b}|(?![^]*{a}){absent})")
 }
 
 /// What a native function that cuts a text makes of a number that is less than 0.
@@ -329,10 +421,8 @@ fn written(
     if unknown::holds(mem, of) != Holds::ForEvery || known(mem, of).is_some() {
         return None;
     }
-    let length = units.len() as u32;
-    let runs = text::runs(store, mem, text, 0, length);
-    let (first, last) = (runs.first()?, runs.last()?);
-    let (before, behind) = (first.at, length - last.at - last.len);
+    let edges = origin::edges(store, mem, text);
+    let [before, behind] = [&edges.begins, &edges.ends].map(|units| units.len() as u32);
     let is_written = |place: &Place| match (places[0], *place) {
         (Place::Counted(Bound::Start(_)), Place::Counted(Bound::Start(at))) => at <= before,
         (Place::Counted(Bound::End(_)), Place::Counted(Bound::End(left))) => left <= behind,
