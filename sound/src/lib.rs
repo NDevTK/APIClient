@@ -8,6 +8,7 @@
 pub mod aac;
 mod bits;
 mod codes;
+pub mod flac;
 mod low;
 mod mdct;
 pub mod mp3;

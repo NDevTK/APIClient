@@ -102,8 +102,18 @@ choice! {
         Opus = 5,
         Vorbis = 6,
         Vp9 = 7,
+        Flac = 8,
         /// One that nothing here decodes.
         Other = 3,
+    }
+}
+
+record! {
+    /// From when until before when a film shows a picture, in microseconds.
+    #[derive(Copy)]
+    pub struct Times {
+        pub begins: u64,
+        pub ends: u64,
     }
 }
 
@@ -185,8 +195,9 @@ choice! {
     pub enum FromFilms {
         /// As `ToHost::Drawn`.
         Drawn { film: Film, frame: Frame, } = 1,
-        /// The answer to the first `Does::Shows` of the film without one: the places of the tiles of that picture, row by row, or none of one that is not.
-        Shows { film: Film, places: List<u32, TILES>, } = 4,
+        /// The answer to the first `Does::Shows` of the film without one: the places of the tiles of that picture, row by row, or none of one that is not, and from when until
+        /// before when the film shows it.
+        Shows { film: Film, places: List<u32, TILES>, times: Times, } = 4,
         /// The film goes no further.
         Breaks { film: Film, at: Break, } = 3,
         /// A check failed, by which it ends.

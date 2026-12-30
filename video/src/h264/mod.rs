@@ -228,13 +228,16 @@ impl Decoder {
             return Err(Wrong::Broken);
         }
         let size = size(&sequence);
-        let taken = self
-            .budget
-            .takes(Picture::weight(size))
-            .ok_or(Wrong::Full)?;
-        let desk = {
+        let (taken, desk) = {
             let mut desks = self.desks.lock().unwrap_or_else(PoisonError::into_inner);
-            Desk::of(&mut desks, size, &self.budget)?
+            let mut taken = self.budget.takes(Picture::weight(size));
+            if taken.is_none() {
+                // More pictures were made at once before than there is room for now.
+                desks.truncate(1);
+                taken = self.budget.takes(Picture::weight(size));
+            }
+            let taken = taken.ok_or(Wrong::Full)?;
+            (taken, Desk::of(&mut desks, size, &self.budget)?)
         };
         let mut frame = Frame::new(size, Some(taken));
         if (self.held.iter()).any(|of| [of.frame.width, of.frame.height] != size) {

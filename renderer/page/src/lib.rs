@@ -824,15 +824,6 @@ impl<'s> Pages<'s> {
         })
     }
 
-    /// Whether the scripts of the page's own document ran and heard that it is read, whatever pictures and styles its load event waits for.
-    pub fn is_read(&mut self, world: &mut World) -> bool {
-        let is_read = |interpreter: &mut Interpreter<'s>, mem: &mut Mem| {
-            let ended = load_timing::time(interpreter, mem, load_timing::Part::LOADED[1]);
-            ended.is_some_and(|at| at > 0.0)
-        };
-        self.is_loaded(world) || self.at_top(world, is_read)
-    }
-
     /// Whether the page's own document is there with all that it was loaded with.
     pub fn is_loaded(&self, world: &World) -> bool {
         let top = world.mem.get(world.anchor::<Page>()).top;

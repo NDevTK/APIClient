@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use apiclient_messages::List;
-use apiclient_messages::films::{self, Break, Clock, Does};
+use apiclient_messages::films::{self, Break, Clock, Does, Times};
 use apiclient_messages::picture::{
     Area, Frame, Ground, Layer, Number, TILE, TILE_BYTES, TILES, Tile, UNSHOWN, Wanted,
 };
@@ -227,14 +227,15 @@ impl Screen {
         !self.asked.is_empty()
     }
 
-    /// The places of the next picture that a canvas is to have, or none where there is none, or no room for it now. One that is not has no places.
-    pub fn shows(&mut self, wall: &Wall) -> Option<Vec<u32>> {
+    /// The places of the next picture that a canvas is to have and its times, or none where there is none, or no room for it now. One that is not has no places.
+    pub fn shows(&mut self, wall: &Wall) -> Option<(Vec<u32>, Times)> {
+        const NEVER: Times = Times { begins: 0, ends: 0 };
         let (at, size) = self.asked.front()?;
         let tiles = films::tiles_of(size).filter(|_| !self.reel.is_empty());
         let Some([across, down]) = tiles else {
             self.asked.pop_front();
             self.given.push_back(Vec::new());
-            return Some(Vec::new());
+            return Some((Vec::new(), NEVER));
         };
         let places = wall.takes((across * down) as usize)?;
         let (at, size) = (*at, [size.width, size.height]);
@@ -244,7 +245,7 @@ impl Screen {
         let Some(picture) = self.reel.picture(number) else {
             wall.gives(places);
             self.given.push_back(Vec::new());
-            return Some(Vec::new());
+            return Some((Vec::new(), NEVER));
         };
         let look = Look::new(picture, size, self.reel.is_file());
         let (memory, own) = (wall.memory.clone(), places.clone());
@@ -257,7 +258,7 @@ impl Screen {
         // A page that draws a film goes on to its next pictures.
         while self.reel.goes_ahead(number + 1..number + 1 + DECODED) {}
         self.given.push_back(places.clone());
-        Some(places)
+        Some((places, self.reel.times(number)))
     }
 
     /// Does what is next, at this moment of the page's clock: a frame, if one comes of that, and when there is more.

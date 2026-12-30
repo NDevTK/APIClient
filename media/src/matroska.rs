@@ -3,7 +3,7 @@
 pub mod stream;
 
 use crate::track::{Codec, Sample, Track};
-use crate::{Facts, Pictures, number};
+use crate::{Facts, Pictures, flac, number};
 
 /// The elements of a run of bytes: the ID of each with its marker, and what is in it. One of an unknown size holds all that follows.
 struct Elements<'a>(&'a [u8]);
@@ -159,7 +159,7 @@ fn codec(track: &[u8]) -> Option<Codec> {
         b"V_MPEG4/ISO/AVC" => Codec::Avc(own()?),
         b"A_OPUS" => Codec::Opus(own()?),
         b"A_VORBIS" => Codec::Vorbis(own()?),
-        b"A_FLAC" => Codec::Flac(own()?),
+        b"A_FLAC" => Codec::Flac(flac::info(find(track, PRIVATE)?.get(4..)?)?),
         b"A_AAC" => Codec::Aac(own()?),
         b"A_MPEG/L3" => Codec::Mp3,
         b"A_PCM/INT/LIT" => Codec::Pcm(format(track, 1)?),
