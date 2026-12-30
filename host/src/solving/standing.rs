@@ -217,6 +217,7 @@ impl Solving {
                 is_anew: false,
                 is_for_own_site: self.pages[&by.0].is_for_own_site,
                 is_unstored: false,
+                opener_policy: Default::default(),
                 reached,
                 is_solved: self.is_solved(by.0),
             };

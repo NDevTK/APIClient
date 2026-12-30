@@ -2430,6 +2430,7 @@ impl Session {
                 is_anew: self.tabs[tab].is_anew,
                 is_for_own_site: document.is_for_own_site,
                 is_unstored: document.is_unstored,
+                opener_policy: document.opener_policy,
                 reached: document.reached,
                 is_solved,
             };
