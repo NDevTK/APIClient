@@ -1,4 +1,4 @@
-//! The pictures of the documents whose containers are in other renderers, each in the box that the picture of its container has for it
+//! The pictures of the documents whose containers are in other renderers, and of films, each in the box that the picture around it has for it
 //! (docs/renderer-design.md §12). The window puts all of them together, so that no renderer has another one's pixels.
 //!
 //! Whose frame it is is the zone's word. Where it stands is that of the container's renderer, which has it no larger than its own place, and
@@ -6,9 +6,8 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use apiclient_messages::picture::{Embed, Tile};
+use apiclient_messages::picture::{Embed, Tile, Whose};
 use apiclient_messages::visit::Size;
-use apiclient_messages::windows::Navigable;
 use raster::path::Area;
 
 use crate::compose::{self, Damage, Drawing, Placed, kept, mixed, rows};
@@ -16,8 +15,8 @@ use crate::page_view::{PageView, Picture, Place, Sees};
 use crate::picker::{Offer, Open};
 use crate::solving::{PageId, Root};
 
-/// A container's window, by the number that the container's page has for it.
-type Key = (PageId, Navigable);
+/// A container's window or a film, by the number that the page has for it.
+type Key = (PageId, Whose);
 
 #[derive(Default)]
 struct One {
@@ -244,8 +243,10 @@ impl TabView {
 
     /// The page and the documents in its frames that are seen or nearly, each with the number of the frame that is shown of it.
     pub fn frames(&self) -> BTreeMap<Root, u32> {
-        let inner = self.embeds.all.values().filter(|of| of.is_placed);
-        let inner = inner.map(|of| &of.view).filter(|of| of.is_near());
+        let is_document =
+            |((_, whose), of): &(&Key, &One)| of.is_placed && matches!(whose, Whose::Window { .. });
+        let inner = self.embeds.all.iter().filter(is_document);
+        let inner = inner.map(|(_, of)| &of.view).filter(|of| of.is_near());
         let all = inner.chain([&self.page]);
         let own = all.filter_map(PageView::picture);
         own.map(|of| (of.of, of.frame.number)).collect()
@@ -343,10 +344,14 @@ mod tests {
     use apiclient_messages::picture::{
         Area as Part, Frame, Ground, Group, Layer, Number, TILE, TILE_BYTES,
     };
+    use apiclient_messages::windows::Navigable;
     use apiclient_messages::{Document, List};
     use std::sync::Arc;
 
     const SIZE: [u32; 2] = [300, 100];
+    const OWN: Whose = Whose::Window {
+        window: Navigable(4),
+    };
 
     fn part([left, top, right, bottom]: [u32; 4]) -> Part {
         Part {
@@ -360,7 +365,7 @@ mod tests {
     fn embed(at: [f32; 2], cut: [u32; 4]) -> Embed {
         Embed {
             layer: 1,
-            window: Navigable(4),
+            of: OWN,
             map: [1.0, 0.0, 0.0, 1.0, at[0], at[1]].map(Number),
             width: 50,
             height: 40,
@@ -415,7 +420,7 @@ mod tests {
         Picture {
             of: (PageId::for_test(8), Document(1)),
             top: (PageId::for_test(7), Document(1)),
-            within: Some((PageId::for_test(7), Navigable(4))),
+            within: Some((PageId::for_test(7), OWN)),
             frame: Arc::new(frame),
             ..own
         }
@@ -604,13 +609,20 @@ mod tests {
         let mut tab = tab();
         let mut target = vec![0; 300 * 100];
         let inner = Embed {
-            window: Navigable(9),
+            of: Whose::Window {
+                window: Navigable(9),
+            },
             ..embed([5.0, 5.0], [0, 0, 300, 100])
         };
         tab.show(around(1, embed([10.0, 20.0], [0, 0, 300, 100]), 1.0));
         let own = within(1, vec![inner]);
         let again = Picture {
-            within: Some((PageId::for_test(8), Navigable(9))),
+            within: Some((
+                PageId::for_test(8),
+                Whose::Window {
+                    window: Navigable(9),
+                },
+            )),
             of: (PageId::for_test(8), Document(2)),
             ..own.clone()
         };

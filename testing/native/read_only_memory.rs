@@ -298,7 +298,7 @@ fn is_sealed(act: &str) -> ! {
             let of = acts::of(handle);
             told(acts::ACTS[act].1(of, false))
         }
-        Err(_) => match inbox.take_memory(handle, LEN) == bytes() {
+        Err(_) => match inbox.take_memory(handle, LEN)[..] == *bytes() {
             true => "the same".to_owned(),
             false => "others".to_owned(),
         },

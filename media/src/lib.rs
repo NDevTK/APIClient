@@ -4,11 +4,12 @@
 //! The bytes are a stranger's. A field that is cut off or that nothing follows ends the reading there, and nothing here is as deep as the
 //! file wants it.
 
-mod isobmff;
+pub mod isobmff;
 mod matroska;
 mod mpeg;
 mod ogg;
 mod riff;
+pub mod track;
 
 /// What is known of a file before a sample of it is decoded.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -17,7 +18,18 @@ pub struct Facts {
     pub duration: f64,
     /// The width and height at which its video is shown, or none for sound alone.
     pub size: Option<[u32; 2]>,
+    /// How that video is coded.
+    pub pictures: Option<Pictures>,
     pub has_sound: bool,
+}
+
+/// A coding of pictures.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pictures {
+    H264,
+    Vp8,
+    Vp9,
+    Av1,
 }
 
 /// Reads them, or none where the bytes are no container that Chrome knows. One of nothing that Chrome plays has neither a size nor sound.

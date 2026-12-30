@@ -95,6 +95,7 @@ pub mod matrix;
 pub mod media;
 mod media_capabilities;
 mod media_session;
+mod media_source;
 pub mod media_types;
 pub mod member;
 pub mod module;
@@ -118,7 +119,7 @@ pub mod person;
 pub mod picker;
 pub mod picture_document;
 pub mod platform;
-mod player;
+pub mod player;
 pub mod plugins;
 mod pointer;
 mod popover;
@@ -236,6 +237,11 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<image::Loader>(),
     Kind::of::<svg_files::File>(),
     Kind::of::<player::Player>(),
+    Kind::of::<media_source::Source>(),
+    Kind::of::<media_source::buffer::Buffer>(),
+    Kind::of::<media_source::buffer::TrackBuffer>(),
+    Kind::of::<media_source::buffer::Piece>(),
+    Kind::of::<media_source::buffer::Appended>(),
     Kind::of::<canvas::Context>(),
     Kind::of::<canvas::Track>(),
     Kind::of::<canvas::Act>(),
@@ -596,6 +602,9 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLMediaElement, &[player::MEMBERS]),
     (Home::HTMLVideoElement, &[player::VIDEO]),
     (Home::MediaError, &[player::ERROR]),
+    (Home::MediaSource, &[media_source::MEDIA_SOURCE]),
+    (Home::SourceBuffer, &[media_source::buffer::MEMBERS]),
+    (Home::SourceBufferList, &[media_source::LIST]),
     (Home::TimeRanges, &[player::RANGES]),
     (Home::VideoPlaybackQuality, &[player::QUALITY]),
     (Home::HTMLInputElement, &[image::INPUT, forms::INPUT, validity::CONTROL]),

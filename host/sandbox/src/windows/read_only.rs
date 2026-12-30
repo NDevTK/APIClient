@@ -9,8 +9,8 @@ use windows_sys::Win32::Security::Authorization::{
 };
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::System::Memory::{
-    CreateFileMappingW, FILE_MAP_READ, FILE_MAP_WRITE, MapViewOfFile, PAGE_READWRITE,
-    UnmapViewOfFile,
+    CreateFileMappingW, FILE_MAP_READ, FILE_MAP_WRITE, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile,
+    PAGE_READWRITE, UnmapViewOfFile,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcess, PROCESS_DUP_HANDLE};
 
@@ -130,4 +130,15 @@ pub(crate) fn map_read_only(_: &mut Inbox, bytes: &[u8], len: usize) -> *const c
         last_error()
     );
     view.Value
+}
+
+/// # Safety
+/// `start` came of `map_read_only`, and nothing refers to what is there.
+pub(crate) unsafe fn unmap_read_only(start: *const core::ffi::c_void, _: usize) {
+    let view = MEMORY_MAPPED_VIEW_ADDRESS {
+        Value: start.cast_mut(),
+    };
+    // SAFETY: the caller's word.
+    let ok = unsafe { UnmapViewOfFile(view) };
+    debug_assert_ne!(ok, 0, "a view is unmapped as it was made");
 }

@@ -1,6 +1,7 @@
 //! The page's picture: what of it a renderer drew into the memory that it shares with the zone, and what of it the window shows.
 
 use crate::field::{choice, record};
+use crate::films::Film;
 use crate::windows::Navigable;
 use crate::{Field, List, Piece, Wrong};
 
@@ -95,8 +96,54 @@ record! {
         pub tiles: List<Tile, TILES>,
         /// The layers that are no picture, but a filter of what is below them.
         pub backdrops: List<Backdrop, { LAYERS as usize }>,
-        /// The layers that show documents of other renderers, each in one of its own.
+        /// The layers that show documents of other renderers, or films, each in one of its own.
         pub embeds: List<Embed, { LAYERS as usize }>,
+    }
+}
+
+impl Frame {
+    /// Whether each place among the parts of the frame that it names is one that it has: the window looks there without another look. Every field stands
+    /// here, so that one more is not forgotten. The others are numbers, of which the window takes any.
+    pub fn names_what_it_has(&self) -> bool {
+        let Frame {
+            scrollers,
+            layers,
+            tiles,
+            backdrops,
+            embeds,
+            groups,
+            number: _,
+            at: _,
+            width: _,
+            height: _,
+            left: _,
+            top: _,
+            wheels: _,
+            across: _,
+            down: _,
+            thumb: _,
+            track: _,
+            holds: _,
+            writes: _,
+            lines: _,
+            letters: _,
+            map: _,
+            ground: _,
+        } = self;
+        // Each is moved by one that is before it, so that no two move each other.
+        let stands = |on: &Ground, before: usize| match on {
+            Ground::Window | Ground::Page => true,
+            Ground::Scroller { at } => (*at as usize) < before,
+        };
+        let is_layer = |of: u32| (of as usize) < layers.len();
+        (scrollers.iter().enumerate()).all(|(at, of)| stands(&of.on, at))
+            && layers.iter().all(|of| stands(&of.on, scrollers.len()))
+            && (tiles.iter()).all(|of| (of.place as usize) < TILES && is_layer(of.layer))
+            && backdrops.iter().all(|of| is_layer(of.layer))
+            && embeds.iter().all(|of| is_layer(of.layer))
+            // Each group ends before the next begins.
+            && groups.is_sorted_by(|a, b| a.end <= b.first)
+            && groups.iter().all(|of| of.first < of.end && of.end as usize <= layers.len())
     }
 }
 
@@ -199,11 +246,10 @@ record! {
 }
 
 record! {
-    /// A layer that shows the picture of a document whose container is in this one, where another renderer has it.
+    /// A layer that shows a picture that another process draws.
     pub struct Embed {
         pub layer: u32,
-        /// The container's window.
-        pub window: Navigable,
+        pub of: Whose,
         /// How large the picture is, and how it stands on the layer's ground: its two axes, and where it begins, which may be before that. That
         /// is in whole pixels where it is only moved.
         pub width: u32,
@@ -213,6 +259,17 @@ record! {
         pub cut: Area,
         /// Whether so much of it is seen as the alpha of the layer's tiles says. It has none where all of it is.
         pub is_masked: bool,
+    }
+}
+
+choice! {
+    /// Whose picture it is.
+    #[derive(Copy, PartialOrd, Ord)]
+    pub enum Whose {
+        /// That of a document whose container is in this one, and has this window.
+        Window { window: Navigable, } = 0,
+        /// Of the page's own films.
+        Film { film: Film, } = 1,
     }
 }
 

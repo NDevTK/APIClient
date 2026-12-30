@@ -25,6 +25,7 @@ use crate::own_page;
 use crate::page_focus;
 use crate::permissions_policy;
 use crate::picker;
+use crate::player;
 use crate::pointer;
 use crate::refresh;
 use crate::reporting;
@@ -668,6 +669,8 @@ pub enum Happened {
         accept: String,
         is_several: bool,
     },
+    /// The film of this number, which is one of a `video`, does this: see `player`.
+    Film(u32, player::Does),
     /// So many more bytes of what comes of the request of this number, by the page's own count, were read.
     Took {
         request: u32,
@@ -906,6 +909,8 @@ pub enum Changed<'a> {
     },
     /// Nobody shows it.
     PickerRefused(u32),
+    /// The decoder makes nothing of this picture of the film of this number, by which that ends.
+    FilmBreaks(u32, player::Break),
     /// The window of this number, which one of the documents opened, is that of a tab with these sizes, and the `about:blank` in it is of this
     /// number: see `frames::number`.
     Stands {
@@ -1108,6 +1113,7 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
             size,
         } => picker::is_shown(interpreter, mem, number, (window, document), size),
         Changed::PickerRefused(number) => picker::is_refused(interpreter, mem, number),
+        Changed::FilmBreaks(film, at) => player::film_breaks(interpreter, mem, film, at),
         Changed::Stops(window) => at_root(interpreter, mem, window, |interpreter, mem| {
             tasks::queue_of_person(interpreter, mem, web(interpreter.store).stop, []);
         }),

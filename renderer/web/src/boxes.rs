@@ -15,6 +15,7 @@ use crate::hits::{Drawings, Hits};
 use crate::image::{self, Images};
 use crate::member::thread;
 use crate::picker::suggestions;
+use crate::player;
 use crate::select::Answers;
 use crate::sheets::{self, Styled};
 use crate::shown;
@@ -460,15 +461,31 @@ struct Sized<'a> {
     styled: &'a Styled,
     answers: &'a Answers<'a>,
     document: Ref<Node>,
-    /// `Thread::image` and `Thread::drawing`.
+    /// `Thread::image`, `Thread::drawing` and `Thread::player`.
     image: Name,
     drawing: Name,
+    player: Name,
     /// The size of the document's window, and whether that is the page's own.
     view: [u32; 2],
     scale: f64,
     is_top: bool,
     /// See `frames::has_bars`.
     has_bars: bool,
+}
+
+impl Sized<'_> {
+    /// What a video shows whose size is known.
+    fn film(&self, element: Ref<Node>) -> Pictured {
+        let (store, mem) = (self.store(), self.mem());
+        let film = player::film(store, mem, element, self.player);
+        let is_veiled = film.is_none_or(|(_, is_veiled)| is_veiled);
+        let poster = is_veiled.then(|| image::poster(store, mem, element, self.image));
+        match (poster.flatten(), film) {
+            (Some(of), _) => Pictured::Poster(of.name, of.size.map(|side| side as u32)),
+            (None, Some((film, _))) => Pictured::Film(film),
+            (None, None) => Pictured::Unbuilt("a picture of a `video`"),
+        }
+    }
 }
 
 impl Source for Sized<'_> {
@@ -557,9 +574,9 @@ impl Source for Sized<'_> {
         let Some((file, density)) = own else {
             return Natural::of(size.map(|side| Some(LayoutUnit::of(side))));
         };
-        // That of a film, of which no picture is there: `ImageFile::of_answer`.
+        // That of a video has none: `ImageFile::of_answer`.
         let shows = match file.name {
-            0 => Pictured::Unbuilt("a picture of a `video`"),
+            0 => self.film(element),
             name => Pictured::Image(name),
         };
         match file.sides {
@@ -788,7 +805,7 @@ fn go_on(
     let is_top = frames::is_top(interpreter, mem);
     let has_bars = frames::has_bars(interpreter, mem);
     let of = thread(interpreter);
-    let (image, drawing) = (of.image, of.drawing);
+    let (image, drawing, player) = (of.image, of.drawing, of.player);
     let mut faces = of.faces.take();
     let answers = Answers::new(interpreter.store, mem);
     let mut source = Sized {
@@ -797,6 +814,7 @@ fn go_on(
         document,
         image,
         drawing,
+        player,
         view: sizes.view,
         scale: sizes.scale,
         is_top,

@@ -254,8 +254,16 @@ pub enum Paint {
     Pattern(Box<Pattern>),
     /// So much of it as the item's shape leaves.
     Shadow(Box<Shadow>),
-    /// White, where another picture is to be seen that this number names: by the alpha that comes of it.
-    Place(u32),
+    /// White, where another picture is to be seen: by the alpha that comes of it.
+    Place(Elsewhere),
+}
+
+/// A picture that somebody else draws, by its number.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Elsewhere {
+    /// Of the document that a window shows.
+    Window(u32),
+    Film(u32),
 }
 
 /// A paint that needs no picture made ahead.

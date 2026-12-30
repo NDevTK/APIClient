@@ -1,7 +1,7 @@
 //! The items of a list, in parts that lists share: a part of a page that is as before is the same part of the next list, and to have it again,
 //! to compare it and to see that it is beside a tile costs once for all of it. PaintChunk is Blink's name of one.
 
-use super::{Item, List, Node, Paint};
+use super::{Elsewhere, Item, List, Node, Paint};
 use crate::image::Source;
 use crate::matrix::Matrix;
 use crate::path::Rect;
@@ -101,8 +101,8 @@ impl Part {
         self.names.images
     }
 
-    /// The number of the picture that it is the place of, which no other item is in one part with.
-    pub fn shows(&self) -> Option<u32> {
+    /// The picture that it is the place of, which no other item is in one part with.
+    pub fn shows(&self) -> Option<Elsewhere> {
         match self.items.first()?.paint {
             Paint::Place(of) => Some(of),
             _ => None,

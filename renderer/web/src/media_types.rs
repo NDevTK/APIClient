@@ -4,6 +4,8 @@
 //! Residual. Not covered: the playlists of HTTP Live Streaming, which Chrome plays by an element alone. The next diff builds: their reading, for a
 //! path of the element. Absence shows as: `canPlayType` that says no to them, and a page that fills a MediaSource by a script of its own.
 
+use media::Pictures;
+
 /// What a codec's name says, without how it was made.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Family {
@@ -19,8 +21,16 @@ pub enum Family {
     Pcm,
 }
 
-/// Those that are decoded in this browser, or whose sound at least has its time: none of the pictures yet. It has a line more with each decoder.
-pub const DECODED: &[Family] = &SOUNDS;
+/// Those that are decoded in this browser, or whose sound at least has its time. It has a line more with each decoder.
+pub const DECODED: &[Family] = &[
+    Family::H264,
+    Family::Aac,
+    Family::Mp3,
+    Family::Opus,
+    Family::Flac,
+    Family::Vorbis,
+    Family::Pcm,
+];
 
 const SOUNDS: [Family; 6] = [
     Family::Aac,
@@ -44,6 +54,17 @@ pub const ALL: &[Family] = &[
     Family::Vorbis,
     Family::Pcm,
 ];
+
+impl From<Pictures> for Family {
+    fn from(of: Pictures) -> Family {
+        match of {
+            Pictures::H264 => Family::H264,
+            Pictures::Vp8 => Family::Vp8,
+            Pictures::Vp9 => Family::Vp9,
+            Pictures::Av1 => Family::Av1,
+        }
+    }
+}
 
 impl Family {
     pub fn is_video(self) -> bool {
@@ -246,4 +267,33 @@ pub fn is_played(kind: &str, is_video: bool, decodes: &[Family]) -> Option<bool>
     }
     let is_one = of.codecs.len() == 1 || of.codecs.is_empty() && !is_video;
     Some(is_one && can_play(kind, decodes) == "probably")
+}
+
+/// Media Source Extensions §3.2 "isTypeSupported": what the type says that a SourceBuffer is to be given, or none for one that is not taken.
+///
+/// Residual. Not covered: WebM, an MPEG transport stream, and bare MPEG and ADTS sound, whose bytes nobody here cuts into frames. The next diff
+/// builds: the frames of WebM in the crate `media`, then these. Absence shows as: a no to them, and a player that takes MP4 where it has it.
+pub fn taken(kind: &str, decodes: &[Family]) -> Option<Vec<Family>> {
+    use Family::*;
+    let Kind {
+        essence, codecs, ..
+    } = parsed(kind)?;
+    let is_video = match &essence[..] {
+        "video/mp4" => true,
+        "audio/mp4" => false,
+        _ => return None,
+    };
+    let taken = |name: &String| {
+        let (family, sure) = codec(name)?;
+        let is_one = match family {
+            H264 | Av1 => is_video,
+            Vp9 => is_video && name.starts_with("vp09"),
+            Aac => !matches!(&name[..], "mp4a.66" | "mp4a.68"),
+            Opus | Flac => true,
+            _ => false,
+        };
+        (is_one && sure > Sure::Vague && decodes.contains(&family)).then_some(family)
+    };
+    let all: Option<Vec<Family>> = codecs.iter().map(taken).collect();
+    all.filter(|all| !all.is_empty())
 }

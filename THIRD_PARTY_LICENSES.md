@@ -20,6 +20,8 @@ behaves as Chrome 159.0.8154.112 does. The test data those projects publish is c
 | Chromium | 159.0.8154.112 | `renderer/web/src/smil`, from `third_party/blink/renderer/core/svg/animation/{smil_time,smil_time_container,svg_smil_element,smil_animation_sandwich}.cc` and `third_party/blink/renderer/core/svg/svg_{animation,animate,animate_motion,animate_transform}_element.cc` | BSD-3-Clause |
 | Chromium | 159.0.8154.112 | `audio/src`, from `third_party/blink/renderer/platform/audio` (its buses, filters, convolvers, samplers, compressor, panners and delays, with their loops for SSE2 and AVX) and `third_party/blink/renderer/modules/webaudio` (the handlers of the nodes, `periodic_wave_handler.cc`, `audio_param_handler.cc`, `realtime_analyser.cc`); `renderer/web/src/audio`'s limits, refusals and order, from the nodes and contexts of the second | BSD-3-Clause, and of some files BSD-2-Clause: see "Chromium `third_party/blink/renderer/platform/audio`" |
 | Chromium | 159.0.8154.112 | `renderer/web/src/media_types.rs`'s rules for the names of codecs, from `media/base/{mime_util_internal,video_codec_string_parsers}.cc` | BSD-3-Clause |
+| Chromium | 159.0.8154.112 | `media/src/isobmff/{movie,fragment}.rs`, from `media/formats/mp4/{box_definitions,track_run_iterator}.cc` | BSD-3-Clause |
+| Chromium | 159.0.8154.112 | `renderer/web/src/media_source/coded.rs`, from `media/filters/{frame_processor,source_buffer_stream,source_buffer_range}.cc`, and the messages and limits of `buffer.rs` and `mod.rs` there, from `media/base/demuxer_memory_limit_default.cc` and `third_party/blink/renderer/modules/mediasource/{media_source,source_buffer}.cc` | BSD-3-Clause |
 | RustFFT | 6.4.1 | `audio/src/fft.rs`'s plans and butterflies, from `src/avx` | MIT |
 | V8 | ac27cdef9f6b34eb0df0842974001cc4fcca4dbc, at Chromium 159.0.8154.112 | `renderer/js/src/date.rs`'s reading of the dates that are not in the standard's format, from `src/date/{dateparser-inl.h,dateparser.cc,dateparser.h}` | BSD-3-Clause |
 | Skia | 9512aca3e71f1f5b9d8148e3936b43e7213d3c91, at Chromium 159.0.8154.112 | `fonts/src/lib.rs`'s `Made`, from `src/core/{SkScalerContext.cpp,SkTextFormatParams.h}`, and `raster/src/stroke.rs`'s thickened path, from `src/core/SkStroke.cpp`; `host/fonts/src/matching.rs`'s family matching, from `src/ports/SkFontConfigInterface_direct.cpp`, and `style.rs`'s scales, from `src/ports/SkFontMgr_fontconfig.cpp`; `host/images/src`: `png.rs`'s frame and colours, from `src/codec/{SkPngRustCodec,SkPngCodecBase}.cpp` and `rust/png/FFI.rs`, `exif.rs`, from `rust/exif`, `jpeg.rs`'s metadata, from `src/codec/SkJpegMetadataDecoderImpl.cpp`, `color.rs`, from `src/core/SkColorSpace.cpp` and `src/codec/{SkCodecColorProfile,SkCodecColorProfileRust}.cpp`, `color/icc.rs`, from `rust/icc`, `bmp.rs`'s cut files, from `src/codec/SkBmpRustCodec.cpp` and `rust/bmp/FFI.rs`, `ico.rs`, from `experimental/rust_ico`; `fonts/src`: `drawing.rs`'s pen, from `src/ports/fontations/src/verbs_points_pen.rs`, and `strikes.rs`, from `src/ports/fontations/src/bitmap.rs`; `raster/src`: `filter.rs`, `filter/color.rs` and `filter/effect.rs`, from `src/effects/imagefilters`, `src/effects/colorfilters`, `src/core/{SkBlurEngine,SkImageFilterTypes}.cpp` and `src/opts/SkRasterPipeline_opts.h`, `fixed.rs`, from `include/private/SkFixed.h` and `src/core/SkFDot6.h`, `matrix.rs`, from `src/core/SkMatrix.cpp`, `curve.rs`, from `src/core/SkGeometry.cpp`, `cut.rs`, from `src/core/{SkEdgeClipper,SkLineClipper}.cpp`, `root.rs`, from `src/core/{SkCubics,SkQuads,SkBezierCurves}.cpp`, `path.rs`'s convexity, from `src/core/SkPathPriv.cpp`, `edge.rs`, from `src/core/{SkAnalyticEdge,SkEdgeBuilder}.cpp`, `fill.rs` and `rows.rs`, from `src/core/{SkScan_AAAPath,SkBlitter}.cpp`, `sort.rs`, from `src/core/SkTSort.h`, `rect.rs` and `hair.rs`, from `src/core/{SkScan_Antihair,SkScan_Hairline}.cpp`, `stroke.rs`, from `src/core/{SkStroke,SkStrokerPriv}.cpp`, `bend.rs`, from `src/core/SkGeometry.cpp`, `arc.rs`, from `src/core/SkPathBuilder.cpp`, `clip.rs`, from `src/core/{SkRasterClip,SkAAClip}.cpp`, `gradient.rs`, from `src/shaders/gradients/{SkGradientBaseShader,SkLinearGradient,SkRadialGradient,SkSweepGradient}.cpp` and `src/opts/SkRasterPipeline_opts.h`, `rounded.rs`, from `src/core/{SkRRect,SkPathRawShapes}.cpp` and `src/core/SkScaleToSides.h`, `text.rs`, from `src/core/SkMaskGamma.cpp`, `tile.rs`, from `src/core/{SkBlitter_ARGB32,SkRasterPipelineBlitter}.cpp`, `src/core/SkColorData.h` and `src/opts/SkBlitMask_opts.h`, `shadow.rs`, from `src/core/{SkBlurMask,SkMaskBlurFilter,SkGaussFilter}.cpp`, `repeat.rs` and `pattern.rs`, from `src/shaders/SkPictureShader.cpp`, `mode.rs`, from `src/core/SkBlendMode.cpp` and `src/opts/SkRasterPipeline_opts.h`, `region.rs`, from `src/core/{SkRegion,SkRegion_path}.cpp` and `src/effects/SkCornerPathEffect.cpp`, `dash.rs`, from `src/utils/SkDashPath.cpp` and `src/core/SkContourMeasure.cpp`, `circles.rs`, from `src/shaders/gradients/SkConicalGradient.cpp`, `middle.rs`, from `src/core/{SkScan_Path,SkEdge}.cpp`, `tiled.rs` and `image.rs`'s smaller copies, from `src/core/{SkMipmap,SkBitmapProcState}.cpp`, and `holds.rs`, from `src/core/SkPath.cpp`; `renderer/canvas/src/arcs.rs`, from `src/core/{SkGeometry,SkPath}.cpp`; `renderer/paint/src/glyphs.rs`'s place of a glyph, from `src/core/SkGlyph.cpp`; `renderer/css/src/color_space.rs`'s matrices and curves of colour spaces, from `include/core/SkColorSpace.h` | BSD-3-Clause |
@@ -50,6 +52,7 @@ behaves as Chrome 159.0.8154.112 does. The test data those projects publish is c
 | zlib, as Chromium carries it (with its contrib/optimizations and contrib/tests/infcover.cc) | 1.4 (99623ef7097352da7993ba614161fd6a311e046e), at Chromium 159.0.8154.112 | `host/compression/src/zlib` | Zlib; Chromium's own additions BSD-3-Clause |
 | libjpeg-turbo (the Independent JPEG Group's library), as Chromium carries it | 3.1.0 (640f254ad0fa03f6b1f29f89b7dd9366f2f6e533), at Chromium 159.0.8154.112 | `host/images/src/jpeg`, whose reading of whole, cut and damaged files follows `src/{jdapimin,jdapistd,jdcoefct,jdcolor,jddiffct,jdhuff,jdinput,jdlhuff,jdlossls,jdmainct,jdmarker,jdmaster,jdphuff,jdsample,jstdhuff}.c` and `simd/x86_64/jidctint-avx2.asm` | IJG |
 | AV1 Bitstream & Decoding Process Specification (Alliance for Open Media) | version 1.0.0 with errata 1, fetched 2026-12-27 | `host/images/src/av1`, written from it: the numbers of `defaults.rs`, `quantizers.rs`, `quantizer_matrices.bin`, `gaussian.rs` and of the tables in `intra.rs`, `transform.rs`, `superres.rs` and `restoration.rs` are its | BSD-2-Clause, as the same tables of libaom are, with the Alliance for Open Media Patent License 1.0 |
+| OpenH264, as Chromium's port of it to Rust carries it | openh264rs 2449f95940a399df7dc6369b71341b7588dfda8c, at Chromium 159.0.8154.112 | `video/src/h264/tables.rs`, the numbers of the standard's tables, from `encoder/vlc_encoder.rs`, `decoder/{dec_golomb,parse_mb_syn_cabac,decode_slice,nalu}.rs` and `common/{cabac_tables,common_tables,deblocking_common}.rs` | BSD-2-Clause; what the port adds BSD-3-Clause, as Chromium's text below |
 | libyuv | 1e2e3a35993609da1d89ac170b907719d555f4b3, at Chromium 159.0.8154.112 | `host/images/src/avif/rgb.rs`'s constants and arithmetic of whole numbers, from `source/{row_common,scale_common}.cc` | BSD-3-Clause |
 | libavif | as CrabbyAvif c6cd4481e0da25645fdaa5cfa8c76ebfbd7c3b66 at Chromium 159.0.8154.112 follows it | `host/images/src/avif/rgb.rs`'s arithmetic of floats and its choice between the two, after `src/{reformat,reformat_libyuv}.c` | BSD-2-Clause |
 | image (image-rs) | 0.25.10, as Chromium 159.0.8154.112 carries it | `host/images/src/bmp.rs` and `bmp/field.rs`, whose reading of headers, masks, runs and damaged files follows `src/codecs/bmp/decoder.rs` | MIT OR Apache-2.0; used under MIT |
@@ -1586,6 +1589,34 @@ Alliance for Open Media Patent License 1.0
 2.12. Specification. "Specification" means the specification designated by
       the Alliance for Open Media as a Final Deliverable for which this
       License was issued.
+```
+
+### OpenH264
+
+```text
+Copyright (c) 2013, Cisco Systems
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice, this
+  list of conditions and the following disclaimer in the documentation and/or
+  other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
 ### libyuv

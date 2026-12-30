@@ -699,7 +699,11 @@ pub fn own(
     }
     if matches!(
         home,
-        Home::FileList | Home::DOMRectList | Home::DOMStringList | Home::TouchList
+        Home::FileList
+            | Home::DOMRectList
+            | Home::DOMStringList
+            | Home::TouchList
+            | Home::SourceBufferList
     ) && let Key::Index(index) = key
     {
         return blob::file(mem, r, index).map(|value| Property {
@@ -884,6 +888,7 @@ pub fn has_indices(home: Home) -> bool {
                 | Home::DOMRectList
                 | Home::DOMStringList
                 | Home::TouchList
+                | Home::SourceBufferList
                 | Home::DataTransferItemList
                 | Home::CSSStyleDeclaration
                 | Home::CSSRuleList
@@ -910,9 +915,13 @@ pub fn indices(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>)
         Some(Home::NamedNodeMap) => attr::count(mem, r),
         Some(home) if plugins::is_list(home) => plugins::count(home),
         Some(home) if svg::is_list(home) => svg::count(interpreter, mem, r),
-        Some(Home::FileList | Home::DOMRectList | Home::DOMStringList | Home::TouchList) => {
-            blob::count(mem, r)
-        }
+        Some(
+            Home::FileList
+            | Home::DOMRectList
+            | Home::DOMStringList
+            | Home::TouchList
+            | Home::SourceBufferList,
+        ) => blob::count(mem, r),
         Some(Home::DataTransferItemList) => data_transfer::count(mem, r),
         Some(Home::CSSStyleDeclaration) => style::count(interpreter, mem, r),
         Some(Home::CSSRuleList | Home::StyleSheetList) => stylesheet::length(interpreter, mem, r),

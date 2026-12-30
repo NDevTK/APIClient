@@ -5425,10 +5425,11 @@ impl Session {
             for (send, event) in self.net.take_stream_events() {
                 self.hear_stream(send, event);
             }
-        } else {
-            let who = self.solving.who(peer);
-            let who = who.expect("a peer is the network process or a page's renderer");
+        } else if let Some(who) = self.solving.who(peer) {
             self.hear_renderer(who, event);
+            self.solving.run_films(&self.pump);
+        } else {
+            self.solving.hears_films(peer, event);
         }
     }
 
