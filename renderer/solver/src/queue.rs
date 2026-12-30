@@ -928,12 +928,8 @@ impl Queue {
             self.tally.counts_work(stage, work);
             kinds.push(stage.kind());
         }
-        let lane = self.lanes.entry(self.last).or_default();
-        if self.last.1 == Kind::Way {
-            lane.had += work << Self::halves(self.last);
-            return kinds;
-        }
         self.brings.counts(asked, work);
+        let lane = self.lanes.entry(self.last).or_default();
         lane.brings.counts(asked, work);
         // A page behind a sign-in is drawn for long before it asks for anything, and nothing says how far it is until then.
         let share = match self.last {
@@ -950,24 +946,11 @@ impl Queue {
             self.last = self.lane_of(&item);
             return Some(Turn::Of(item));
         }
-        // The way to a question is nobody's turn: one of them goes on between two turns of the others.
-        let is_waiting = |of: &Of| self.has_waiting(*of);
-        let has = |is_way: bool| {
-            self.lanes
-                .keys()
-                .any(|of| (of.1 == Kind::Way) == is_way && is_waiting(of))
-        };
-        let is_ways = has(true) && (self.last.1 != Kind::Way || !has(false));
-        let lanes = self.lanes.iter();
-        let lanes = lanes.filter(|(of, _)| (of.1 == Kind::Way) == is_ways && is_waiting(of));
+        let lanes = self.lanes.iter().filter(|(of, _)| self.has_waiting(**of));
         // By when it would have had one more: each act more is a lane of its own, which would else go on at once.
         let next = |(of, lane): &(&Of, &Lane)| lane.had + (TURN << Self::halves(**of));
         let next = lanes.min_by_key(next).map(|(of, lane)| (*of, lane.had));
-        let (last, had) = next?;
-        self.last = last;
-        if !is_ways {
-            self.now = had;
-        }
+        (self.last, self.now) = next?;
         match self.last.1 {
             Kind::Call => return Some(self.next_call()),
             Kind::Visitor => return Some(Turn::Visitor),
