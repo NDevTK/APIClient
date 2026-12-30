@@ -182,6 +182,12 @@
     { "id": "path-decoded", "verdict": "finding", "sink": "innerHTML",
       "steps": [{ "open": "http://page.test/path-decoded.html/%3Cimg%20src=x%20onerror=%22W%22%3E" }],
       "why": "the server has this page for every path below it, and the page shows a part of the path decoded" },
+    { "id": "path-router", "verdict": "finding", "sink": "innerHTML",
+      "steps": [{ "open": "http://page.test/path-router.html/x%3E%3Cimg%20src=x%20onerror=%22W%22%3E" }],
+      "why": "a segment of the path is the name of an element that the page makes as markup" },
+    { "id": "path-router-checked", "verdict": "none",
+      "steps": [{ "open": "http://page.test/path-router-checked.html/x%3E%3Cimg%20src=x%20onerror=%22W%22%3E" }],
+      "why": "the segment has to be the name of a custom element, which has no <" },
     { "id": "path-shown", "verdict": "none",
       "steps": [{ "open": "http://page.test/path-shown.html/%3Cimg%20src=x%20onerror=%22W%22%3E" }],
       "why": "it shows it as the address spells it" }
