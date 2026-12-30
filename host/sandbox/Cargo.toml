@@ -12,6 +12,10 @@ crypto.workspace = true
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 
+# The system's keyring (linux/os_crypt.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
+apiclient-dbus.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
     "Wdk_Foundation",
