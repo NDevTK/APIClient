@@ -1,7 +1,7 @@
 //! What a script reads from outside of its page: who says what it holds, and which texts it can hold.
 
 pub use renderer_web::filling::{CHOSEN, TYPED};
-use renderer_web::{media, notification, push};
+use renderer_web::{notification, push};
 
 /// Whether a cross-origin page sets it (docs/spec/attacker-sources.md).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -131,8 +131,6 @@ pub fn source(name: &str) -> Source {
         notification::PERMISSION | notification::ANSWER => {
             (Class::Other, Some("^(?:default|granted|denied)$"))
         }
-        // mediaqueries-5 §11.5 "prefers-color-scheme".
-        media::SCHEME => (Class::Other, Some("^(?:light|dark)$")),
         push::HAS => (Class::Other, Some("^(?:true|false)$")),
         // Push API §8.1: 65 bytes and 16, in the alphabet of RFC 4648 §5.
         name if name == push::PARTS[1] => (Class::Other, Some("^B[\\w\\-]{86}$")),
