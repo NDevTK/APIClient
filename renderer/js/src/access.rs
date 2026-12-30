@@ -205,7 +205,7 @@ impl Interpreter<'_> {
     }
 
     /// The value that reading came to, or the getter's or the proxy's turn.
-    fn reached(&self, mem: &mut Mem, got: Got, receiver: Value, key: Key) -> Slow<Value> {
+    fn reached(&mut self, mem: &mut Mem, got: Got, receiver: Value, key: Key) -> Slow<Value> {
         match got {
             Got::Value(v) => Ok(v),
             // The machine asks, and reads again.
@@ -215,6 +215,10 @@ impl Interpreter<'_> {
             }
             Got::Absent => {
                 let of = receiver.as_object();
+                if of.is_some_and(|r| spot::opens(self, mem, r, key)) {
+                    let given = [receiver, key.kept(), receiver];
+                    return Err(Leave::Call(Machine::GetValue, operands(given)));
+                }
                 let lacks = of.and_then(|r| Spot::lacks(self.store, mem, r, key));
                 Ok(lacks.unwrap_or(Value::UNDEFINED))
             }
@@ -400,6 +404,11 @@ impl Interpreter<'_> {
             if self.of_every(mem, from, of).is_some() {
                 return self.property_of_unknown(mem, from, of);
             }
+        }
+        // Of a key in JSON that no text at hand has, the path says what it is.
+        let is_said_nowhere = spot::of(mem, key).is_some() && unknown::example(mem, key).is_none();
+        if from.as_object().is_some() && is_said_nowhere {
+            return Err(Leave::Call(Machine::MemberOf, operands([from, key])));
         }
         if let (Some(r), Some((_, example))) = (from.as_object(), known)
             && (text::is_text(example)

@@ -266,3 +266,40 @@ fn who_renews_a_session_for_ever_has_few_turns() {
         "{beside} units of work, and {alone} alone"
     );
 }
+
+/// A list that is the whole of a reply, as one that is a member of it: also where the page passes it through promises, which ask it for `then`.
+#[test]
+fn a_reply_of_who_signed_in_may_be_a_list_itself() {
+    let script = "if (localStorage.getItem('seen')) fetch('chats').then(r => r.json()).then(l => l)
+        .then(all => all ? all.map(of => ({...of, at: 1})) : []).then(all => fetch('shown-' + all.length));";
+    let all = asked(script, 40);
+    let has = |of: &str| all.iter().any(|(to, _)| to == of);
+    assert!(has("shown-1") && has("shown-0"), "{all:?}");
+}
+
+/// An app is shown to who has one of the roles that it writes down: the visitor has the first, and one who has none goes on beside.
+#[test]
+fn who_signed_in_has_one_of_the_roles_that_the_page_knows() {
+    let script = "if (localStorage.getItem('seen')) fetch('me').then(r => r.json()).then(me => {
+            if (!['user', 'admin'].includes(me.role)) return fetch('pending');
+            fetch(me.role === 'admin' ? 'all' : 'own');
+        })";
+    let all = asked(script, 40);
+    let of = |of: &str| all.iter().position(|(to, _)| to == of);
+    assert!(of("own") < of("pending") && of("own").is_some(), "{all:?}");
+    assert!(of("all").is_some(), "{all:?}");
+}
+
+/// A page puts what it was given under an identifier of it: that is no name which every object has.
+#[test]
+fn what_has_an_identifier_is_found_by_it() {
+    let script = "if (localStorage.getItem('seen')) fetch('folders').then(r => r.json()).then(all => {
+            const by = {};
+            for (const one of all) by[one.id] = { ...one };
+            for (const one of all) if (one.parent && by[one.parent]) by[one.parent].inside = [...by[one.parent].inside ?? [], one.id];
+            fetch(Object.keys(by).length ? 'some' : 'none');
+        })";
+    let all = asked(script, 40);
+    let of = |of: &str| all.iter().position(|(to, _)| to == of);
+    assert!(of("some").is_some_and(|at| at <= 1), "{all:?}");
+}

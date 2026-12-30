@@ -27,6 +27,8 @@ record! {
         members: Ref<Map>,
         /// The same of the further members, whose names are unknown too.
         further: List,
+        /// Of an object that is the whole text, the unknown that is asked whether a list stands in its place: see [`opens`].
+        itself: Value,
     }
 }
 
@@ -125,14 +127,14 @@ impl Spot {
     /// That of the whole text of an unknown.
     pub fn whole(mem: &mut Mem, of: Value) -> Ref<Spot> {
         let (r, new) = mem.make::<Spot>(0);
-        new.key = of;
+        (new.key, new.itself) = (of, Value::HOLE);
         r
     }
 
     /// `key` as `Key::kept` gives it.
     pub fn member(mem: &mut Mem, above: Ref<Spot>, key: Value) -> Ref<Spot> {
         let (r, new) = mem.make::<Spot>(0);
-        (new.key, new.above) = (key, above);
+        (new.key, new.above, new.itself) = (key, above, Value::HOLE);
         r
     }
 
@@ -444,6 +446,55 @@ pub fn root(mem: &mut Mem, text: Value) -> Value {
     );
     let whole = Spot::whole(mem, text);
     held(mem, whole, Value::HOLE)
+}
+
+/// Whether an object is all of a text that has nothing in it, as one has of which nobody knows anything yet, and the page may take it for a list,
+/// which another text has there: where it reads what lists have. A path is asked that once.
+pub fn opens(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>, key: Key) -> bool {
+    let store = interpreter.store;
+    let place = |of: &Object| of.own_cell(0).as_handle::<{ tag::STATE }, Spot>();
+    let of = Some(mem.get(r)).filter(|of| of.is(Class::Json));
+    let Some(at) = of.and_then(place).map(|at| mem.get(at)) else {
+        return false;
+    };
+    let is_said = at.is_whole != 0 || at.above.some().is_some();
+    if is_said || !mem.get(r).is_bare() {
+        return false;
+    }
+    let is_list = Question::Is(at.itself, Sort::List);
+    if at.itself != Value::HOLE && unknown::fixed(store, mem, is_list) == Some(false) {
+        return false;
+    }
+    let text = unknown::example(mem, at.key).filter(|v| text::is_text(*v));
+    let text = text.filter(|v| text::len(store, mem, *v) == 2);
+    let is_empty = text.is_some_and(|v| text::whole(store, mem, v).to_string() == "{}");
+    is_empty && interpreter.expected(mem, key) == Sort::List
+}
+
+/// Asks the path whether that is a list, and makes it one where it is: whoever has the object has the list.
+pub fn turns(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Object>,
+) -> Result<bool, Question> {
+    let store = interpreter.store;
+    let place = place_of(mem, r);
+    if mem.get(place).itself == Value::HOLE {
+        let v = held(mem, place, Value::HOLE);
+        unknown::settle(store, mem, Question::Is(v, Sort::Object), true);
+        unknown::settle(store, mem, Question::Truth(v), true);
+        mem.edit(place).itself = v;
+    }
+    let is_list = Question::Is(mem.get(place).itself, Sort::List);
+    if !unknown::fixed(store, mem, is_list).ok_or(is_list)? {
+        return Ok(false);
+    }
+    let list = interpreter.array(mem, List::default());
+    let list = list.as_object().expect("an array");
+    let elements = array_elements(mem.get(list));
+    mem.edit(elements).spot = place;
+    Object::becomes(mem, r, list);
+    Ok(true)
 }
 
 /// What the name of a source has before the function whose arguments it says.

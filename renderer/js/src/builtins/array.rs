@@ -281,6 +281,9 @@ pub fn is_array(s: &mut Step<'_, '_>) -> Next {
     let Some(r) = s.at(A).as_object() else {
         return Next::Return(Value::FALSE);
     };
+    if spot::opens(s.interpreter, s.mem, r, Key::Index(0)) {
+        need!(spot::turns(s.interpreter, s.mem, r).map_err(Next::Ask));
+    }
     let object = s.mem.get(r);
     if !object.is(Class::Proxy) {
         return s.return_boolean(object.is(Class::Array));
