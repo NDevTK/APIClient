@@ -18,8 +18,10 @@ use renderer_js::object::{Class, Object, ObjectValue};
 use renderer_js::property::{self, Key};
 use renderer_js::store::{Name, PLAIN};
 
+type Trap = fn(&mut Step<'_, '_>) -> Next;
+
 /// The traps of the handler, and how many arguments each names.
-const TRAPS: [(&str, u8, fn(&mut Step<'_, '_>) -> Next); 4] = [
+const TRAPS: [(&str, u8, Trap); 4] = [
     ("defineProperty", 3, define),
     ("deleteProperty", 2, delete),
     ("preventExtensions", 0, |_| Next::Return(Value::FALSE)),

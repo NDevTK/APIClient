@@ -3,11 +3,12 @@
 //! have a layer of their own. What is painted behind something of another layer goes with its own below that, unless the two may lie over
 //! each other, as in Blink's PaintArtifactCompositor. The box of a frame whose document another renderer has is a layer of its own as well.
 //!
-//! What takes more of the window than a frame may is drawn with fewer: with a few of the boxes that stick, without the animations, without what
-//! sticks, without the boxes that scroll, and then as one picture with all that is below it, which stands still and is drawn again as the page is scrolled.
+//! What takes more of the window than a frame may is drawn with fewer, and then as one picture with all that is below it, which stands still and is
+//! drawn again as the page is scrolled.
 //!
 //! A group with an opacity that has such a frame beside other things is as many layers, which the window puts together before they are seen as far as
-//! that says. One without such a frame, that has some of two layers, goes with what is first in it.
+//! that says. One that is there for the blending of something in it alone, as that around a page with `mix-blend-mode` is, is none here where it has
+//! things that move apart. Another that has things of two grounds makes one picture of all, as does what blends with something of another layer.
 //!
 //! Residual. Not covered: a box that scrolls in a transform, in a group, or in a round box that cuts it off; one that sticks in a transform or in
 //! another that does, in a group with something else, or cut off by a box that it scrolls by; and a frame of another renderer in a group with
@@ -123,6 +124,8 @@ struct Row {
     /// Where it may be on the page, or none for anywhere, and where it is on its ground.
     around: Option<Rect>,
     takes: Option<Rect>,
+    /// It is laid on what is below it in another way than over that.
+    blends: bool,
     /// See `Layer`.
     shows: Option<u32>,
 }
@@ -228,17 +231,52 @@ fn meets(a: Rect, b: Rect) -> bool {
     a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
 }
 
-/// The first group around each.
-fn roots(list: &List) -> Vec<usize> {
-    let mut roots: Vec<usize> = Vec::with_capacity(list.groups.len());
+/// The groups in no other that say nothing of all that is in them, but that it blends with nothing below, and that have things which move apart.
+fn open(list: &List, of: Moving<'_>) -> Vec<bool> {
+    let is_mover = |at: &u32| {
+        let is = |own: Node| own == Some(*at);
+        is(of.still)
+            || of.areas.iter().any(|of| of.transform == *at)
+            || of.stuck.iter().any(|of| of.transform == *at)
+            || of.moving.iter().any(|[own, _]| is(*own))
+    };
+    let mut by: Vec<Node> = Vec::with_capacity(list.transforms.len());
+    for (number, own) in (0..).zip(&list.transforms) {
+        let around = own.parent.and_then(|parent| by[parent as usize]);
+        by.push(is_mover(&number).then_some(number).or(around));
+    }
+    let none = vec![false; list.groups.len()];
+    let whole = roots(list, &none);
+    let mut first: Vec<Option<Node>> = vec![None; list.groups.len()];
+    let mut open = none;
+    for Run { place, .. } in list.runs.iter() {
+        let Some(root) = root(&whole, *place) else {
+            continue;
+        };
+        let by = place.transform.and_then(|at| by[at as usize]);
+        open[root as usize] |= *first[root as usize].get_or_insert(by) != by;
+    }
+    let fades = |group: u32| of.moving.iter().any(|[_, own]| *own == Some(group));
+    for (group, open) in (0..).zip(&mut open) {
+        let own = &list.groups[group as usize];
+        *open &= is_plain(list, group) && own.opacity == 1.0 && own.clip.is_none();
+        *open &= !fades(group);
+    }
+    open
+}
+
+/// The first group around each, but for those that are `open`.
+fn roots(list: &List, open: &[bool]) -> Vec<Node> {
+    let mut roots: Vec<Node> = Vec::with_capacity(list.groups.len());
     for (number, of) in list.groups.iter().enumerate() {
-        roots.push(of.parent.map_or(number, |parent| roots[parent as usize]));
+        let around = of.parent.and_then(|parent| roots[parent as usize]);
+        roots.push(around.or((!open[number]).then_some(number as u32)));
     }
     roots
 }
 
-fn root(roots: &[usize], of: Place) -> Node {
-    Some(roots[of.group? as usize] as u32)
+fn root(roots: &[Node], of: Place) -> Node {
+    roots[of.group? as usize]
 }
 
 /// The transforms from one to the first that it is in.
@@ -250,13 +288,13 @@ fn chain(list: &List, from: Node) -> impl Iterator<Item = u32> + '_ {
 struct Grounds<'a> {
     list: &'a List,
     of: Moving<'a>,
-    roots: &'a [usize],
+    roots: &'a [Node],
     scrollers: Vec<Scroller>,
     stuck: Stuck,
 }
 
 /// The boxes that scroll whose layers the window can move and cut, and of those that stick so many of the first.
-fn grounds(list: &List, of: Moving<'_>, roots: &[usize], sticks: usize) -> (Vec<Scroller>, Stuck) {
+fn grounds(list: &List, of: Moving<'_>, roots: &[Node], sticks: usize) -> (Vec<Scroller>, Stuck) {
     let mut grounds = Grounds {
         list,
         of,
@@ -515,7 +553,7 @@ pub fn layers(
     bounds: &[Option<Rect>],
     cost: impl Fn(&List, u32) -> u64,
 ) -> Layers {
-    let roots = roots(list);
+    let roots = roots(list, &open(list, of));
     let of = Moving {
         moving: &of.moving[..of.moving.len().min(ANIMATED)],
         ..of
@@ -601,7 +639,7 @@ fn is_plain(list: &List, group: u32) -> bool {
 }
 
 /// The groups that are in no other and have the picture of another renderer beside something else.
-fn shared(list: &List, roots: &[usize]) -> Vec<bool> {
+fn shared(list: &List, roots: &[Node]) -> Vec<bool> {
     let (mut has, mut count) = (vec![false; list.groups.len()], vec![0; list.groups.len()]);
     for Run { place, part } in list.runs.iter() {
         let Some(root) = root(roots, *place) else {
@@ -620,7 +658,7 @@ fn layered(
     list: &List,
     of: Moving<'_>,
     grounds: (Vec<Scroller>, Stuck),
-    known: (&[usize], &[Option<Rect>]),
+    known: (&[Node], &[Option<Rect>]),
     cost: impl Fn(&List, u32) -> u64,
 ) -> (Layers, Option<Vec<usize>>) {
     let mut shared = shared(list, known.0);
@@ -637,7 +675,7 @@ fn layered_by(
     list: &List,
     of: Moving<'_>,
     (scrollers, stuck): (Vec<Scroller>, Stuck),
-    (roots, bounds): (&[usize], &[Option<Rect>]),
+    (roots, bounds): (&[Node], &[Option<Rect>]),
     cost: impl Fn(&List, u32) -> u64,
     shared: &[bool],
 ) -> (Layers, Option<Vec<usize>>) {
@@ -646,7 +684,7 @@ fn layered_by(
         Some(at) => kinds[at as usize].clone(),
         None => ((Ground::Page, None), Extent::Own),
     };
-    let mut rows: Vec<Row> = Vec::new();
+    let (mut rows, mut is_mixed): (Vec<Row>, bool) = (Vec::new(), false);
     for (number, Run { place, part }) in list.runs.iter().enumerate() {
         let (mut kind, extent) = kind(*place);
         let root = root(roots, *place);
@@ -686,6 +724,7 @@ fn layered_by(
         match rows.last_mut() {
             // All of a group goes with what is first in it.
             Some(last) if root.is_some() && last.root == root && last.within == within => {
+                is_mixed |= last.kind.0 != kind.0;
                 last.runs.end = number + 1;
                 last.shows = None;
                 last.around = last.around.zip(around).map(|(a, b)| a.with(b));
@@ -698,6 +737,15 @@ fn layered_by(
                 root,
                 around,
                 takes,
+                blends: match root {
+                    Some(root) => {
+                        let own = &list.groups[root as usize];
+                        own.parent.is_some() && own.mode != raster::mode::Mode::SrcOver
+                    }
+                    None => part
+                        .iter()
+                        .any(|item| item.mode != raster::mode::Mode::SrcOver),
+                },
                 shows: part.shows(),
             }),
         }
@@ -769,6 +817,8 @@ fn layered_by(
                     break;
                 }
             }
+            let is_alone = |at: usize| !all[..at].iter().any(|of| of.may_meet(row));
+            let place = place.filter(|at| !is_mixed && (!row.blends || is_alone(*at)));
             if let Some(at) = place {
                 all[at].has(number, row);
                 if covered(&all) <= window * COVERED {
@@ -776,6 +826,8 @@ fn layered_by(
                 }
             }
         }
+        // What it blends with is of another layer.
+        let is_apart = row.blends && all.iter().any(|of| of.may_meet(row));
         let more = backdrop.map_or(0, |group| cost(list, group));
         let mut new = making(&row.kind, row.within, backdrop, fades(row));
         new.has(number, row);
@@ -786,7 +838,9 @@ fn layered_by(
         }
         // Those that are there may each cover the window by what comes to them, but the first, which is the page.
         let more_covered = covered(&all) + new.covers(list, (&scrollers, &stuck.all), of.window);
-        if all.len() == LAYERS as usize
+        if is_mixed
+            || is_apart
+            || all.len() == LAYERS as usize
             || more_covered > window * COVERED
             || backdrop.is_some_and(|of| !fits(of) || spent + more > FILTERED)
         {
@@ -1001,7 +1055,7 @@ mod tests {
                 item(None, None),
                 item(Some(2), None),
                 item(Some(1), Some(1)),
-                item(None, Some(0)),
+                item(Some(0), Some(0)),
             ]
             .into(),
             ..List::default()
@@ -1046,7 +1100,9 @@ mod tests {
         ];
         assert_eq!(seen(all), wanted);
         list.runs.drain(..4);
-        list.runs[0].place.transform = None;
+        for run in &mut list.runs[..2] {
+            run.place.transform = None;
+        }
         let all = still(&list, 1);
         assert_eq!(seen(all), [(false, 0, 2, None), (true, 2, 3, None)]);
     }
@@ -1280,6 +1336,59 @@ mod tests {
         // In its layer each stands as if it did not stick.
         assert_eq!(list.matrix(Some(0)), Matrix::IDENTITY);
         assert_eq!(list.matrix(Some(3)), list.matrix(Some(2)));
+    }
+
+    /// A page in a group for something in it that blends, with a bar that stands still: the bar has a layer of its own as long as what blends has all
+    /// that it blends with in its own, and a group that is more than that is one picture.
+    #[test]
+    fn a_group_for_blending_is_parted() {
+        let group = |parent, opacity, mode| Group {
+            parent,
+            opacity,
+            begins_below: false,
+            is_light: false,
+            filters: None,
+            backdrop: None,
+            mode,
+            clip: None,
+        };
+        let layers_of = |opacity, transforms: [Option<u32>; 4]| {
+            let [page, below, blends, above] = transforms;
+            let list = List {
+                transforms: vec![Transform {
+                    parent: None,
+                    matrix: Matrix::IDENTITY,
+                }],
+                groups: vec![
+                    group(None, opacity, Mode::SrcOver),
+                    group(Some(0), 1.0, Mode::Multiply),
+                ],
+                runs: vec![
+                    item(page, Some(0)),
+                    item(below, Some(0)),
+                    item(blends, Some(1)),
+                    item(above, Some(0)),
+                ]
+                .into(),
+                ..List::default()
+            };
+            let all = still(&list, 1);
+            let runs = all.all.iter().map(|of| (of.on.clone(), of.runs.clone()));
+            runs.collect::<Vec<_>>()
+        };
+        let (page, bar) = (None, Some(0));
+        assert_eq!(
+            layers_of(1.0, [page, page, page, bar]),
+            [(Ground::Page, 0..3), (Ground::Window, 3..4)]
+        );
+        // What is above that goes with its own ground again.
+        assert_eq!(
+            layers_of(1.0, [page, bar, page, page]),
+            [(Ground::Window, 0..3), (Ground::Page, 3..4)]
+        );
+        let one = [(Ground::Window, 0..4)];
+        assert_eq!(layers_of(0.5, [page, page, page, bar]), one);
+        assert_eq!(layers_of(0.5, [page; 4]), [(Ground::Page, 0..4)]);
     }
 
     #[test]
