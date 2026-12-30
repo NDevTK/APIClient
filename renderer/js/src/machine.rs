@@ -4,7 +4,7 @@
 //! says it did and rests when the work given is done.
 
 use crate::assumed::Assumed;
-use crate::builtins;
+use crate::builtins::{self, typed_array};
 use crate::call::{self, Args, Invoke};
 use crate::convert;
 use crate::environment;
@@ -13,7 +13,7 @@ use crate::interpret::{Interpreter, Leave};
 use crate::iterate;
 use crate::keys;
 use crate::modules;
-use crate::object::{Object, ObjectValue, Row, tag};
+use crate::object::{Class, Object, ObjectValue, Row, tag};
 use crate::operate::{self, Fault, Kind};
 use crate::property::{Descriptor, Got, Key, Put};
 use crate::proxy;
@@ -760,6 +760,12 @@ impl Step<'_, '_> {
         if let Key::Open(name) = key {
             let operands = [receiver, name, value, Value::TRUE, receiver];
             return self.run(Machine::PutValue, operands, cell::INTO as usize, then);
+        }
+        if let Key::Index(index) = key
+            && self.mem.get(into).is(Class::TypedArray)
+            && typed_array::set_number_at(self.mem, into, index, value)
+        {
+            return self.to(then);
         }
         match self.interpreter.put(self.mem, into, key, value, receiver) {
             Put::Done => self.to(then),

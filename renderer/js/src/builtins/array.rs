@@ -1320,13 +1320,15 @@ fn above_has_indices(mem: &Mem, r: Ref<Object>) -> bool {
 
 /// How many elements a method moves in one step of an array that a page may make as long as it likes.
 const FEW: u32 = 64;
+/// The same of a method that only copies them.
+const ROW: u32 = 1024;
 
-/// The elements of an array of few, each a value and none a hole.
-fn few(mem: &Mem, v: Value) -> Option<Cells> {
+/// The elements of an array that is copied in one step, each a value and none a hole.
+fn row(mem: &Mem, v: Value) -> Option<Cells> {
     let of = mem.get(array_elements(mem.get(plain_array(mem, v)?)));
     let list = *of.list;
     let is_whole = |i| list.get(mem, i) != Some(Value::HOLE);
-    (list.len() <= FEW && (0..list.len()).all(is_whole)).then_some(list)
+    (list.len() <= ROW && (0..list.len()).all(is_whole)).then_some(list)
 }
 
 /// Appends at most so many elements of a list from a place on to another one that a method makes, as many as it moves in one step and up to a
@@ -1353,10 +1355,10 @@ fn moves(
     if !is_plain || f64::from(of.list.len()) != next {
         return None;
     }
-    let row = (at as u32..from.len()).take(FEW.min(most as u32) as usize);
+    let row = (at as u32..from.len()).take(ROW.min(most as u32) as usize);
     let row = row.map_while(|i| from.get(s.mem, i).filter(|v| *v != Value::HOLE));
     let row: Vec<Value> = row.collect();
-    let count = u32::try_from(row.len()).expect("a few");
+    let count = u32::try_from(row.len()).expect("a row");
     if count == 0 {
         return None;
     }
@@ -1380,7 +1382,7 @@ fn makes_arrays(call: &mut super::Call<'_, '_>, r: Ref<Object>) -> bool {
 }
 
 fn slice_quickly(call: &mut super::Call<'_, '_>) -> Option<Value> {
-    let list = few(call.mem, call.this)?;
+    let list = row(call.mem, call.this)?;
     let length = list.len() as i32;
     let place = |v: Value, otherwise| match v {
         Value::UNDEFINED => Some(otherwise),
@@ -1421,12 +1423,12 @@ fn concat_quickly(call: &mut super::Call<'_, '_>) -> Option<Value> {
             all.push(v);
             continue;
         }
-        let list = few(call.mem, v)?;
+        let list = row(call.mem, v)?;
         spread += list.len();
         all.extend((0..list.len()).filter_map(|i| list.get(call.mem, i)));
     }
     let makes_arrays = !call.mem.get(this).is(Class::Array) || makes_arrays(call, this);
-    if spread > FEW || !makes_arrays || !call.interpreter.spend(u64::from(spread)) {
+    if spread > ROW || !makes_arrays || !call.interpreter.spend(u64::from(spread)) {
         return None;
     }
     let all = List::default().extend(call.mem, all);
