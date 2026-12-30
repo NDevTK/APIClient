@@ -63,7 +63,7 @@ impl Test {
         let mut state = automaton.begin();
         let units: Vec<u16> = begins.units().collect();
         let mut at = 0;
-        while at < units.len() && automaton.decided(&state).is_none() {
+        while at < units.len() && automaton.decided(state).is_none() {
             let (mut c, mut length) = (u32::from(units[at]), 1);
             if automaton.code_points() && (0xD800..0xDC00).contains(&c) {
                 // What follows may be the other half.
@@ -76,11 +76,11 @@ impl Test {
                     length = 2;
                 }
             }
-            automaton.step(&mut state, c);
+            state = automaton.step(state, c);
             at += length;
         }
-        let decided = automaton.decided(&state);
-        decided.or_else(|| is_all.then(|| automaton.matches(&state)))
+        let decided = automaton.decided(state);
+        decided.or_else(|| is_all.then(|| automaton.matches(state)))
     }
 }
 

@@ -1033,8 +1033,8 @@ fn whole_number(mem: &mut Mem, r: Ref<Unknown>, domain: Ref<Domain>) {
 /// Gives an unknown whose example an answer contradicts that the path was given the least value that has all which was settled of it.
 fn stands_in(store: &Store, mem: &mut Mem, v: Value, r: Ref<Unknown>) {
     let is = |sort: &Sort| settled(mem, Question::Is(v, *sort)) == Some(true);
-    // One with members is an object, and not null.
-    let sort = SORTS.into_iter().rev().find(is);
+    // One with members is an object, and not null. The name of a member is a text without being asked.
+    let sort = self::sort(mem, v).or_else(|| SORTS.into_iter().rev().find(is));
     let truth = mem.get(r).truth;
     let least = match (sort, truth) {
         (Some(Sort::Text), 2) => Value::name(store.name("a").0),

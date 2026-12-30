@@ -4,10 +4,11 @@ use crate::fact::{self, Named};
 use crate::record::Kept;
 use renderer_base::{Text, decode};
 use renderer_heap::{Mem, Ref, Value};
+use renderer_js::builtins::text::in_case;
 use renderer_js::object::tag;
 use renderer_js::origin::Cutting;
 use renderer_js::store::{Name, Store};
-use renderer_js::text::{self, Made};
+use renderer_js::text::{self, Made, Reading};
 use renderer_js::unknown::{self, Unknown};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -161,6 +162,25 @@ impl Texts {
         self.0.push(inside);
     }
 
+    fn case(&mut self, upper: bool) {
+        let mut of = self.last();
+        let units: Vec<u16> = of.iter().filter_map(|unit| unit.is).collect();
+        let cased = in_case(&units, upper);
+        if cased.len() != units.len() {
+            let of = joined(of.iter().flat_map(|unit| stretches(&unit.from)));
+            return self.made(&Text::from_units(&cased), of, true);
+        }
+        let known = of.iter_mut().filter(|unit| unit.is.is_some());
+        for (unit, is) in known.zip(cased) {
+            if unit.is.replace(is) != Some(is)
+                && let Origin::One(stretch) = &mut unit.from
+            {
+                stretch.kept = stretch.kept.max(Kept::Decoded);
+            }
+        }
+        self.0.push(of);
+    }
+
     fn decode(&mut self, plus: bool) {
         let of = self.last();
         let known: Vec<&Unit> = of.iter().filter(|unit| unit.is.is_some()).collect();
@@ -302,7 +322,7 @@ pub(crate) fn parts(
         Text(Value),
         Join,
         Cut(Cutting),
-        Decode(bool),
+        Decode(Reading),
         /// The units of this text were made of an unknown, which was made of the last texts, so many, and of these.
         Made(Value, Ref<Unknown>, usize, Vec<Stretch>),
     }
@@ -321,8 +341,11 @@ pub(crate) fn parts(
                 texts.cut(|of| cutting.of(of));
                 continue;
             }
-            Next::Decode(plus) => {
-                texts.decode(plus);
+            Next::Decode(reading) => {
+                match reading {
+                    Reading::Escapes { plus } => texts.decode(plus),
+                    Reading::Case { upper } => texts.case(upper),
+                }
                 continue;
             }
             Next::Made(v, unknown, count, mut of) => {
@@ -351,8 +374,8 @@ pub(crate) fn parts(
                 next.extend([Next::Join, Next::Text(right), Next::Text(left)]);
                 continue;
             }
-            Made::Decoded(from, plus) => {
-                next.extend([Next::Decode(plus), Next::Text(from)]);
+            Made::Decoded(from, reading) => {
+                next.extend([Next::Decode(reading), Next::Text(from)]);
                 continue;
             }
             Made::Cut(of, cutting) => {
@@ -459,6 +482,7 @@ pub(crate) fn of_steps(steps: &[fact::Step], held: &impl Fn(Name) -> Option<Text
             fact::Step::Cut(cutting) => texts.cut(|of| cutting.of(of)),
             fact::Step::Group(group) => texts.cut(|of| group.place(of).unwrap_or_default()),
             fact::Step::Decode { plus } => texts.decode(*plus),
+            fact::Step::Case { upper } => texts.case(*upper),
         }
     }
     texts.parts()

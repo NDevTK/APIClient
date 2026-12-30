@@ -6,6 +6,7 @@ use apiclient_messages::films::{Coding, Does, Shot};
 use media::ogg::{Packet, Stream};
 use media::track::Codec;
 use sound::aac::{Aac, Config};
+use sound::flac::Flac;
 use sound::mp3::Mp3;
 use sound::opus::{self, Opus};
 use sound::pcm::Pcm;
@@ -21,6 +22,7 @@ enum Decoder {
     Pcm(Pcm),
     Opus(Box<Opus>),
     Vorbis(Box<Vorbis>),
+    Flac(Flac),
 }
 
 /// What a decoder is to have heard before a place.
@@ -41,6 +43,7 @@ impl Decoder {
             Coding::Pcm => Pcm::new(&head.record).map(Decoder::Pcm),
             Coding::Opus => Opus::new(&head.record).map(|of| Decoder::Opus(Box::new(of))),
             Coding::Vorbis => Vorbis::new(&head.record).map(|of| Decoder::Vorbis(Box::new(of))),
+            Coding::Flac => Flac::new(&head.record).map(Decoder::Flac),
             Coding::Avc | Coding::Vp9 | Coding::Other => Err(Wrong::Unknown("a coding of sound")),
         }
     }
@@ -52,6 +55,7 @@ impl Decoder {
             Decoder::Pcm(own) => Ok(own.decode(bytes)),
             Decoder::Opus(own) => own.decode(bytes),
             Decoder::Vorbis(own) => own.decode(bytes),
+            Decoder::Flac(own) => own.decode(bytes),
         }
     }
 
@@ -60,7 +64,7 @@ impl Decoder {
             Decoder::Aac(_) => Before::Samples(2),
             // As far as the lines of a frame of 32 kilobits a second may lie in those before.
             Decoder::Mp3(_) => Before::Samples(8),
-            Decoder::Pcm(_) => Before::Samples(0),
+            Decoder::Pcm(_) | Decoder::Flac(_) => Before::Samples(0),
             // RFC 7845 §4.6 Pre-skip: 80 ms.
             Decoder::Opus(_) => Before::Micros(80_000),
             Decoder::Vorbis(_) => Before::Samples(1),
@@ -134,6 +138,14 @@ fn of_ogg(stream: Stream) -> Option<Strip> {
             let longs = packets().map(long).map(Option::unwrap_or_default);
             (Coding::Vorbis, record, longs.collect(), own.rate(), 0)
         }
+        Codec::Flac(record) => {
+            let long = |of| media::flac::header(bytes(of)).map_or(0, |(count, _)| count as usize);
+            // §8.2 of RFC 9639: the rate stands behind ten bytes, in 20 bits.
+            let rate = record.get(10..13)?.iter();
+            let rate = rate.fold(0, |all, of| all << 8 | u32::from(*of)) >> 4;
+            let longs = packets().map(long).collect();
+            (Coding::Flac, record, longs, rate.max(1), 0)
+        }
         _ => return None,
     };
     let sum = |to: usize| longs[..to].iter().sum::<usize>() as i64;
@@ -194,6 +206,7 @@ impl Track {
                 Codec::Pcm(record) => (Coding::Pcm, record.clone()),
                 Codec::Opus(record) => (Coding::Opus, record.clone()),
                 Codec::Vorbis(record) => (Coding::Vorbis, record.clone()),
+                Codec::Flac(record) => (Coding::Flac, record.clone()),
                 _ => return own,
             };
             if u32::try_from(samples.len()).is_ok() {
@@ -347,6 +360,10 @@ pub mod tests {
         include_bytes!("../../../../sound/tests/sounds/vorbis.webm"),
         include_bytes!("../../../../sound/tests/sounds/vorbis.ogg"),
     ];
+    const FLAC: [&[u8]; 2] = [
+        include_bytes!("../../../../sound/tests/sounds/flac.flac"),
+        include_bytes!("../../../../sound/tests/sounds/flac.ogg"),
+    ];
 
     fn size(of: &[Pair]) -> f32 {
         of.iter().map(|of| of[0] * of[0] + of[1] * of[1]).sum()
@@ -401,6 +418,8 @@ pub mod tests {
             );
         }
         assert!(size(&read(VORBIS[0], 44100)) > 100.0);
+        let [own, ogg] = FLAC.map(|file| read(file, 44100));
+        assert!(own == ogg && size(&own[..100]) > 0.1);
     }
 
     #[test]

@@ -275,24 +275,31 @@ fn of_video(s: &mut Step<'_, '_>, element: Ref<Object>) -> Source {
     else {
         return Source::Comes;
     };
-    let of = of_film(s.mem, film, at, size);
+    let shown = FilmPicture { film, at, size };
+    let images = thread(s.interpreter).images.as_ref();
+    let begins = images.and_then(|images| images.film(shown));
+    // A picture has one key, however often it is drawn while it is shown. Whoever wants the pixels of one that nobody makes says so.
+    let begins = begins.map(|of| of.map(|of| of.unwrap_or(at)));
+    let (begins, is_made) = match begins {
+        Some(Poll::Ready(begins)) => (begins, true),
+        Some(Poll::Pending) => {
+            player::waits(s.interpreter, s.mem, element, Some(at));
+            return Source::Waits;
+        }
+        None => (at, false),
+    };
+    let of = of_film(s.mem, film, begins, size);
     let key = key(s.mem, of);
     let thread = thread(s.interpreter);
-    if thread.canvases.get(key).is_none() {
-        let images = thread.images.as_ref();
-        match images.and_then(|images| images.film(FilmPicture { film, at, size })) {
-            Some(Poll::Pending) => {
-                player::waits(s.interpreter, s.mem, element, Some(at));
-                return Source::Waits;
-            }
-            Some(Poll::Ready(pixels)) => {
-                let blank = || whole(size, vec![[0; 4]; size[0] as usize * size[1] as usize]);
-                thread.canvases.keep(key, pixels.unwrap_or_else(blank));
-                thread.canvases.trim();
-            }
-            // Whoever wants its pixels says so.
-            None => {}
-        }
+    if is_made && thread.canvases.get(key).is_none() {
+        let images = thread.images.as_ref().expect("they were just asked");
+        let Poll::Ready(pixels) = images.film_pixels(shown) else {
+            player::waits(s.interpreter, s.mem, element, Some(at));
+            return Source::Waits;
+        };
+        let blank = || whole(size, vec![[0; 4]; size[0] as usize * size[1] as usize]);
+        thread.canvases.keep(key, pixels.unwrap_or_else(blank));
+        thread.canvases.trim();
     }
     player::waits(s.interpreter, s.mem, element, None);
     Source::Picture(of, player::is_foreign(s.interpreter, s.mem, element))
@@ -464,7 +471,13 @@ fn begin(
             size,
         };
         let images = thread(interpreter).images.as_ref();
-        let pixels = match images.and_then(|images| images.film(of)) {
+        let shown = images.and_then(|images| {
+            Some(match images.film(of)? {
+                Poll::Ready(_) => images.film_pixels(of),
+                Poll::Pending => Poll::Pending,
+            })
+        });
+        let pixels = match shown {
             Some(Poll::Pending) => return Err(Lacks::Comes),
             Some(Poll::Ready(pixels)) => pixels,
             None => {

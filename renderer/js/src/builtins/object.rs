@@ -403,7 +403,7 @@ fn enumerable(s: &mut Step<'_, '_>, wanted: Wanted) -> Next {
             let (key, from, out) = (Key::from_kept(kept), s.object(FROM), s.object(OUT));
             if wanted == Wanted::Keys {
                 s.set_number(AT, f64::from(at + 1));
-                let key = key.value(s.mem);
+                let key = s.interpreter.name_in(s.mem, s.frame[FROM], key);
                 s.interpreter.push(s.mem, out, key);
                 return Next::More;
             }
@@ -439,7 +439,8 @@ fn enumerable(s: &mut Step<'_, '_>, wanted: Wanted) -> Next {
             let (at, mut v, out) = (s.number(AT) as u32, s.at(NOW), s.object(OUT));
             if wanted == Wanted::Entries {
                 let kept = s.mem.get(s.row(KEYS)).cells.get(s.mem, at);
-                let key = Key::from_kept(kept.expect("just read")).value(s.mem);
+                let key = Key::from_kept(kept.expect("just read"));
+                let key = s.interpreter.name_in(s.mem, s.frame[FROM], key);
                 let list = List::default().extend(s.mem, [key, v]);
                 v = s.array(list);
             }

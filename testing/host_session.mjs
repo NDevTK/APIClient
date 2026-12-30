@@ -46,8 +46,11 @@ export async function hostSession(args, seed, { done, after = 0, ms = 90000, pre
   const profile = own ?? mkdtempSync(join(tmpdir(), 'host-session-'));
   prepare(profile);
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^https?_proxy$/i.test(k)));
-  const host = spawn(args.host, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', ...(solves ? [] : ['--disable-solver']), ...extra, '--seed', seed], { stdio: ['ignore', 'pipe', 'pipe'], env });
+  // Windows has no SIGTERM to ask by, and Node ends a process at once for it: the host is asked there as a scripted window is, by what it reads.
+  const isAsked = process.platform === 'win32' && !extra.includes('--scripted-window'), window = isAsked ? ['--scripted-window', '-'] : [];
+  const host = spawn(args.host, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', ...(solves ? [] : ['--disable-solver']), ...extra, ...window, '--seed', seed], { stdio: [isAsked ? 'pipe' : 'ignore', 'pipe', 'pipe'], env });
   let text = '', code = null;
+  host.stdin?.on('error', () => {}); // One that ended meanwhile reads nothing.
   host.stdout.on('data', (d) => { text += d; });
   let last = '';
   host.stderr.on('data', (d) => {
@@ -65,7 +68,8 @@ export async function hostSession(args, seed, { done, after = 0, ms = 90000, pre
   while (code === null && !done() && Date.now() < until) await nap(100);
   const held = done();
   for (const end = Date.now() + after; code === null && Date.now() < end;) await nap(100);
-  if (code === null) host.kill('SIGTERM');
+  if (code === null && isAsked) host.stdin.write('close\n');
+  else if (code === null) host.kill('SIGTERM');
   const kill = killsLate(host, 60000);
   await ended;
   clearTimeout(kill);
