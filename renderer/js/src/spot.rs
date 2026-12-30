@@ -6,7 +6,7 @@ use crate::map::{Entry, Map};
 use crate::object::{Class, Object, ObjectValue, tag};
 use crate::operate::{self, Kind};
 use crate::property::{Key, array_elements};
-use crate::store::{ENUMERABLE, Name, PLAIN, Store};
+use crate::store::{DICTIONARY, ENUMERABLE, Name, PLAIN, Store};
 use crate::text;
 use crate::unknown::{self, Question, Unknown, as_unknown};
 use renderer_content::code::Compare;
@@ -511,9 +511,13 @@ pub fn is_item(name: &str) -> bool {
 
 /// Whether the value is an object that the JSON of an item of storage is without any member: nobody stored that, and a path only took the item for one.
 pub fn is_open_item(store: &Store, mem: &Mem, v: Value) -> bool {
-    let of = v.as_object().map(|r| mem.get(r));
-    let of = of.filter(|of| of.is(Class::Json) && store.keys(of.shape()).next().is_none());
-    of.is_some() && source(store, mem, v).is_some_and(|name| is_item(&name))
+    // The page changed one whose keys lie in a map.
+    let is_open = |of: &Object| {
+        let has_shape = of.is(Class::Json) && of.shape() != DICTIONARY;
+        has_shape && store.keys(of.shape()).next().is_none()
+    };
+    v.as_object().is_some_and(|r| is_open(mem.get(r)))
+        && source(store, mem, v).is_some_and(|name| is_item(&name))
 }
 
 /// Where the elements of an array stand in a text of JSON, of which the path knows none.
