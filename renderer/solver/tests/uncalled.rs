@@ -451,6 +451,46 @@ fn a_function_that_asked_for_nothing_is_called_again_later() {
     assert_eq!(records(script), ["get: GET v2/late/api/{}"]);
 }
 
+/// Who makes a function anew has another object for it, and that is called where it stands: here the first one never comes to its request.
+#[test]
+fn a_function_that_threw_is_called_as_it_was_made_later() {
+    let script = "const client = base => ({ list(id) { return fetch(base.join('/') + '/list/' + id); } });
+        window.api = client(); setTimeout(() => { window.api = client(['v2', 'late']); const made = () => 1; made(); }, 3000);";
+    assert_eq!(records(script), ["list: GET v2/late/list/{}"]);
+}
+
+/// The scripts of the page ran, and only a picture is still to come, which the load event waits for. A call goes on in a world of its own, so that the
+/// page's own path has what it had.
+#[test]
+fn functions_are_called_while_a_picture_is_on_its_way() {
+    let markup = "<!doctype html><img src=far.png><script>let count = 0; const send = id => { count += 1; fetch(`sent/${id}/${count}`); };
+        onload = () => fetch('loaded/' + count);</script>";
+    let store = renderer_page::asked_store();
+    let visit = [("location.href", ADDRESS), ("window.name", "")];
+    let mut explorer = Explorer::new(&store, markup, &Visit::of(&visit));
+    let (mut picture, mut all) = (None, Vec::new());
+    for turn in 0..2000 {
+        explorer.turn(1000);
+        for ask in explorer.asks() {
+            let address = ask.sent.address.replace(ADDRESS, "");
+            match &address[..] {
+                "far.png" => picture = Some(ask.number),
+                _ => explorer.came(ask.number, Came::Unsent),
+            }
+        }
+        if turn == 1000 {
+            all = explorer.records.iter().map(spelled).collect();
+            let picture = picture.take().expect("the page has one");
+            explorer.came(picture, Came::Unsent);
+        }
+    }
+    assert!(all.iter().any(|of| of == "send: GET sent/{}/1"), "{all:?}");
+    assert!(!all.iter().any(|of| of == "nobody: GET loaded/0"), "{all:?}");
+    let all: Vec<String> = explorer.records.iter().map(spelled).collect();
+    assert!(all.iter().any(|of| of == "nobody: GET loaded/0"), "{all:?}");
+    assert!(!all.iter().any(|of| of.contains("loaded/1")), "{all:?}");
+}
+
 /// Where the page takes something else for an argument that it was not given, that is what the other path has there.
 #[test]
 fn an_argument_has_what_the_page_takes_for_none() {

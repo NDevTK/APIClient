@@ -202,7 +202,7 @@ impl Explorer<'_> {
             place,
             instead: None,
             ground: Ground::Moment(base),
-            is_again: false,
+            again: None,
             threw: false,
             name: None,
             by: None,

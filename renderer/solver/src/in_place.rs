@@ -170,6 +170,14 @@ impl InPlace {
         });
     }
 
+    /// The ground is another moment by now, and something new came since: what asked for nothing there may ask for something.
+    pub fn goes_on(&mut self, ground: Ground) {
+        let all: BTreeSet<_> = self.wants.keys().map(|order| (false, *order)).collect();
+        if let Some(of) = self.at(ground) {
+            of.left = all;
+        }
+    }
+
     fn at(&mut self, ground: Ground) -> Option<&mut Stood> {
         self.grounds.iter_mut().find(|of| of.ground == ground)
     }
@@ -236,7 +244,7 @@ impl Explorer<'_> {
     /// The path of a call by itself had its first turn, or ended, and the function asked for nothing.
     pub(crate) fn wants_place(&mut self, here: &Here, is_over: bool) {
         let called = here.way.called().expect("a path of a call");
-        if called.is_again || called.inside.is_some() {
+        if called.again.is_some() || called.inside.is_some() {
             return;
         }
         let called = (**called).clone();
@@ -293,7 +301,7 @@ impl Explorer<'_> {
         let ground = Ground::Site(site);
         let mut of = in_place.meets.remove(&site).expect("it has a place");
         let stand = self.there(&mut of.base, &called.closure);
-        let instead = Some(of.code);
+        let (instead, number) = (Some(of.code), of.base.number);
         let in_place = &mut self.uncalled.in_place;
         in_place.meets.insert(site, of);
         let (stand, at) = stand?;
@@ -302,7 +310,7 @@ impl Explorer<'_> {
             instead,
             by: None,
             ground,
-            is_again: true,
+            again: Some(number),
             ..called
         };
         Some(self.goes_with(stand, at, called, why))
@@ -334,17 +342,18 @@ impl Explorer<'_> {
             Ground::Site(site) => return self.calls_at(site, called, why),
             Ground::Moment(base) => base,
         };
+        let mut bases = std::mem::take(&mut self.uncalled.bases);
+        let stand = self.there(&mut bases[base], &called.closure);
+        let number = bases[base].number;
+        self.uncalled.bases = bases;
+        let (stand, at) = stand?;
         let called = Called {
             instead: None,
             by: None,
             ground,
-            is_again: true,
+            again: Some(number),
             ..called
         };
-        let mut bases = std::mem::take(&mut self.uncalled.bases);
-        let stand = self.there(&mut bases[base], &called.closure);
-        self.uncalled.bases = bases;
-        let (stand, at) = stand?;
         self.uncalled.in_place.calls(ground);
         Some(self.goes_with(stand, at, called, why))
     }
@@ -360,7 +369,7 @@ impl Explorer<'_> {
             unreachable!("it calls a function")
         };
         here.way.before = Rc::new(Some(self.world.fork()).into());
-        let of = self.walks.find(&self.world, &called.closure);
+        let of = self.finds(called);
         let source = called.source;
         if !of.is_some_and(|of| self.pages.call_in_place(&mut self.world, &of, source)) {
             return Some(false);
@@ -428,6 +437,7 @@ impl Explorer<'_> {
         self.uncalled.bases.push(Base {
             at,
             by: self.queue.stage,
+            number: self.uncalled.number(),
             stand: Stand::at(other, way),
         });
         self.wait_to_be_called(found, base, MADE);

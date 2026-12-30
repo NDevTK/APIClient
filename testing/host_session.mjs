@@ -2,7 +2,7 @@
 // (testing/README.md) at `seed`, no name leaving the machine, ended as a person closes it once `done()` holds and what the check still
 // waits for has had `after` milliseconds, or after `ms`. `line` is told each record of the host, by its name. What a check compares is the visit, so the host has no solver but where a
 // check `solves`: what that asks a server for is testing/solving_sends_native.mjs's to look at. Answers what the host
-// wrote, how it ended and whether `done` held.
+// wrote, how it ended, whether that was not the host's own doing (`isCut`), and whether `done` held.
 "use strict";
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -65,17 +65,19 @@ export async function hostSession(args, seed, { done, after = 0, ms = 90000, pre
   while (code === null && !done() && Date.now() < until) await nap(100);
   const held = done();
   for (const end = Date.now() + after; code === null && Date.now() < end;) await nap(100);
+  // Windows has no such signal: Node ends the process there, so how it would have ended is not known.
+  const isCut = code === null && process.platform === 'win32';
   if (code === null) host.kill('SIGTERM');
   const kill = killsLate(host, 60000);
   await ended;
   clearTimeout(kill);
   if (!own) rmSync(profile, { recursive: true, force: true });
-  return { text, code, held };
+  return { text, code, held, isCut };
 }
 
 /** Prints a check's rows, each [what, whether it holds, detail], and exits by them. */
 export function report(rows, session) {
-  if (session) rows.push(['the host ran to its end', session.code === '0', `status ${session.code}`]);
+  if (session && !session.isCut) rows.push(['the host ran to its end', session.code === '0', `status ${session.code}`]);
   for (const [what, ok, detail] of rows) console.log(`  ${ok ? 'PASS' : 'FAIL'} ${what} (${detail})`);
   if (session && !rows.every((r) => r[1])) console.log(`  its last line: ${session.text.trim().split('\n').pop().slice(0, 400)}`);
   process.exit(rows.every((r) => r[1]) ? 0 : 1);
