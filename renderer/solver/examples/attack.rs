@@ -41,6 +41,13 @@ fn main() {
     for gap in gaps {
         println!("gap {gap}");
     }
+    for of in &explorer.attacked {
+        let body = of.sent.body.as_deref().map(String::from_utf8_lossy);
+        println!(
+            "sent: {} {} {body:?} {:?}",
+            of.sent.method, of.sent.address, of.steps
+        );
+    }
     for (what, on) in explorer.unsought() {
         println!("not sought: {what} ({on})");
     }
