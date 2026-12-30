@@ -6,6 +6,7 @@ use crate::builtins::{Constant, ConstantOf, Native, iterator, now, quick, steps,
 use crate::builtins::{array_async, typed_array};
 use crate::call::{Args, is_constructor};
 use crate::convert::Unary;
+use crate::interpret::Interpreter;
 use crate::machine::native::{A, ARGUMENTS, B, C, CALLEE, NEW_TARGET, OWN, THIS};
 use crate::machine::{self, Early, Machine, Next, Step};
 use crate::need;
@@ -299,7 +300,16 @@ pub fn array_species(s: &mut Step<'_, '_>) -> Next {
     use machine::{A, B, C};
     let made = s.at(C);
     match s.stage() {
-        0 => s.run(Machine::IsArray, [s.at(A)], C, 1),
+        0 => {
+            if let Some(r) = s.at(A).as_object()
+                && s.mem.get(r).is(Class::Array)
+                && makes_arrays(s.interpreter, s.mem, r)
+            {
+                let length = s.number(B);
+                return Next::Return(need!(s.new_array(length)));
+            }
+            s.run(Machine::IsArray, [s.at(A)], C, 1)
+        }
         1 if made == Value::FALSE => s.give(C, Value::UNDEFINED, 3),
         1 => s.get_name(s.at(A), Name::CONSTRUCTOR, C, 2),
         2 => {
@@ -735,6 +745,17 @@ pub enum Visit {
 
 /// The methods that call a function for each element: §23.1.3.6 every, §23.1.3.8 filter, §23.1.3.12.1 FindViaPredicate (
 /// O, len, direction, predicate, thisArg ), §23.1.3.15 forEach, §23.1.3.21 map and §23.1.3.29 some.
+/// Goes on with the element at an index that the list of the array has, if it has one there: the callback is called with it, and gives its answer to
+/// the cell.
+fn visits(s: &mut Step<'_, '_>, at: f64, answer: usize) -> Option<Next> {
+    let v = in_row(s.mem, s.at(O), at).filter(|_| at < s.number(LENGTH))?;
+    s.work.charge(1);
+    s.set_number(AT, at);
+    s.set(NOW, v);
+    let given = [v, s.at(AT), s.at(O)];
+    Some(s.call(s.at(A), s.at(B), &given, answer, 5))
+}
+
 pub fn visit(s: &mut Step<'_, '_>, how: Visit) -> Next {
     const COUNT: usize = OWN + 4;
     const ANSWER: usize = OWN + 5;
@@ -773,7 +794,10 @@ pub fn visit(s: &mut Step<'_, '_>, how: Visit) -> Next {
                 s.work.charge(1);
                 return s.get(s.at(O), key, NOW, 4);
             }
-            s.element(s.frame[O], at, NOW, 4)
+            match visits(s, at, ANSWER) {
+                Some(next) => next,
+                None => s.element(s.frame[O], at, NOW, 4),
+            }
         }
         4 => {
             let (at, v) = (s.at(AT), s.at(NOW));
@@ -790,7 +814,14 @@ pub fn visit(s: &mut Step<'_, '_>, how: Visit) -> Next {
             let yes = asks && need!(s.truth(answer));
             s.set_number(AT, if back { at - 1.0 } else { at + 1.0 });
             match how {
-                Visit::Each => return s.to(3),
+                Visit::Each => {
+                    let next = visits(s, at + 1.0, ANSWER);
+                    return next.unwrap_or_else(|| s.to(3));
+                }
+                Visit::Map if appends(s.mem, s.frame[OUT], at, &[answer]) => {
+                    let next = visits(s, at + 1.0, ANSWER);
+                    return next.unwrap_or_else(|| s.to(3));
+                }
                 Visit::Map => {
                     let key = s.key_at(at);
                     return s.create(s.object(OUT), key, answer, 3);
@@ -1326,55 +1357,66 @@ const FEW: u32 = 64;
 /// The same of a method that only copies them.
 const ROW: u32 = 1024;
 
+/// The list of an array that has all of its elements there, frozen or not.
+fn list_of(mem: &Mem, v: Value) -> Option<Cells> {
+    let object = mem.get(v.as_object()?);
+    if !object.is(Class::Array) {
+        return None;
+    }
+    let of = mem.get(array_elements(object));
+    let is_all = of.sparse.is_none() && of.spot.is_none() && of.list.len() == of.length;
+    is_all.then(|| *of.list)
+}
+
 /// The elements of an array that is copied in one step, each a value and none a hole.
 fn row(mem: &Mem, v: Value) -> Option<Cells> {
-    let of = mem.get(array_elements(mem.get(plain_array(mem, v)?)));
-    let list = *of.list;
+    let list = list_of(mem, v)?;
     let is_whole = |i| list.get(mem, i) != Some(Value::HOLE);
     (list.len() <= ROW && (0..list.len()).all(is_whole)).then_some(list)
 }
 
+/// Appends values to an array that a method makes, which is nothing but its list, where the next one goes behind the last. Whether it did.
+fn appends(mem: &mut Mem, to: Value, next: f64, values: &[Value]) -> bool {
+    let Some(object) = to.as_object().map(|r| mem.get(r)) else {
+        return false;
+    };
+    if !object.is(Class::Array) || object.has(flag::FIXED) {
+        return false;
+    }
+    let to = array_elements(object);
+    let of = mem.get(to);
+    // Its length may be said already, as `ArraySpeciesCreate` does.
+    let is_plain = of.sparse.is_none() && of.spot.is_none() && of.lost == 0 && of.fixed_length == 0;
+    if !is_plain || f64::from(of.list.len()) != next {
+        return false;
+    }
+    let list = std::mem::take(&mut mem.edit(to).list).extend(mem, values.iter().copied());
+    let of = mem.edit(to);
+    (of.length, of.list) = (of.length.max(list.len()), list);
+    true
+}
+
 /// Appends at most so many elements of a list from a place on to another one that a method makes, as many as it moves in one step and up to a
-/// hole, where both are nothing but their lists and the next one goes behind the last. How many, or none where they are to be moved one by one.
+/// hole. How many, or none where they are to be moved one by one.
 fn moves(
     s: &mut Step<'_, '_>,
     (from, at): (Value, f64),
     (to, next): (Value, f64),
     most: f64,
 ) -> Option<u32> {
-    let from = *s
-        .mem
-        .get(array_elements(s.mem.get(plain_array(s.mem, from)?)))
-        .list;
-    let to = to.as_object()?;
-    let object = s.mem.get(to);
-    if !object.is(Class::Array) || object.has(flag::FIXED) {
-        return None;
-    }
-    let to = array_elements(object);
-    let of = s.mem.get(to);
-    // Its length may be said already, as `ArraySpeciesCreate` does.
-    let is_plain = of.sparse.is_none() && of.spot.is_none() && of.lost == 0 && of.fixed_length == 0;
-    if !is_plain || f64::from(of.list.len()) != next {
-        return None;
-    }
+    let from = list_of(s.mem, from)?;
     let row = (at as u32..from.len()).take(ROW.min(most as u32) as usize);
     let row = row.map_while(|i| from.get(s.mem, i).filter(|v| *v != Value::HOLE));
     let row: Vec<Value> = row.collect();
-    let count = u32::try_from(row.len()).expect("a row");
-    if count == 0 {
+    if row.is_empty() || !appends(s.mem, to, next, &row) {
         return None;
     }
-    s.work.charge(u64::from(count));
-    let list = std::mem::take(&mut s.mem.edit(to).list).extend(s.mem, row);
-    let of = s.mem.edit(to);
-    (of.length, of.list) = (of.length.max(list.len()), list);
-    Some(count)
+    s.work.charge(row.len() as u64);
+    Some(u32::try_from(row.len()).expect("a row"))
 }
 
 /// Whether what a method makes of the array is an array of this realm, by `array_species`.
-fn makes_arrays(call: &mut super::Call<'_, '_>, r: Ref<Object>) -> bool {
-    let (interpreter, mem) = (&mut *call.interpreter, &mut *call.mem);
+fn makes_arrays(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>) -> bool {
     let constructor = interpreter.get(mem, r, Key::Name(Name::CONSTRUCTOR));
     if !interpreter.is_intrinsic(mem, constructor, OF) {
         return false;
@@ -1397,7 +1439,7 @@ fn slice_quickly(call: &mut super::Call<'_, '_>) -> Option<Value> {
     let from = place(call.argument(0), 0)?;
     let to = place(call.argument(1), length)?.max(from);
     let r = call.this.as_object()?;
-    if !makes_arrays(call, r) || !call.interpreter.spend((to - from) as u64) {
+    if !makes_arrays(call.interpreter, call.mem, r) || !call.interpreter.spend((to - from) as u64) {
         return None;
     }
     let mem = &mut *call.mem;
@@ -1430,7 +1472,8 @@ fn concat_quickly(call: &mut super::Call<'_, '_>) -> Option<Value> {
         spread += list.len();
         all.extend((0..list.len()).filter_map(|i| list.get(call.mem, i)));
     }
-    let makes_arrays = !call.mem.get(this).is(Class::Array) || makes_arrays(call, this);
+    let makes_arrays =
+        !call.mem.get(this).is(Class::Array) || makes_arrays(call.interpreter, call.mem, this);
     if spread > ROW || !makes_arrays || !call.interpreter.spend(u64::from(spread)) {
         return None;
     }
