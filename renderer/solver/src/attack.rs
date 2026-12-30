@@ -714,5 +714,5 @@ fn without_text(step: &Step) -> Step {
 }
 
 fn is_cut(step: &Step) -> bool {
-    matches!(step, Step::Cut(_))
+    matches!(step, Step::Cut(_) | Step::Group(_))
 }

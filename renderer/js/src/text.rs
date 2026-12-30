@@ -430,6 +430,7 @@ pub fn cut_as(store: &Store, mem: &mut Mem, v: Value, cutting: Cutting) -> Value
     let (start, len) = match cutting {
         Cutting::Places(places) => places.of(all),
         Cutting::Split(split) => split.of(&whole(store, mem, v).units().collect::<Vec<_>>()),
+        Cutting::Group(of) => (of.from, of.count),
     };
     if marks & PARTS == 0 {
         return cut(store, mem, v, start, len);
@@ -997,7 +998,7 @@ pub fn runs(store: &Store, mem: &Mem, v: Value, start: u32, len: u32) -> Vec<Run
 
 /// Of a cut that does not say between which places it was made, such as one of a parser: the text, and the unit it begins at.
 pub fn cut_by_hand(store: &Store, mem: &Mem, v: Value) -> Option<(Value, u32)> {
-    if says_places(store, mem, v) {
+    if window(store, mem, v)?.is_some() {
         return None;
     }
     match form(mem, v) {
@@ -1006,18 +1007,22 @@ pub fn cut_by_hand(store: &Store, mem: &Mem, v: Value) -> Option<(Value, u32)> {
     }
 }
 
-/// Whether a text says between which places it was cut, or is no cut of an unknown's.
+/// Whether a text says between which places it was cut, the same in every text, or is no cut of an unknown's.
 pub fn says_places(store: &Store, mem: &Mem, v: Value) -> bool {
+    let is_group = |r: Ref<Window>| matches!(mem.get(r).cutting(), Cutting::Group(_));
+    window(store, mem, v).is_none_or(|of| of.is_some_and(|r| !is_group(r)))
+}
+
+/// What a cut of an unknown's text says of how it was made, or `None` where the text is no such cut.
+fn window(store: &Store, mem: &Mem, v: Value) -> Option<Option<Ref<Window>>> {
     if head(store, mem, v).1 & PARTS == 0 {
-        return true;
+        return None;
     }
-    match form(mem, v) {
-        Form::Cut { .. } => {
-            let r: Ref<Cut> = v.as_handle::<{ tag::TEXT }, _>().expect("a text");
-            mem.get(r).window.some().is_some()
-        }
-        _ => true,
-    }
+    let Form::Cut { .. } = form(mem, v) else {
+        return None;
+    };
+    let r: Ref<Cut> = v.as_handle::<{ tag::TEXT }, _>().expect("a text");
+    Some(mem.get(r).window.some())
 }
 
 /// What a text was made of last.

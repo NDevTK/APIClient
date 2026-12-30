@@ -11,7 +11,7 @@ use renderer_heap::{Mem, Ref, Value, record};
 record! {
     /// How a text was cut from another: the units that lie inside each of these places, whatever its length.
     pub struct Window = 41 {
-        /// The unit of a `Split`, whose places are then in `skip` and `first`.
+        /// The unit of a `Split`, whose places are then in `skip` and `first`, or the group of a `Grouped`: see there for the others.
         unit: u16,
         /// Not the first units, so many.
         pub skip: u32,
@@ -21,7 +21,7 @@ record! {
         pub first: u32,
         /// Not the last units, so many.
         pub drop: u32,
-        /// 1 for a `Split`.
+        /// 1 for a `Split`, 2 for a `Grouped`.
         split: u32,
         /// The text it was cut from.
         pub from: Value,
@@ -130,11 +130,24 @@ impl Split {
     }
 }
 
+/// What a group has of the match of a pattern that was looked for from the unit `at` on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Grouped {
+    pub pattern: u32,
+    pub group: u16,
+    pub at: u32,
+    /// Its first unit in the text at hand, and how many it has there.
+    pub from: u32,
+    pub count: u32,
+}
+
 /// Between which places a text was cut.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cutting {
     Places(Places),
     Split(Split),
+    /// Only the pattern says where another text has it.
+    Group(Grouped),
 }
 
 impl Cutting {
@@ -149,11 +162,12 @@ impl Cutting {
         }
     }
 
-    /// The first unit inside, and how many are.
+    /// The first unit inside, and how many are: of a group, in the text at hand.
     pub fn of(self, units: &[u16]) -> (u32, u32) {
         match self {
             Cutting::Places(places) => places.of(units.len() as u32),
             Cutting::Split(split) => split.of(units),
+            Cutting::Group(group) => (group.from, group.count),
         }
     }
 
@@ -162,7 +176,7 @@ impl Cutting {
         let length = begins.len();
         let (from, to) = match self {
             Cutting::Places(of) if of.last == ALL && of.drop == 0 => (of.skip, of.first),
-            Cutting::Places(_) => return (&[], false),
+            Cutting::Places(_) | Cutting::Group(_) => return (&[], false),
             Cutting::Split(split) => {
                 let (from, count) = split.of(begins);
                 let found = begins.iter().filter(|unit| **unit == split.unit).count();
@@ -185,6 +199,15 @@ impl Cutting {
 
 impl Window {
     pub fn cutting(&self) -> Cutting {
+        if self.split == 2 {
+            return Cutting::Group(Grouped {
+                pattern: self.skip,
+                group: self.unit,
+                at: self.last,
+                from: self.first,
+                count: self.drop,
+            });
+        }
         if self.split != 0 {
             return Cutting::Split(Split {
                 unit: self.unit,
@@ -210,6 +233,10 @@ impl Window {
             }
             Cutting::Split(split) => {
                 (new.split, new.unit, new.skip, new.first) = (1, split.unit, split.from, split.to);
+            }
+            Cutting::Group(of) => {
+                (new.split, new.unit, new.skip, new.last) = (2, of.group, of.pattern, of.at);
+                (new.first, new.drop) = (of.from, of.count);
             }
         }
         r

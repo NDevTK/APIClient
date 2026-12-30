@@ -745,6 +745,69 @@ fn a_message_that_a_page_trusts_runs() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// What a group of a match holds, whatever stands where it lies in the text at hand: compared with a text, one of a table's, by itself in another
+/// match, and the reader of a query that is copied from page to page, of which `results[2]` takes no part, is empty or has the value.
+#[test]
+fn a_group_of_a_match_leads_there() {
+    const READER: &str = r#"const of = name => {
+        const at = new RegExp('[?&]' + name.replace(/[\[\]]/g, '\\$&') + '(=([^&#]*)|&|#|$)').exec(location.href);
+        if (!at) return null;
+        if (!at[2]) return '';
+        return decodeURIComponent(at[2].replace(/\+/g, ' '));
+    };"#;
+    const EVERY: &str = r"const all = {}, at = location.hash.replace(/^[#?]/, '').match(/([^=\/&]+)=([^&]+)/g);
+        for (const one of at || []) { const b = one.match(/([^=]+)=(.*)/); all[b[1]] = decodeURIComponent(b[2]); }";
+    const HASH: &str = r"const m = location.hash.match(/^#(\w+)=(.*)$/);";
+    let store = renderer_page::asked_store();
+    let mut wrong = Vec::new();
+    for (script, set) in [
+        (
+            format!("{HASH} if (m && m[1] === 'go') eval(m[2])"),
+            "#go=alert(1)",
+        ),
+        (
+            format!("{HASH} if (m && m[1] === 'goto') eval(m[2])"),
+            "#goto=alert(1)",
+        ),
+        (
+            format!(
+                "{HASH} const run = {{ go: eval, stop: print }}; if (m && m[1] in run) run[m[1]](m[2])"
+            ),
+            "#go=alert(1)",
+        ),
+        (format!("{EVERY} if (all.go) eval(all.go)"), "#go=alert(1)"),
+        (
+            format!("{EVERY} if (all.go) eval(decodeURIComponent(all.go))"),
+            "#go=alert(1)",
+        ),
+        (
+            format!("{READER} if (of('go')) eval(of('go'))"),
+            "?go=alert(1)",
+        ),
+        // A text in the place of a pattern.
+        (
+            "const at = location.hash.replace('#', ''); if (at.startsWith('go')) eval(at.slice(2))"
+                .to_owned(),
+            "#goalert(1)",
+        ),
+    ] {
+        let explorer = solved(&store, &script, VISIT);
+        let found = explorer.findings.first();
+        let found = found.map(|of| (of.sink, &of.set[..]));
+        // Which of the attacks it was is no matter.
+        let is_it = |text: &str| {
+            let text = text.replace("%28", "(").replace("%29", ")");
+            let number = text.split("alert(").nth(1)?.split(')').next()?;
+            let text = text.replace(&format!("alert({number})"), "alert(1)");
+            Some(text.trim_end_matches("//") == set)
+        };
+        if !matches!(found, Some((Sink::Eval, [(_, text)])) if is_it(text) == Some(true)) {
+            wrong.push(format!("{script}: {found:?} {:?}", explorer.unsought()));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// What runs where the person clicks: the listeners of what they click and of what that stands in, and what the element does by itself. What
 /// no pointer comes to is clicked by its key, if it has one.
 #[test]

@@ -2663,11 +2663,14 @@ impl<'s> Explorer<'s> {
             None => None,
         };
         let mut sources = last.map(Fact::each_source).unwrap_or_default();
+        let is_set = |of: &Source| of.class.is_attackers();
+        let is_set = |source: &Name| from.source(*source).is_some_and(is_set);
         if aim.attack.is_some() || aim.fills.is_some() {
-            let is_set = |of: &Source| of.class.is_attackers();
-            sources.retain(|source| from.source(*source).is_some_and(is_set));
+            sources.retain(is_set);
         }
+        // The last one first: of `location.href` the query before the path, of which only the server says whether it has this page.
         sources.reverse();
+        sources.sort_by_key(is_set);
         let mut otherwise = Otherwise {
             plans: Vec::new(),
             sources,
