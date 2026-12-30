@@ -2351,6 +2351,11 @@ impl Session {
         self.is_switched();
     }
 
+    /// The solver of each page does no more work than this, in this run.
+    pub fn limits_solver(&mut self, most: u64) {
+        self.solving.most = Some(most);
+    }
+
     /// The person turns the solver on or off for the browser.
     fn turns_solver(&mut self, is_on: bool) {
         self.switch.turns(is_on);
@@ -5312,12 +5317,12 @@ impl Session {
     /// Takes what the solver says of a document, which came in a tab of this site.
     fn keep(&mut self, (document, site): (DocumentRecord, Site), said: solving::Said) {
         match said {
-            solving::Said::Found(row) => {
+            solving::Said::Found(row, units) => {
                 eprintln!(
                     "[host] @FOUND {}",
                     json_object!("url": document.url(), "identity": row.identity.to_string(), "sink": &row.sink, "source": row.sources.join(" and "),
                                  "poc": &row.poc, "attack": stated(&row.attack), "notAsked": !row.not_asked.is_empty(),
-                                 "isApart": row.is_apart, "isSilent": row.is_silent)
+                                 "isApart": row.is_apart, "isSilent": row.is_silent, "units": units)
                 );
                 self.store.found(*row);
             }
