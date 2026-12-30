@@ -89,7 +89,8 @@ record! {
         /// The number of the document that it shows (`number`), and that of the one that comes with the next task.
         pub shown: u32,
         comes: u32,
-        /// Of a tab's own: `OPENED` where a script opened it, and `CLOSES` once one closed it.
+        /// Of a tab's own: `OPENED` where a script opened it, `CLOSES` once one closed it, and `ALONE` where the page was told on the path that nobody
+        /// has it open.
         tab: u32,
         /// How its next document comes to be at its entry: a `Way`.
         way: u16,
@@ -161,6 +162,7 @@ enum Way {
 
 const OPENED: u32 = 1;
 const CLOSES: u32 = 2;
+const ALONE: u32 = 4;
 
 /// How many frames a page may have. One more is an element that shows nothing: Chrome 159, which counts those of all its renderers.
 const MOST: u32 = 1000;
@@ -328,6 +330,15 @@ pub fn has_opener(mem: &mut Mem, frame: Ref<Frame>, opener: Ref<Frame>) {
     let of = mem.edit(frame);
     of.opener = opener;
     of.tab |= u32::from(!opener.is_none()) * OPENED;
+}
+
+/// No page of another site has the window open on this path: see `auxiliary::own_opener`.
+pub fn stays_alone(mem: &mut Mem, frame: Ref<Frame>) {
+    mem.edit(frame).tab |= ALONE;
+}
+
+pub fn is_alone(mem: &Mem, frame: Ref<Frame>) -> bool {
+    mem.get(frame).tab & ALONE != 0
 }
 
 pub fn is_opened_by_script(mem: &Mem, frame: Ref<Frame>) -> bool {
@@ -518,6 +529,11 @@ pub fn within<R>(
 pub fn realm_here(mem: &Mem, frame: Ref<Frame>) -> Option<Ref<Realm>> {
     let of = mem.get(frame);
     of.realm.some().filter(|_| of.is_far & FAR == 0)
+}
+
+/// Whether what the frame shows is in another renderer.
+pub fn is_far(mem: &Mem, frame: Ref<Frame>) -> bool {
+    mem.get(frame).is_far & FAR != 0
 }
 
 /// Runs this in the realm of the document that the frame shows.
@@ -1194,12 +1210,39 @@ fn far(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Ref<Frame>> {
     all(interpreter, mem).into_iter().filter(is_one).collect()
 }
 
-pub fn has_far(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
-    !far(interpreter, mem).is_empty()
+/// Whether `tells_sizes` has anybody to tell.
+pub fn has_told(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> bool {
+    !far(interpreter, mem).is_empty() || !heeding(interpreter, mem).is_empty()
 }
 
-/// Tells who runs the page of those whose content box has another size now.
+/// The documents in the frames of the one whose realm runs that this renderer has too, where something in them is to hear that its window is another.
+/// What only shows is measured as it is drawn.
+fn heeding(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Vec<Ref<Node>> {
+    let document = window::document(interpreter, mem);
+    let mut all = all(interpreter, mem);
+    all.retain(|frame| {
+        let element = mem.get(*frame).element.some();
+        let is_its = element.is_some_and(|element| mem.get(element).owner() == document);
+        is_its && realm_here(mem, *frame).is_some() && is_alive(mem, *frame)
+    });
+    let heeds = |frame: Ref<Frame>| {
+        inside(interpreter, mem, frame, |interpreter, mem| {
+            rendering::heeds_size(interpreter, mem).then(|| window::document(interpreter, mem))
+        })
+    };
+    all.into_iter().filter_map(heeds).collect()
+}
+
+/// Tells who runs the page of those whose content box has another size now, or another scheme, and the windows of this renderer the same.
 pub fn tells_sizes(s: &mut Step<'_, '_>) -> Result<(), Next> {
+    for document in heeding(s.interpreter, s.mem) {
+        step_in(s, document, |s| {
+            if measures(s)? {
+                rendering::is_laid_with(s.interpreter, s.mem);
+            }
+            Ok(())
+        })?;
+    }
     let mut changed = Vec::new();
     for frame in far(s.interpreter, s.mem) {
         let size = far_size(s, frame)?;
@@ -1900,17 +1943,14 @@ pub fn container(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<[Value; 3]>
 }
 
 /// Has the window of the frame whose realm runs the size of the box that its container has now, or what the machine is to do before it asks
-/// again: to go on with the boxes of the documents around it. One that was never shown is as large as a container without a size.
-///
-/// Residual. Not covered: a frame whose size nothing in it asks for as its container changes, and an `@media` in it before that. The next
-/// diff builds: a look at each frame in the "update the rendering" of the document around it. Absence shows as: a listener of `resize` in
-/// a frame that is not called.
-pub fn measures(s: &mut Step<'_, '_>) -> Result<(), Next> {
+/// again: to go on with the boxes of the documents around it. Whether it is another than it was.
+pub fn measures(s: &mut Step<'_, '_>) -> Result<bool, Next> {
     let up = |frame: &Ref<Frame>| above(s.mem, *frame);
     let own = current(s.interpreter, s.mem);
     if !is_alive(s.mem, own) {
-        return Ok(());
+        return Ok(false);
     }
+    let mut is_other = false;
     let mut all: Vec<Ref<Frame>> = std::iter::successors(Some(own), up).collect();
     // The outermost first, since its size is what the boxes in it go by.
     while let Some(frame) = all.pop() {
@@ -1947,9 +1987,10 @@ pub fn measures(s: &mut Step<'_, '_>) -> Result<(), Next> {
         if s.mem.edit(extent).measure(size, shows, count) {
             let realm = s.mem.get(frame).realm;
             within(s.interpreter, s.mem, realm, window::is_resized);
+            is_other |= frame == own;
         }
     }
-    Ok(())
+    Ok(is_other)
 }
 
 /// HTML §7.3.1.1: the document of the frame whose realm runs is the "initial about:blank" that it began with.

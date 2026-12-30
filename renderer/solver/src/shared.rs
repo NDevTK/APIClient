@@ -11,6 +11,13 @@ impl<T> Clone for Shared<T> {
     }
 }
 
+impl<T> Shared<T> {
+    /// Whether it is the very same list, or both are empty.
+    pub fn is_same(&self, other: &Shared<T>) -> bool {
+        Rc::ptr_eq(&self.0, &other.0) || self.0.is_empty() && other.0.is_empty()
+    }
+}
+
 impl<T> Default for Shared<T> {
     fn default() -> Self {
         Shared(Rc::default())

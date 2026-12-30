@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 
 use raster::path::Area;
 
-use crate::lettering::{self, Sheet, Type, plain};
+use crate::lettering::{self, Color, Sheet, Type, plain};
+use crate::screen::{BLUE, INK, MUTED, PAPER};
 
 /// views::GetDoubleClickInterval on aura outside Windows (ui/views/metrics_aura.cc's kDefaultDoubleClickInterval).
 /// Named residual. Not covered: the platform's own double-click time, which Chromium reads on Windows
@@ -28,15 +29,6 @@ pub struct Confirmation {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ask {
-    /// A grant of the egress policy.
-    Grant {
-        /// The origin the grant is at, in the URL serializer's ASCII form.
-        origin: String,
-        /// The signal values it permits there, as `signal=value` words.
-        permits: Vec<String>,
-        /// The recorded requests a trial of it releases, as `METHOD url`.
-        released: Vec<String>,
-    },
     /// The page of this address, which has it send these requests for the person, as `METHOD url`: what the solver ran and held back.
     Open { address: String, sends: Vec<String> },
     /// The person's send from the solver panel: one request, whose method, address, header fields and cookies' names are
@@ -75,16 +67,12 @@ enum Control {
     Cancel,
 }
 
-const INK: u32 = 0x0020_2124;
-const MUTED: u32 = 0x005f_6368;
-const PAPER: u32 = 0x00ff_ffff;
-const EDGE: u32 = 0x00da_dce0;
-const BLUE: u32 = 0x001a_73e8;
+const EDGE: Color = Color(0x00da_dce0, 0x005e_5e5e);
 /// The widest line, in glyphs.
 const MAX_COLUMNS: u32 = 80;
 
 /// The surface laid out on a window: its box, each line of text at its position, and its controls with their
-/// labels. Confirm is absent where the window cannot show every value a grant permits.
+/// labels. Confirm is absent where the window cannot show all that it would confirm.
 #[derive(Debug, PartialEq)]
 struct Layout {
     /// What its lines are in, and the width and the height of a cell.
@@ -93,7 +81,7 @@ struct Layout {
     /// Window pixels to a logical one.
     px: u32,
     frame: Rect,
-    lines: Vec<(u32, u32, u32, String)>,
+    lines: Vec<(u32, u32, Color, String)>,
     confirm: Option<Rect>,
     cancel: Rect,
     labels: (&'static str, &'static str),
@@ -117,62 +105,6 @@ fn wrap(text: &str, cols: usize, indent: usize, out: &mut Vec<String>) {
     }
 }
 
-/// A grant's lines for `cols` glyphs and `room` lines, and whether they show it whole.
-fn grant_lines(
-    origin: &str,
-    permits: &[String],
-    released: &[String],
-    cols: u32,
-    room: u32,
-) -> (Vec<String>, bool) {
-    let mut required = Vec::new();
-    for (text, indent) in [
-        ("Allow the tool's own requests to leave?".to_owned(), 0),
-        (String::new(), 0),
-        (format!("Origin  {origin}"), 8),
-        (String::new(), 0),
-        ("This grant permits, at that origin:".to_owned(), 0),
-    ] {
-        wrap(&text, cols as usize, indent, &mut required);
-    }
-    for p in permits {
-        wrap(&format!("  {p}"), cols as usize, 2, &mut required);
-    }
-    required.push(String::new());
-    required.push(format!(
-        "It releases {} recorded request(s) refused now:",
-        released.len()
-    ));
-    let foot = [
-        String::new(),
-        "Later requests there holding only permitted values leave too.".to_owned(),
-        "Each leaves no sooner than a browser would send it.".to_owned(),
-    ];
-    let fits = cols >= 24 && required.len() + foot.len() < room as usize;
-    if !fits {
-        return (
-            vec!["The window is too small to show this grant.".to_owned()],
-            false,
-        );
-    }
-    let mut lines = required;
-    // Each released request whole, while the rest still has a line to be counted on.
-    let mut left = room as usize - lines.len() - foot.len();
-    for (k, r) in released.iter().enumerate() {
-        let mut one = Vec::new();
-        wrap(&format!("  {r}"), cols as usize, 2, &mut one);
-        let more = released.len() - k - 1;
-        if one.len() + usize::from(more > 0) > left {
-            lines.push(format!("  and {} more", released.len() - k));
-            break;
-        }
-        left -= one.len();
-        lines.extend(one);
-    }
-    lines.extend(foot);
-    (lines, true)
-}
-
 /// `s` in printable ASCII, every other character as its escape, so that it is seen for what it is.
 fn printable(s: &str) -> String {
     s.chars()
@@ -192,7 +124,7 @@ fn send_lines(head: &[String], body: &[u8], cols: u32, room: u32) -> (Vec<String
     }
     let foot = [
         String::new(),
-        "One request leaves, once, as shown. No grant changes.".to_owned(),
+        "One request leaves, once, as shown.".to_owned(),
     ];
     let min_body = if body.is_empty() { 0 } else { 3 };
     if cols < 24 || lines.len() + min_body + foot.len() >= room as usize {
@@ -264,14 +196,6 @@ fn layout(c: &Confirmation, width: u32, height: u32, scale: f64) -> Layout {
     let cols = ((width.saturating_sub(4 * cell + 2 * pad)) / cell).min(MAX_COLUMNS);
     let room = height.saturating_sub(4 * line + 2 * pad + button.height + line) / line;
     let (lines, fits, labels) = match &c.kind {
-        Ask::Grant {
-            origin,
-            permits,
-            released,
-        } => {
-            let (lines, fits) = grant_lines(origin, permits, released, cols, room);
-            (lines, fits, ("Confirm", "Cancel"))
-        }
         Ask::Open { address, sends } => {
             let (lines, fits) = open_lines(address, sends, cols, room);
             (lines, fits, ("Open", "Cancel"))
@@ -405,14 +329,19 @@ impl Shown {
 
     /// The surface drawn over `target`, `width` by `height` window pixels, at `scale` of them per logical pixel: everything
     /// beneath is dimmed, then the box, its text and its controls.
-    pub fn paint(&mut self, target: &mut [u32], width: u32, height: u32, scale: f64) {
+    pub fn paint(
+        &mut self,
+        target: &mut [u32],
+        [width, height]: [u32; 2],
+        (scale, is_dark): (f64, bool),
+    ) {
         for p in target.iter_mut() {
             *p = (*p >> 1) & 0x007f_7f7f;
         }
         let l = layout(&self.confirmation, width, height, scale);
-        let mut sheet = Sheet::default();
+        let mut sheet = Sheet::of(is_dark);
         let edge = l.px as f32;
-        let boxed = |sheet: &mut Sheet, r: Rect, radius: f32, line: u32, paper: u32| {
+        let boxed = |sheet: &mut Sheet, r: Rect, radius: f32, line: Color, paper: Color| {
             let radius = radius * scale as f32;
             sheet.fill_round(area(r), [radius; 2], paper);
             sheet.frame_round(area(r), radius, edge, line);
@@ -424,7 +353,7 @@ impl Shown {
             sheet.cells(l.own, [*x as f32, baseline], cell, text, *ink);
         }
         let own = plain((14.0 * scale) as f32);
-        let label = |sheet: &mut Sheet, r: Rect, text: &str, ink: u32| {
+        let label = |sheet: &mut Sheet, r: Rect, text: &str, ink: Color| {
             let r = area(r);
             let left = (r.left + r.right - own.width(text)) / 2.0;
             sheet.text(own, [left, own.baseline(r.top, r.bottom)], text, ink);
@@ -451,19 +380,6 @@ impl Shown {
 mod tests {
     use super::*;
 
-    fn ask(released: usize) -> Confirmation {
-        Confirmation {
-            ask: 7,
-            kind: Ask::Grant {
-                origin: "https://xn--bcher-kva.example".to_owned(),
-                permits: vec!["provenance=forced".to_owned(), "method=GET".to_owned()],
-                released: (0..released)
-                    .map(|k| format!("GET https://xn--bcher-kva.example/{k}"))
-                    .collect(),
-            },
-        }
-    }
-
     /// A send shows its head whole or offers no Send; a body past the room says how much of it is not shown, and the
     /// page's bytes reach the surface as printable text alone.
     #[test]
@@ -486,45 +402,33 @@ mod tests {
         assert!(!send_lines(&head, b"", 40, 5).1);
     }
 
-    /// Every permitted value is drawn and Confirm offered where they fit; where they do not, only Cancel is.
-    #[test]
-    fn confirm_only_where_the_grant_is_shown_whole() {
-        let l = layout(&ask(2), 1280, 800, 1.0);
-        let text: Vec<&str> = l.lines.iter().map(|(_, _, _, t)| t.as_str()).collect();
-        assert!(text.contains(&"  provenance=forced") && text.contains(&"  method=GET"));
-        assert!(text.contains(&"  GET https://xn--bcher-kva.example/1"));
-        assert!(l.confirm.is_some());
-        let small = layout(&ask(2), 1280, 120, 1.0);
-        assert_eq!(small.confirm, None);
-        assert_eq!(small.lines.len(), 1);
+    fn ask() -> Confirmation {
+        Confirmation {
+            ask: 7,
+            kind: Ask::Open {
+                address: "https://a.test/x?y=z".to_owned(),
+                sends: vec!["POST https://a.test/w".to_owned()],
+            },
+        }
     }
 
-    /// Released requests that do not fit are counted on the last line.
+    /// What the page sends is drawn and Open offered where all of it fits; where it does not, only Cancel is.
     #[test]
-    fn released_requests_beyond_the_window_are_counted() {
-        let l = layout(&ask(500), 1280, 800, 1.0);
-        let last_listed = l
-            .lines
-            .iter()
-            .rev()
-            .find(|(_, _, _, t)| t.starts_with("  and "))
-            .expect("a count of the rest");
-        let shown = l
-            .lines
-            .iter()
-            .filter(|(_, _, _, t)| t.starts_with("  GET "))
-            .count();
-        assert_eq!(last_listed.3, format!("  and {} more", 500 - shown));
-        assert!(l.lines.iter().all(|(_, y, _, _)| *y < 800));
+    fn confirm_only_where_it_is_shown_whole() {
+        let l = layout(&ask(), 1280, 800, 1.0);
+        let text: Vec<&str> = l.lines.iter().map(|(_, _, _, t)| t.as_str()).collect();
+        assert!(text.contains(&"  POST https://a.test/w") && l.confirm.is_some());
+        let small = layout(&ask(), 1280, 120, 1.0);
+        assert_eq!((small.confirm, small.lines.len()), (None, 1));
     }
 
     /// A click is taken only after the interval since showing, and not when it follows the last within it.
     #[test]
     fn input_is_ignored_briefly_after_showing() {
         let t0 = Instant::now();
-        let mut s = Shown::new(ask(1), t0);
+        let mut s = Shown::new(ask(), t0);
         let mut target = vec![0u32; 1280 * 800];
-        s.paint(&mut target, 1280, 800, 1.0);
+        s.paint(&mut target, [1280, 800], (1.0, false));
         let c = s.painted.as_ref().unwrap().confirm.unwrap();
         let at = (f64::from(c.x + 2), f64::from(c.y + 2));
         let click = |s: &mut Shown, ms: u64| {

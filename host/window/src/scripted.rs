@@ -1,8 +1,8 @@
-//! Windows with no screen, for a test: `run` at the `Shell` boundary by what a person does, in a script that only who starts the process names.
-//! It has one act a line, but for blank lines and those that begin with `#`:
-//!   window <number> | resize <width> <height>   what follows is for the one opened as that, from 1, once it is there | its inner area, in pixels
+//! Windows with no screen, for a test: `run` at the `Shell` boundary by what a person does, by a script that only who starts the process names. A line is an act:
+//!   window <number> | resize <width> <height> | dark | light   what follows is for the one opened as that, from 1 | its inner area | the system is so
 //!   fills <width> <height> <ms> | wait <ms>   one that gets the whole screen is so large, and takes so long to and from that | nothing
-//!   move <x> <y> | files [path]... | fall   the pointer, in window pixels, be it outside with a button held | has these from outside, or none | lets go
+//!   move <x> <y> | carries [<form> <data>]... | fall   the pointer, in window pixels, be it outside with a button held | has these from outside, or none | lets go
+//!   outside [nothing | copy | link | move]   what the page has dragged is over another program that would do this, or over none any more
 //!   press | release [secondary | auxiliary]   a button of the pointer, the primary one where none is named
 //!   wheel <dx> <dy>                      turned by that many CSS pixels, rightwards and down
 //!   key <key> <code> <keyCode> [text]    pressed and released, in UI Events' terms, `\r` for the text of Enter and `\s` for a space
@@ -19,10 +19,10 @@ use std::io::BufRead;
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
-use crate::clipboard;
+use crate::clipboard::{self, Markup};
 use crate::{
-    Button, Buttons, Composes, Cursor, CursorIcon, Display, Frame, Frames, Input, Key, Modifiers,
-    Number, Rect, Shell, Told, Wake, Windows,
+    Button, Buttons, Carried, Composes, Cursor, CursorIcon, Display, Frame, Frames, Input, Key,
+    Modifiers, Number, Rect, Shell, Told, Wake, Windows, effect,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -41,6 +41,7 @@ enum Act {
     Copied(String),
     Says(String),
     Permits([String; 3]),
+    Dark(bool),
     Close,
 }
 
@@ -121,15 +122,41 @@ fn parse(script: &str) -> Result<Vec<Act>, String> {
                 y: d(2)?.into(),
                 modifiers: Modifiers::default(),
             })),
+            ("dark" | "light", 1) => acts.push(Act::Dark(f[0] == "dark")),
             ("drawn", 1) => acts.push(Act::Drawn),
             ("press", 1 | 2) => acts.push(button(true)?),
             ("leave", 1) => acts.push(Act::Input(Input::Left)),
-            ("files", _) => {
-                let files = f[1..].iter().map(std::path::PathBuf::from);
-                acts.push(Act::Input(Input::Files(files.collect())));
+            ("carries", count) if count % 2 == 1 => {
+                let mut carried = Carried {
+                    allowed: effect::EVERY,
+                    ..Carried::default()
+                };
+                for pair in f[1..].as_chunks::<2>().0 {
+                    let text = pair[1].replace("\\s", " ");
+                    match pair[0] {
+                        "file" => carried.files.push(text.into()),
+                        "text" => carried.contents.text = Some(text),
+                        "html" => carried.contents.html = Some(Markup { text, part: None }),
+                        "link" => carried.address = Some(text),
+                        _ => return Err(line.to_owned()),
+                    }
+                }
+                let carried = (count > 1).then(|| Box::new(carried));
+                acts.push(Act::Input(Input::Carries(carried)));
             }
             ("away", 1) => acts.push(Act::Input(Input::Away)),
             ("fall", 1) => acts.push(Act::Input(Input::Falls)),
+            ("outside", 1 | 2) => {
+                let does = match f.get(1).copied() {
+                    None => None,
+                    Some("nothing") => Some(0),
+                    Some("copy") => Some(effect::COPY),
+                    Some("link") => Some(effect::LINK),
+                    Some("move") => Some(effect::MOVE),
+                    Some(_) => return Err(line.to_owned()),
+                };
+                acts.push(Act::Input(Input::Outside(does)));
+            }
             ("wheel", 3) => {
                 acts.push(Act::Input(Input::Wheel {
                     delta: (d(1)?.into(), d(2)?.into()),
@@ -212,7 +239,12 @@ fn modified(mut input: Input, down: &mut Modifiers) -> Input {
         Input::Wheel { delta, modifiers } => {
             (*delta, *modifiers) = (crate::way_of(*delta, *down), *down);
         }
-        Input::Came | Input::Left | Input::Files(_) | Input::Falls | Input::Away => {}
+        Input::Came
+        | Input::Left
+        | Input::Carries(_)
+        | Input::Outside(_)
+        | Input::Falls
+        | Input::Away => {}
         Input::Key(key) => key.modifiers = *down,
     }
     input
@@ -240,6 +272,7 @@ struct Open<S> {
     /// Its place on the screen, and its size, all of which is its inside.
     bounds: Rect,
     frame: Frame,
+    is_dark: bool,
     pixels: Pixels,
     look: Look,
     /// When the script began to look there, and how long it took from then to the first change.
@@ -307,6 +340,7 @@ impl<S: Shell> Open<S> {
             scale_factor: 1.0,
             depth: 24,
             frame: self.frame,
+            is_dark: self.is_dark,
         }
     }
 
@@ -360,6 +394,7 @@ struct Screen<S> {
     last: Number,
     /// The modifier keys that are down.
     down: Modifiers,
+    is_dark: bool,
 }
 
 impl<S: Shell> Screen<S> {
@@ -385,6 +420,7 @@ impl<S: Shell> Screen<S> {
                     number,
                     bounds,
                     frame: Frame::default(),
+                    is_dark: self.is_dark,
                     pixels: Pixels::default(),
                     look: Look::default(),
                     looks: Instant::now(),
@@ -403,8 +439,10 @@ impl<S: Shell> Screen<S> {
                 return false;
             }
             Wake::Tells(number, told) => (number, told),
-            #[cfg(target_os = "linux")]
+            #[cfg(not(target_os = "macos"))]
             Wake::Over(_) => unreachable!("no session has these windows"),
+            #[cfg(target_os = "linux")]
+            Wake::Turned => unreachable!("its system is dark by the script"),
         };
         let Some(open) = self.windows.get_mut(&number) else {
             return false;
@@ -419,6 +457,18 @@ impl<S: Shell> Screen<S> {
             Told::Raise => open.says("@RAISED"),
             // It has no frame.
             Told::Named(_) => {}
+            Told::Drags(of) => {
+                let of = of.map(|of| {
+                    let html = of.contents.html.map(|html| html.text);
+                    [
+                        of.address,
+                        of.contents.text,
+                        html,
+                        Some(of.allowed.to_string()),
+                    ]
+                });
+                open.says(&format!("@DRAGS {of:?}"));
+            }
             Told::FillsScreen(is_full) => {
                 open.fills
                     .push_back((Instant::now() + self.filled.1, is_full));
@@ -463,6 +513,16 @@ impl<S: Shell> Screen<S> {
             }
             return;
         }
+        if let Act::Dark(is_dark) = act {
+            self.is_dark = is_dark;
+            let screen = self.size;
+            for open in self.windows.values_mut() {
+                open.is_dark = is_dark;
+                open.shell.resized(open.display(screen));
+                open.paints();
+            }
+            return;
+        }
         let act = match act {
             Act::Input(input) => Act::Input(modified(input, &mut self.down)),
             act => act,
@@ -472,6 +532,7 @@ impl<S: Shell> Screen<S> {
         };
         let repaint = match act {
             Act::Window(_)
+            | Act::Dark(_)
             | Act::Wait(_)
             | Act::Fills(_)
             | Act::Clipboard
@@ -613,6 +674,7 @@ pub fn run_scripted<S: Shell + Send + 'static>(
         filled: Filled::default(),
         last: Number(0),
         down: Modifiers::default(),
+        is_dark: false,
     };
     let mut acts = VecDeque::new();
     let mut until: Option<Instant> = None;

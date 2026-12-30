@@ -10,10 +10,12 @@ mod hosts;
 
 use apiclient_messages::caches::{Does, Head, Kind, New, Of};
 use apiclient_messages::databases;
+use apiclient_messages::films::{self, Clock, Film, Shot, Stretch};
 use apiclient_messages::locks;
 use apiclient_messages::own::Own;
 use apiclient_messages::picture::{
-    Area, Backdrop, Cut, Embed, Frame, Ground, Group, Layer, Number, Scroller, Step, Tile,
+    Area, Backdrop, Cut, Embed, Frame, Ground, Group, Held, Layer, Number, Scroller, Step, Sticky,
+    Tile, Whose,
 };
 use apiclient_messages::ports::{Goes, Port};
 use apiclient_messages::records::{Long, Question, What};
@@ -27,8 +29,8 @@ use apiclient_messages::visit::{
 };
 use apiclient_messages::windows::{Change, Navigable, Post, To};
 use apiclient_messages::{
-    Bytes, Cache, Client, Credentials, Destination, Document, FrameOf, List, Mode, Paths, Policy,
-    Reader, Redirect, Request, Str, ToHost, ToRenderer, Waits, Way, frame,
+    AddressSpace, Bytes, Cache, Client, Credentials, Destination, Document, FrameOf, List, Mode,
+    Paths, Policy, Reader, Redirect, Request, Str, ToHost, ToRenderer, Waits, Way, frame,
 };
 use apiclient_net_stack::websockets::websocket_basic_handshake_stream::compute_sec_websocket_accept;
 use apiclient_sandbox::{Channel, Role, lockdown};
@@ -79,6 +81,7 @@ fn ask(request: u32, address: &str) -> ToHost {
         referrer: None,
         is_prefetch: false,
         keepalive: false,
+        target: None,
         frame: None,
         integrity: Str::new("").expect("short"),
         guards: 0,
@@ -280,6 +283,127 @@ fn asks_for_locks() -> Vec<Act> {
     asks_own(all.map(|does| Own::Locks { does }).into())
 }
 
+/// Films that are not there, of an answer that is none, and one whose pieces have other bytes than it says and stand in no order.
+fn films() -> Vec<Act> {
+    let most = u32::MAX;
+    let says = |film: u32, does: films::Does| {
+        asks(ToHost::Film {
+            document: PAGE,
+            film: Film(film),
+            does,
+        })
+    };
+    let shot = Shot {
+        shown: i64::MIN,
+        duration: i64::MAX,
+        length: most,
+        is_sync: false,
+    };
+    let stretch = |piece: u32, from: u32, to: u32| Stretch { piece, from, to };
+    let line = vec![stretch(9, 0, most), stretch(1, 2, 0), stretch(1, 0, most)];
+    let clock = Clock {
+        since: most,
+        at: u64::MAX,
+        end: 0,
+        rate: Number(f32::MIN),
+        loud: Number(f32::MAX),
+        is_shifted: true,
+    };
+    let request = Request(1);
+    let bytes = || Bytes::new(vec![0xFF; 5000]).expect("short");
+    let line_goes_on = || {
+        says(
+            3,
+            films::Does::Line {
+                of: films::Kind::Sound,
+                stretches: List::new(vec![stretch(2, 0, 1); films::Does::SHOTS]).expect("short"),
+                is_last: false,
+            },
+        )
+    };
+    // Each of these is one more for as long as it is said.
+    let ends =
+        (10..2000).flat_map(|of| [says(of, films::Does::Opens), says(of, films::Does::Ends)]);
+    let pieces = (0..2000).flat_map(|piece| {
+        let shots = List::new(vec![shot; usize::from(piece % 2 == 0)]).expect("short");
+        let named = films::Does::Shots {
+            of: films::Kind::Sound,
+            piece,
+            head: 0,
+            shots,
+        };
+        let bytes = Bytes::new(vec![]).expect("short");
+        let other = films::Does::Bytes {
+            of: films::Kind::Sound,
+            piece: most - piece,
+            bytes,
+        };
+        [says(3, named), says(3, other)]
+    });
+    let sizes = [(0, 0), (most, most), (1, most), (1920, 1080)];
+    let shows = (0..400).map(|i| {
+        let (width, height) = sizes[i % 4];
+        let does = films::Does::Shows {
+            at: u64::MAX - i as u64,
+            size: Size { width, height },
+        };
+        says([2, 3, 4999][i % 3], does)
+    });
+    let more = ends.chain([says(3, films::Does::Opens)]).chain(pieces);
+    let more = more.chain(shows);
+    let more = more.chain((0..200).map(|_| line_goes_on()));
+    let all = vec![
+        says(1, films::Does::Ends),
+        says(1, films::Does::Goes { clock }),
+        says(1, films::Does::File { request }),
+        says(2, films::Does::Opens),
+        says(2, films::Does::Opens),
+        says(
+            2,
+            films::Does::Head {
+                of: films::Kind::Sound,
+                coding: films::Coding::Other,
+                head: most,
+                record: bytes(),
+            },
+        ),
+        says(
+            2,
+            films::Does::Shots {
+                of: films::Kind::Pictures,
+                piece: 1,
+                head: most,
+                shots: List::new(vec![shot; films::Does::SHOTS]).expect("short"),
+            },
+        ),
+        says(
+            2,
+            films::Does::Bytes {
+                of: films::Kind::Sound,
+                piece: 7,
+                bytes: bytes(),
+            },
+        ),
+        says(
+            2,
+            films::Does::Line {
+                of: films::Kind::Sound,
+                stretches: List::new(line).expect("short"),
+                is_last: true,
+            },
+        ),
+        says(2, films::Does::Goes { clock }),
+        says(
+            2,
+            films::Does::Part {
+                bytes: bytes(),
+                is_last: true,
+            },
+        ),
+    ];
+    all.into_iter().chain(more).collect()
+}
+
 /// A second database, whose name is half a unit.
 fn comes_of_another() -> databases::Does {
     databases::Does::Comes {
@@ -454,6 +578,7 @@ fn crosses(own: &str, headers: &[(&str, &str)], says: impl FnOnce(&mut Shape<'_>
         cache,
         destination,
         is_prefetch,
+        target,
         headers: count,
         ..
     } = &mut message
@@ -468,6 +593,7 @@ fn crosses(own: &str, headers: &[(&str, &str)], says: impl FnOnce(&mut Shape<'_>
         cache,
         destination,
         is_prefetch,
+        target,
     });
     let headers = headers.iter().map(|(name, value)| {
         asks(ToHost::AskHeader {
@@ -544,12 +670,14 @@ fn drawn(number: u32) -> ToHost {
             down: 0,
             thumb: 0,
             track: 0,
+            bars: None,
             holds: none(),
             writes: None,
             lines: List::new(Vec::new()).expect("none"),
             letters: List::new(Vec::new()).expect("none"),
             ground: 0,
             scrollers: none(),
+            stickies: none(),
             layers: none(),
             tiles: none(),
             backdrops: none(),
@@ -566,6 +694,7 @@ struct Shape<'a> {
     cache: &'a mut Cache,
     destination: &'a mut Destination,
     is_prefetch: &'a mut bool,
+    target: &'a mut Option<AddressSpace>,
 }
 
 /// With so many guards, of which it says these.
@@ -758,6 +887,7 @@ fn lies(own: &str) -> Vec<Lie> {
             false,
             vec![socket(1), cancel(1)],
         ),
+        ("says of films what none is", true, films()),
         (
             "gives up a frame that it does not show",
             false,
@@ -932,6 +1062,11 @@ fn lies(own: &str) -> Vec<Lie> {
                 post(of);
                 *of.is_prefetch = true;
             }),
+        ),
+        (
+            "says the address space of a picture",
+            false,
+            crosses(&own(""), &[], |of| *of.target = Some(AddressSpace::Local)),
         ),
         (
             "leaves for elsewhere by a method that no form has",
@@ -1854,9 +1989,16 @@ fn lying_picture(place: usize, number: u32) -> ToHost {
         map: [most; 6],
         steps: all(Step::Blur { sigma: most }),
     };
+    // By turns a window and a film that are not there.
+    let of = match number % 3 {
+        0 => Whose::Film { film: Film(9) },
+        _ => Whose::Window {
+            window: Navigable(1),
+        },
+    };
     let embed = |layer: u32, at: Number| Embed {
         layer,
-        window: Navigable(1),
+        of,
         map: [Number(1.0), at, at, most, at, at],
         width: u32::MAX,
         height: u32::MAX,
@@ -1874,7 +2016,8 @@ fn lying_picture(place: usize, number: u32) -> ToHost {
                 number: at,
                 on: match at {
                     0 => Ground::Page,
-                    _ => Ground::Scroller { at: at - 1 },
+                    _ if at % 2 == 0 => Ground::Scroller { at: at - 1 },
+                    _ => Ground::Sticky { at: at - 1 },
                 },
                 port: far.clone(),
                 cut: Cut {
@@ -1887,7 +2030,20 @@ fn lying_picture(place: usize, number: u32) -> ToHost {
                 top: most_of,
             });
             frame.scrollers = List::new(scrollers.collect()).expect("as many as there may be");
-            let layers = (0..32).map(|at| layer(Ground::Scroller { at: at % 16 }));
+            let held = || Held {
+                end: Some([most, Number(f32::MIN)]),
+                start: Some([Number(f32::MIN), most]),
+            };
+            let stickies = (0..16).map(|at| Sticky {
+                on: Ground::Scroller { at },
+                across: held(),
+                down: held(),
+            });
+            frame.stickies = List::new(stickies.collect()).expect("as many as there may be");
+            let layers = (0..32).map(|at| match at % 3 {
+                0 => layer(Ground::Sticky { at: at % 16 }),
+                _ => layer(Ground::Scroller { at: at % 16 }),
+            });
             let layers = layers.chain([layer(Ground::Page), layer(Ground::Window)]);
             frame.layers = List::new(layers.skip(2).collect()).expect("as many as there may be");
             let tiles = (0..320).map(|place| Tile {
@@ -2819,8 +2975,8 @@ fn loads_scripts(
     }
 }
 
-/// The script leaves, without the cookie that it was asked for with, and nothing else of a forced path does.
-fn a_solver_has_scripts_without_cookies(programs: &Programs) -> Result<(), String> {
+/// What a forced path asks for goes to the server as the visit's does, with the cookies that the rules have for it.
+fn a_solver_asks_as_a_visit(programs: &Programs) -> Result<(), String> {
     let has = Has {
         solver: true,
         ..Has::default()
@@ -2840,7 +2996,7 @@ fn a_solver_has_scripts_without_cookies(programs: &Programs) -> Result<(), Strin
         }
     });
     let mut host = Host::start(programs, "scripts", server, "/scripts", has);
-    let mut missing = vec!["/of-visit", "/script?with=a-query"];
+    let mut missing = vec!["/of-visit", "/script?with=a-query", "/behind"];
     while !missing.is_empty() {
         match host.next(Duration::from_secs(60)) {
             Some(Seen::Asked(path)) => missing.retain(|of| *of != path),
@@ -2848,14 +3004,12 @@ fn a_solver_has_scripts_without_cookies(programs: &Programs) -> Result<(), Strin
             seen => return Err(host.states(format!("{seen:?} before {missing:?}"))),
         }
     }
-    // It asked for the image first.
-    while host.next(Duration::from_millis(200)).is_some() {}
     host.stop()?;
     let cookies = cookies.lock().expect("no thread ended");
     let has_one = |path: &str| cookies.iter().find(|of| of.0 == path).map(|of| of.1);
     let all = ["/of-visit", "/script?with=a-query", "/behind"].map(has_one);
     match all {
-        [Some(true), Some(false), None] => Ok(()),
+        [Some(true), Some(true), Some(true)] => Ok(()),
         all => Err(format!("which had a cookie: {all:?}")),
     }
 }
@@ -2934,9 +3088,9 @@ fn main() {
     if let Err(why) = spells_as_the_zone(&programs) {
         failed.push(format!("a page that spells its address: {why}"));
     }
-    if let Err(why) = a_solver_has_scripts_without_cookies(&programs) {
+    if let Err(why) = a_solver_asks_as_a_visit(&programs) {
         failed.push(format!(
-            "a solver that asks for a script with cookies: {why}"
+            "a solver that asks for a script and an image: {why}"
         ));
     }
     failed.iter().for_each(|why| println!("FAIL {why}"));

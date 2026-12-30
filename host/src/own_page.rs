@@ -3,6 +3,7 @@
 //! it is a link to a fragment, whose words are those of who wrote the document. Its process may be anybody's by the words that stand in it, so
 //! that nothing it says is an act of the person's unless they did something in it: `did`.
 
+use apiclient_net::address_space::Space;
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::sync::Arc;
@@ -16,7 +17,6 @@ use apiclient_net_stack::json_object;
 use apiclient_sandbox::pump::Pump;
 use apiclient_view::surface::Reached;
 use apiclient_window::Cursor;
-use apiclient_zone::egress_policy::{DocRecord, Reach};
 use apiclient_zone::request_referrer::ReferrerPolicy;
 use csp::sandbox::Flags;
 use url::Url;
@@ -41,11 +41,20 @@ pub struct Written {
     pub document: &'static str,
 }
 
+/// How such a page stands in the window: how large its area is in the window's pixels, how many of these one of its own is wide, and whether the
+/// system is dark.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Stands {
+    pub size: [u32; 2],
+    pub scale: f64,
+    pub is_dark: bool,
+}
+
 pub struct OwnPage {
     of: Written,
     page: Option<PageId>,
-    /// The size of its area that it was told of, in the window's pixels, and how many of these one of its own is wide.
-    size: ([u32; 2], f64),
+    /// As it was told last.
+    stands: Option<Stands>,
     /// What the elements of its body hold, as it was told last: see `Part`.
     given: Vec<Part>,
     ends: u32,
@@ -59,6 +68,8 @@ pub enum Own {
     Asks(String),
     /// The shape of the pointer over it.
     Points(Cursor),
+    /// The words for what is under the pointer, or none. Where a link leads is nothing to the person.
+    Says(String),
 }
 
 /// An element of the body by its id, or the body itself by an empty one, and the elements in it, each as its markup.
@@ -69,7 +80,7 @@ impl OwnPage {
         OwnPage {
             of,
             page: None,
-            size: ([0; 2], 1.0),
+            stands: None,
             given: Vec::new(),
             ends: 0,
             acted: None,
@@ -107,27 +118,24 @@ impl OwnPage {
         self.ends = 0;
     }
 
-    /// Has it stand in an area of this size. Whether there is a process that shows it.
-    pub fn stands(
-        &mut self,
-        (pump, solving): (&Pump, &mut Solving),
-        size: ([u32; 2], f64),
-    ) -> bool {
-        if size.0.contains(&0) || self.is_gone() {
+    /// Has it stand so. Whether there is a process that shows it.
+    pub fn stands(&mut self, (pump, solving): (&Pump, &mut Solving), stands: Stands) -> bool {
+        if stands.size.contains(&0) || self.is_gone() {
             return false;
         }
-        let window = window(size);
+        let window = window(stands);
         match self.page {
             None => {
-                let page = solving.open_own(pump, self.opened(window), page_view::first(size.0));
+                let page =
+                    solving.open_own(pump, self.opened(window), page_view::first(stands.size));
                 self.page = Some(page.unwrap_or_else(|why| crate::refused(&why)));
             }
-            Some(page) if self.size != size => {
+            Some(page) if self.stands != Some(stands) => {
                 solving.person((page, solving::DOCUMENT), Input::Window { window });
             }
             Some(_) => {}
         }
-        self.size = size;
+        self.stands = Some(stands);
         true
     }
 
@@ -186,6 +194,7 @@ impl OwnPage {
                 let cursor = solving::cursor(&name).expect("no other was heard");
                 return Some(Own::Points(cursor));
             }
+            Did::Under { title, .. } => return Some(Own::Says(title.to_string())),
             _ => return None,
         };
         let is_persons = |at: Instant| at.elapsed() < ACTIVE;
@@ -227,16 +236,12 @@ impl OwnPage {
             ..Opens::at(self.of.address).expect("it is short")
         };
         solving::Page {
+            is_solved: false,
             top_level_site: Site::of_origin(&origin),
             document: DocumentRecord {
                 name: self.of.name.to_owned(),
                 place: DocumentPlace::new(self.of.address.to_owned(), origin),
                 referrer_policy: ReferrerPolicy::NoReferrer,
-                record: DocRecord {
-                    reach: Reach::Observed,
-                    driven: false,
-                    pinned: false,
-                },
                 is_worker: false,
                 is_cross_site: false,
                 is_without_same_site: false,
@@ -245,6 +250,7 @@ impl OwnPage {
                 is_secure: true,
                 prohibits_mixed: false,
                 permissions: Arc::default(),
+                space: Space::Public,
             },
             opens,
             from: None,
@@ -394,7 +400,12 @@ fn text(of: &str) -> Str<{ apiclient_messages::visit::LONGEST }> {
     Str::new(of).expect("it is shorter than a message may be")
 }
 
-fn window(([width, height], scale): ([u32; 2], f64)) -> Window {
+fn window(stands: Stands) -> Window {
+    let Stands {
+        size: [width, height],
+        scale,
+        is_dark,
+    } = stands;
     let size = Size { width, height };
     let whole = [width, height].map(|side| (f64::from(side) / scale).round() as u32);
     let whole = Size {
@@ -412,7 +423,10 @@ fn window(([width, height], scale): ([u32; 2], f64)) -> Window {
             height: whole.height,
         },
         screen: whole,
-        owner: Owner::NONE,
+        owner: Owner {
+            asks_dark: is_dark,
+            ..Owner::NONE
+        },
         is_hidden: false,
         is_popup: false,
         is_full: false,
@@ -514,7 +528,7 @@ mod tests {
             });
             match did? {
                 Own::Asks(words) => Some(words),
-                Own::Points(_) => unreachable!("it asks"),
+                Own::Points(_) | Own::Says(_) => unreachable!("it asks"),
             }
         };
         let link = || format!("{address}#1-a");

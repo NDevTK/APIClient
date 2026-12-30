@@ -564,8 +564,8 @@ choice! {
     /// What the attacker's page and server do, in their order.
     pub enum Step {
         /// The page opens the address, in a window of this name where that matters, and from this address of its own, all of which it has
-        /// the browser send.
-        Open { address: Text, name: Option<Text>, referrer: Option<Text>, } = 1,
+        /// the browser send. `is_opener`: the page that is opened asks whether it has an opener, so no link of a person's does.
+        Open { address: Text, name: Option<Text>, referrer: Option<Text>, is_opener: bool, } = 1,
         /// The server answers a request for the address with this.
         Serve { method: Text, address: Text, body: Text, } = 2,
         /// The page posts to the one that it opened, once that stands, the value that this JSON text spells. `from`: the origin that it
@@ -769,6 +769,7 @@ mod tests {
             address: text("http://a.test/"),
             name: Some(text("<b>\u{e9}")),
             referrer: None,
+            is_opener: true,
         };
         let serve = Step::Serve {
             method: text("GET"),

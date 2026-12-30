@@ -1,0 +1,29 @@
+# Google Chrome for Testing 159.0.8154.112
+wide 20 8
+none 0 0
+zero 0 0
+half 0 15
+plain 15 15
+empty 15 15
+share 0 4
+least 9 12
+em 12 7
+down 15 15
+along 15 15
+both 11 7
+not 15 15
+thumb 15 15
+thin 10 10
+colored 15 15
+said 30 15
+border 5 15
+words 15 15
+hovered 15 15
+blank 6 0
+blank2 15 15
+blank3 15 15
+changes 15 15
+20px 8px
+changes 3 2
+changes 0 0
+changes 15 15

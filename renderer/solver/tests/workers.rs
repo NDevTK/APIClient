@@ -362,3 +362,41 @@ fn a_page_sends_the_subscription_that_it_gets() {
         assert!(asked.contains(&format!("/api/{it}")), "{it}: {asked:?}");
     }
 }
+
+/// A function of the page that asks for nothing by itself is called in the place of others, and in no worker: an agent has none of another's functions.
+#[test]
+fn a_function_of_the_page_runs_in_no_worker() {
+    let store = renderer_page::asked_store();
+    let markup = "<!doctype html><script>
+        window.users = { name: 'users', setup(of) {
+            if (arguments.length < 3) throw new SyntaxError('26');
+            for (let n = 0; n < 100000; n++);
+            fetch('from/' + arguments[1]); } };
+        const w = new Worker('w.js');</script>";
+    let worker = "const setsUp = (part, given) => { const { setup } = part; setup(given, 'worker', 3); };
+        const home = { setup(of) { return 1; } }, about = { setup(of) { return 2; } }, last = { setup(of) { return 3; } };
+        for (const part of [home, about, last]) setsUp(part, {});";
+    let mut explorer = Explorer::new(&store, markup, &visit(false));
+    explorer.measures_with(Box::new(Shared::default()));
+    let mut asked = BTreeSet::new();
+    for _ in 0..3000 {
+        explorer.turn(1000);
+        for ask in explorer.asks() {
+            let is_worker = ask.sent.address.ends_with("/w.js");
+            let came = if is_worker {
+                came(&ask, worker)
+            } else {
+                Came::Unsent
+            };
+            explorer.came(ask.number, came);
+        }
+        for record in explorer.records.drain(..) {
+            let address = record
+                .address
+                .iter()
+                .map(|run| run.text.as_deref().unwrap_or("{}"));
+            asked.insert(address.collect::<String>().replace(ADDRESS, ""));
+        }
+    }
+    assert_eq!(asked, BTreeSet::from(["w.js".to_owned()]));
+}

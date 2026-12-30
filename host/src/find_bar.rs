@@ -191,7 +191,7 @@ impl Layout {
             right,
             bottom: (top + HEIGHT * by).round(),
         };
-        let mut sheet = Sheet::default();
+        let mut sheet = Sheet::of(texts.is_dark);
         sheet.fill_round(frame, [8.0 * by; 2], PAPER);
         sheet.frame_round(frame, 8.0 * by, by, FAINT);
         let mut parts = Vec::new();

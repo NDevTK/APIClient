@@ -158,6 +158,8 @@ pub struct Resolver {
     pub(crate) entries: Derived<Node, Entry>,
     /// The sizes of the containers, as layout found them last.
     pub(crate) sizes: Derived<Node, Size>,
+    /// What the attributes that `:host-context()` asks were of what is around such hosts, as far as that was looked at.
+    pub(crate) facts: Derived<Node, u64>,
     /// The element whose rules are being looked for.
     pub(crate) now: Option<Ref<Node>>,
     /// The last one with a style that has no element around.
@@ -173,6 +175,7 @@ impl Clone for Resolver {
             gather: Gather::default(),
             entries: self.entries.clone(),
             sizes: self.sizes.clone(),
+            facts: self.facts.clone(),
             now: None,
             root: self.root,
             round: self.round.clone(),
@@ -190,6 +193,7 @@ impl Resolver {
             gather: Gather::default(),
             entries: Derived::new(heap),
             sizes: Derived::new(heap),
+            facts: Derived::new(heap),
             now: None,
             root: None,
             round: Round::default(),
@@ -279,11 +283,17 @@ impl Resolver {
         }
     }
 
-    /// Whether a rule is about a pseudo-element of an element that has its own style.
+    /// Whether a rule is about a pseudo-element of an element that has its own style, in whatever state.
     pub fn has_pseudo(&self, element: Ref<Node>, name: Element) -> bool {
+        self.has_pseudo_in(element, name, 0)
+    }
+
+    /// Whether one is about it in these of `pseudo::state`.
+    pub fn has_pseudo_in(&self, element: Ref<Node>, name: Element, states: u16) -> bool {
         let entry = self.entries.get(element).expect("the element's style");
         let all = entry.pseudo.iter().flat_map(|all| all.iter());
-        all.into_iter().any(|found| found.pseudo == Some((name, 0)))
+        let mut own = all.filter(|found| found.pseudo == Some((name, 0)));
+        own.any(|found| found.states & !states == 0)
     }
 
     /// css-pseudo-4 §4.1 Generated Content Pseudo-elements: whether a rule about this one of an element that has its own style declares its
@@ -365,7 +375,7 @@ impl Resolver {
         rules: &Scopes,
         of: Matching<'_>,
         (element, around): (Ref<Node>, &Arc<Style>),
-        (name, states, own): ((Element, u32), u8, Option<&Text>),
+        (name, states, own): ((Element, u32), u16, Option<&Text>),
     ) -> Arc<Style> {
         let entry = self
             .entries

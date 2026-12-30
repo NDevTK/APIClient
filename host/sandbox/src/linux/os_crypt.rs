@@ -4,7 +4,8 @@
 use std::path::Path;
 use std::time::Duration;
 
-use super::dbus::{Bus, Failed, Value};
+use apiclient_dbus::{Bus, Failed, Value};
+
 use crate::os_crypt::{Key, Keys, LABEL, NoKey, beside_file, drawn};
 
 const SERVICE: &str = "org.freedesktop.secrets";

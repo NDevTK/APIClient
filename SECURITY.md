@@ -17,7 +17,8 @@ either the mechanism or its absence, and an absence is a finding about this file
 | Network process (`apiclient-net-process`, `host/net_process`) | untrusted input, sandboxed | handed one fully computed request by the zone and returning the reply's raw bytes; no renderer reaches it |
 | DNS socket process (`apiclient-net-process --type=dns-sockets`) | untrusted input, sandboxed | writes the zone's DNS queries and reads the replies over sockets the zone opened, each to one nameserver, and parses nothing; it is not the network process, so what that one reads cannot decide where a name resolves (`host/net_process/src/dns_sockets.rs`) |
 | Cookie process (`apiclient-host --type=cookies`, `host/cookies`) | untrusted input, sandboxed | alone has the cookies of the profile, without a file, a network or a window of its own; the zone asks it what one request carries, checks the answer, and holds the file as sealed bytes |
-| Trusted zone (`apiclient-host`, `host/src`, `host/zone`, `host/modules`) | trusted | memory-safe Rust; holds the egress decision, the HTTP cache and every document record |
+| Film process (`apiclient-host --type=films`, `host/films`) | untrusted input, sandboxed | decodes the videos and the sounds of one page's visit, whose bytes no other process reads: memory-safe Rust with no `unsafe` in it or its decoders (`video/`, `sound/`), without a file, a network or a window; what it says is checked as a renderer's word is: see "What a film process may do" |
+| Trusted zone (`apiclient-host`, `host/src`, `host/zone`, `host/modules`) | trusted | memory-safe Rust; sends every request, holds the HTTP cache and every document record |
 
 The sandbox backends (`host/sandbox`) follow Chromium's model per OS: on Linux namespaces, an empty root, no
 capabilities, Landlock and a seccomp-bpf allowlist; on Windows a restricted token or an AppContainer, a job object,
@@ -39,12 +40,43 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
   the storage of its origin (`host/src/web_storage.rs`). What it says that it wrote is kept under the origin of the zone's record,
   within Chrome's quota, and a page that says that it stands at an address of another origin is ended.
 
+## What a film process may do
+
+- It is started for the visit of one page, once that has a video or a sound, and by no solver (`Solving::run_films` in `host/src/solving/films.rs`). It has the rights of
+  a renderer (`Role::Films` in `host/sandbox`): no file, no network, no window; and at most 2 GiB of memory.
+- It is given the bytes of that page's own videos: of a file, the reply that the zone kept as it came for a request of that page for a video, as
+  memory that it can only read; of what a script made with Media Source Extensions, what the page's renderer said (`ToFilms` in `messages/src/films.rs`).
+  It is given the clock of each film, and what of its picture the window shows. It hears no address, no cookie and nothing of another page. The renderer
+  names a request of its own page or none, so it has no way to the file of another.
+- It draws into one memory that it shares with the zone and writes its sound there, and says three things: that a frame stands there, that the pixels do which a canvas asked for, and that a film is broken at a picture. The zone
+  (`Said::hear` in `host/films/src/lib.rs`) ends one that says anything else: bytes that are no message, a film that it was not given, a frame out of
+  its turn or more than two before the window took the first, a place outside its memory, pixels that nobody asked for, a film broken twice, and a frame with
+  any of what only a document's has: where the person writes, what scrolls, what is embedded. `testing/native/film_process.rs` tells such lies.
+- What stays for one that lies, as after a video that took it over: other pixels, at other times, within the place that the page gave the video, over which
+  the window lays what the page has above it, and a click there is the page's; and that a video is broken where it is not. It has the bytes of the other
+  videos of the same page too, some of them of other origins. It can show them there, which no script reads, and can say them to the page only by the five numbers that go
+  with each broken video, and by the pixels of a canvas.
+- A canvas has the pixels of a video by the zone, which copies them for the renderer that asked, of a film of its own document and one after the other, in no
+  more than a fourth of its time (`Own` in `host/src/solving/films.rs`). So the renderer has them of a video of another origin too, as it has the bytes of any
+  image that it shows: that no script reads those is its own rule (`player::is_foreign`), as in Chrome.
+- Its sound is samples by the time of the page, which a thread of the zone reads at each moment that the system's device comes to, adds up with that of other pages and
+  gives to that (`host/loudspeaker`): any bits are a sample, one that is no number is silence, and none is louder than the loudest that there is. How much there is it
+  says by two numbers, which name a place in that memory or none. So one that lies lets other sound be heard than the page's. That a page nobody touched is not loud is
+  its renderer's rule, as in Chrome. A tab that the person has be silent is so by the zone's own act (`Solving::has_silent`): it reads nothing of a page all of whose
+  films are in such tabs, and tells the process of one that is in others too that the films of this tab are at the loudness of nothing.
+- One that ends takes its pictures and its sound with it, and the page hears that its videos are broken; another is started once the page loads a video after that. Its work
+  is on its own threads, fourteen at most, of which eight work and the others wait nearly always.
+- All of a page's films, those in its frames of other origins too, have the one budget of memory that its visits have (`Solving::has_room`), and at most 1 GiB
+  of it (`MOST`): the files that the zone keeps for them, what a renderer says of a film, where each thing that it names weighs something, and what the frames of each
+  film process may have, which its decoders hold to (`video/src/budget.rs`). What goes beyond that has no pictures, and its page hears that it is broken. A renderer that names films and pieces for ever comes to
+  that end: nothing is kept of a film that ended.
+
 ## The person's logins on the disk
 
 - What the sites keep is on the disk sealed alone, by AES-256-GCM: their cookies (`host/cookies/src/sealed.rs`), and their local storage and caches
   (`host/seal`), whose names and storage keys are in the seal too. So are the pages that the person visited, the tabs of the last session, and what they set
-  for sites: isolated ones, markers, permissions, what the solver may send, how its list is split, and zoom. The font list, the width of the panel and the search
-  engine say nothing of a site and are open. Each store has a key of its own, drawn from one that the person's own system keeps:
+  for sites: isolated ones, those that are not solved, markers, permissions, how the solver's list is split, and zoom. The font list, the width of the panel, the
+  switch of the solver and the search engine say nothing of a site and are open. Each store has a key of its own, drawn from one that the person's own system keeps:
   Windows by their login, macOS in the Keychain, Linux in the service of `org.freedesktop.secrets` (`host/sandbox/src/os_crypt.rs`). Where a Linux
   system has no such service that key is a file of the profile that the person alone can read, and who copies the whole profile then has both. The
   browser goes on without what it cannot open, says so, writes nothing beside it and leaves it as it is, until the person removes all. An
@@ -58,18 +90,21 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
 - A request whose cookies are not to be had does not leave (`host/cookies/src/cookie_store.rs`), and a site whose cookies end that process again and again
   has none until the next start.
 
-## Every send is judged by one rule
+## What is sent
 
-- The egress decision (`host/zone/src/egress_policy.rs`, `Zone::decide`) is one rule
-  over one computed signal vector for every act that reaches another party. The unconfigured default admits
-  only the page's own act on its unforced run, the attacker site the zone answers, the load the person
-  asked for, and a script that a path of the solver loads; a request with a part that has no example never leaves;
-  anything else leaves only where the person permitted every gating signal's value at its origin. The unit test
-  `the_default_sends_the_person_own_act_only` holds the default and its refusals.
-- A script that a path of the solver loads is fetched without cookies (`ZoneFetch::hop_facts` in `host/src/fetch.rs`), and nothing in the page or
-  its address decides whether it is. No cookie of its reply is kept, and the visit and its cache do not have it. What that costs: a renderer of the
-  solver that lies, as a page that has its solver do so, can send a GET without cookies to any address that a page may ask a script of, with
-  what it knows in the address. The visit of the same page can do as much, with cookies.
+- The visit sends what its page asks for, as in every browser, and the person's Send the one request that the window has shown.
+- The solver sends requests of its own to the servers that a page's code names: scripts and data by GET, as you, with your cookies where the
+  browser's rules have them go along, and also from code that your visit never runs. A POST and its like it lists and does not send
+  (`Fetch::is_asked` in `host/src/fetch.rs`).
+- The person turns the solver off for all sites or for one, and only they do, in the window (`host/src/solver_switch.rs`). Then no process runs a page but
+  that of its visit, and nothing leaves but what the visit and the person's Send ask for; what was found stays, and what a server did before is done.
+- That is no protection. A server may do something at a GET, such as signing you out, and does it then, and the cookies that it answers with are kept.
+  A page chooses what its code asks for. A path of one document can send a message to another, whose solver then asks for something by it.
+- The renderers are not believed about who asks: which of them runs the visit is the host's own record. One that lies can ask for what the page's
+  code could, and reads of the answers what Fetch lets the page read.
+- An isolated site and one behind the password are reached by none of these requests from elsewhere, at each redirect (`ZoneFetch::hop_facts`).
+- A page of the web reaches a server of this machine or of its network only where the person allowed that site, by the address that the connection
+  was really made to (`host/src/fetch/reach.rs`, `host/net_process/src/connected.rs`). The solver does not reach one from such a page at all.
 - A request speaks as a document only with the Origin and Referer the zone derives from its own record
   (`host/zone/src/request_referrer.rs`, Referrer Policy §8.3 and Fetch §3.2), with the cookies the followed
   Chromium's defaults would send (`host/modules/cookie_jar`) and the fetch metadata it computes
@@ -128,6 +163,5 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
 ## Known residuals
 
 Each is a named residual at the site that would close it, stating what is not covered, what the next diff
-builds and how its absence shows. `node tools/residuals.mjs host` lists them; among them are credential
-lineage (every request reads `lineage=unknown`), Local Network Access's address-space gate, the destructive-path
-deny list under the tool's own autonomy, and the Windows sandbox's unbuilt parts.
+builds and how its absence shows. `node tools/residuals.mjs host` lists them; among them are
+the Windows sandbox's unbuilt parts.

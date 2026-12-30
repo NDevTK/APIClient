@@ -1,6 +1,7 @@
 //! The page's picture: what of it a renderer drew into the memory that it shares with the zone, and what of it the window shows.
 
 use crate::field::{choice, record};
+use crate::films::Film;
 use crate::windows::Navigable;
 use crate::{Field, List, Piece, Wrong};
 
@@ -23,6 +24,10 @@ pub const LAYERS: u32 = 32;
 /// How many boxes that scroll a frame has layers for at most. A placeholder, measured on no real site: what a page has beyond them is drawn
 /// with what is around it, so that a scroll of it takes longer and nothing of it is missing.
 pub const SCROLLERS: usize = 16;
+/// The same of boxes that stick.
+pub const STICKIES: usize = 16;
+/// How many parts the scroll bars of a window have that the page says something of: what is below the thumb of each, the thumbs, and the corner.
+pub const BARS: usize = 5;
 /// How much the window puts together for a picture at most, so many times the pixels that it shows of the page: the thread that does it has
 /// the close button too. Both sides count by `covers`: a renderer has fewer layers before a page would go beyond it, by which that page is
 /// slower and shows the same, and the zone leaves out what one that lies has above it. A placeholder as `SCROLLERS` is.
@@ -76,6 +81,8 @@ record! {
         /// Their colours, that of the thumb and the arrows and that of the track, as `ground` has it.
         pub thumb: u32,
         pub track: u32,
+        /// What the page has for them instead of these.
+        pub bars: Option<Bars>,
         /// Where a turn may be for something else than the page: a box that scrolls, or all of it where a script may cancel one.
         pub holds: List<Area, HOLDS>,
         /// Where the next text goes that the person writes, if they write in the document.
@@ -88,6 +95,8 @@ record! {
         pub ground: u32,
         /// The boxes that have layers of their own, each behind the one that it is in.
         pub scrollers: List<Scroller, SCROLLERS>,
+        /// What sticks and has layers of its own.
+        pub stickies: List<Sticky, STICKIES>,
         /// From below. The window puts them together, each from its own tiles.
         pub layers: List<Layer, { LAYERS as usize }>,
         /// Those that are seen as one thing, none of which has another in it.
@@ -95,8 +104,107 @@ record! {
         pub tiles: List<Tile, TILES>,
         /// The layers that are no picture, but a filter of what is below them.
         pub backdrops: List<Backdrop, { LAYERS as usize }>,
-        /// The layers that show documents of other renderers, each in one of its own.
+        /// The layers that show documents of other renderers, or films, each in one of its own.
         pub embeds: List<Embed, { LAYERS as usize }>,
+    }
+}
+
+impl Frame {
+    /// Whether each place among the parts of the frame that it names is one that it has, as is each pixel of a bar: the window looks there without
+    /// another look. Every field stands here, so that one more is not forgotten. The others are numbers, of which the window takes any.
+    pub fn names_what_it_has(&self) -> bool {
+        let Frame {
+            scrollers,
+            stickies,
+            layers,
+            tiles,
+            backdrops,
+            embeds,
+            groups,
+            bars,
+            number: _,
+            at: _,
+            width: _,
+            height: _,
+            left: _,
+            top: _,
+            wheels: _,
+            across: _,
+            down: _,
+            thumb: _,
+            track: _,
+            holds: _,
+            writes: _,
+            lines: _,
+            letters: _,
+            map: _,
+            ground: _,
+        } = self;
+        // Each is moved by one that is before it, or by what sticks in one that is, so that no two move each other.
+        let is_scroller = |on: &Ground, before: usize| match on {
+            Ground::Page => true,
+            Ground::Scroller { at } => (*at as usize) < before,
+            Ground::Window | Ground::Sticky { .. } => false,
+        };
+        let stands = |on: &Ground, before: usize| match on {
+            Ground::Window => true,
+            Ground::Sticky { at } => {
+                let own = stickies.get(*at as usize);
+                own.is_some_and(|own| is_scroller(&own.on, before))
+            }
+            on => is_scroller(on, before),
+        };
+        let has_bars =
+            |of: &Bars| (of.place as usize) < TILES && of.parts.iter().all(Bar::is_whole);
+        let is_layer = |of: u32| (of as usize) < layers.len();
+        (scrollers.iter().enumerate()).all(|(at, of)| stands(&of.on, at))
+            && stickies.iter().all(|of| is_scroller(&of.on, scrollers.len()))
+            && layers.iter().all(|of| stands(&of.on, scrollers.len()))
+            && (tiles.iter()).all(|of| (of.place as usize) < TILES && is_layer(of.layer))
+            && backdrops.iter().all(|of| is_layer(of.layer))
+            && embeds.iter().all(|of| is_layer(of.layer))
+            && bars.iter().all(has_bars)
+            // Each group ends before the next begins.
+            && groups.is_sorted_by(|a, b| a.end <= b.first)
+            && groups.iter().all(|of| of.first < of.end && of.end as usize <= layers.len())
+    }
+}
+
+record! {
+    /// The scroll bars of the window as the page says how they look, whose pixels are in a place for a tile of the shared memory.
+    pub struct Bars {
+        pub place: u32,
+        /// From below.
+        pub parts: List<Bar, BARS>,
+    }
+}
+
+record! {
+    /// A part of one, as lines of pixels across the bar: each is over so many pixels along it as four bytes say, the least first, and has its pixels
+    /// behind that, whose colours are multiplied by their alpha.
+    pub struct Bar {
+        pub is_down: bool,
+        /// Where it is in the window, a thumb as nothing is scrolled, and how wide the bar is.
+        pub left: u32,
+        pub top: u32,
+        pub wide: u32,
+        /// How far it goes until the page is at its end. Nothing for what stands still.
+        pub goes: u32,
+        /// Behind how many fours of bytes of the place its lines begin, and how many there are.
+        pub first: u32,
+        pub lines: u32,
+    }
+}
+
+impl Bar {
+    /// How many fours of bytes its lines are.
+    pub fn count(&self) -> u64 {
+        u64::from(self.lines) * (u64::from(self.wide) + 1)
+    }
+
+    /// Whether all of them are in the place.
+    pub fn is_whole(&self) -> bool {
+        u64::from(self.first).saturating_add(self.count()) <= u64::from(TILE * TILE)
     }
 }
 
@@ -139,6 +247,8 @@ choice! {
         Page = 1,
         /// By its place among the frame's.
         Scroller { at: u32, } = 2,
+        /// The same. What is on it has its places as if it did not stick.
+        Sticky { at: u32, } = 3,
     }
 }
 
@@ -178,6 +288,53 @@ record! {
 }
 
 record! {
+    /// css-position-3 §3.4 Scroll Position of Sticky Positioned Boxes: what is moved by as much as the page or the box is scrolled that it is in.
+    pub struct Sticky {
+        /// The page or a scroller.
+        pub on: Ground,
+        pub across: Held,
+        pub down: Held,
+    }
+}
+
+record! {
+    /// What holds it along an axis: for an inset of its end and of its start how far it would have to be moved to be inside of that, where nothing is
+    /// scrolled, and how far it may be. The first is more by as much as is scrolled.
+    pub struct Held {
+        pub end: Option<[Number; 2]>,
+        pub start: Option<[Number; 2]>,
+    }
+}
+
+impl Held {
+    /// How many pixels it is moved, as `renderer_layout::place::Held` has it.
+    pub fn moved(&self, scrolled: f64) -> f64 {
+        let of = |of: &[Number; 2]| of.map(|of| f64::from(of.0));
+        let back = self.end.as_ref().map(of);
+        let back = back.map_or(0.0, |[over, room]| {
+            (over + scrolled).min(0.0).max(room.min(0.0))
+        });
+        let on = self.start.as_ref().map(of);
+        let on = on.map_or(0.0, |[over, room]| {
+            (over + scrolled - back)
+                .max(0.0)
+                .min((room - back).max(0.0))
+        });
+        // The nearest, of two the greater.
+        (back + on + 0.5).floor()
+    }
+
+    /// How far it is moved at the least and at the most.
+    pub fn reach(&self) -> [f64; 2] {
+        let room = |of: &Option<[Number; 2]>| of.map_or(0.0, |[_, room]| f64::from(room.0));
+        [
+            room(&self.end).min(0.0).floor(),
+            room(&self.start).max(0.0).ceil(),
+        ]
+    }
+}
+
+record! {
     /// A part of a ground whose corners are round by these radii, clockwise from the upper left one.
     pub struct Cut {
         pub area: Area,
@@ -199,11 +356,10 @@ record! {
 }
 
 record! {
-    /// A layer that shows the picture of a document whose container is in this one, where another renderer has it.
+    /// A layer that shows a picture that another process draws.
     pub struct Embed {
         pub layer: u32,
-        /// The container's window.
-        pub window: Navigable,
+        pub of: Whose,
         /// How large the picture is, and how it stands on the layer's ground: its two axes, and where it begins, which may be before that. That
         /// is in whole pixels where it is only moved.
         pub width: u32,
@@ -213,6 +369,17 @@ record! {
         pub cut: Area,
         /// Whether so much of it is seen as the alpha of the layer's tiles says. It has none where all of it is.
         pub is_masked: bool,
+    }
+}
+
+choice! {
+    /// Whose picture it is.
+    #[derive(Copy, PartialOrd, Ord)]
+    pub enum Whose {
+        /// That of a document whose container is in this one, and has this window.
+        Window { window: Navigable, } = 0,
+        /// Of the page's own films.
+        Film { film: Film, } = 1,
     }
 }
 

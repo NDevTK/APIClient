@@ -207,9 +207,13 @@ impl InPlace {
 
 impl Explorer<'_> {
     /// The path is about to call a function that none called before. Where the visit does, at a place in its code where it called others before,
-    /// and has the function from an object, others may be called there.
+    /// and has the function from an object, others may be called there: those of the page, which no worker has.
+    ///
+    /// Residual. Not covered: a place in the code of a worker, for the functions of that. The next diff builds: the agent of a [`Ground::Site`], beside
+    /// that of the function. Absence shows as: a function of a worker that needs what its caller sets up and says nothing of what it asks for.
     pub(crate) fn meets(&mut self, here: &Here, code: u32) {
-        if !self.calls_uncalled || !here.is_visits() || self.person.is_some() {
+        let is_pages = self.world.stack.agent() == 0;
+        if !is_pages || !self.calls_uncalled || !here.is_visits() || self.person.is_some() {
             return;
         }
         let Some(met) = self.pages.met(&self.world) else {
@@ -347,7 +351,10 @@ impl Explorer<'_> {
 
     /// Where the path is to have a call in the place of the one that it is about to do, of the function of this code, it does. Whether it could.
     pub(crate) fn takes_place(&mut self, here: &mut Here, code: u32) -> Option<bool> {
-        here.way.meets().filter(|meets| *meets == code)?;
+        let is_pages = self.world.stack.agent() == 0;
+        here.way
+            .meets()
+            .filter(|meets| is_pages && *meets == code)?;
         let act = here.way.due.remove(0);
         let Does::Call(called) = &act.does else {
             unreachable!("it calls a function")
@@ -393,9 +400,16 @@ impl Explorer<'_> {
         }
         let is_wanted = |code: u32| self.is_unknown(code);
         let before = here.way.before.borrow();
-        let (found, looked) = closures(&self.world, here.way.placed, before.as_ref(), is_wanted);
+        let (found, looked) = closures(
+            &self.world,
+            here.way.placed,
+            before.as_ref(),
+            is_wanted,
+            &mut |_, _| (),
+        );
         drop(before);
         self.walked += looked as u64;
+        self.looked += looked as u64;
         if found.is_empty() {
             return;
         }

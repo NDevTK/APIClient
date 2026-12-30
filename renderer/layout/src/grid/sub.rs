@@ -176,7 +176,7 @@ pub(super) fn sides(
     is_bar_left: bool,
 ) -> Point {
     let own = edges(style, wholes);
-    let bar = bars(style.overflow, style.bar, [false; 2])[axis];
+    let bar = bars(style.overflow, &style.bars, [false; 2])[axis];
     let of = |side: usize| {
         let margin = style.margin[side].as_ref();
         own[side] + margin.map_or(ZERO, |margin| margin.get(wholes[0]))

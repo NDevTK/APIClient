@@ -1,0 +1,41 @@
+<!doctype html><style>
+* { margin: 0 } html { overflow: hidden } body { font: 10px/1 Ahem; width: 200px }
+p { width: 44px; height: 44px; overflow: scroll; float: left; margin: 0 6px 4px 0; background: #ffc }
+i { display: block; width: 90px; height: 70px } .long > i { height: 900px }
+.a::-webkit-scrollbar { width: 8px; height: 6px }
+.a::-webkit-scrollbar-thumb { background: #06c }
+.b::-webkit-scrollbar { width: 11px; height: 11px; background: #ddd }
+.b::-webkit-scrollbar-thumb { background: #c00; border-radius: 6px; border: 3px solid transparent; background-clip: content-box }
+.b::-webkit-scrollbar-corner { background: #0a0 }
+.c::-webkit-scrollbar { width: 10px; height: 10px; background: #eee }
+.c::-webkit-scrollbar-track { background: #9cf; margin: 4px; border-radius: 5px }
+.c::-webkit-scrollbar-thumb { background-image: linear-gradient(red, blue); min-height: 15px }
+.d::-webkit-scrollbar { width: 9px; height: 9px }
+.d::-webkit-scrollbar-button { display: block; background: #f80; width: 5px; height: 7px }
+.d::-webkit-scrollbar-button:increment { background: #080 }
+.d::-webkit-scrollbar-track-piece:start { background: #ccc }
+.d::-webkit-scrollbar-track-piece:end { background: #888 }
+.d::-webkit-scrollbar-thumb { background: #000; opacity: .5 }
+.e::-webkit-scrollbar { width: 10px; height: 10px; border: 1px solid #a0a; background: #fff }
+.e::-webkit-scrollbar-button { background: #f80; height: 6px; width: 6px }
+.e::-webkit-scrollbar-button:single-button:vertical:decrement { background: #0ff }
+.e::-webkit-scrollbar-button:double-button { background: #f00; display: block }
+.e::-webkit-scrollbar-thumb:vertical { background: #333 }
+.e::-webkit-scrollbar-thumb:horizontal { background: #999; box-shadow: inset 0 0 2px 1px #f0f }
+.f::-webkit-scrollbar { width: 7px; height: 7px; display: block }
+.f::-webkit-scrollbar-thumb { background: currentcolor; visibility: hidden }
+.f::-webkit-scrollbar-track { background: rgba(0, 0, 255, .3) }
+.g::-webkit-scrollbar { width: 12px; height: 0 }
+.g::-webkit-scrollbar-thumb { height: 50%; background: #06c; outline: 1px solid red; outline-offset: -1px; margin: 3px }
+.h::-webkit-scrollbar { background: #ddd }
+.h::-webkit-scrollbar-thumb { background: #393; padding: 3px; background-clip: content-box }
+.r { direction: rtl; border: 2px solid #000 }
+.n > i { width: 10px; height: 10px }
+</style><body>
+<p class=a><i></i></p><p class=b><i></i></p><p class="b long"><i></i></p><p class=c><i></i></p>
+<p class="c long"><i></i></p><p class=d id=down><i></i></p><p class=e><i></i></p><p class=f><i></i></p>
+<p class=g><i></i></p><p class=h><i></i></p><p class="b r"><i></i></p><p class="b n"><i></i></p>
+<p class="d n"><i></i></p><p class="a long" style="color: red"><i></i></p>
+<script>
+down.scrollTop = 14; down.scrollLeft = 1;
+</script>

@@ -2,11 +2,12 @@
 //! origin, which the host takes from its own record of the document.
 
 use crate::field::choice;
+use crate::films::{self, Film};
 use crate::fonts::{File, Font, Question, Shared as SharedFont};
 use crate::picture::{Frame, Wanted};
 use crate::requests::{
-    Cache, Client, Credentials, Destination, End, Filter, FrameOf, Mode, Policy, Redirect, Request,
-    Way,
+    AddressSpace, Cache, Client, Credentials, Destination, End, Filter, FrameOf, Mode, Policy,
+    Redirect, Request, Way,
 };
 use crate::sockets::{Hears, Says};
 use crate::streams::{Comes, Wants};
@@ -116,6 +117,14 @@ choice! {
             file: File,
             bytes: Option<SharedFont>,
         } = 10,
+        /// What a film shows at a time that `films::Does::Shows` named, in that size: its pixels come beside this, row by row, or it is none.
+        FilmPicture {
+            document: Document,
+            film: Film,
+            at: u64,
+            size: Size,
+            pixels: Option<SharedFont>,
+        } = 49,
         /// The window shows this frame, and this part of the page is to be drawn from now on. Where that is nothing, it shows none of the frames so
         /// far any more.
         Shown {
@@ -173,6 +182,9 @@ choice! {
         } = 40,
         /// The next bytes of a `records::Compose` for the document, and whether they are the last, as `Content` has them. It causes no send.
         Compose { document: Document, bytes: Bytes<{ ToRenderer::BODY }>, last: bool, } = 44,
+        /// The next bytes of a `visited::Seen` for the document, which has all paths, and whether they are the last, as `Content` has them. It is no input
+        /// of a path.
+        Visited { document: Document, bytes: Bytes<{ ToRenderer::BODY }>, last: bool, } = 48,
         /// Nobody waits any more for the request of the `Compose` of this number. How far it came is said, if it was not made by now.
         ComposeStops { document: Document, number: u32, } = 45,
         /// The next bytes of a `visit::Clip` that the person pastes into the document, and whether they are the last. Nothing else brings a page what
@@ -214,6 +226,8 @@ choice! {
         Gap {
             document: Document,
             what: Str<256>,
+            /// Which of several things of the page it is about, or nothing: such are one gap of several.
+            of: Str<256>,
             on: On,
         } = 1,
         /// On a path of the document a script threw this and nothing caught it, so what lies behind was not run there. Said once
@@ -255,7 +269,7 @@ choice! {
             client: Client,
             /// Checked: the number behind the last.
             request: Request,
-            /// Trusted: it only has the egress decision refuse more. Checked of a visit, which has neither.
+            /// Trusted: it only has the page's solver wait less for the visit. Checked of a visit, which has neither.
             way: Way,
             /// When the path asked, in milliseconds since the page began, by the page's own clock, which may be ahead of the
             /// zone's. Trusted: the request leaves no sooner.
@@ -287,6 +301,8 @@ choice! {
             /// Fetch §2.2.5 "keepalive": it goes on when the document that asks is left. Derived where its body is
             /// longer than Fetch §4.6 has for all such: it ends then. Else trusted.
             keepalive: bool,
+            /// Local Network Access §3.1.2 `targetAddressSpace`. Checked: a script asks for it itself. The request then goes to a server of that space alone, by plain HTTP too.
+            target: Option<AddressSpace>,
             /// Of a request for a frame's document alone. Its number then names what the frame shows, where that is in another renderer. Checked: it
             /// is there where the destination and the mode are a frame's. What it says of the document that comes only takes from what that may.
             frame: Option<FrameOf>,
@@ -361,6 +377,8 @@ choice! {
         Moves { document: Document, at: u32, } = 18,
         /// To an `Input::Draws` of this number: the frame of this number, or one behind it, shows the document as it was when that came to it.
         IsDrawn { document: Document, number: u32, frame: u32, } = 19,
+        /// The visit does this with a film of its own.
+        Film { document: Document, film: Film, does: films::Does, } = 20,
     }
 }
 

@@ -60,8 +60,8 @@ impl Held {
 #[derive(Clone, Debug)]
 pub(crate) struct Wanted {
     pub held: Rc<Held>,
-    /// The values that it stands in, the outermost first, and itself.
-    pub all: Vec<Rc<Held>>,
+    /// The values whose text its JSON is made of, those that others stand in first.
+    pub around: Box<[Rc<Held>]>,
     pub what: Asks,
     pub yes: bool,
     pub given: bool,
@@ -100,11 +100,20 @@ pub(crate) enum Learned {
 }
 
 impl Learned {
-    /// The values in JSON that it is about, those that others stand in first.
+    /// The values in JSON whose texts it is about, those that others stand in first. A value that is no text has no source of its own: a path asks
+    /// one at each round of a loop, and what it learned of it is all that it knows.
     pub fn held(&self) -> &[Rc<Held>] {
         match self {
             Learned::Text(fact) => &fact.held,
-            Learned::Value(wanted) => &wanted.all,
+            Learned::Value(wanted) => &wanted.around,
+        }
+    }
+
+    /// The value in JSON that it is about.
+    pub fn member(&self) -> Option<Name> {
+        match self {
+            Learned::Text(fact) => fact.held.last().map(|of| of.name),
+            Learned::Value(wanted) => Some(wanted.held.name),
         }
     }
 }
@@ -180,7 +189,9 @@ impl Wanted {
             Asks::Truth if number.is_some() => json("0"),
             Asks::Truth => json("false"),
             Asks::Nullish if self.yes => json("null"),
-            Asks::Nullish => json("{}"),
+            // A number, which has no member that a page asks for and is no text: whatever the page does with it next asks what else it may be, while
+            // an object of JSON is one for good.
+            Asks::Nullish => json("1"),
             Asks::Is(sort) if self.yes => match sort {
                 Sort::Text => json("\"\""),
                 Sort::Number => json("1"),
@@ -189,6 +200,8 @@ impl Wanted {
                 Sort::Object | Sort::Members => json("{}"),
                 Sort::List => json("[null]"),
             },
+            // Null has every other kind before it: each is asked for in turn.
+            Asks::Is(Sort::Number) => json("\"\""),
             Asks::Is(_) => json("null"),
             Asks::Compare(compare, with) => {
                 let (compare, yes) = match compare {
@@ -208,7 +221,7 @@ impl Wanted {
                 match (compare, yes) {
                     (Compare::Equal, true) => Some(with.clone()),
                     (Compare::Equal, false) if k.is_some() => near(1.0),
-                    (Compare::Equal, false) if of.as_deref() == Some("null") => json("{}"),
+                    (Compare::Equal, false) if of.as_deref() == Some("null") => json("1"),
                     (Compare::Equal, false) if of.is_none() => json("null"),
                     (Compare::Equal, false) => json("null"),
                     (Compare::Less, true) | (Compare::GreaterEqual, false) => near(-1.0),
@@ -249,6 +262,15 @@ impl Fact {
     /// Whether the text is one that the page has.
     pub fn is_literal(&self) -> bool {
         self.yes && matches!(self.test, Test::Equal(_))
+    }
+
+    /// Whether it asks for a text in another, and by where that is from the start: what comes behind it says nothing of that.
+    pub fn is_first(&self) -> bool {
+        let place = match &self.test {
+            Test::Holds { place, .. } => place,
+            _ => return false,
+        };
+        self.yes && matches!(place, Place::At(_) | Place::First { .. })
     }
 
     /// Whether no text of any source has the answer, since the page's own units that the text begins with decide it.
@@ -657,9 +679,10 @@ fn wanted(store: &Store, mem: &Mem, question: Question, yes: bool) -> Option<Wan
     let is = unknown::example(mem, v).and_then(|v| literal(store, mem, v));
     let mut all = Named::default();
     all.name(store, mem, spot);
+    let held = all.all.pop().expect("it is named last");
     Some(Wanted {
-        held: all.of[&spot].clone(),
-        all: all.all,
+        held,
+        around: all.all.into(),
         what,
         yes,
         given: false,

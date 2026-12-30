@@ -6,7 +6,7 @@ use crate::map::{Entry, Map};
 use crate::object::{Class, Object, ObjectValue, tag};
 use crate::operate::{self, Kind};
 use crate::property::{Key, array_elements};
-use crate::store::{ENUMERABLE, Name, PLAIN, Store};
+use crate::store::{DICTIONARY, ENUMERABLE, Name, PLAIN, Store};
 use crate::text;
 use crate::unknown::{self, Question, Unknown, as_unknown};
 use renderer_content::code::Compare;
@@ -457,13 +457,19 @@ pub fn is_of_code(name: &str) -> bool {
     name.starts_with(ARGUMENTS) || name.starts_with(SCOPE)
 }
 
-/// What the source is called whose text of JSON a value stands in.
+/// Where a value stands in a text of JSON, also where the path knows it.
+pub fn stands_at(mem: &Mem, v: Value) -> Option<Ref<Spot>> {
+    if let Some(r) = as_unknown(v) {
+        return mem.get(r).spot.some();
+    }
+    let of = Some(mem.get(v.as_object()?)).filter(|of| of.is(Class::Json))?;
+    of.own_cell(0).as_handle::<{ tag::STATE }, Spot>()
+}
+
+/// What the source is called whose text of JSON a value stands in, where that is an object or an unknown that the path does not know.
 pub fn source(store: &Store, mem: &Mem, v: Value) -> Option<String> {
-    let json = |r: Ref<Object>| {
-        let of = Some(mem.get(r)).filter(|of| of.is(Class::Json))?;
-        of.own_cell(0).as_handle::<{ tag::STATE }, Spot>()
-    };
-    let at = of(mem, v).or_else(|| v.as_object().and_then(json))?;
+    let is_open = unknown::known(mem, v).is_none() || v.as_object().is_some();
+    let at = stands_at(mem, v).filter(|_| is_open)?;
     let mut whole = mem.get(at);
     while let Some(above) = whole.above.some() {
         whole = mem.get(above);
@@ -494,6 +500,39 @@ pub const TEXT: &str = "(text)";
 pub fn is_given_object(store: &Store, mem: &Mem, v: Value) -> bool {
     let is_object = v.as_object().is_some_and(|r| mem.get(r).is(Class::Json));
     is_object && may_be_function(store, mem, v)
+}
+
+/// Whether a source of this name is an item of one of the areas of HTML §12.2 "The API", by its key.
+pub fn is_item(name: &str) -> bool {
+    ["localStorage.", "sessionStorage."]
+        .iter()
+        .any(|area| name.starts_with(area))
+}
+
+/// Whether the value is an object that the JSON of an item of storage is without any member: nobody stored that, and a path only took the item for one.
+pub fn is_open_item(store: &Store, mem: &Mem, v: Value) -> bool {
+    // The page changed one whose keys lie in a map.
+    let is_open = |of: &Object| {
+        let has_shape = of.is(Class::Json) && of.shape() != DICTIONARY;
+        has_shape && store.keys(of.shape()).next().is_none()
+    };
+    v.as_object().is_some_and(|r| is_open(mem.get(r)))
+        && source(store, mem, v).is_some_and(|name| is_item(&name))
+}
+
+/// Where the elements of an array stand in a text of JSON, of which the path knows none.
+pub fn elements_at(mem: &Mem, v: Value) -> Option<Ref<Spot>> {
+    let array = v.as_object().filter(|r| mem.get(*r).is(Class::Array))?;
+    let of = mem.get(array_elements(mem.get(array)));
+    of.spot.some().filter(|_| of.list.is_empty())
+}
+
+/// The text of all elements of an array that nobody gave and of which the path knows none: one that is not known, of whatever length. How many there are
+/// is asked where a page counts them, and has no end where all that it wants is their text.
+pub fn text_of_given(store: &Store, mem: &mut Mem, v: Value) -> Option<Value> {
+    let at = elements_at(mem, v)?;
+    let v = held(mem, at, Value::HOLE);
+    may_be_function(store, mem, v).then(|| unknown::without_example(store, mem, &[v], Sort::Text))
 }
 
 /// The same value, which is a text on the path from here on.

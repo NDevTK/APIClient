@@ -7,8 +7,8 @@ use apiclient_messages::service_workers::Registration;
 use apiclient_messages::streams::{Comes as Said, Ends, Wants};
 use apiclient_messages::timing::Load;
 use apiclient_messages::{
-    Bytes, Cache, Client, Credentials, Destination, Document, End, Filter, FrameOf, Mode, Policy,
-    Redirect, Request, Str, ToHost, ToRenderer, Way,
+    AddressSpace, Bytes, Cache, Client, Credentials, Destination, Document, End, Filter, FrameOf,
+    Mode, Policy, Redirect, Request, Str, ToHost, ToRenderer, Way,
 };
 use url::Url;
 
@@ -33,6 +33,7 @@ pub struct Asked {
     pub policy: Policy,
     pub is_prefetch: bool,
     pub keepalive: bool,
+    pub target: Option<AddressSpace>,
     /// Of a request for a frame's document alone, which has the mode "navigate".
     pub frame: Option<FrameOf>,
     pub integrity: String,
@@ -88,6 +89,7 @@ impl Asking {
             referrer,
             is_prefetch,
             keepalive,
+            target,
             frame,
             integrity,
             guards,
@@ -118,7 +120,11 @@ impl Asking {
             };
         // By number the zone has the address: see `FrameGoes`.
         let is_by_number = frame.as_ref().is_some_and(|frame| frame.goes != 0);
-        let is_one = is_one && (is_by_number || Url::parse(&address, None).is_some());
+        if !is_by_number && Url::parse(&address, None).is_none() {
+            // As much as tells what it was made of.
+            let address = address.chars().take(200).collect();
+            return Err(Broken::Nowhere(request, address));
+        }
         if count > Request::BODY || guards > Request::GUARDS || !is_one {
             return Err(Broken::Request(request));
         }
@@ -141,6 +147,7 @@ impl Asking {
                 referrer: referrer.map(|of| of.to_string()),
                 is_prefetch,
                 keepalive,
+                target,
                 frame,
                 integrity: integrity.to_string(),
                 guards: Vec::new(),

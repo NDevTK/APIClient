@@ -5,11 +5,13 @@ mod caches;
 mod databases;
 mod document;
 mod faces;
+mod films;
 mod hands;
 mod heard;
 mod images;
 mod layers;
 mod locks;
+mod own_bars;
 mod raster;
 mod records;
 mod requests;
@@ -19,6 +21,7 @@ mod standing;
 mod vectors;
 mod visit;
 
+use ::raster::Pixel;
 use ::raster::spare as raster_memory;
 use apiclient_messages::fonts::{File, Shared as SharedFont};
 use apiclient_messages::records::Long;
@@ -31,8 +34,9 @@ use hands::Hands;
 use heard::Ears;
 pub use heard::Keeps;
 use images::Files;
-use raster::Told as Draws;
+use raster::{Moment, Told as Draws};
 use renderer_faces::Shared;
+use renderer_page::FilmPicture;
 use renderer_solver::{Answer, Came, Counting};
 use requests::{Asks, News, Requests};
 use std::collections::{HashMap, VecDeque};
@@ -91,6 +95,8 @@ enum Hears {
     Zone(ToRenderer),
     /// The bytes of a font of the machine's, or none of one that is there no more.
     Font(File, Option<&'static [u8]>),
+    /// What a film shows at a time in a size, or none of one without a picture there.
+    FilmPicture(FilmPicture, Option<Vec<Pixel>>),
     /// The window takes another picture of the document, or no more until it is told that it does.
     Looks(Number, bool),
 }
@@ -119,8 +125,29 @@ fn listen(to: &Sender<Hears>, draw: Option<&Sender<Draws>>) {
                     draw.send(Draws::Shown(document, frame, wants)).is_ok()
                 }
                 ToRenderer::FontBytes { file, bytes } => {
-                    let map = |of: SharedFont| inbox.take_memory(&of.handle, of.length as usize);
+                    let map = |of: SharedFont| {
+                        let memory = inbox.take_memory(&of.handle, of.length as usize);
+                        memory.forever()
+                    };
                     to.send(Hears::Font(file, bytes.map(map))).is_ok()
+                }
+                ToRenderer::FilmPicture {
+                    document: _,
+                    film,
+                    at,
+                    size,
+                    pixels,
+                } => {
+                    let map = |of: SharedFont| {
+                        let memory = inbox.take_memory(&of.handle, of.length as usize);
+                        memory.as_chunks::<4>().0.to_vec()
+                    };
+                    let of = FilmPicture {
+                        film: film.0,
+                        at,
+                        size: [size.width, size.height].map(|side| side as i32),
+                    };
+                    to.send(Hears::FilmPicture(of, pixels.map(map))).is_ok()
                 }
                 message => to.send(Hears::Zone(message)).is_ok(),
             };
@@ -147,6 +174,18 @@ fn say_did(requests: &mut Requests, page: Number, of: &mut Document<'_>, told: T
                 did: Did::Service { says },
             });
             records::said(document, did).iter().for_each(say);
+        }
+        Told::Film(document, film, does) => {
+            let document = requests.document(page, document);
+            let request = |number| requests.number(page, number);
+            requests.files().films.has(film.0, document);
+            films::does(does, request, |does| {
+                say(&ToHost::Film {
+                    document,
+                    film,
+                    does,
+                });
+            });
         }
         Told::Took { number, bytes } => requests.takes(page, number, bytes, &say),
         Told::Gone(number) => requests.gone(page, number).iter().for_each(say),
@@ -235,6 +274,11 @@ fn solves(
             }
             Some(Hears::Font(file, bytes)) => {
                 faces.table().came(file.0, bytes.map(Into::into));
+                go_on(&mut documents, &mut running);
+                continue;
+            }
+            Some(Hears::FilmPicture(of, pixels)) => {
+                files.films.came(of, pixels);
                 go_on(&mut documents, &mut running);
                 continue;
             }
@@ -441,6 +485,14 @@ fn solves(
                     running.push_back(document);
                 }
             }
+            Some(ToRenderer::Visited {
+                document,
+                bytes,
+                last,
+            }) => {
+                let of = documents.get_mut(&document).expect("it was committed");
+                of.sees(&bytes, last);
+            }
             Some(ToRenderer::ComposeStops { document, number }) => {
                 let of = documents.get_mut(&document).expect("it was committed");
                 let was = of.runs;
@@ -473,7 +525,8 @@ fn solves(
                     let picture = of.picture(&mut |said| say(&said.of(*number)));
                     if let Some((of_its, at, picture)) = picture {
                         let document = requests.document(*number, of_its);
-                        let told = Draws::Looks(document, at, picture);
+                        let due = of.due(at);
+                        let told = Draws::Looks(document, Moment { at, due }, picture);
                         let draw = draw.expect("a visit is given memory to draw in");
                         draw.send(told)
                             .expect("the drawing thread never ends first");
@@ -483,6 +536,7 @@ fn solves(
                 }
                 let Some(document) = running.pop_front() else {
                     faces::asks(&mut faces.table()).iter().for_each(say);
+                    files.films.questions().iter().for_each(say);
                     continue;
                 };
                 let of = documents.get_mut(&document).expect("it was committed");
@@ -493,6 +547,8 @@ fn solves(
                 // Each request behind what the page did before it: a cookie that it set, or an address that it took.
                 let asks = of.asks();
                 let mut did = of.did().into_iter();
+                // What canvases are to have of films goes before what it did, by which a film may be gone, and behind that where one is new.
+                files.films.questions().iter().for_each(say);
                 let mut done = 0;
                 for ask in asks {
                     let before = did.by_ref().take(ask.behind - done);
@@ -515,6 +571,7 @@ fn solves(
                     }
                 }
                 did.for_each(|did| say_did(&mut requests, document, of, did));
+                files.films.questions().iter().for_each(say);
                 faces::asks(&mut faces.table()).iter().for_each(say);
                 // Behind the requests, whose numbers they name.
                 let (questions, records, better) = of.records();

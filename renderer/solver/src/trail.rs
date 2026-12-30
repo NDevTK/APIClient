@@ -67,6 +67,26 @@ impl<T> Trail<T> {
         })))
     }
 
+    /// Whether it is the very same list, and not one that has the same in it.
+    pub fn is_same(&self, other: &Trail<T>) -> bool {
+        match (&self.0, &other.0) {
+            (Some(one), Some(other)) => Rc::ptr_eq(one, other),
+            (one, other) => one.is_none() && other.is_none(),
+        }
+    }
+
+    /// The list as it was when it had so many.
+    pub fn first(&self, count: u32) -> Trail<T> {
+        let mut last = self;
+        while let Some(node) = last.0.as_deref().filter(|node| node.at >= count) {
+            last = match node.far.len() >= count {
+                true => &node.far,
+                false => &node.before,
+            };
+        }
+        last.clone()
+    }
+
     /// The one that so many stand before.
     pub fn get(&self, at: u32) -> Option<&T> {
         let mut last = self.0.as_deref()?;
@@ -117,6 +137,10 @@ mod tests {
             assert_eq!((all.len(), all.get(i)), (i, None));
             all = all.with(i);
             assert!((0..=i).all(|at| all.get(at) == Some(&at)));
+            let mut parts = (0..=i + 1).map(|count| (count, all.first(count)));
+            assert!(
+                parts.all(|(count, part)| part.len() == count && all.first(count).is_same(&part))
+            );
         }
         assert!(all.iter().copied().eq((0..300).rev()));
     }

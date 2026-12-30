@@ -32,4 +32,4 @@ pub use stack::{FRAME, Frame, Stack};
 pub use value::Value;
 pub use world::{APART, Heap, Held, Root, World};
 
-pub use collect::Tracer;
+pub use collect::{Reached, Tracer};

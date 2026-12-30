@@ -4,11 +4,14 @@
 
 use crate::hands::Hands;
 use crate::images::Files;
-use crate::layers::{Layer, Layers, Moving, area, layers};
+use crate::layers::{Layer, Layers, Moving, area, layers, under};
+use crate::own_bars;
 use crate::vectors::Vectors;
+use apiclient_messages::films::Film;
 use apiclient_messages::picture::{
-    Area, Backdrop, Cut, Embed, Frame, Ground, Group, HOLDS, LETTERS, LINES, Layer as LayerOf,
-    Letter, Line, Number, Scroller, Step, TILE, TILE_BYTES, Tile as Place, UNSHOWN, Wanted, Writes,
+    Area, Backdrop, Bars, Cut, Embed, Frame, Ground, Group, HOLDS, Held, LETTERS, LINES,
+    Layer as LayerOf, Letter, Line, Number, Scroller, Step, TILE, TILE_BYTES, Tile as Place,
+    UNSHOWN, Wanted, Whose, Writes,
 };
 use apiclient_messages::windows::Navigable;
 use apiclient_messages::{Document, List, ToHost};
@@ -16,8 +19,8 @@ use apiclient_sandbox::region::Region;
 use raster::filter::Filter;
 use raster::image::Album;
 use raster::list::{
-    Below, Clip, Item, List as Items, Paint, Picture, Place as Within, Run, Shape, Transform,
-    all_bounds,
+    Below, Clip, Elsewhere, Item, List as Items, Paint, Picture, Place as Within, Run, Shape,
+    Transform, all_bounds,
 };
 use raster::matrix::Matrix;
 use raster::mode::Mode;
@@ -26,19 +29,29 @@ use raster::scroll_bar::{self, Colors};
 use raster::{Pixel, Tile};
 use renderer_dom::Node;
 use renderer_heap::Ref;
-use renderer_solver::{Further, OwnLine, Picture as Page, ScrollArea, Shown as New};
+use renderer_solver::{Further, OwnBars, OwnLine, Picture as Page, ScrollArea, Shown as New};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 /// How many pictures of a page wait to be drawn at most, the last of them the newest. The page's own clock may be ahead of the person's,
 /// who sees each when it is due.
 const WAITING: usize = 8;
 
+/// When a page was as a picture has it.
+#[derive(Clone, Copy)]
+pub struct Moment {
+    /// In milliseconds of its own clock.
+    pub at: u32,
+    /// When the person is to see it so. None where nothing says that.
+    pub due: Option<Instant>,
+}
+
 /// What the thread is told.
 pub enum Told {
-    /// The document looks so at this moment of its own clock, in milliseconds.
-    Looks(Document, u32, New),
+    /// The document looks so at this moment.
+    Looks(Document, Moment, New),
     /// The window shows this frame of it, and is to have this part, or nothing of it until it asks again.
     Shown(Document, u32, Wanted),
     /// It is to say under this number when it is drawn as it was at this moment.
@@ -55,7 +68,7 @@ type At = [u32; 3];
 
 #[derive(Default)]
 struct Drawing {
-    waiting: VecDeque<(u32, New)>,
+    waiting: VecDeque<(Moment, New)>,
     /// The page that is there now.
     page: Option<Arc<Now>>,
     /// What is drawn of it, which is itself but where it is wanted by a map, and the place of each of its tiles that are, or none where a layer
@@ -64,6 +77,8 @@ struct Drawing {
     tiles: BTreeMap<At, Option<u32>>,
     /// Where a tile that is not drawn yet is as it was in a picture before, and the part of it that is another since: each is wanted.
     before: BTreeMap<At, Before>,
+    /// The place of the pixels of the window's own bars.
+    bars: Option<u32>,
     /// The last frame's number, and those from the one that is shown on with the places that each has.
     last: u32,
     frames: VecDeque<(u32, Vec<u32>)>,
@@ -90,6 +105,9 @@ struct Now {
     scrolled: [u32; 2],
     bars: [u32; 2],
     bar_colors: Colors,
+    /// What the page has for the bars instead, and their pictures.
+    own_bars: Option<Arc<OwnBars>>,
+    bar_pictures: Arc<own_bars::Pictures>,
     /// What is below all of it.
     ground: u32,
     wheels: u32,
@@ -231,6 +249,7 @@ impl Now {
             scrolled,
             bars,
             bar_colors,
+            own_bars,
             wheels,
             mut holds,
             composed,
@@ -242,6 +261,18 @@ impl Now {
             ..
         } = *page;
         let ground = painted.ground.map_or(0x00FF_FFFF, packed);
+        let mut own_bars = own_bars;
+        if let Some(OwnBars { below, thumbs, .. }) = &mut own_bars {
+            let thumbs = thumbs.iter_mut().flatten().map(|of| &mut of.list);
+            for list in thumbs.chain([below]) {
+                *list = art.vectors.laid(&art.files, std::mem::take(list));
+            }
+        }
+        // As in Chrome 159 no bar has the page's own background below it.
+        let below = (!is_within).then(|| painted.ground.unwrap_or([255; 4]));
+        let bar_pictures = own_bars.as_ref();
+        let bar_pictures = bar_pictures.map(|own| own_bars::pictures(own, below, &art.album));
+        let bar_pictures = Arc::new(bar_pictures.unwrap_or_default());
         let mut list = art.vectors.laid(&art.files, painted.list);
         let own = is_within.then(|| Arc::new(list.clone()));
         let transforms = list.transforms.clone();
@@ -278,7 +309,7 @@ impl Now {
         holds.extend(others.map(|(_, of)| (of.port, space(of))));
         let at_of = (layers.scrollers.iter())
             .map(|of| scrolled_at(&areas[of.area], &transforms[of.transform as usize].matrix));
-        let at_of = at_of.collect();
+        let at_of: Vec<[f32; 2]> = at_of.collect();
         let [opacities, of_groups] = opacities(&layers, &faded);
         // What is in a box that scrolls may be more than the page.
         let most = layers.scrollers.iter().map(|of| areas[of.area].size);
@@ -290,6 +321,7 @@ impl Now {
         let picture = Arc::new(picture);
         let below = Kept::of(&layers, &picture);
         let embeds = embeds(&list, &layers, scrolled);
+        sticks_as_the_page(&layers, &transforms, scrolled, &at_of);
         Now {
             at,
             embeds,
@@ -301,6 +333,8 @@ impl Now {
             scrolled,
             bars,
             bar_colors,
+            bar_pictures,
+            own_bars: own_bars.map(Arc::new),
             ground,
             wheels,
             holds,
@@ -361,12 +395,13 @@ impl Now {
             transform: None,
             shape: Shape::Rect(Rect::new(0.0, 0.0, size[0] as f32, size[1] as f32)),
         };
-        let bars = scroll_bar::of_window(
-            [sides, self.window, self.size, self.scrolled],
-            self.bar_colors,
-        );
-        bars.into_iter()
-            .for_each(|item| list.put(of(Some(0)), item));
+        let sizes = [sides, self.window, self.size, self.scrolled];
+        match &self.own_bars {
+            Some(own) => own_bars::put(own, sizes, &mut list, of(Some(0))),
+            None => scroll_bar::of_window(sizes, self.bar_colors)
+                .into_iter()
+                .for_each(|item| list.put(of(Some(0)), item)),
+        }
         let faded: Vec<f32> = list.groups.iter().map(|group| group.opacity).collect();
         let bounds = all_bounds(&list);
         let moving = Moving {
@@ -421,6 +456,9 @@ impl Now {
             list,
             below: None,
             lines: self.lines.clone(),
+            own_bars: self.own_bars.clone(),
+            // They are in the picture.
+            bar_pictures: Arc::default(),
             ..*self
         }
     }
@@ -439,7 +477,7 @@ impl Now {
                 let area = &self.areas[self.layers.scrollers[at].area];
                 at_of[at] = scrolled_at(area, matrix);
             }
-            own.is_none()
+            own.is_none() && self.layers.stuck.of(*transform).is_none()
         });
         moves.opacities.retain(|(group, opacity)| {
             let mut layers = self.layers.all.iter();
@@ -468,6 +506,7 @@ impl Now {
         };
         let below = Kept::of(&self.layers, &picture);
         let embeds = embeds(&list, &self.layers, further.scrolled);
+        sticks_as_the_page(&self.layers, &transforms, further.scrolled, &at_of);
         Now {
             at,
             embeds,
@@ -486,6 +525,8 @@ impl Now {
             whole: (self.whole.as_ref()).map(|whole| Arc::new(further.moves.of(whole))),
             mapped: None,
             lines: self.lines.clone(),
+            own_bars: self.own_bars.clone(),
+            bar_pictures: self.bar_pictures.clone(),
             ..*self
         }
     }
@@ -604,18 +645,23 @@ impl Now {
 
     /// What moves a layer: whether it stands still, and the element whose box scrolls it.
     fn ground(&self, layer: &Layer) -> (bool, Option<Ref<Node>>) {
-        let of = match layer.on {
+        let of = match *self.under(layer) {
             Ground::Window => return (true, None),
-            Ground::Page => return (false, None),
+            Ground::Page | Ground::Sticky { .. } => return (false, None),
             Ground::Scroller { at } => &self.layers.scrollers[at as usize],
         };
         (false, Some(self.areas[of.area].of))
     }
 
+    /// The ground that a layer is on, or that this one sticks to: a tile of a layer that sticks has its place there.
+    fn under<'a>(&'a self, layer: &'a Layer) -> &'a Ground {
+        under(&layer.on, &self.layers.stuck.all)
+    }
+
     /// How large all is that a layer may show.
     fn size_of(&self, layer: &Layer) -> [u32; 2] {
-        match layer.on {
-            Ground::Window | Ground::Page => self.size,
+        match *self.under(layer) {
+            Ground::Window | Ground::Page | Ground::Sticky { .. } => self.size,
             Ground::Scroller { at } => {
                 let of = &self.layers.scrollers[at as usize];
                 self.areas[of.area].size.map(|side| side as u32)
@@ -635,6 +681,32 @@ impl Now {
             right: x + wide + more * wide,
             bottom: y + high + more * high,
         })
+    }
+
+    /// Where something that sticks would stand of which some is seen in an area of its ground, as far as that is scrolled there.
+    fn of_stuck(&self, sticky: usize, area: &Area) -> Area {
+        let of = &self.layers.stuck.all[sticky];
+        let port = match of.on {
+            Ground::Scroller { at } => {
+                let port = self.layers.scrollers[at as usize].port;
+                [port.right - port.left, port.bottom - port.top]
+            }
+            _ => self.window.map(|side| side as f32),
+        };
+        let along = |held: &Held, [from, to]: [u32; 2], port: f32| {
+            let last = (f64::from(to) - f64::from(port)).max(from.into());
+            // It goes on as much as the ground does at the most, so that it is moved least where that begins.
+            let [least, most] = [f64::from(from), last].map(|at| held.moved(at));
+            [f64::from(from) - most, f64::from(to) - least].map(|at| at.max(0.0) as u32)
+        };
+        let [left, right] = along(&of.across, [area.left, area.right], port[0]);
+        let [top, bottom] = along(&of.down, [area.top, area.bottom], port[1]);
+        Area {
+            left,
+            top,
+            right,
+            bottom,
+        }
     }
 
     /// Where the corner of what a layer shows is in the picture.
@@ -843,6 +915,31 @@ impl Mapped {
     }
 }
 
+/// The window moves what sticks to where the page has it, but for the part of a pixel that the page may be scrolled by.
+fn sticks_as_the_page(
+    layers: &Layers,
+    transforms: &[Transform],
+    scrolled: [u32; 2],
+    at_of: &[[f32; 2]],
+) {
+    for (transform, at) in &layers.stuck.transforms {
+        let of = &layers.stuck.all[*at as usize];
+        let by = match of.on {
+            Ground::Scroller { at } => at_of[at as usize].map(f64::from),
+            _ => scrolled.map(f64::from),
+        };
+        let own = &transforms[*transform as usize].matrix;
+        let is = [own.e, own.f].map(f64::from);
+        let moved = [of.across.moved(by[0]), of.down.moved(by[1])];
+        debug_assert!(
+            is.iter()
+                .zip(&moved)
+                .all(|(is, own)| (is - own).abs() <= 1.0),
+            "what sticks is at {is:?} on the page and at {moved:?} in the window, by {of:?} scrolled {by:?}"
+        );
+    }
+}
+
 /// All of a picture that is so large.
 fn all(size: [u32; 2]) -> Part {
     Part {
@@ -861,10 +958,15 @@ fn opacities(layers: &Layers, faded: &[f32]) -> [Vec<f32>; 2] {
     [own.collect(), groups.collect()]
 }
 
-/// Where the pictures of other renderers are that a picture shows, by its layers: none that has no size.
+/// Where the pictures of other processes are that a picture shows, by its layers: none that has no size.
 fn embeds(list: &Items, layers: &Layers, scrolled: [u32; 2]) -> Vec<Option<Embed>> {
     let of = |(at, layer): (u32, &Layer)| {
-        let window = Navigable(layer.shows?);
+        let whose = match layer.shows? {
+            Elsewhere::Window(window) => Whose::Window {
+                window: Navigable(window),
+            },
+            Elsewhere::Film(film) => Whose::Film { film: Film(film) },
+        };
         let Run {
             place: around,
             part,
@@ -930,7 +1032,7 @@ fn embeds(list: &Items, layers: &Layers, scrolled: [u32; 2]) -> Vec<Option<Embed
         }
         Some(Embed {
             layer: at,
-            window,
+            of: whose,
             width,
             height,
             map: [map.a, map.b, map.c, map.d, map.e, map.f].map(number),
@@ -947,7 +1049,7 @@ impl Drawing {
         self.last - self.shown < UNSHOWN
     }
 
-    fn told(&mut self, new: New, at: u32) {
+    fn told(&mut self, new: New, at: Moment) {
         let new = match (new, self.waiting.back_mut()) {
             (New::Moves(new), Some((was, New::Moves(moves)))) => {
                 *was = at;
@@ -961,6 +1063,16 @@ impl Drawing {
         self.waiting.push_back((at, new));
     }
 
+    /// Lets go of the pictures that come late, of which the person sees the last alone: those behind it go on from that.
+    fn skips(&mut self, now: Instant) {
+        let is_late = |of: &Moment| of.due.is_some_and(|due| due <= now);
+        let last = self.waiting.iter().rposition(|(at, new)| {
+            let is_whole = matches!(new, New::Page(_));
+            is_whole && is_late(at)
+        });
+        self.waiting.drain(..last.unwrap_or(0));
+    }
+
     /// The next frame, where there is something new to be seen.
     fn draw(
         &mut self,
@@ -970,6 +1082,9 @@ impl Drawing {
         art: &mut Art,
     ) -> Option<Frame> {
         let has_next = !self.waiting.is_empty() && (self.page.is_none() || !self.is_new);
+        if has_next {
+            self.skips(Instant::now());
+        }
         let map_of = |of: &Arc<Now>| of.mapped.as_ref().map(|of| of.map);
         let map = match &self.wants {
             Some(wants) => wants.map,
@@ -978,8 +1093,8 @@ impl Drawing {
         if has_next || self.now.as_ref().is_some_and(|now| map_of(now) != map) {
             let next = has_next.then(|| self.waiting.pop_front()).flatten();
             let page = match (next, self.page.take()) {
-                (Some((at, New::Page(page))), _) => Now::of((at, page), art),
-                (Some((at, New::Moves(moves))), Some(old)) => old.moved(at, &moves),
+                (Some((Moment { at, .. }, New::Page(page))), _) => Now::of((at, page), art),
+                (Some((Moment { at, .. }, New::Moves(moves))), Some(old)) => old.moved(at, &moves),
                 (None, Some(page)) => Now::clone(&page),
                 (_, None) => return None,
             };
@@ -1009,6 +1124,10 @@ impl Drawing {
                     }
                 }
             }
+            let is_as_before = |old: &Arc<Now>| old.bar_pictures == new.bar_pictures;
+            if !old.as_ref().is_some_and(is_as_before) {
+                self.bars = None;
+            }
             let new = Arc::new(new);
             self.page = Some(page.map_or_else(|| new.clone(), Arc::new));
             self.now = Some(new);
@@ -1033,8 +1152,8 @@ impl Drawing {
                 continue;
             }
             let own;
-            let (seen, all) = match layer.on {
-                Ground::Window => (&window, &window),
+            let (mut seen, mut all) = match *now.under(layer) {
+                Ground::Window | Ground::Sticky { .. } => (&window, &window),
                 Ground::Page => (&around(&wants.seen), &wants.all),
                 Ground::Scroller { at } => {
                     let (of, at) = (now.ground(layer).1, at as usize);
@@ -1048,6 +1167,11 @@ impl Drawing {
                     (&own[0], &own[1])
                 }
             };
+            let of_stuck;
+            if let Ground::Sticky { at } = layer.on {
+                of_stuck = [seen, all].map(|area| now.of_stuck(at as usize, area));
+                (seen, all) = (&of_stuck[0], &of_stuck[1]);
+            }
             for [column, row] in tiles_of(all, now.size_of(layer)) {
                 let at = [number, column, row];
                 let is_seen = has(seen, [column, row]);
@@ -1072,12 +1196,20 @@ impl Drawing {
         self.is_whole = seen.is_empty() && self.wants.is_some();
         let missing = if seen.is_empty() { others } else { seen };
         let is_drawn = self.draws(&now, &missing, places, memory, hands);
-        let is_more = is_new || is_drawn;
+        let has_own = self.bars.is_some() || now.bar_pictures.parts.is_empty();
+        // Without a place they are as those of any page until there is one.
+        let place = (!has_own).then(|| places.pop_first()).flatten();
+        if let Some(place) = place {
+            memory.write(place as usize * TILE_BYTES, &now.bar_pictures.pixels);
+            self.bars = Some(place);
+        }
+        let is_more = is_new || is_drawn || place.is_some();
         if !is_more {
             return None;
         }
         self.last += 1;
-        let places = self.tiles.values().flatten().copied().collect();
+        let places = self.tiles.values().flatten().chain(&self.bars);
+        let places = places.copied().collect();
         self.frames.push_back((self.last, places));
         let scrollers = (0..now.layers.scrollers.len()).map(|at| self.scroller(&now, at));
         let scrollers = scrollers.collect();
@@ -1126,12 +1258,17 @@ impl Drawing {
             down: page.bars[1],
             thumb: packed(now.bar_colors.thumb),
             track: packed(now.bar_colors.track),
+            bars: self.bars.map(|place| Bars {
+                place,
+                parts: List::new(now.bar_pictures.parts.clone()).expect("no more than that"),
+            }),
             holds: List::new(page.holds()).expect("no more than that"),
             writes: page.writes(),
             lines: page.lines(),
             letters: page.letters(),
             ground: now.ground,
             scrollers: List::new(scrollers).expect("no more than that"),
+            stickies: List::new(now.layers.stuck.all.clone()).expect("no more than that"),
             layers: List::new(layers.collect()).expect("no more than that"),
             groups: List::new(groups.collect()).expect("no more than there are layers"),
             tiles: List::new(tiles.collect()).expect("each has a place of its own"),
@@ -1241,6 +1378,7 @@ impl Drawing {
         let before = self.before.values().map(|of| &of.place);
         frames
             .chain(self.tiles.values().flatten())
+            .chain(&self.bars)
             .chain(before)
             .copied()
     }

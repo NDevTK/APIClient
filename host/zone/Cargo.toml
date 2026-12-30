@@ -1,4 +1,4 @@
-# The trusted zone's decisions over a request: the egress decision and the Origin and Referer it speaks with. It
+# What the trusted zone makes of a request, such as the Origin and Referer it speaks with, and keeps of the session. It
 # parses attacker-supplied URLs outside any sandbox, with url/, which the renderer and the host read them with too.
 [package]
 name = "apiclient-zone"

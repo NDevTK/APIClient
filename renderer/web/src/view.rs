@@ -12,7 +12,8 @@ use crate::member::{Built, attribute_of_steps, does, steps};
 use crate::state::{States, is_disabled_control};
 use crate::tree::{is_connected, or_null};
 use crate::{
-    document, geometry, node, platform, range, rendering, scroll_bar, svg_geometry, window,
+    document, geometry, node, platform, range, rendering, scroll_anchor, scroll_bar, svg_geometry,
+    window,
 };
 use renderer_base::Work;
 use renderer_css::style::Style;
@@ -193,6 +194,18 @@ fn client_corner<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
     })
 }
 
+/// How large the window is for an element that says it by itself, where nothing in it has a box.
+fn unseen<const AXIS: usize>(s: &Step<'_, '_>, r: Ref<Node>) -> f64 {
+    let document = s.mem.get(r).owner();
+    let of = match s.mem.get(document).has(dom::flag::QUIRKS) {
+        true => document::body(s.mem, document),
+        false => node::document_element(s.mem, document),
+    };
+    let is_shown = of == r && document == window::document(s.interpreter, s.mem);
+    let sizes = is_shown.then(|| window::sizes(s.interpreter, s.mem).viewport());
+    sizes.map_or(0.0, |sizes| sizes[AXIS].floor())
+}
+
 fn client<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
     let r = s.this_node();
     let found = need!(asked(s, r, |view| {
@@ -205,7 +218,10 @@ fn client<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
             false => node::document_element(mem, mem.get(r).owner()),
         };
         if of == r {
-            return boxes::whole_side(view.window().size[AXIS].pixels() as f32, view.zoom());
+            // As in Chrome 159 with the room for a scroll bar that is not there.
+            let (run, size) = (view.laid().run, view.window().size[AXIS]);
+            let size = size + run.bars()[AXIS] - run.shown_bars()[AXIS];
+            return boxes::whole_side(size.pixels() as f32, view.zoom());
         }
         // Of a table Chrome 159 has it with the borders.
         rounded(view.own_pixels(
@@ -216,7 +232,8 @@ fn client<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
             },
         ))
     }));
-    Next::Return(Value::number(found.unwrap_or_default()))
+    let found = found.unwrap_or_else(|| unseen::<AXIS>(s, r));
+    Next::Return(Value::number(found))
 }
 
 /// §6 `scrollWidth` and `scrollHeight`.
@@ -230,7 +247,8 @@ fn scroll_side<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
         let size = own.map(|(own, _)| scroll_size(&own)[AXIS]);
         rounded(view.own_pixels(r, size.unwrap_or_default()))
     }));
-    Next::Return(Value::number(found.unwrap_or_default()))
+    let found = found.unwrap_or_else(|| unseen::<AXIS>(s, r));
+    Next::Return(Value::number(found))
 }
 
 /// §7 `offsetWidth` and `offsetHeight`.
@@ -367,6 +385,7 @@ pub fn scroll(
     let promise = s.interpreter.new_promise(s.mem);
     if !is_smooth {
         boxes::keep(s.interpreter, s.mem, of, to);
+        scroll_anchor::is_scrolled(s, of);
     }
     rendering::scrolled(s.interpreter, s.mem, of, to, promise);
     Ok(Some(promise))
@@ -382,6 +401,7 @@ pub fn scroll_on(
         return Ok(false);
     };
     boxes::keep(s.interpreter, s.mem, of, to);
+    scroll_anchor::is_scrolled(s, of);
     rendering::scrolled(s.interpreter, s.mem, of, to, Value::UNDEFINED);
     Ok(true)
 }
@@ -688,10 +708,10 @@ pub fn on_top(s: &mut Step<'_, '_>, point: [f64; 2]) -> Early<Option<Top>> {
     let document = window::document(s.interpreter, s.mem);
     let mut looked = Work::new(u32::MAX);
     let found = asked_with(s, document, |view, faces| {
-        let on_bar = |element: Ref<Node>, bar| Top {
+        let on_bar = |element: Ref<Node>, bar: scroll_bar::Place| Top {
             element,
             cursor: "default",
-            part: 0,
+            part: bar.part,
             bar: Some(bar),
         };
         if !view.window().sees(point) {
@@ -726,8 +746,13 @@ pub fn on_top(s: &mut Step<'_, '_>, point: [f64; 2]) -> Early<Option<Top>> {
 }
 
 /// The person turned the wheel by so many pixels over this element: the nearest box around it that a person can scroll moves, if it can go
-/// on that way, or else the window. Whether anything did.
-pub fn turn(s: &mut Step<'_, '_>, over: Ref<Node>, by: [f64; 2]) -> Early<bool> {
+/// on that way, or else the window. What did, the document for that, or what keeps a turn that it has no use for: css-overscroll-1 §3, which
+/// in Chrome 159 a box does too that has nothing to scroll. `latched`: what the turn is for, whether that can go on or not.
+pub fn turn(
+    s: &mut Step<'_, '_>,
+    (over, latched): (Ref<Node>, Option<Ref<Node>>),
+    by: [f64; 2],
+) -> Early<Option<Ref<Node>>> {
     const WAYS: [&str; 2] = ["overflow-x", "overflow-y"];
     let document = window::document(s.interpreter, s.mem);
     let found = asked(s, document, |view| {
@@ -742,34 +767,51 @@ pub fn turn(s: &mut Step<'_, '_>, over: Ref<Node>, by: [f64; 2]) -> Early<bool> 
             let scrolls = WAYS.map(|axis| matches!(word(&style, axis), "scroll" | "auto"));
             [0, 1].map(|axis: usize| if scrolls[axis] { by[axis] } else { 0.0 })
         };
+        let keeps = |r: Ref<Node>, by: [f64; 2]| {
+            let style = view.style(r);
+            let ends = ["overscroll-behavior-x", "overscroll-behavior-y"];
+            let mut ends = ends.iter().zip(by);
+            ends.any(|(name, by)| by != 0.0 && matches!(word(&style, name), "contain" | "none"))
+        };
         let (root, body) = (
             node::document_element(mem, document),
             document::body(mem, document),
         );
         let above = |r: &Ref<Node>| view.container(*r);
-        let all = std::iter::successors(Some(over), above);
-        let inside = all.filter(|r| *r != root && *r != body).find_map(|r| {
-            let by = own(r);
-            let port = view.scroller(r)?;
-            goes(&port, by).then_some((r, by))
-        });
-        inside.or_else(|| {
-            // css-overflow-3 §3.3: what the root says, or the body where that says nothing, is said of the window.
-            let says = |r: Ref<Node>| r.some().map(|r| view.style(r));
-            let of_root = says(root)?;
-            let is_open = WAYS.iter().all(|axis| word(&of_root, axis) == "visible");
-            let of_window = if is_open {
-                says(body).unwrap_or(of_root)
-            } else {
-                of_root
+        // What the window has of the root or of the body is not theirs.
+        let boxes = std::iter::successors(Some(over), above).filter(|r| *r != root);
+        let is_one = |r: &Ref<Node>| latched.is_none_or(|latched| *r == latched);
+        // The pointer may have come to be over something else.
+        let apart = latched.filter(|r| *r != document && *r != over);
+        for r in apart.into_iter().chain(boxes).filter(is_one) {
+            let Some(port) = view.scroller(r) else {
+                continue;
             };
-            let shut = shut(&of_window);
-            let by = [0, 1].map(|axis: usize| if shut[axis] { 0.0 } else { by[axis] });
-            goes(&view.window(), by).then_some((document, by))
-        })
+            let own = own(r);
+            if goes(&port, own) {
+                return Some((r, own));
+            }
+            if latched.is_some() || keeps(r, by) {
+                return Some((r, [0.0; 2]));
+            }
+        }
+        // css-overflow-3 §3.3: what the root says, or the body where that says nothing, is said of the window.
+        let says = |r: Ref<Node>| r.some().map(|r| view.style(r));
+        let of_root = says(root)?;
+        let is_open = WAYS.iter().all(|axis| word(&of_root, axis) == "visible");
+        let of_window = if is_open {
+            says(body).unwrap_or(of_root)
+        } else {
+            of_root
+        };
+        let shut = shut(&of_window);
+        let by = [0, 1].map(|axis: usize| if shut[axis] { 0.0 } else { by[axis] });
+        let goes = goes(&view.window(), by);
+        let by = if goes { by } else { [0.0; 2] };
+        (goes || latched == Some(document)).then_some((document, by))
     })?;
-    let Some((r, by)) = found.flatten() else {
-        return Ok(false);
+    let Some((r, by)) = found.flatten().filter(|(_, by)| *by != [0.0; 2]) else {
+        return Ok(found.flatten().map(|(r, _)| r));
     };
     let goal =
         |port: &Port| [0, 1].map(|axis: usize| Some(port.at[axis].pixels() + by[axis] * port.zoom));
@@ -778,7 +820,7 @@ pub fn turn(s: &mut Step<'_, '_>, over: Ref<Node>, by: [f64; 2]) -> Early<bool> 
     if !s.mem.get(top).outer.is_none() {
         pointed::is_turned(s.mem, document);
     }
-    Ok(true)
+    Ok(Some(r))
 }
 
 /// §5 elementsFromPoint ( x, y ) of a document or a shadow root: what the point lies in, as it is seen from there, the one on top first.
@@ -902,7 +944,7 @@ pub fn show(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// css-scroll-snap-1 §4.2 `scroll-padding` and §6.1 `scroll-margin`: that of each side of an element's box, a share being of `whole`.
-fn edges(view: &View<'_>, r: Ref<Node>, name: &str, whole: [LayoutUnit; 2]) -> Rect {
+pub fn edges(view: &View<'_>, r: Ref<Node>, name: &str, whole: [LayoutUnit; 2]) -> Rect {
     let style = view.style(r);
     let of = |(side, axis): (&str, usize)| {
         let length = length(style.named(&format!("{name}-{side}")));

@@ -36,6 +36,7 @@ pub mod realm;
 pub mod said;
 pub mod show;
 pub mod spot;
+pub mod state;
 pub mod store;
 pub mod text;
 pub mod trace;

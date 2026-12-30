@@ -99,6 +99,8 @@ pub enum Input {
         size: [u32; 2],
     },
     PickerRefused(u32),
+    /// See `Changed::FilmBreaks`.
+    FilmBreaks(u32, crate::FilmBreak),
     /// See `Changed::Pastes`.
     Pastes(Clip),
     /// See `Composes`, which has the text, what is selected of it and what the input method is at.
@@ -278,7 +280,7 @@ impl Input {
     }
 
     /// What changes outside of the page.
-    fn changes(&self) -> Changed<'_> {
+    pub(crate) fn changes(&self) -> Changed<'_> {
         match self {
             Input::Window(window, sizes) => Changed::Window(*window, *sizes),
             Input::AsksToLeave(window) => Changed::AsksToLeave(*window),
@@ -377,6 +379,7 @@ impl Input {
             },
             Input::Menu(choice) => Changed::Menu(*choice),
             Input::PickerRefused(number) => Changed::PickerRefused(*number),
+            Input::FilmBreaks(film, at) => Changed::FilmBreaks(*film, *at),
             Input::Chosen(number, files) => Changed::Chosen(*number, files.as_deref()),
             Input::Pointer(window, pointer) => Changed::Pointer(*window, *pointer),
             Input::Key(of) => Changed::Key(Key {

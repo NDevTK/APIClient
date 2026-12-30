@@ -153,7 +153,7 @@ fn renderer_filter() -> Filter {
     f
 }
 
-/// The renderer of a page, which is handed the fonts of the machine as memory that nobody can write (read_only.rs) beside what the zone says.
+/// The renderer of a page and the process of its films, which are handed the fonts of the machine or the films' files as memory that nobody can write (read_only.rs) beside what the zone says.
 fn page_filter() -> Filter {
     let mut f = renderer_filter();
     f.allow_if(
@@ -166,7 +166,7 @@ fn page_filter() -> Filter {
 pub(super) fn filter(role: Role) -> Filter {
     match role {
         Role::Network => network_filter(),
-        Role::Renderer => page_filter(),
+        Role::Renderer | Role::Films => page_filter(),
         Role::Fonts | Role::Cookies => renderer_filter(),
     }
 }

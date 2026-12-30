@@ -254,6 +254,7 @@ impl Layouter {
         let mut part = Fragment::of_kids([source.size[0], height], Vec::new());
         part.padding = source.padding;
         (part.bars, part.is_bar_left) = (source.bars, source.is_bar_left);
+        part.is_gutter = source.is_gutter;
         part.is_asked = source.is_asked;
         part.grown = source.grown;
         part.baselines = source

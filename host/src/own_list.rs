@@ -7,7 +7,7 @@
 
 use apiclient_sandbox::pump::Pump;
 
-use crate::own_page::{OwnPage, Written};
+use crate::own_page::{OwnPage, Stands, Written};
 use crate::solving::{PageId, Solving};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +122,8 @@ pub enum Asked {
     Turns,
     /// Another list is to be shown.
     To(OwnList),
+    /// The solver goes on or off for the browser.
+    Solves(bool),
     /// They saw what stands there before the first page, which may come now.
     GoesOn,
 }
@@ -163,14 +165,14 @@ impl ListPage {
         }
     }
 
-    /// Has it show this in an area of this size, or stand empty until it is known what.
+    /// Has it show this as it stands, or stand empty until it is known what.
     pub fn show(
         &mut self,
         (pump, solving): (&Pump, &mut Solving),
-        size: ([u32; 2], f64),
+        stands: Stands,
         new: Option<Given>,
     ) {
-        if self.own.stands((pump, solving), size) {
+        if self.own.stands((pump, solving), stands) {
             if let Some(new) = new {
                 self.late = Some(new).filter(|new| *new != self.given);
             }
@@ -206,6 +208,8 @@ impl ListPage {
                 return Some(Asked::RemovesAll);
             }
             "on" => return Some(Asked::GoesOn),
+            "solves" => return Some(Asked::Solves(true)),
+            "rests" => return Some(Asked::Solves(false)),
             "newer" => self.turned.first = self.given.newer?,
             "older" => self.turned.first = self.given.older?,
             _ => {

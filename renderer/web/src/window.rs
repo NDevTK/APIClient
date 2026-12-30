@@ -138,6 +138,8 @@ record! {
         pub frames: List<Value>,
         /// Those whose containers are in other renderers, and the outermost, each behind those before it in its document: see `others`.
         pub others: List<Value>,
+        /// The window of a page of another site, for a path that such a page opened or sent something to: see `others::attackers`.
+        pub attackers: Ref<Frame>,
         pub posting: Ref<Posting>,
         /// See `page_focus`.
         pub focus: Ref<Frame>,
@@ -209,7 +211,8 @@ record! {
         is_popup: u32,
         /// See `visit::Window::is_full`.
         is_full: u32,
-        gap: u32,
+        /// 1 while it is in a frame whose container has no box, so that nothing in it has one.
+        pub is_unseen: u32,
         /// `visit::Window::zoom`, and what it was at the last frame.
         zoom: f64,
         framed_zoom: f64,
@@ -1067,19 +1070,24 @@ impl Extent {
     }
 
     /// The window of a frame, whose container was looked at with this count, is so large inside, and its document is of an element of this
-    /// scheme. Whether it was looked at before and had another size or scheme, which a frame of its own tells it.
+    /// scheme. Whether that is another than before, which a frame of its own tells it. One without a box keeps the size that it had, and has none
+    /// where it had no box yet.
     pub fn measure(&mut self, view: Option<Framed>, scheme: u16, count: u32) -> bool {
         let (is_first, was) = (self.measured == 0, (self.view, self.zoom));
+        let is_unseen = u32::from(view.is_none());
+        let has_turned = std::mem::replace(&mut self.is_unseen, is_unseen) != is_unseen;
         let is_other = self.scheme != scheme;
-        if let Some((view, zoom)) = view {
-            (self.view, self.zoom) = (view, zoom);
+        match view {
+            Some((view, zoom)) => (self.view, self.zoom) = (view, zoom),
+            None if is_first => self.view = [0; 2],
+            None => {}
         }
         self.measured = count;
         self.scheme = scheme;
         if is_first {
             self.is_framed();
         }
-        !is_first && ((self.view, self.zoom) != was || is_other)
+        has_turned || !is_first && ((self.view, self.zoom) != was || is_other)
     }
 
     /// Whether it is another than at the last frame. It is not from now on.
@@ -1088,6 +1096,23 @@ impl Extent {
         (self.framed, self.framed_zoom) = now;
         now != was
     }
+}
+
+/// The person of this path prefers the dark scheme, or the light one.
+pub fn prefers(interpreter: &mut Interpreter<'_>, mem: &mut Mem, is_dark: bool) {
+    let extent = mem.get(window(interpreter, mem)).extent;
+    let scheme = mem.get(extent).scheme;
+    let new = (scheme & !scheme::ASKED) | (u16::from(is_dark) * scheme::ASKED);
+    if new != scheme {
+        mem.edit(extent).scheme = new;
+        is_resized(interpreter, mem);
+    }
+}
+
+/// Whether the window of the realm that runs is in a frame whose container has no box.
+pub fn is_unseen(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    let extent = mem.get(window(interpreter, mem)).extent;
+    mem.get(extent).is_unseen != 0
 }
 
 /// How large the window of the realm that runs is.

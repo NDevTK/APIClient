@@ -27,6 +27,7 @@ use super::http_util::{parse_accept_encoding, parse_content_encoding};
 use super::http_version::HttpVersion;
 use crate::base::completion_once_callback::CompletionOnceCallback;
 use crate::base::io_buffer::IoBuffer;
+use crate::base::ip_endpoint::IpEndPoint;
 use crate::base::load_timing_info::LoadTimingInfo;
 use crate::base::net_errors::*;
 use crate::base::proxy_chain::ProxyChain;
@@ -102,6 +103,10 @@ enum RetryReason {
     HttpMisdirectedRequest,
 }
 
+/// HttpTransaction::ConnectedCallback: told of the address at the other end of each connection that a request is about to go over, and whether that is
+/// of a proxy. It answers whether the request goes on, or ERR_IO_PENDING, and has the rest of it by what it was given.
+pub type ConnectedCallback = Box<dyn Fn(&IpEndPoint, bool, CompletionOnceCallback) -> NetError>;
+
 struct Inner {
     next_state: State,
     /// The request, until the final head is read.
@@ -135,6 +140,7 @@ pub struct HttpNetworkTransaction {
     inner: RefCell<Inner>,
     /// callback_: the caller's operation that answered ERR_IO_PENDING.
     callback: RefCell<Option<CompletionOnceCallback>>,
+    connected_callback: RefCell<Option<ConnectedCallback>>,
     destroyed: Cell<bool>,
 }
 
@@ -190,8 +196,14 @@ impl HttpNetworkTransaction {
                 retry_attempts_on_connection_errors: 0,
             }),
             callback: RefCell::new(None),
+            connected_callback: RefCell::default(),
             destroyed: Cell::new(false),
         })
+    }
+
+    /// SetConnectedCallback, before Start.
+    pub fn set_connected_callback(&self, callback: ConnectedCallback) {
+        *self.connected_callback.borrow_mut() = Some(callback);
     }
 
     /// Start: sends `request_info`; always ERR_IO_PENDING, since the stream is asked of the factory. `callback`
@@ -526,16 +538,23 @@ impl HttpNetworkTransaction {
         result
     }
 
-    /// DoConnectedCallback: the stream learns its request, and a connection the peer closed meanwhile is
-    /// retried. The network service's OnConnected checks are the zone's, made before it hands a connection.
+    /// DoConnectedCallback: the stream learns its request, a connection the peer closed meanwhile is
+    /// retried, and whoever asked is told of the one that it goes over.
     fn do_connected_callback(&self) -> NetError {
         let stream = self.stream_of();
         stream.register_request(self.request_of());
         self.set_next(State::ConnectedCallbackComplete);
         match stream.get_remote_endpoint() {
             Ok(endpoint) => {
-                self.inner.borrow().response.borrow_mut().remote_endpoint = endpoint;
-                OK
+                let is_direct = {
+                    let inner = self.inner.borrow();
+                    inner.response.borrow_mut().remote_endpoint = endpoint.clone();
+                    inner.proxy_chain.is_direct()
+                };
+                match &*self.connected_callback.borrow() {
+                    Some(callback) => callback(&endpoint, is_direct, self.io_callback()),
+                    None => OK,
+                }
             }
             Err(result) => self.handle_io_error(result),
         }

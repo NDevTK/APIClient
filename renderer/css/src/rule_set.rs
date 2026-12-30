@@ -62,7 +62,7 @@ pub(crate) struct Entry {
     /// The key is all it asks, but of a tag name in a document that is not HTML's, where its case counts.
     pub whole: bool,
     /// See `Found::states`.
-    pub states: u8,
+    pub states: u16,
 }
 
 /// A `@container` rule that others stand in: by the number of its sheet and by its place there.
@@ -97,7 +97,7 @@ pub(crate) struct RuleSet {
     pub invalidation: Invalidation,
     /// Some selector asks of the host more than whether it is that, or of what is around it.
     pub asks_host: bool,
-    pub asks_context: bool,
+    pub context: Context,
     /// The last `@keyframes` of each name, by its sheet and its place there.
     pub keyframes: HashMap<Name, (u32, u32), Seeded>,
     /// The `@font-face` rules, each by its sheet and its place among those of it.
@@ -108,6 +108,50 @@ pub(crate) struct RuleSet {
     pub names_images: bool,
     /// One of them has an animation or a transition begin.
     pub moves: bool,
+}
+
+/// What `:host-context()` asks of the host and of what is around it.
+#[derive(Default)]
+pub struct Context {
+    pub is_asked: bool,
+    /// The attributes, by their names in lower case.
+    pub names: HashSet<Name, Seeded>,
+    /// More than what those say and what an element is called: a state, or what stands beside it or in it.
+    pub is_open: bool,
+}
+
+impl Context {
+    fn asks(&mut self, all: &Selectors, list: ListId) {
+        self.is_asked = true;
+        let mut open = vec![list];
+        while let Some(list) = open.pop() {
+            for part in all.of(list).iter().flat_map(|one| all.parts(*one)) {
+                match *part {
+                    Simple::Universal | Simple::Tag(_) | Simple::CasedTag(_) => {}
+                    Simple::Space(_) => {}
+                    Simple::Combinator(Combinator::Descendant | Combinator::Child) => {}
+                    Simple::Id(_) | Simple::CasedId(_) => drop(self.names.insert(Name::ID)),
+                    Simple::Class(_) | Simple::CasedClass(_) => {
+                        self.names.insert(Name::CLASS);
+                    }
+                    Simple::Attribute(at) => {
+                        self.names.insert(all.attributes[at as usize].lower);
+                    }
+                    Simple::Is(list) | Simple::Where(list) | Simple::WebkitAny(list) => {
+                        open.push(list);
+                    }
+                    Simple::Not(list) | Simple::Nesting(list) => open.push(list),
+                    _ => self.is_open = true,
+                }
+            }
+        }
+    }
+
+    pub fn add(&mut self, other: &Context) {
+        self.is_asked |= other.is_asked;
+        self.names.extend(&other.names);
+        self.is_open |= other.is_open;
+    }
 }
 
 /// A cascade layer that the sheets of a set name.
@@ -373,8 +417,11 @@ impl RuleSet {
             let lists = Wants::of_lists(&sheet.selectors, &counts);
             let parts = &sheet.selectors.parts;
             let is_asked = parts.iter().any(|part| matches!(part, Simple::HostIs(_)));
-            let is_context = |part: &Simple| matches!(part, Simple::HostContext(_));
-            rules.asks_context |= parts.iter().any(is_context);
+            for part in parts {
+                if let Simple::HostContext(list) = part {
+                    rules.context.asks(&sheet.selectors, *list);
+                }
+            }
             rules.asks_host |= is_asked;
             let asked = sheet.selectors.attributes.iter().map(|of| of.lower);
             rules.asked.extend(asked);
@@ -495,8 +542,8 @@ impl RuleSet {
             let skipped = parts.iter().rposition(pseudo).map_or(0, |at| at as u32 + 1);
             let states = match parts[..skipped.saturating_sub(1) as usize] {
                 [] | [_] => 0,
-                // Of a pseudo-element of another, or of one in a state that no part of a control is in, neither is here to ask.
-                [Simple::Element(element, _), ref states @ ..] if element.is_of_control() => {
+                // Of a pseudo-element of another, or of one in a state that no part of a control or a bar is in, neither is here to ask.
+                [Simple::Element(element, _), ref states @ ..] if element.has_states() => {
                     match pseudo::state::all(states) {
                         Some(states) => states,
                         None => continue,

@@ -292,6 +292,14 @@ impl Source for Styled<'_> {
         Some(style)
     }
 
+    fn has_bars(&mut self, element: Ref<Node>) -> bool {
+        self.resolver.has_pseudo(element, Pseudo::WebkitScrollbar)
+    }
+
+    fn bar(&mut self, _: Ref<Node>, _: Pseudo, _: u16) -> Option<Arc<Style>> {
+        None
+    }
+
     fn has_letter(&mut self, element: Ref<Node>) -> bool {
         self.resolver.has_pseudo(element, Pseudo::FirstLetter)
     }

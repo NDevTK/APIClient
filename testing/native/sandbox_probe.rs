@@ -1561,7 +1561,7 @@ mod probe {
         logon_entries();
         let read: Vec<std::path::PathBuf> = match role {
             Role::Network => vec![beside_me(planted)],
-            Role::Renderer | Role::Fonts | Role::Cookies => Vec::new(),
+            Role::Renderer | Role::Fonts | Role::Cookies | Role::Films => Vec::new(),
         };
         let read: Vec<&std::path::Path> = read.iter().map(|p| p.as_path()).collect();
         let mut locked = lockdown(role, &read);

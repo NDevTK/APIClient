@@ -1,7 +1,7 @@
 # The browser as a person downloads it, for Linux, Windows and macOS: built, opened on a system of its own, and made the newest release
 # (testing/ci/release.mjs). Once a night after a change to what is shipped. By hand it does the same for any revision, and releases only
-# one that main holds. Macs are few, so there one does it all, with the tests of its sandbox behind the package; where none is had, the package of macOS that
-# was there last stays.
+# one that main holds. So a red run is a package that does not open: what the browser does is tests.yml's. Macs are few and slow, so there one does it all,
+# once a night, with the tests of its window and its sandbox behind the package; in every other release the package of macOS that was there last stays.
 name: packages
 run-name: "packages ${{ inputs.ref || github.sha }}"
 
@@ -54,9 +54,56 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node testing/ci/release.mjs tag "${{ steps.ask.outputs.sha }}" | tee -a "$GITHUB_OUTPUT"
 
-  build:
+  # How often each part of the engine runs on published apps, which the compiler builds the programs of all systems by. Without it they are built too.
+  profile:
     needs: ask
     if: needs.ask.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.ask.outputs.sha }}
+      - name: Toolchain
+        run: rustup toolchain install && rustup component add llvm-tools && cargo --version
+      - name: AppArmor profile
+        run: |
+          [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ] \
+            || sudo bash host/sandbox/apparmor/install.sh "/tmp/heard-*/**"
+      - name: Take
+        run: node testing/ci/profile.mjs take "$RUNNER_TEMP/profile"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: profile
+          path: |
+            ${{ runner.temp }}/profile/profile.profdata
+            ${{ runner.temp }}/profile/visits
+          retention-days: 2
+
+  # Nobody waits for it: the summary says what the profile saves, so that it shows if it stops paying.
+  profile-saves:
+    needs: [ask, profile]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.ask.outputs.sha }}
+      - name: Toolchain
+        run: rustup toolchain install && cargo --version
+      - uses: actions/download-artifact@v4
+        with:
+          name: profile
+          path: ${{ runner.temp }}/profile
+      - name: Compare
+        run: |
+          set -o pipefail
+          { echo "What the compiler's profile saves, in time of a processor"; echo; } >> "$GITHUB_STEP_SUMMARY"
+          node testing/ci/profile.mjs compare "$RUNNER_TEMP/profile" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: [ask, profile]
+    if: ${{ !cancelled() && needs.ask.outputs.run == 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -74,8 +121,14 @@ jobs:
           ref: ${{ needs.ask.outputs.sha }}
       - name: Toolchain
         run: rustup toolchain install && cargo --version
+      - name: Profile
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: profile
+          path: ${{ runner.temp }}/profile
       - name: Build
-        run: bash testing/ci/build_host.sh "$RUNNER_TEMP/build.md" "$RUNNER_TEMP/built"
+        run: bash testing/ci/build_host.sh "$RUNNER_TEMP/build.md" "$RUNNER_TEMP/built" "$RUNNER_TEMP/profile/profile.profdata"
       - name: What the build said
         if: always()
         run: tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/build.md"
@@ -167,8 +220,8 @@ jobs:
 
   # The package of macOS: built, opened as README.md tells a person to, and kept before the rest is tried.
   macos:
-    needs: ask
-    if: needs.ask.outputs.run == 'true'
+    needs: [ask, profile]
+    if: ${{ !cancelled() && needs.ask.outputs.run == 'true' && github.event_name == 'schedule' }}
     runs-on: macos-latest
     timeout-minutes: 90
     defaults:
@@ -183,8 +236,14 @@ jobs:
       # smoke_package.sh stops each run with GNU timeout, which macOS does not ship.
       - name: GNU coreutils
         run: brew install coreutils && echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+      - name: Profile
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: profile
+          path: ${{ runner.temp }}/profile
       - name: Build
-        run: bash testing/ci/build_host.sh "$RUNNER_TEMP/result/build.md" "$RUNNER_TEMP/built"
+        run: bash testing/ci/build_host.sh "$RUNNER_TEMP/result/build.md" "$RUNNER_TEMP/built" "$RUNNER_TEMP/profile/profile.profdata"
       - name: Package
         if: "!cancelled()"
         run: bash testing/ci/package.sh macos-arm64 "$RUNNER_TEMP/built" "$RUNNER_TEMP/packages"
@@ -213,6 +272,12 @@ jobs:
       - name: What the sandbox refuses
         if: "!cancelled()"
         run: bash testing/ci/sandbox_checks.sh "$RUNNER_TEMP/result/sandbox.md"
+      # Residual. Not covered: window_form and window_lines, which are red on macOS alone. The next diff builds: what each is red by. Absence shows as: this
+      # step's note, which counts them, on a run that is green.
+      - name: Tests of the window
+        if: "!cancelled()"
+        continue-on-error: true
+        run: node testing/window_tests.mjs --host "$RUNNER_TEMP/unpacked/apiclient-macos-arm64/apiclient-host"
       - name: What each said
         if: always()
         run: cat "$RUNNER_TEMP"/result/*.md | tee -a "$GITHUB_STEP_SUMMARY"

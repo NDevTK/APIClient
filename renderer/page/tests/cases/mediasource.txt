@@ -1,0 +1,166 @@
+# Google Chrome for Testing 159.0.8154.112
+5 5
+ => false
+video/mp4 => false
+video/mp4; codecs="avc1.64000a" => true
+video/mp4; codecs="avc1.42E01E, mp4a.40.2" => true
+video/mp4;codecs=avc1 => false
+video/mp4; codecs="hvc1.1.6.L93.B0" => false
+video/mp4; codecs="av01.0.05M.08" => true
+video/webm => false
+audio/mp4; codecs="mp4a.40.2" => true
+audio/mp4; codecs="ac-3" => false
+audio/mp4;codecs="opus" => true
+audio/mp4;codecs="flac" => true
+video/mp4;codecs="vp09.00.10.08" => true
+video/mp4;codecs="vp9" => false
+video/mp4;codecs="vp8" => false
+text/plain => false
+video/mp4; codecs="mp4a.40.2" => true
+audio/mp4; codecs="avc1.42E01E" => false
+video/mp4; codecs="avc1.42E01E, avc1.42E01E" => true
+video/mp4; codecs="avc3.42E01E" => true
+video/mp4; codecs="avc1.640040" => true
+audio/mp4; codecs="mp4a.66" => false
+audio/mp4; codecs="mp4a.67" => true
+audio/mp4; codecs="mp4a.69" => false
+audio/mp4; codecs="mp4a.40.29" => true
+audio/mp4; codecs="mp3" => false
+video/ogg => false
+VIDEO/MP4; CODECS="avc1.42E01E" => true
+closed NaN 0 0 true [object MediaSource] [object SourceBufferList]
+closed add threw InvalidStateError: Failed to execute 'addSourceBuffer' on 'MediaSource': The MediaSource's readyState is not 'open'.
+closed duration threw InvalidStateError: Failed to set the 'duration' property on 'MediaSource': The MediaSource's readyState is not 'open'.
+closed end threw InvalidStateError: Failed to execute 'endOfStream' on 'MediaSource': The MediaSource's readyState is not 'open'.
+closed live threw InvalidStateError: Failed to execute 'setLiveSeekableRange' on 'MediaSource': The MediaSource's readyState is not 'open'.
+closed 3,0,NaN,0,0,buffered,none,seekable,none,
+open NaN 2,0,NaN,0,0,buffered,none,seekable,none,
+open: loadstart,source sourceopen
+empty threw TypeError: Failed to execute 'addSourceBuffer' on 'MediaSource': The type provided is empty
+unknown threw NotSupportedError: Failed to execute 'addSourceBuffer' on 'MediaSource': The type provided ('video/nonsense') is unsupported.
+bare threw NotSupportedError: Failed to execute 'addSourceBuffer' on 'MediaSource': The type provided ('video/mp4') is unsupported.
+false segments 0 0 Infinity none 1 0 true
+sync: 
+added: list addsourcebuffer
+true none
+busy threw InvalidStateError: Failed to execute 'appendBuffer' on 'SourceBuffer': This SourceBuffer is still processing an 'appendBuffer' or 'remove' operation.
+busy remove threw InvalidStateError: Failed to execute 'remove' on 'SourceBuffer': This SourceBuffer is still processing an 'appendBuffer' or 'remove' operation.
+busy mode threw InvalidStateError: Failed to set the 'mode' property on 'SourceBuffer': This SourceBuffer is still processing an 'appendBuffer' or 'remove' operation.
+busy offset threw InvalidStateError: Failed to set the 'timestampOffset' property on 'SourceBuffer': This SourceBuffer is still processing an 'appendBuffer' or 'remove' operation.
+busy window threw InvalidStateError: Failed to set the 'appendWindowStart' property on 'SourceBuffer': This SourceBuffer is still processing an 'appendBuffer' or 'remove' operation.
+busy duration threw InvalidStateError: Failed to set the 'duration' property on 'MediaSource': The 'updating' attribute is true on one or more of this MediaSource's SourceBuffers.
+busy end threw InvalidStateError: Failed to execute 'endOfStream' on 'MediaSource': The 'updating' attribute is true on one or more of this MediaSource's SourceBuffers.
+init: b updatestart,active addsourcebuffer,b update,b updateend,durationchange,resize,loadedmetadata
+Infinity 1 2,1,Infinity,64,36,buffered,none,seekable,none,
+first: b updatestart,b update,b updateend,loadeddata,canplay,canplaythrough
+Infinity 0.2000-1.2000 2,4,Infinity,64,36,buffered,0.2000-1.2000,seekable,0.0000-1.2000,
+third: b updatestart,b update,b updateend
+Infinity 0.2000-1.2000 2.2000-3.2000 2,4,Infinity,64,36,buffered,0.2000-1.2000 2.2000-3.2000,seekable,0.0000-3.2000,
+plays: play,playing,played,waiting
+true false 2,2,Infinity,64,36,buffered,0.2000-1.2000 2.2000-3.2000,seekable,0.0000-3.2000,
+second: b updatestart,b update,b updateend,canplay,playing,canplaythrough
+0.2000-3.2000 true 2,4,Infinity,64,36,buffered,0.2000-3.2000,seekable,0.0000-3.2000,
+ended 4.2
+ends: b updatestart,b update,b updateend,source sourceended,durationchange
+2,4,4.2,64,36,buffered,0.2000-4.2000,seekable,0.0000-4.2000,
+ended: pause,ended
+4.2 2,4,4.2,64,36,buffered,0.2000-4.2000,seekable,0.0000-4.2000,
+open true
+removed: source sourceopen,b updatestart,b update,b updateend
+0.2000-1.5000 2.2000-4.2000 4.2 2,4,4.2,64,36,buffered,0.2000-1.5000 2.2000-4.2000,seekable,0.0000-4.2000,
+sought: seeking,seeked,canplay,canplaythrough
+2,4,4.2,64,36,buffered,0.2000-1.5000 2.2000-4.2000,seekable,0.0000-4.2000,
+in a hole: seeking
+2,1,4.2,64,36,buffered,0.2000-1.5000 2.2000-4.2000,seekable,0.0000-4.2000, 1.7 true
+filled: b updatestart,b update,b updateend,seeked,canplay,canplaythrough
+2,4,4.2,64,36,buffered,0.2000-4.2000,seekable,0.0000-4.2000,
+shorter threw InvalidStateError: Failed to set the 'duration' property on 'MediaSource': Setting duration below highest presentation timestamp of any buffered coded frames is disallowed. Instead, first do asynchronous remove(newDuration, oldDuration) on all sourceBuffers, where newDuration < oldDuration.
+less threw TypeError: Failed to set the 'duration' property on 'MediaSource': The duration provided (-1) is less than the minimum bound (0).
+nan threw TypeError: Failed to set the 'duration' property on 'MediaSource': The duration is not a number.
+shorter 2
+cut: b updatestart,b update,b updateend,durationchange
+2 0.2000-2.0000 2,4,2,64,36,buffered,0.2000-2.0000,seekable,0.0000-2.0000,
+longer: durationchange
+2,4,9,64,36,buffered,0.2000-2.0000,seekable,0.0000-9.0000,
+false
+aborted: b updatestart,b abort,b updateend
+0.2000-2.0000
+0.2000-2.0000 5.2000-6.2000 5
+4 0.2000-2.0000 5.2000-7.2000
+4 0.2000-2.0000 5.2000-8.2000
+window threw TypeError: Failed to set the 'appendWindowEnd' property on 'SourceBuffer': The value provided (0) is less than or equal to the minimum bound (0).
+window start threw TypeError: Failed to set the 'appendWindowStart' property on 'SourceBuffer': The value provided (-1) is outside the range (0, Infinity].
+remove threw TypeError: Failed to execute 'remove' on 'SourceBuffer': The end value provided (3) must be greater than the start value provided (3).
+remove threw TypeError: Failed to execute 'remove' on 'SourceBuffer': The start provided (-1) is outside the range (0, 9).
+mode sequence
+change threw NotSupportedError: Failed to execute 'changeType' on 'SourceBuffer': Changing to the type provided ('video/nonsense') is not supported.
+change undefined
+0 2,4,9,64,36,buffered,none,seekable,0.0000-9.0000,
+gone threw InvalidStateError: Failed to execute 'appendBuffer' on 'SourceBuffer': This SourceBuffer has been removed from the parent media source.
+gone threw InvalidStateError: Failed to read the 'buffered' property from 'SourceBuffer': This SourceBuffer has been removed from the parent media source.
+gone threw InvalidStateError: Failed to set the 'timestampOffset' property on 'SourceBuffer': This SourceBuffer has been removed from the parent media source.
+gone threw NotFoundError: Failed to execute 'removeSourceBuffer' on 'MediaSource': The SourceBuffer provided is not contained in this MediaSource.
+gone threw InvalidStateError: Failed to execute 'abort' on 'SourceBuffer': This SourceBuffer has been removed from the parent media source.
+gone: b updatestart,b update,b updateend,b updatestart,b update,b updateend,b updatestart,b update,b updateend,active removesourcebuffer,list removesourcebuffer
+left: abort,active removesourcebuffer,list removesourcebuffer,source sourceclose,emptied,loadstart,error
+closed NaN 3,0,NaN,0,0,buffered,none,seekable,none,4 MEDIA_ELEMENT_ERROR: Empty src attribute
+both opens: loadstart,source sourceopen
+one: b0 updatestart,b0 update,b0 updateend
+2,0,NaN,0,0,buffered,none,seekable,none,
+two: b1 updatestart,b1 update,b1 updateend,durationchange,resize,loadedmetadata
+2,1,Infinity,64,36,buffered,none,seekable,none,
+pictures: b0 updatestart,b0 update,b0 updateend
+2,1,Infinity,64,36,buffered,none,seekable,none,
+tones: b1 updatestart,b1 update,b1 updateend,loadeddata,canplay,canplaythrough
+2,4,Infinity,64,36,buffered,0.2000-1.0217,seekable,0.0000-1.0217, 0.2000-1.2000 0.0000-1.0217
+2,4,Infinity,64,36,buffered,0.2000-4.0232,seekable,0.0000-4.0232, 0.0000-4.0232
+end: b0 updatestart,b0 update,b0 updateend,b1 updatestart,b1 update,b1 updateend,b0 updatestart,b0 update,b0 updateend,b1 updatestart,b1 update,b1 updateend,b0 updatestart,b0 update,b0 updateend,b1 updatestart,b1 update,b1 updateend,source sourceended,durationchange
+4.2 2,4,4.2,64,36,buffered,0.2000-4.2000,seekable,0.0000-4.2000, 0.2000-4.2000 0.0000-4.0232
+third threw InvalidStateError: Failed to execute 'addSourceBuffer' on 'MediaSource': The MediaSource's readyState is not 'open'.
+ended duration threw InvalidStateError: Failed to set the 'duration' property on 'MediaSource': The MediaSource's readyState is not 'open'.
+late: 
+2,4,4.2,64,36,buffered,0.2000-4.2000,seekable,0.0000-4.2000,
+sync opens: loadstart,source sourceopen
+beginning: b0 updatestart,b0 update,b0 updateend,b1 updatestart,b1 update,b1 updateend,durationchange,resize,loadedmetadata
+both there: b0 updatestart,b0 update,b0 updateend,b1 updatestart,b1 update,b1 updateend,loadeddata,canplay,canplaythrough
+2,4,Infinity,64,36,buffered,0.2000-1.0217,seekable,0.0000-1.0217,
+early opens: loadstart,source sourceopen
+no beginning: b0 updatestart,b0 error,b0 updateend,source sourceended,error,source sourceclose
+closed NaN false 3,0,NaN,0,0,buffered,none,seekable,none,4 PipelineStatus::CHUNK_DEMUXER_ERROR_APPEND_FAILED: RunSegmentParserLoop: stream parsing failed. append_window_start=0 append_window_end=inf
+nonsense opens: loadstart,source sourceopen
+nonsense: b0 updatestart,b0 update,b0 updateend,durationchange,resize,loadedmetadata,b0 updatestart,b0 update,b0 updateend,loadeddata,canplay,canplaythrough,b0 updatestart,b0 update,b0 updateend
+open false 1 2,4,Infinity,64,36,buffered,0.2000-1.2000,seekable,0.0000-1.2000,
+other opens: loadstart,source sourceopen
+other profile: b0 updatestart,b0 update,b0 updateend,durationchange,resize,loadedmetadata
+open 2,1,Infinity,64,36,buffered,none,seekable,none,
+wrong opens: loadstart,source sourceopen
+wrong kind: b0 updatestart,b0 error,b0 updateend,source sourceended,error,source sourceclose
+closed 3,0,NaN,0,0,buffered,none,seekable,none,4 PipelineStatus::CHUNK_DEMUXER_ERROR_APPEND_FAILED: Video stream codec h264 doesn't match SourceBuffer codecs.
+network opens: loadstart,source sourceopen
+network: source sourceended,error,source sourceclose
+closed 3,0,NaN,0,0,buffered,none,seekable,none,4 PipelineStatus::DEMUXER_ERROR_COULD_NOT_OPEN: MediaSource endOfStream before demuxer initialization completes (before HAVE_METADATA) is treated as an error. This may also occur as consequence of other MediaSource errors before HAVE_METADATA.
+decode opens: loadstart,source sourceopen
+decode: b0 updatestart,b0 update,b0 updateend,durationchange,resize,loadedmetadata,b0 updatestart,b0 update,b0 updateend,loadeddata,canplay,canplaythrough,source sourceended,error
+ended 1,4,Infinity,64,36,buffered,0.2000-1.2000,seekable,0.0000-1.2000,3 PipelineStatus::CHUNK_DEMUXER_ERROR_EOS_STATUS_DECODE_ERROR
+bytes opens: loadstart,source sourceopen
+0 none 0
+700 none 1
+2100 0.2000-1.2000 4
+2800 0.2000-2.2000 4
+3500 0.2000-3.2000 4
+4200 0.2000-3.7000 4
+4900 0.2000-4.2000 4
+2,4,Infinity,64,36,buffered,0.2000-4.2000,seekable,0.2000-4.2000,
+2,4,Infinity,64,36,buffered,0.2000-4.2000,seekable,0.2000-4.2000,
+2,4,Infinity,64,36,buffered,0.2000-4.2000,seekable,0.0000-4.2000,
+live: 
+start opens: loadstart,source sourceopen
+2.5 false
+0 false
+asked: b0 updatestart,b0 update,b0 updateend,durationchange,resize,loadedmetadata
+there: b0 updatestart,b0 update,b0 updateend
+0 2,1,Infinity,64,36,buffered,2.2000-3.2000,seekable,0.0000-3.2000,
+MediaSource 0 activeSourceBuffers,addSourceBuffer,clearLiveSeekableRange,constructor,duration,endOfStream,onsourceclose,onsourceended,onsourceopen,readyState,removeSourceBuffer,setLiveSeekableRange,sourceBuffers isTypeSupported,length,name,prototype
+SourceBuffer 0 abort,appendBuffer,appendWindowEnd,appendWindowStart,buffered,changeType,constructor,mode,onabort,onerror,onupdate,onupdateend,onupdatestart,remove,timestampOffset,updating length,name,prototype
+SourceBufferList 0 constructor,length,onaddsourcebuffer,onremovesourcebuffer length,name,prototype
+made threw TypeError: Failed to construct 'SourceBuffer': Illegal constructor

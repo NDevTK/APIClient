@@ -1,0 +1,16 @@
+# Decoders of sound, of our own: the bytes of a frame in, its samples out. It takes the functions of `math`, which are the
+# same on every system, and nothing else.
+[package]
+name = "sound"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+math.workspace = true
+
+[dev-dependencies]
+media.workspace = true

@@ -13,7 +13,7 @@ use crate::headers::{self, Guard, Headers, Method};
 use crate::member::{Built, NEW, does, steps, type_error};
 use crate::platform;
 use crate::referrer;
-use crate::request::{self, CACHES, CREDENTIALS, How, MODES, REDIRECTS, Request, Use};
+use crate::request::{self, CACHES, CREDENTIALS, How, MODES, REDIRECTS, Request, SPACES, Use};
 use crate::security_policy;
 use crate::service_workers::fetch_event;
 use crate::streams::body as stream;
@@ -46,6 +46,7 @@ enum Init {
     Referrer = 12,
     ReferrerPolicy = 13,
     Signal = 14,
+    Target = 15,
 }
 
 /// The request that an object stands for, if it is a Request.
@@ -147,6 +148,13 @@ fn wanted(call: &mut Call<'_, '_>, input: Value, init: Value) -> Result<Ref<Requ
     }
     if let Some(keepalive) = of(call.mem, Init::Keepalive) {
         call.mem.edit(r).keepalive = u16::from(keepalive == Value::TRUE);
+    }
+    if let Some(target) = of(call.mem, Init::Target) {
+        let said = text::whole(store, call.mem, target).to_string();
+        let said = if said == "private" { "local" } else { &said };
+        let place = SPACES.iter().position(|of| *of == said);
+        let place = place.expect("a word of the enumeration") as u8;
+        call.mem.edit(r).set_target(place);
     }
     if let Some(integrity) = of(call.mem, Init::Integrity) {
         call.mem.edit(r).integrity = integrity;
@@ -327,6 +335,10 @@ pub const REQUEST: &[Built] = &[
     does("keepalive", |call| {
         Ok(Value::boolean(call.mem.get(this(call)).keepalive != 0))
     }),
+    does("targetAddressSpace", |call| {
+        let target = call.mem.get(this(call)).target();
+        named(call, SPACES[usize::from(target)])
+    }),
     does("isReloadNavigation", |call| {
         let of = call.mem.get(this(call));
         Ok(Value::boolean(of.navigation() == 1))
@@ -356,7 +368,7 @@ pub const REQUEST: &[Built] = &[
         let (integrity, signal, keepalive) = (of.integrity, of.signal, of.keepalive);
         let written = of.written;
         let (referrer, policy, destination) = (of.referrer, of.policy, of.destination());
-        let navigation = of.navigation();
+        let (navigation, target) = (of.navigation(), of.target());
         let headers = Headers::copy(s.mem, of.headers);
         let r = Request::new(s.interpreter, s.mem, address, how);
         let new = s.mem.edit(r);
@@ -367,6 +379,7 @@ pub const REQUEST: &[Built] = &[
             new.set_destination(word);
         }
         new.set_navigation(navigation);
+        new.set_target(target);
         depends(s.interpreter, s.mem, r, signal);
         let r = platform::make(s.interpreter, s.mem, Home::Request, request::value(r));
         Next::Return(Value::object(r))

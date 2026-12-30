@@ -20,7 +20,7 @@ use crate::indexed_db::{self, keeping};
 use crate::links;
 use crate::load_timing;
 use crate::locks;
-use crate::member::{Played, Thread, web};
+use crate::member::{Thread, web};
 use crate::module;
 use crate::picture_document;
 use crate::player;
@@ -38,6 +38,7 @@ use crate::window;
 use crate::worker;
 use csp::sandbox::Flags;
 use encoding::Encoding;
+use media::{Facts, Pictures};
 use mime_sniff::MimeType;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{QName, Tree, attributes};
@@ -352,6 +353,9 @@ pub struct How {
     pub redirect: u8,
 }
 
+/// Local Network Access §2.1, behind the word that Chrome 159 has for none.
+pub const SPACES: [&str; 4] = ["unknown", "public", "local", "loopback"];
+
 /// §2.2.5 "mode", "credentials mode", "cache mode" and "redirect mode".
 pub const MODES: [&str; 5] = ["navigate", "same-origin", "no-cors", "cors", "websocket"];
 pub const CREDENTIALS: [&str; 3] = ["omit", "same-origin", "include"];
@@ -440,8 +444,17 @@ impl Request {
             mode,
             credentials,
             cache,
-            redirect: redirect & 0xf,
+            redirect: redirect & 0b11,
         }
+    }
+
+    /// Local Network Access §3.1.2 "target IP address space": a place of `SPACES`.
+    pub fn target(&self) -> u8 {
+        (self.how >> 26) as u8 & 0b11
+    }
+
+    pub fn set_target(&mut self, space: u8) {
+        self.how = self.how & !(0b11 << 26) | u32::from(space) << 26;
     }
 
     /// Of one that a service worker is asked: 1 for a navigation that loads the document again, 2 for one within the session history.
@@ -510,7 +523,10 @@ impl Request {
     }
 
     pub fn set_how(mem: &mut Mem, r: Ref<Request>, how: How) {
-        mem.edit(r).how = how.packed();
+        let of = mem.edit(r);
+        let target = of.target();
+        of.how = how.packed();
+        of.set_target(target);
     }
 }
 
@@ -693,6 +709,8 @@ pub enum Comes {
     Ends(Ends),
     /// Of the text of the page's own document. No request of the page waits for it.
     Markup(TextPiece<Name>),
+    /// Of what the page hears of other renderers, as who runs it counts that. No request of the page waits for it.
+    Told(u32),
     /// It is a network error since an address behind a redirect did not match these of [`Sent::guards`].
     Forbidden(Vec<u32>),
 }
@@ -703,7 +721,7 @@ impl Comes {
         match self {
             Comes::Socket(heard) => heard.is_last(),
             Comes::Ends(_) | Comes::Forbidden(_) | Comes::Markup(TextPiece::End(_)) => true,
-            Comes::Head(_) | Comes::Bytes(_) | Comes::Markup(_) => false,
+            Comes::Head(_) | Comes::Bytes(_) | Comes::Markup(_) | Comes::Told(_) => false,
         }
     }
 }
@@ -977,6 +995,25 @@ pub fn send(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, is_bl
     (of.requests, of.open) = (requests, of.open + waits);
 }
 
+/// A request that is not sent, for something of an element that comes to it by itself: it has a number and its answer.
+pub fn noted(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    (purpose, element): (Use, Ref<Node>),
+    address: Value,
+    answer: Value,
+) -> Ref<Request> {
+    let r = Request::new(interpreter, mem, address, How::of_element(None));
+    let site = window::site(interpreter, mem);
+    let requests = mem.get(site).requests.len() + 1;
+    let of = mem.edit(r);
+    (of.purpose, of.element, of.answer) = (purpose as u16, element, answer);
+    (of.id, of.out, of.is_here) = (requests, requests, 1);
+    let requests = std::mem::take(&mut mem.edit(site).requests).push(mem, value(r));
+    mem.edit(site).requests = requests;
+    r
+}
+
 /// Whether `at_once` gives the answer: the sheet of a link that is in its address is there for the script that made the link.
 fn is_at_once(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> bool {
     let of = mem.get(r);
@@ -1018,6 +1055,16 @@ fn is_heard(mem: &Mem, r: Ref<Request>) -> bool {
 /// Whether the browser answers it itself, or another one's answer is its own.
 pub fn is_here(mem: &Mem, r: Ref<Request>) -> bool {
     mem.get(r).is_here != 0
+}
+
+/// Whether the page may not read what it was answered with: it was asked for without CORS, and of another origin.
+pub fn is_foreign(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> bool {
+    let of = mem.get(r);
+    let mode = MODES[usize::from(of.how().mode)];
+    let address = text::whole(interpreter.store, mem, of.address);
+    let own = window::origin(interpreter, mem);
+    let own = text::whole(interpreter.store, mem, own).to_string();
+    mode != "cors" && !address::is_of_origin(&address.to_string(), &own)
 }
 
 /// Whether it was not sent, and its element still wants it.
@@ -1072,6 +1119,23 @@ fn here(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Option
         }
         Some(reply) => body::reply(interpreter, mem, &reply),
     })
+}
+
+/// The bytes of a request that the browser answers itself, which was sent just now.
+pub fn file_here(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Request>,
+) -> Option<Arc<[u8]>> {
+    if mem.get(r).is_here != 1 {
+        return None;
+    }
+    let address = text::whole(interpreter.store, mem, mem.get(r).address).to_string();
+    let reply = match address.starts_with("data:") {
+        true => of_data(&address),
+        false => blob::reply(interpreter, mem, &address),
+    };
+    reply.map(|reply| reply.body)
 }
 
 /// What is behind the first `#` of an address.
@@ -1423,7 +1487,7 @@ pub fn hears(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, comes: &
         Comes::Head(reply) => event_source::begins(interpreter, mem, r, reply),
         Comes::Bytes(bytes) => event_source::goes_on(interpreter, mem, r, bytes),
         Comes::Ends(how) => event_source::ends(interpreter, mem, r, *how),
-        Comes::Markup(_) => unreachable!("it is for no request of the page"),
+        Comes::Markup(_) | Comes::Told(_) => unreachable!("it is for no request of the page"),
         Comes::Forbidden(_) => unreachable!("told as what it ends with"),
     }
     if comes.is_last() {
@@ -1440,7 +1504,7 @@ fn reads(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, come
     let is_exchange = mem.get(r).purpose() == Use::Exchange;
     let body = mem.get(r).coming.some();
     match comes {
-        Comes::Socket(_) | Comes::Markup(_) | Comes::Forbidden(_) => {
+        Comes::Socket(_) | Comes::Markup(_) | Comes::Told(_) | Comes::Forbidden(_) => {
             unreachable!("not what comes of a reply")
         }
         Comes::Head(head) => {
@@ -1786,6 +1850,8 @@ pub struct Sent {
     pub is_prefetch: bool,
     /// Whether it goes on where the page ends.
     pub keepalive: bool,
+    /// One of `SPACES`.
+    pub target: &'static str,
     /// The number of the document that asks: see `frames::number`.
     pub document: u32,
     pub client: Client,
@@ -1866,6 +1932,7 @@ impl Sent {
             policy: "",
             is_prefetch: false,
             keepalive: false,
+            target: SPACES[0],
             document: 0,
             client: Client::Itself,
             frame: None,
@@ -1919,6 +1986,7 @@ impl Sent {
             redirect: REDIRECTS[usize::from(how.redirect)],
             integrity: text(of.integrity),
             keepalive: of.keepalive != 0,
+            target: SPACES[usize::from(of.target())],
             document: of.document,
             client: match worker::of_realm(mem, asker) {
                 Some(r) => worker::client(store, mem, r),
@@ -2031,18 +2099,34 @@ impl Parts {
     }
 }
 
-/// What a file of sound or video says of itself, as `answer` takes it: its width and height, and at `LENGTH` how many seconds it has. None
-/// for a file that is none.
-pub fn media(mem: &mut Mem, facts: Option<Played>) -> Value {
+/// What a file of sound or video says of itself, as `answer` takes it: its width and height, 0 without pictures, at `LENGTH` how many seconds it has,
+/// at `SOUND` whether it has any, and at `PICTURES` how those are coded, or null. None for a file that is none.
+pub fn media(mem: &mut Mem, facts: Option<Facts>) -> Value {
     let mut all = List::default();
-    if let Some(([width, height], length)) = facts {
-        let facts = [width.into(), height.into(), length].map(Value::number);
-        all = all.extend(mem, facts);
+    if let Some(of) = facts {
+        let [width, height] = of.size.unwrap_or_default().map(f64::from);
+        let facts = [width, height, of.duration].map(Value::number);
+        let pictures = of.pictures.map_or(Value::NULL, |of| Value::int(of as i32));
+        let others = [Value::boolean(of.has_sound), pictures];
+        all = all.extend(mem, facts.into_iter().chain(others));
     }
     Row::value(Row::of(mem, all))
 }
 
 pub const LENGTH: u32 = 2;
+pub const SOUND: u32 = 3;
+const PICTURES: u32 = 4;
+
+/// How the pictures of a file are coded, by what `media` made of it.
+pub fn pictures(mem: &Mem, facts: Ref<Row>) -> Option<Pictures> {
+    let said = mem
+        .get(facts)
+        .cells
+        .get(mem, PICTURES)
+        .and_then(Value::as_int);
+    let all = [Pictures::H264, Pictures::Vp8, Pictures::Vp9, Pictures::Av1];
+    all.into_iter().find(|of| said == Some(*of as i32))
+}
 
 /// An image that came.
 #[derive(Clone, Copy, PartialEq, Debug)]

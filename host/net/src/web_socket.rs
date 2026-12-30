@@ -2,6 +2,7 @@
 //! Chromium's network.mojom.WebSocket, WebSocketHandshakeClient and WebSocketClient divide it, with the data pipes'
 //! bytes in the messages and their room counted on both sides.
 
+use crate::address_space::Spaces;
 use crate::protocol::{Malformed, Reader, Writer};
 use crate::{Header, PrivacyMode};
 
@@ -44,6 +45,8 @@ pub struct Open {
     pub headers: Vec<Header>,
     pub protocols: Vec<String>,
     pub proxy: Option<String>,
+    /// See `ToProcess::Send`.
+    pub spaces: Spaces,
 }
 
 /// From the zone, of the WebSocket whose `Open` its id names.
@@ -139,6 +142,7 @@ impl ToSocket {
                     w.bytes(protocol.as_bytes());
                 }
                 w.optional_bytes(open.proxy.as_deref().map(str::as_bytes));
+                w.u8(open.spaces.bits());
             }
             Self::Frame {
                 kind,
@@ -176,6 +180,7 @@ impl ToSocket {
                             .map_err(|_| Malformed("a proxy is not UTF-8".to_owned()))
                     })
                     .transpose()?,
+                spaces: r.spaces()?,
             }),
             FRAME => {
                 let (kind, is_final, bytes) = read_frame(r)?;
@@ -328,6 +333,7 @@ mod tests {
             }],
             protocols: vec!["a".into(), "b".into()],
             proxy: None,
+            spaces: Spaces::from(crate::address_space::Space::Local),
         });
         let frame = || (MessageType::Text, true, b"x".to_vec());
         let (kind, is_final, bytes) = frame();

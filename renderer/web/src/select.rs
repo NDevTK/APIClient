@@ -20,11 +20,12 @@ use renderer_css::matching::{Elements, Matcher, Matching, UnknownTest};
 use renderer_css::memo::Memo;
 use renderer_css::parser;
 use renderer_css::pseudo::{Element as Pseudo, State};
-use renderer_css::selector::{ListId, Namespaces, Selectors, Test};
+use renderer_css::selector::{ListId, Namespaces, Selectors, Simple, Test};
 use renderer_css::selector_parser::{Reading, Relative, SelectorParser};
 use renderer_css::token::Source;
 use renderer_css::tokenizer::Tokens;
 use renderer_css::unit::Unit;
+use renderer_dom::keyed::{self, Asked};
 use renderer_dom::node::{self, Node};
 use renderer_dom::{Kind, QName, Tree, attributes, flag};
 use renderer_heap::{List, Mem, Ref, Value};
@@ -41,8 +42,8 @@ use std::sync::Arc;
 use std::task::Poll;
 
 pub const PARENT: &[Built] = &[
-    steps("querySelector", 2, |s| query(s, false)),
-    steps("querySelectorAll", 2, |s| query(s, true)),
+    steps("querySelector", 3, |s| query(s, false)),
+    steps("querySelectorAll", 3, |s| query(s, true)),
 ];
 
 pub const ELEMENT: &[Built] = &[
@@ -371,7 +372,23 @@ impl<'a> Asking<'a> {
         Ok(found)
     }
 
+    fn matching(&self) -> Matching<'_> {
+        Matching {
+            store: self.store,
+            mem: self.mem,
+            selectors: &self.query.selectors,
+            sheet: 0,
+            elements: &self.answers,
+            host: self.host,
+            scope: self.scope,
+            html: self.html,
+            quirks: self.quirks,
+        }
+    }
+
     fn matches(&mut self, r: Ref<Node>) -> bool {
+        self.charged += 1;
+        // `matching` would hold the memo as well.
         let of = Matching {
             store: self.store,
             mem: self.mem,
@@ -383,6 +400,9 @@ impl<'a> Asking<'a> {
             html: self.html,
             quirks: self.quirks,
         };
+        if !of.may(self.query.list, r) {
+            return false;
+        }
         let mut matcher = Matcher::list(of, self.query.list, r);
         loop {
             let mut work = Work::new(u32::MAX);
@@ -398,7 +418,17 @@ impl<'a> Asking<'a> {
 /// Elements looked at in one step.
 const PIECE: usize = 256;
 
-/// querySelector ( selectors ), and with `all` querySelectorAll ( selectors ): the node reached is in `OWN`, what was found in the next.
+/// The cells of `query`: the node that it reached or how many of a list it has done, what was found, and the elements that have the key.
+const REACHED: usize = OWN;
+const FOUND: usize = OWN + 1;
+const HAVE: usize = OWN + 2;
+
+/// Where `query` goes on: over all in the node, over the document for what has the key, and over these.
+const WALKS: i32 = 1;
+const GATHERS: i32 = 2;
+const LISTED: i32 = 3;
+
+/// querySelector ( selectors ), and with `all` querySelectorAll ( selectors ).
 fn query(s: &mut Step<'_, '_>, all: bool) -> Next {
     let this = s.object(B);
     let query = match asked(s, this) {
@@ -406,9 +436,17 @@ fn query(s: &mut Step<'_, '_>, all: bool) -> Next {
         Err(next) => return next,
     };
     if s.stage() == 0 {
-        let none = Row::value(Row::of(s.mem, List::default()));
-        s.set(OWN + 1, none);
-        return s.give(OWN, Value::object(this), 1);
+        for cell in [FOUND, HAVE] {
+            let none = Row::value(Row::of(s.mem, List::default()));
+            s.set(cell, none);
+        }
+        let key = query.as_ref().and_then(|query| key(s, query, this));
+        let asked = key.map(|(_, number)| keyed::ask(s.mem, this, number));
+        return match asked {
+            Some(Asked::Once) => s.give(REACHED, Value::object(this), GATHERS),
+            Some(Asked::Again(_)) => s.give(REACHED, Value::int(0), LISTED),
+            None | Some(Asked::Never) => s.give(REACHED, Value::object(this), WALKS),
+        };
     }
     let Some(query) = query else {
         return match all {
@@ -421,39 +459,112 @@ fn query(s: &mut Step<'_, '_>, all: bool) -> Next {
             false => Next::Return(Value::NULL),
         };
     };
-    let from = s.object(OWN);
-    let mut asking = Asking::new(s.interpreter.store, s.mem, &query, this);
-    let piece = asking.settled(|asking| {
-        let (mut at, mut found, mut done) = (from, Vec::new(), false);
-        for _ in 0..PIECE {
-            let Some((next, _)) = node::after(asking.mem, this, at) else {
-                done = true;
-                break;
-            };
-            at = next;
-            if asking.mem.get(at).is_a(Kind::Element) && asking.matches(at) {
-                found.push(Value::object(at));
-                if !all {
-                    break;
-                }
-            }
-        }
-        (at, found, done)
+    if s.stage() == GATHERS {
+        return gather(s, &query, this);
+    }
+    let listed = (s.stage() == LISTED).then(|| {
+        let (_, number) = key(s, &query, this).expect("it was asked by one");
+        let nodes = keyed::kept(s.mem, this, number);
+        nodes.expect("the tree stays as it is while a query runs")
     });
+    let reached = s.at(REACHED);
+    let mut asking = Asking::new(s.interpreter.store, s.mem, &query, this);
+    let piece = asking.settled(|asking| match listed {
+        Some(nodes) => {
+            let from = reached.as_int().expect("how many are done") as u32;
+            let to = nodes.len().min(from + PIECE as u32);
+            let own = (from..to).filter_map(|at| nodes.get(asking.mem, at));
+            let mut found = own.map(Ref::of_number).filter(|r| asking.matches(*r));
+            let found = found.by_ref().take(if all { PIECE } else { 1 }).collect();
+            (Value::int(to as i32), found, to == nodes.len())
+        }
+        None => {
+            let from = reached.as_object().expect("a node");
+            let (at, found, done) = walk(asking, (this, from), !all, Asking::matches);
+            (Value::object(at), found, done)
+        }
+    });
+    let looked = if listed.is_some() { 1 } else { PIECE as u64 };
     let charged = asking.charged;
-    let (at, found, done) = match piece {
+    let (at, found, done): (Value, Vec<Ref<Node>>, bool) = match piece {
         Ok(piece) => piece,
         Err(next) => return next,
     };
-    s.work.charge(PIECE as u64 + charged);
+    s.work.charge(looked + charged);
     if !all && (done || !found.is_empty()) {
-        return Next::Return(found.first().copied().unwrap_or(Value::NULL));
+        let first = found.first().map(|r| Value::object(*r));
+        return Next::Return(first.unwrap_or(Value::NULL));
     }
-    let list = std::mem::take(&mut s.mem.edit(s.row(OWN + 1)).cells).extend(s.mem, found);
+    let list = more(s, FOUND, found);
     if done {
         return Next::Return(collection::of_nodes(s.interpreter, s.mem, this, list));
     }
+    put(s, FOUND, list);
+    let stage = s.stage();
+    s.give(REACHED, at, stage)
+}
+
+/// By what the elements of a document can be found that its query may find, and the number of that.
+fn key(s: &Step<'_, '_>, query: &Query, this: Ref<Node>) -> Option<(Simple, u64)> {
+    if !s.mem.get(this).is_a(Kind::Document) {
+        return None;
+    }
+    let asking = Asking::new(s.interpreter.store, s.mem, query, this);
+    let of = asking.matching();
+    of.key(query.list).map(|key| (key, of.number_of(key)))
+}
+
+/// The next piece of the walk over all in a node, behind the one reached: where it came to, the elements that are asked for, of which the first
+/// may be enough, and whether that was all.
+fn walk<'a>(
+    asking: &mut Asking<'a>,
+    (root, from): (Ref<Node>, Ref<Node>),
+    is_one: bool,
+    is_it: impl Fn(&mut Asking<'a>, Ref<Node>) -> bool,
+) -> (Ref<Node>, Vec<Ref<Node>>, bool) {
+    let (mut at, mut found) = (from, Vec::new());
+    for _ in 0..PIECE {
+        let Some((next, _)) = node::after(asking.mem, root, at) else {
+            return (at, found, true);
+        };
+        at = next;
+        if asking.mem.get(at).is_a(Kind::Element) && is_it(asking, at) {
+            found.push(at);
+            if is_one {
+                break;
+            }
+        }
+    }
+    (at, found, false)
+}
+
+/// Adds nodes to the list in a cell of `query`, which is put back by `put`.
+fn more(s: &mut Step<'_, '_>, cell: usize, found: Vec<Ref<Node>>) -> List {
+    let list = std::mem::take(&mut s.mem.edit(s.row(cell)).cells);
+    list.extend(s.mem, found.into_iter().map(Value::object))
+}
+
+fn put(s: &mut Step<'_, '_>, cell: usize, list: List) {
     let list = Row::value(Row::of(s.mem, list));
-    s.set(OWN + 1, list);
-    s.give(OWN, Value::object(at), 1)
+    s.set(cell, list);
+}
+
+/// The next piece of the elements of a document that have the key of a query, which are kept behind the last.
+fn gather(s: &mut Step<'_, '_>, query: &Query, this: Ref<Node>) -> Next {
+    let (key, number) = key(s, query, this).expect("it was asked by one");
+    let from = s.object(REACHED);
+    let mut asking = Asking::new(s.interpreter.store, s.mem, query, this);
+    let (at, have, done) = walk(&mut asking, (this, from), false, |asking, r| {
+        asking.matching().has_key(r, key)
+    });
+    s.work.charge(PIECE as u64);
+    let list = more(s, HAVE, have);
+    if !done {
+        put(s, HAVE, list);
+        return s.give(REACHED, Value::object(at), GATHERS);
+    }
+    let nodes = list.iter(s.mem).filter_map(Value::as_object);
+    let nodes: Vec<u64> = nodes.map(Ref::number).collect();
+    keyed::keep(s.mem, this, number, nodes);
+    s.give(REACHED, Value::int(0), LISTED)
 }

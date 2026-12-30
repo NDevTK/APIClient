@@ -18,7 +18,6 @@ use apiclient_view::surface::{
     RequestOf, RequestPart, SentHere, SourceInput, UrlAuthority,
 };
 use apiclient_view::unknown::{How, Read, Span, Stands, Unknown, Why};
-use apiclient_zone::egress_policy::method_is_safe;
 use apiclient_zone::{groups, json_fields, operation, sent_body};
 use crypto::digest::EvpMd;
 use csp::sandbox::Flags;
@@ -53,9 +52,10 @@ fn identity(kind: Kind, fields: &[&[u8]]) -> Identity {
     Identity { kind, digest }
 }
 
-pub fn gap(what: &str) -> Construct {
+pub fn gap(what: &str, of: &str) -> Construct {
     Construct {
         message: what.to_owned(),
+        of: of.to_owned(),
     }
 }
 
@@ -77,9 +77,13 @@ fn step(of: &Step) -> attack::Step {
             address,
             name,
             referrer,
+            is_opener,
         } => attack::Step::Open {
             address: address.to_string(),
-            place: attack::Place::Window(name.as_ref().map(|name| name.to_string())),
+            place: match name {
+                None if *is_opener => attack::Place::Opened,
+                name => attack::Place::Window(name.as_ref().map(|name| name.to_string())),
+            },
             from: referrer.as_ref().map(|from| from.to_string()),
         },
         Step::Serve {
@@ -163,6 +167,7 @@ fn through(page: &str, steps: &[Step]) -> Vec<(String, String)> {
                 address,
                 name,
                 referrer,
+                ..
             } => {
                 let (query, hash) = cut(address);
                 if query != own_query {
@@ -678,7 +683,7 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>, told
         address.spans = without_values(address.spans);
     }
     // One that is not known may be any.
-    let is_safe = method.unknown.is_none() && method_is_safe(&method.spelled());
+    let is_safe = method.unknown.is_none() && request_headers::method_is_safe(&method.spelled());
     let body = record
         .body
         .as_ref()
@@ -1044,6 +1049,7 @@ mod tests {
             address: Str::new(address).unwrap(),
             name: name.map(|name| Str::new(name).unwrap()),
             referrer: None,
+            is_opener: false,
         };
         let page = "https://a.test/x?lang=en";
         let of = |steps: &[Step]| -> Vec<String> {
@@ -1257,6 +1263,7 @@ mod tests {
                 address: Str::new(address).unwrap(),
                 name: None,
                 referrer: None,
+                is_opener: false,
             }])
             .unwrap(),
             request: None,

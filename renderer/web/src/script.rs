@@ -256,6 +256,9 @@ pub fn prepare(
         Use::Blocks
     };
     let Some(src) = src else {
+        if by_parser {
+            store.put_inline(&text::whole(store, mem, source).to_string());
+        }
         if is_module {
             let how = how_of_module(interpreter, mem, r);
             let request = stands_for(interpreter, mem, (purpose, by_parser), r, Value::HOLE, how);

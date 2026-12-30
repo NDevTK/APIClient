@@ -4,6 +4,7 @@
 use crate::animation;
 use crate::convert::{self, Now};
 use crate::editing::text_finder;
+use crate::media_types::{DECODED, Family};
 use crate::remote;
 use crate::request::ImageFile;
 use crate::security_policy;
@@ -16,9 +17,10 @@ use crate::{
     intersection, iterable, module, named, picker, platform, popover, reflect, rendering, resize,
     script, search_params, service_workers, sheets, svg, tasks, toggling, url_record, window,
 };
+use media::Facts;
 use raster::image::Pixels;
 use renderer_base::Text;
-use renderer_base::hash::Seeded;
+use renderer_base::hash::{Numbered, Seeded};
 use renderer_css::easing::Curve;
 use renderer_dom::custom::Agent;
 use renderer_dom::node::{constructor_home, prototype_home};
@@ -37,7 +39,8 @@ use renderer_js::store::{CONFIGURABLE, ENUMERABLE, HIDDEN, Name, PLAIN, Store};
 pub use renderer_layout::lines::Faces;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
+use std::task::Poll;
 
 /// The algorithm of a member, given `this` and its arguments converted.
 #[derive(Clone, Copy)]
@@ -317,6 +320,8 @@ pub struct Web {
     pub lock_settles: Machine,
     /// Those of `fonts`.
     pub font_ended: Machine,
+    /// The number of each font among the contents of the store, made once: see `fonts::number`.
+    pub(crate) fonts: Mutex<Numbered<Name, [u32; 2]>>,
     pub fonts_loaded: Machine,
     /// Those of `indexed_db`.
     pub to_key: Machine,
@@ -332,6 +337,8 @@ pub struct Web {
     pub force_close: Machine,
     /// `player::run`.
     pub player: Machine,
+    /// `media_source::buffer::run`.
+    pub media_source: Machine,
     /// `image::updates`.
     pub image_updates: Machine,
     /// `svg_files::drawn`.
@@ -476,6 +483,7 @@ pub struct Web {
     pub serialize: Machine,
     pub rejects: u32,
     pub animates: u32,
+    pub observable_array: crate::observable_array::Traps,
     /// `history::traverse` and `history::tells`, and those of `navigation`.
     pub traverse: Machine,
     pub entered: Machine,
@@ -509,6 +517,8 @@ pub struct Thread {
     pub notes: bool,
     /// Whether a person has the page before them, who answers its dialogs.
     pub has_person: bool,
+    /// The codecs that who runs the page decodes.
+    pub decodes: &'static [Family],
     /// A frame of a document is over, and nobody has its picture yet.
     pub has_frame: bool,
     /// The boxes of each document by whose sizes no ResizeObserver has anything new to hear.
@@ -590,13 +600,24 @@ pub trait Images {
         None
     }
     /// What a file of sound or video says of itself.
-    fn played(&self, _file: &[u8]) -> Option<Played> {
+    fn played(&self, _file: &[u8]) -> Option<Facts> {
+        None
+    }
+    /// What a film shows, for whoever asks for it first, or that it comes yet, and is asked for where it was not; or none where nobody here makes it. A film
+    /// without a picture at that time has none.
+    fn film(&self, _of: FilmPicture) -> Option<Poll<Option<Pixels>>> {
         None
     }
 }
 
-/// The width and the height of its pictures and its length in seconds.
-pub type Played = ([u32; 2], f64);
+/// What a film shows at a time, in microseconds, in a size.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct FilmPicture {
+    /// Its number, as `visit::Happened::Film` has it.
+    pub film: u32,
+    pub at: u64,
+    pub size: [i32; 2],
+}
 
 /// One that has sizes only.
 impl<F: Fn(Vec<u8>, Option<&str>) -> Option<ImageFile>> Images for F {
@@ -1295,6 +1316,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let animates = function(crate::smil::heard);
     let reads_named = function(named::read_named);
     let writes_named = function(named::write_named);
+    let observable_array = crate::observable_array::traps(&mut tables);
     let parse_address = machine(&mut tables, "parse_address", 5, url_record::parse);
     let encode = machine(&mut tables, "encode", 0, url_record::encode);
     let divide = machine(&mut tables, "divide", 4, search_params::divide);
@@ -1477,6 +1499,12 @@ pub fn tables(is_asked: bool) -> Tables {
         crate::indexed_db::open::force_close,
     );
     let player = machine(&mut tables, "player", 2, crate::player::run);
+    let media_source = machine(
+        &mut tables,
+        "mediaSource",
+        1,
+        crate::media_source::buffer::run,
+    );
     let fill = machine(&mut tables, "fill", 4, crate::own_page::fill);
     let nears = machine(&mut tables, "nears", 2, crate::own_page::nears);
     let image_updates = machine(&mut tables, "image_updates", 0, crate::image::updates);
@@ -1750,6 +1778,7 @@ pub fn tables(is_asked: bool) -> Tables {
         range_insert,
         clone_node,
         player,
+        media_source,
         image_updates,
         drawn,
         fill,
@@ -1777,6 +1806,7 @@ pub fn tables(is_asked: bool) -> Tables {
         lock_released,
         lock_settles,
         font_ended,
+        fonts: Mutex::default(),
         fonts_loaded,
         to_key,
         operate,
@@ -1893,6 +1923,7 @@ pub fn tables(is_asked: bool) -> Tables {
         serialize,
         rejects,
         animates,
+        observable_array,
         traverse,
         entered,
         goes,
@@ -1911,6 +1942,7 @@ pub fn tables(is_asked: bool) -> Tables {
     tables.thread = |store| {
         Box::new(Thread {
             prints_errors: false,
+            decodes: DECODED,
             threw: Vec::new(),
             missed: Vec::new(),
             listens: Vec::new(),

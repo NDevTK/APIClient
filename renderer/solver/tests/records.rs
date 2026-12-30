@@ -453,6 +453,42 @@ fn a_record_has_what_the_visit_held() {
     assert_eq!(all, [first, last]);
 }
 
+/// The page asks who opened it, and a path goes on with the attacker's site, which is no value of the page's.
+#[test]
+fn the_attacker_s_site_is_no_example() {
+    let script = "const from = document.referrer; if (from) fetch('seen', { method: 'POST', headers: { h: 'by ' + from },
+        body: JSON.stringify({ referrer: new URL(from).href.slice(0) }) });";
+    let visit = [("location.href", ADDRESS), ("document.referrer", "")];
+    let (records, _) = records_of(script, "{}", &visit);
+    assert!(!records.is_empty());
+    for of in &records {
+        let has_it = |run: &Run| {
+            run.text
+                .as_ref()
+                .is_some_and(|text| text.contains("attacker"))
+        };
+        assert!(!of.record.runs().into_iter().any(has_it), "{of:?}");
+        assert!(!of.holes.is_empty(), "{of:?}");
+    }
+}
+
+/// A script that shows the site's pages itself asks for them in a form of its own, and an API may have the address of a page.
+#[test]
+fn what_a_link_leads_to_is_a_page() {
+    let script = "document.documentElement.innerHTML = '<a href=/about?a#b>About</a><a href=users>Users</a>';
+        const asks = (to, accept, method = 'GET') => fetch(to, { method, headers: accept ? { accept } : {} });
+        asks('/about?_rsc=1', 'text/x-component'); asks('/other', 'text/x-component'); asks('/p/users', 'application/json');
+        asks('/p/users?a=1'); asks('/about', 'text/html', 'DELETE');";
+    let (records, _) = records(script, "{}");
+    let pages: Vec<String> = records
+        .iter()
+        .filter(|of| of.is_page)
+        .map(|of| spelled(&of.sources, &of.address))
+        .collect();
+    assert_eq!(records.len(), 5, "{records:?}");
+    assert_eq!(pages, ["https://a.test/about?_rsc=1"]);
+}
+
 /// What the page's window goes to is a page. What a form asks for is a request, as what a script fetches, though it be at the same address.
 #[test]
 fn where_the_page_goes_is_told_from_what_it_asks_for() {

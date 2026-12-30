@@ -34,7 +34,7 @@ impl BoxStyle {
             columns: self.columns.clone(),
             padding: self.padding.clone(),
             overflow: self.overflow,
-            bar: self.bar,
+            bars: self.bars.clone(),
             holds: self.holds,
             skips: self.skips,
             justify_items: self.justify_items,

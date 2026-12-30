@@ -2,17 +2,25 @@
 //! path. Nothing is decoded and nothing is heard: what a file says of itself is read outside of the renderer, whose answer is the size
 //! and the length.
 //!
-//! Chrome 159 has the whole of a small file at once, so an element goes from no data to all of it in one step here.
+//! Chrome 159 has the whole of a small file at once, so an element goes from no data to all of it in one step here. Of a MediaSource it has what the
+//! page appended, and stands still at the end of that ([`goes_on`]).
 //!
-//! Residual. Not covered: `srcObject` and MediaSource, text tracks, the pictures of a video, and a file at a `blob:` address, which is one
+//! Residual. Not covered: the sound of a file whose pictures nobody decodes, which Chrome plays alone; here such a file fails. The next diff builds:
+//! the codec of each track in what a file says of itself. Absence shows as: `error` where Chrome has a video of no size that plays.
+//!
+//! Residual. Not covered: `srcObject`, text tracks, the pictures of a video, and a file at a `blob:` address, which is one
 //! that fails; and a server that gives no ranges, whose file Chrome cannot seek in. The next diff builds: the text tracks. Absence shows
 //! as: a player that asks for `textTracks` ends there.
+
+use std::sync::Arc;
 
 use crate::address::{self, Resolved};
 use crate::exception;
 use crate::frames;
 use crate::given::Given;
 use crate::image;
+use crate::media_source;
+use crate::media_types::can_play;
 use crate::member::{Built, FACTORY, attribute, does, thread, web};
 use crate::platform;
 use crate::rendering;
@@ -20,7 +28,10 @@ use crate::request::{self, How, Request, Use};
 use crate::script::{attribute_of, trimmed};
 use crate::tasks;
 use crate::tree::is_connected;
+use crate::visit::{self, Happened};
 use crate::window;
+use media::Facts;
+use media::track::Codec;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{QName, Tree, attributes};
 use renderer_heap::{Cells, List, Mem, Ref, Value, record};
@@ -28,8 +39,9 @@ use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, D, Machine, Next, OWN, Step};
-use renderer_js::object::{ObjectValue, Row, tag};
-use renderer_js::store::Name;
+use renderer_js::object::{Object, ObjectValue, Row, tag};
+use renderer_js::property;
+use renderer_js::store::{Name, Store};
 use renderer_js::text;
 
 record! {
@@ -45,11 +57,15 @@ record! {
         turn: u32,
         /// The number of the last time that its clock was set, for the same.
         beat: u32,
-                gap: u32,
+        /// The number of the film that its pictures are, which is that of the request in `content`, or 0: see `films`.
+        film: u32,
         /// The request for its file.
         content: Ref<Request>,
         /// The source element whose turn it is, or none where `src` says the address.
         source: Ref<Node>,
+        /// The MediaSource that its address stands for, and how far that reaches from the position: without an end for a file.
+        stream: Ref<Object>,
+        limit: f64,
         /// "currentSrc", a text.
         address: Value,
         /// A MediaError, or null.
@@ -67,6 +83,14 @@ record! {
         promises: List<Value>,
         /// The ranges that were played, a number for the start and one for the end of each.
         played: List<Value>,
+        /// What was told of its clock last: where that has the film at the time 0, how fast it goes, and where it stops.
+        first: f64,
+        pace: f64,
+        stops: f64,
+        /// How loud it was said to be, and 2 more where it is higher as it is faster.
+        told: f64,
+        /// The time in microseconds whose picture a canvas waits for, or less than 0.
+        asked: f64,
     }
 }
 
@@ -87,7 +111,18 @@ mod flag {
     pub const SHOWN: u32 = 128;
     /// `preservesPitch` is false.
     pub const SHIFTS: u32 = 256;
+    /// "Show poster flag".
+    pub const POSTER: u32 = 512;
+    /// It played or had another place since it loaded.
+    pub const MOVED: u32 = 2048;
+    /// Its film broke, by which it stands still until it loads again.
+    pub const BROKEN: u32 = 1024;
 }
+
+/// The `code` of a MediaError for a file that ends in something else than pictures or sound.
+const DECODE: i32 = 3;
+/// The `code` of a MediaError for a file that is none, or whose codecs nobody has.
+const NOT_SUPPORTED: i32 = 4;
 
 const EMPTY: u16 = 0;
 const IDLE: u16 = 1;
@@ -96,7 +131,12 @@ const NO_SOURCE: u16 = 3;
 
 const NOTHING: u32 = 0;
 const METADATA: u32 = 1;
+const CURRENT: u32 = 2;
 const ENOUGH: u32 = 4;
+
+/// How many milliseconds after it begins to go on, or has another place, one with a sound does so, by which time its first sample can be heard. Chrome 159 waits for the device
+/// too: `currentTime` stands for 75 to 100 of them there, at the beginning of each turn of a `loop` as well.
+const LEAD: f64 = 80.0;
 
 /// Milliseconds between two events `timeupdate`.
 const BEAT: f64 = 250.0;
@@ -120,7 +160,8 @@ impl Player {
 
     /// §4.8.11.8 "potentially playing".
     fn moves(&self) -> bool {
-        self.has(flag::PLAYS) && self.ready > METADATA + 1 && !self.has(flag::SEEKS)
+        let is_held = self.has(flag::SEEKS) || self.has(flag::BROKEN);
+        self.has(flag::PLAYS) && self.ready > CURRENT && !is_held
     }
 
     /// "Official playback position", at this time.
@@ -129,12 +170,12 @@ impl Player {
             true => (now - self.since).max(0.0) / 1000.0 * self.rate,
             false => 0.0,
         };
-        let end = if self.duration.is_nan() {
-            f64::INFINITY
-        } else {
-            self.duration
-        };
-        (self.position + gone).min(end)
+        (self.position + gone).min(self.end())
+    }
+
+    /// Where it comes to a stand by itself.
+    fn end(&self) -> f64 {
+        self.duration.min(self.limit)
     }
 
     /// "Ended playback", but for `loop`.
@@ -143,10 +184,66 @@ impl Player {
     }
 }
 
+/// What a video does with its film, for who shows the page.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Does {
+    /// It is new, and its file is what this request was answered with.
+    File(u32),
+    /// It is new, and its pictures are in what follows.
+    Opens,
+    /// This is all of its file.
+    Whole(Arc<[u8]>),
+    /// By what the samples of the pieces that name this are decoded: of the pictures, or of the sound, which have pieces of their own.
+    Head {
+        head: u32,
+        codec: Codec,
+    },
+    /// Samples of either that a page appended, with their bytes.
+    Piece {
+        is_sound: bool,
+        piece: u32,
+        head: u32,
+        shots: Vec<Shot>,
+        bytes: Vec<u8>,
+    },
+    /// Which of either it has from now on, in the order in which they are decoded: of a piece, from one up to another.
+    Line {
+        is_sound: bool,
+        stretches: Vec<[u32; 3]>,
+    },
+    /// At this time, in milliseconds since the page began, it is at this place, and goes on so fast up to another. Places are in seconds.
+    Goes {
+        /// From 0 to 1, and whether it is as much higher as it is faster.
+        loud: f64,
+        is_shifted: bool,
+        since: f64,
+        at: f64,
+        rate: f64,
+        end: f64,
+    },
+    Ends,
+}
+
+/// A picture of a film, or some of its sound: when it is shown and for how long, in microseconds, how many bytes it has and whether it needs no other.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Shot {
+    pub shown: i64,
+    pub duration: i64,
+    pub length: u32,
+    pub is_sync: bool,
+}
+
+/// A picture of which a decoder makes none, and whether its bytes are not all there.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Break {
+    pub shot: Shot,
+    pub is_cut: bool,
+}
+
 /// What a task of a player does, the number in its second operand.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(i32)]
-enum Does {
+enum Then {
     /// "Resource selection algorithm", from where it awaits a stable state.
     Selects = 0,
     /// Fires the event whose name is in the fourth operand.
@@ -160,13 +257,13 @@ enum Does {
     /// The clock says so.
     Beats,
 }
-const DOES: [Does; 6] = [
-    Does::Selects,
-    Does::Fires,
-    Does::Settles,
-    Does::Begins,
-    Does::Seeks,
-    Does::Beats,
+const DOES: [Then; 6] = [
+    Then::Selects,
+    Then::Fires,
+    Then::Settles,
+    Then::Begins,
+    Then::Seeks,
+    Then::Beats,
 ];
 
 /// Whether the element plays media.
@@ -190,10 +287,10 @@ fn player(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Ref
         return kept;
     }
     let (new, of) = mem.make::<Player>(0);
-    of.flags = flag::AUTOPLAYS;
+    of.flags = flag::AUTOPLAYS | flag::POSTER;
     (of.address, of.error) = (Value::name(Name::EMPTY.0), Value::NULL);
-    of.duration = f64::NAN;
-    (of.rate, of.default_rate, of.volume) = (1.0, 1.0, 1.0);
+    (of.duration, of.limit) = (f64::NAN, f64::INFINITY);
+    (of.rate, of.default_rate, of.volume, of.asked) = (1.0, 1.0, 1.0, -1.0);
     let key = thread(interpreter).player;
     platform::keep(
         interpreter,
@@ -219,7 +316,7 @@ fn queue(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     r: Ref<Node>,
-    does: Does,
+    does: Then,
     with: Value,
     delay: f64,
 ) {
@@ -237,7 +334,7 @@ fn queue(
 
 fn fire(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, kind: &str) {
     let kind = Value::name(interpreter.store.name(kind).0);
-    queue(interpreter, mem, r, Does::Fires, kind, 0.0);
+    queue(interpreter, mem, r, Then::Fires, kind, 0.0);
 }
 
 /// "Take pending play promises", to settle them in a task: refused with an error of the name and the text, if there is one, and else behind
@@ -258,7 +355,7 @@ fn settle(
     let all: Vec<Value> = std::iter::once(first).chain(promises.iter(mem)).collect();
     let all = List::default().extend(mem, all);
     let all = Row::value(Row::of(mem, all));
-    queue(interpreter, mem, r, Does::Settles, all, 0.0);
+    queue(interpreter, mem, r, Then::Settles, all, 0.0);
 }
 
 /// Whether the document's load event waits for the element.
@@ -342,15 +439,23 @@ fn load(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     if let Some(old) = std::mem::take(&mut mem.edit(of).content).some() {
         request::cancel(interpreter, mem, old);
     }
+    if let Some(old) = std::mem::take(&mut mem.edit(of).stream).some() {
+        media_source::detaches(interpreter, mem, old);
+    }
+    let film = std::mem::take(&mut mem.edit(of).film);
+    if film != 0 {
+        visit::happened(interpreter, mem, || Happened::Film(film, Does::Ends));
+        Changes::note(mem, r);
+    }
     if network != EMPTY {
         fire(interpreter, mem, r, "emptied");
         let of = mem.edit(of);
         of.ready = NOTHING;
         of.set(
-            flag::PLAYS | flag::SEEKS | flag::LOADED | flag::WAITS,
+            flag::PLAYS | flag::SEEKS | flag::LOADED | flag::WAITS | flag::BROKEN | flag::MOVED,
             false,
         );
-        of.duration = f64::NAN;
+        (of.duration, of.limit) = (f64::NAN, f64::INFINITY);
         of.played = List::default();
         if std::mem::take(&mut of.position) != 0.0 {
             fire(interpreter, mem, r, "timeupdate");
@@ -360,7 +465,7 @@ fn load(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     let is_other = of.rate != of.default_rate;
     of.rate = of.default_rate;
     of.error = Value::NULL;
-    of.set(flag::AUTOPLAYS, true);
+    of.set(flag::AUTOPLAYS | flag::POSTER, true);
     if is_other {
         fire(interpreter, mem, r, "ratechange");
     }
@@ -373,7 +478,7 @@ fn select(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     let of = mem.edit(of);
     (of.network, of.source) = (NO_SOURCE, Ref::NONE);
     delays(interpreter, mem, r, true);
-    queue(interpreter, mem, r, Does::Selects, Value::HOLE, 0.0);
+    queue(interpreter, mem, r, Then::Selects, Value::HOLE, 0.0);
 }
 
 /// The first source element from there on among the children of a media element.
@@ -413,6 +518,26 @@ fn selects(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     }
 }
 
+/// The address that a source element names, and whether by that and its type it may play.
+fn candidate(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    source: Ref<Node>,
+) -> (Option<Value>, bool) {
+    let src = attribute_of(interpreter, mem, source, "src");
+    let src = src.filter(|src| !trimmed(interpreter.store, mem, *src).is_empty());
+    let to = src.map(|src| address::resolve(interpreter, mem, mem.get(source).owner(), src));
+    let Some(Resolved::Is(to)) = to else {
+        return (None, false);
+    };
+    let kind = attribute_of(interpreter, mem, source, "type");
+    let kind = kind.map(|kind| trimmed(interpreter.store, mem, kind));
+    let decodes = thread(interpreter).decodes;
+    let plays = |kind: String| !can_play(&kind, decodes).is_empty();
+    let may_play = kind.is_none_or(|kind| kind.is_empty() || plays(kind));
+    (Some(to), may_play)
+}
+
 /// The source elements from this one on have their turn, until one names a file that may play.
 fn tries(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, first: Ref<Node>) {
     let of = player(interpreter, mem, r);
@@ -420,14 +545,9 @@ fn tries(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, first: 
     let mut next = Some(first);
     while let Some(source) = next {
         mem.edit(of).source = source;
-        let src = attribute_of(interpreter, mem, source, "src");
-        let src = src.filter(|src| !trimmed(interpreter.store, mem, *src).is_empty());
-        let to = src.map(|src| address::resolve(interpreter, mem, mem.get(r).owner(), src));
-        if let Some(Resolved::Is(to)) = to {
+        if let (Some(to), may_play) = candidate(interpreter, mem, source) {
             mem.edit(of).address = to;
-            let kind = attribute_of(interpreter, mem, source, "type");
-            let kind = kind.map(|kind| trimmed(interpreter.store, mem, kind));
-            if kind.is_none_or(|kind| kind.is_empty() || !can_play(&kind).is_empty()) {
+            if may_play {
                 return fetches(interpreter, mem, r, to);
             }
         }
@@ -452,6 +572,15 @@ fn holds_back(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> bool {
 
 /// §4.8.11.5 "resource fetch algorithm".
 fn fetches(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, to: Value) {
+    let address = text::whole(interpreter.store, mem, to).to_string();
+    if let Some(stream) = media_source::at(interpreter, mem, &address)
+        && media_source::attaches(interpreter, mem, stream, r)
+    {
+        let of = player(interpreter, mem, r);
+        let of = mem.edit(of);
+        (of.address, of.stream) = (to, stream);
+        return;
+    }
     let crossorigin = attribute_of(interpreter, mem, r, "crossorigin");
     let crossorigin = crossorigin.map(|v| trimmed(interpreter.store, mem, v));
     let how = How::of_element(crossorigin.as_deref());
@@ -469,6 +598,7 @@ fn fetches(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, to: V
         return delays(interpreter, mem, r, false);
     }
     request::ask(interpreter, mem, new);
+    gives(interpreter, mem, r, new);
 }
 
 /// What `preload` held back is asked for.
@@ -479,20 +609,32 @@ fn sends(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     of.set(flag::WAITS, false);
     let content = of.content;
     request::ask(interpreter, mem, content);
+    gives(interpreter, mem, r, content);
+}
+
+/// It has an error of this code from now on, and hears of it.
+fn errs(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, (code, why): (i32, &str)) {
+    let why = text::of_str(mem, why);
+    let state = List::default().extend(mem, [Value::int(code), why]);
+    let state = Row::value(Row::of(mem, state));
+    let error = Value::object(platform::make(interpreter, mem, Home::MediaError, state));
+    let of = player(interpreter, mem, r);
+    mem.edit(of).error = error;
+    fire(interpreter, mem, r, "error");
 }
 
 /// "Dedicated media source failure steps".
 fn fails(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, why: &str) {
-    let why = text::of_str(mem, why);
-    let state = List::default().extend(mem, [Value::int(4), why]);
-    let state = Row::value(Row::of(mem, state));
-    let error = Value::object(platform::make(interpreter, mem, Home::MediaError, state));
+    errs(interpreter, mem, r, (NOT_SUPPORTED, why));
     let of = player(interpreter, mem, r);
-    let of = mem.edit(of);
-    (of.error, of.network) = (error, NO_SOURCE);
-    fire(interpreter, mem, r, "error");
+    mem.edit(of).network = NO_SOURCE;
     let why = "Failed to load because no supported source was found.";
     settle(interpreter, mem, r, Some(("NotSupportedError", why)));
+    if mem.get(of).has(flag::PLAYS) {
+        // As in Chrome 159.
+        mem.edit(of).set(flag::PLAYS, false);
+        fire(interpreter, mem, r, "pause");
+    }
     delays(interpreter, mem, r, false);
 }
 
@@ -505,7 +647,18 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, asked: Ref<Req
         return;
     }
     let facts = answer.as_handle::<{ tag::STATE }, Row>();
-    let is_file = facts.is_some_and(|facts| !mem.get(facts).cells.is_empty());
+    let said = |i| facts.and_then(|facts| mem.get(facts).cells.get(mem, i));
+    let (width, sound) = (said(0), said(request::SOUND));
+    // Of a video whose pictures nobody decodes the sound alone would play, behind a picture that never comes.
+    let decodes = thread(interpreter).decodes;
+    let is_seen = is_video(mem, r) && width != Some(Value::int(0));
+    let is_file = match is_seen {
+        true => {
+            let pictures = facts.and_then(|facts| request::pictures(mem, facts));
+            pictures.is_some_and(|of| decodes.contains(&of.into()))
+        }
+        false => sound == Some(Value::TRUE),
+    };
     let is_here = request::is_here(mem, asked);
     if facts.is_some() {
         mem.edit(of).network = IDLE;
@@ -515,11 +668,14 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, asked: Ref<Req
         }
     }
     if is_file {
-        return queue(interpreter, mem, r, Does::Begins, Value::HOLE, 0.0);
+        return queue(interpreter, mem, r, Then::Begins, Value::HOLE, 0.0);
     }
     let source = mem.get(of).source;
     if source.is_none() {
         let why = match facts {
+            Some(_) if width.is_some() => {
+                "PipelineStatus::DEMUXER_ERROR_NO_SUPPORTED_STREAMS: FFmpegDemuxer: no supported streams"
+            }
             Some(_) => {
                 "PipelineStatus::DEMUXER_ERROR_COULD_NOT_OPEN: FFmpegDemuxer: open context failed"
             }
@@ -532,13 +688,368 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, asked: Ref<Req
         Value::name(interpreter.store.name("error").0),
     ];
     tasks::queue(interpreter, mem, web(interpreter.store).fire, task);
-    match source_from(mem, mem.get(source).next()) {
+    // Those that are left are tried where one of them may play: Chrome's `HavePotentialSourceChild`.
+    let next = source_from(mem, mem.get(source).next());
+    let left = std::iter::successors(next, |of| source_from(mem, mem.get(*of).next()));
+    let left: Vec<_> = left.collect();
+    let may_play = left.iter().any(|of| candidate(interpreter, mem, *of).1);
+    match next.filter(|_| may_play) {
         Some(next) => tries(interpreter, mem, r, next),
         None => {
             mem.edit(of).network = NO_SOURCE;
             delays(interpreter, mem, r, false);
         }
     }
+}
+
+/// "Once enough of the media data has been fetched to determine the duration of the media resource and its dimensions": `content` has them.
+fn is_measured(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, duration: f64) {
+    let of = player(interpreter, mem, r);
+    let new = mem.edit(of);
+    (new.duration, new.ready) = (duration, METADATA);
+    let content = new.content;
+    fire(interpreter, mem, r, "durationchange");
+    if is_video(mem, r) {
+        let facts = Row::at(mem.get(content).answer);
+        if mem.get(facts).cells.get(mem, 0) != Some(Value::int(0)) {
+            image::shows(interpreter, mem, r, content);
+        }
+        fire(interpreter, mem, r, "resize");
+    }
+    films(interpreter, mem, r, content);
+    fire(interpreter, mem, r, "loadedmetadata");
+}
+
+/// It has a new film, which does this first.
+fn opens(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    of: Ref<Player>,
+    (film, does): (u32, Does),
+) {
+    let new = mem.edit(of);
+    (new.film, new.pace, new.stops) = (film, f64::NAN, f64::NAN);
+    visit::happened(interpreter, mem, || Happened::Film(film, does));
+}
+
+/// Who shows the page has not the file of a video that is in its address, or that the page made.
+fn gives(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, content: Ref<Request>) {
+    if !thread(interpreter).notes {
+        return;
+    }
+    if let Some(file) = request::file_here(interpreter, mem, content) {
+        let (of, film) = (player(interpreter, mem, r), mem.get(content).id);
+        opens(interpreter, mem, of, (film, Does::Opens));
+        visit::happened(interpreter, mem, || Happened::Film(film, Does::Whole(file)));
+    }
+}
+
+/// Its pictures and its sound are a film from now on, where who shows the page has the file.
+fn films(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, content: Ref<Request>) {
+    let (film, request) = (mem.get(content).id, mem.get(content).number);
+    let of = player(interpreter, mem, r);
+    if request != 0 {
+        opens(interpreter, mem, of, (film, Does::File(request)));
+    }
+    tells(interpreter, mem, of);
+}
+
+/// The film of this number is broken. As in Chrome 159 the element hears of that at once, as far ahead of its position as the decoder is; it has what it had, plays by
+/// its own word and stays where it is, and a seek has no end.
+///
+/// Residual. Not covered: the paths of the solver, in whose renderer no film is decoded. The next diff builds: the visit's word to them, as they have its replies.
+/// Absence shows as: a request that a page makes as a video breaks, and that is no record.
+///
+/// Residual. Not covered: a seek ends, and a file is loaded, before a picture of there is made, so an error of just that comes after `seeked` and not in its place.
+/// The next diff builds: the picture at a place as an answer of the film process that the path waits for, which a canvas needs too. Absence shows as: `seeked` before
+/// `error` of a video whose bytes are broken there.
+pub fn film_breaks(interpreter: &mut Interpreter<'_>, mem: &mut Mem, film: u32, at: Break) {
+    let Some(content) = request::by_number(interpreter, mem, film).some() else {
+        return;
+    };
+    let (r, realm) = (mem.get(content).element, mem.get(content).realm);
+    let home = interpreter.realm;
+    interpreter.enter_realm(mem, realm);
+    let of = r.some().map(|r| player(interpreter, mem, r));
+    if let Some(of) = of.filter(|of| mem.get(*of).film == film) {
+        stands(interpreter, mem, of);
+        let Shot {
+            shown,
+            duration,
+            length,
+            is_sync,
+        } = at.shot;
+        let what = match at.is_cut {
+            true => "video decode error!".to_owned(),
+            false => format!(
+                "Failed to send video packet for decoding: {{timestamp={shown} duration={duration} size={length} is_key_frame={} encrypted=0}}",
+                u8::from(is_sync)
+            ),
+        };
+        let what = format!("PipelineStatus::PIPELINE_ERROR_DECODE: {what}");
+        errs(interpreter, mem, r, (DECODE, &what));
+        let new = mem.edit(of);
+        new.network = IDLE;
+        new.set(flag::BROKEN, true);
+        if new.has(flag::PLAYS) {
+            new.set(flag::PLAYS, false);
+            fire(interpreter, mem, r, "pause");
+        }
+    }
+    interpreter.enter_realm(mem, home);
+}
+
+/// What came to the pictures of its MediaSource, in its order.
+pub fn appended(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, all: Vec<Does>) {
+    if all.is_empty() || r.is_none() {
+        return;
+    }
+    let of = player(interpreter, mem, r);
+    if mem.get(of).film == 0 {
+        // Its number is that of a request that nobody is asked for.
+        let (address, answer) = (mem.get(of).address, request::media(mem, None));
+        let content = request::noted(interpreter, mem, (Use::Media, r), address, answer);
+        mem.edit(of).content = content;
+        let film = mem.get(content).id;
+        opens(interpreter, mem, of, (film, Does::Opens));
+    }
+    let film = mem.get(of).film;
+    for does in all {
+        visit::happened(interpreter, mem, || Happened::Film(film, does));
+    }
+}
+
+/// Says where the film is and how it goes on, where that is not what was said last.
+fn tells(interpreter: &mut Interpreter<'_>, mem: &mut Mem, of: Ref<Player>) {
+    let now = tasks::now(interpreter, mem);
+    let was = mem.get(of);
+    if was.film == 0 {
+        return;
+    }
+    let (at, end) = (was.position(now), was.end());
+    let rate = if was.moves() { was.rate } else { 0.0 };
+    // It may start in a while.
+    let waits = if rate == 0.0 {
+        0.0
+    } else {
+        (was.since - now).max(0.0)
+    };
+    let first = at - (now + waits) / 1000.0 * rate;
+    let loud = if was.has(flag::MUTED) {
+        0.0
+    } else {
+        was.volume
+    };
+    let is_shifted = was.has(flag::SHIFTS);
+    let told = loud + if is_shifted { 2.0 } else { 0.0 };
+    let is_same = (rate, end, told) == (was.pace, was.stops, was.told);
+    if is_same && (first - was.first).abs() < 1e-3 {
+        return;
+    }
+    let film = was.film;
+    let new = mem.edit(of);
+    (new.first, new.pace, new.stops, new.told) = (first, rate, end, told);
+    let does = Does::Goes {
+        loud,
+        is_shifted,
+        since: tasks::time(interpreter, mem) - interpreter.start + waits,
+        at,
+        rate,
+        end,
+    };
+    visit::happened(interpreter, mem, || Happened::Film(film, does));
+}
+
+/// Its poster is seen no more.
+fn unveils(mem: &mut Mem, r: Ref<Node>, of: Ref<Player>) {
+    if mem.get(of).has(flag::POSTER) {
+        mem.edit(of).set(flag::POSTER, false);
+        Changes::note(mem, r);
+    }
+}
+
+/// The film that a video shows, or none, and whether its poster stands before it. `key`: `Thread::player`.
+pub fn film(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Option<(u32, bool)> {
+    let kept = property::kept(store, mem, r, key)?;
+    let kept: Ref<Player> = kept.as_handle::<{ tag::STATE }, _>()?;
+    let of = mem.get(kept);
+    (of.film != 0).then(|| (of.film, of.has(flag::POSTER)))
+}
+
+/// What a video shows, for a canvas.
+pub enum Shows {
+    Film {
+        film: u32,
+        /// In microseconds.
+        at: u64,
+        size: [i32; 2],
+    },
+    /// It has no picture yet, or none at all.
+    Nothing,
+}
+
+/// Chrome 159 reads no more of a file than what it says of itself where `preload` asks for no more, a server gives ranges, and nobody saw, played or moved the
+/// video. `loadeddata` comes all the same, and a canvas gets nothing.
+///
+/// Residual. Not covered: a server that gives no ranges, of whose files Chrome has the first picture. The next diff builds: whether the answer of a media
+/// element was of a server with ranges, among what its file says. Absence shows as: a canvas that has a picture in Chrome alone.
+pub fn shows(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Shows {
+    let now = tasks::now(interpreter, mem);
+    let of = player(interpreter, mem, r);
+    let (preload, poster) = ["preload", "poster"]
+        .map(|of| attribute_of(interpreter, mem, r, of))
+        .into();
+    let is_auto = preload.is_some_and(|v| {
+        let v = trimmed(interpreter.store, mem, v);
+        v.is_empty() || v.eq_ignore_ascii_case("auto")
+    });
+    let is_seen = is_connected(mem, r) && poster.is_none();
+    let was = mem.get(of);
+    let is_read = is_auto || is_seen || was.has(flag::MOVED) || !was.stream.is_none();
+    let (own, has_one) = (was.film, was.ready >= CURRENT && is_read);
+    // Where the path waits for one, it is that.
+    let at = match mem.get(of).asked {
+        asked if asked >= 0.0 => asked,
+        _ => (mem.get(of).position(now) * 1e6).round(),
+    };
+    let size = sides(mem, of);
+    match has_one && own != 0 && !size.contains(&0) {
+        true => Shows::Film {
+            film: own,
+            at: at as u64,
+            size,
+        },
+        false => Shows::Nothing,
+    }
+}
+
+/// The path waits for what the video shows at this time, or no more.
+pub fn waits(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, at: Option<u64>) {
+    let of = player(interpreter, mem, r);
+    mem.edit(of).asked = at.map_or(-1.0, |at| at as f64);
+}
+
+/// Whether what it shows may not be read back: it was asked for without CORS, and of another origin.
+pub fn is_foreign(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> bool {
+    let of = player(interpreter, mem, r);
+    let content = mem.get(of).content;
+    !content.is_none() && request::is_foreign(interpreter, mem, content)
+}
+
+/// All SourceBuffers of its MediaSource have begun, by which it knows how long that is and how large its pictures are.
+pub fn knows(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Node>,
+    size: Option<[u32; 2]>,
+    duration: f64,
+) {
+    let of = player(interpreter, mem, r);
+    if mem.get(of).ready != NOTHING {
+        return;
+    }
+    let stream = mem.get(of).stream;
+    let has_sound = !stream.is_none() && media_source::has_sound(mem, stream);
+    // Its size is asked of it as that of a file is.
+    let facts = Facts {
+        duration,
+        size,
+        pictures: None,
+        has_sound,
+    };
+    let (address, answer) = (mem.get(of).address, request::media(mem, Some(facts)));
+    // Pictures that came already have one.
+    let content = match mem.get(of).film {
+        0 => request::noted(interpreter, mem, (Use::Media, r), address, answer),
+        _ => mem.get(of).content,
+    };
+    mem.edit(content).answer = answer;
+    let new = mem.edit(of);
+    (new.content, new.limit) = (content, 0.0);
+    let (start, stream) = (std::mem::take(&mut new.start), new.stream);
+    is_measured(interpreter, mem, r, duration);
+    if start > 0.0 && media_source::seekable(mem, stream).is_some() {
+        seek(interpreter, mem, r, start);
+    }
+    Changes::note(mem, r);
+    goes_on(interpreter, mem, r);
+}
+
+/// What there is of its MediaSource is other than before.
+pub fn goes_on(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
+    if r.is_none() {
+        return;
+    }
+    let of = player(interpreter, mem, r);
+    let now = tasks::now(interpreter, mem);
+    let was = mem.get(of);
+    if was.stream.is_none() || was.ready == NOTHING {
+        return;
+    }
+    let (position, ready, beat) = (was.position(now), was.ready, was.beat);
+    let reaches = media_source::reaches(mem, was.stream, position);
+    if was.has(flag::SEEKS) {
+        if reaches.is_some() {
+            let beat = Value::number(beat.into());
+            queue(interpreter, mem, r, Then::Seeks, beat, 0.0);
+        }
+        return;
+    }
+    stands(interpreter, mem, of);
+    mem.edit(of).limit = reaches.unwrap_or(position);
+    if ready > CURRENT {
+        return beats(interpreter, mem, r);
+    }
+    if reaches.is_some() {
+        mem.edit(of).ready = ENOUGH;
+        can_go_on(interpreter, mem, r);
+        delays(interpreter, mem, r, false);
+    }
+}
+
+/// Its MediaSource lasts so long from now on.
+pub fn lasts(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, duration: f64) {
+    let of = player(interpreter, mem, r);
+    stands(interpreter, mem, of);
+    let new = mem.edit(of);
+    new.duration = duration;
+    let (is_behind, is_known) = (new.position > duration, new.ready != NOTHING);
+    fire(interpreter, mem, r, "durationchange");
+    if is_behind && is_known {
+        seek(interpreter, mem, r, duration);
+    } else {
+        beats(interpreter, mem, r);
+    }
+}
+
+/// Its MediaSource ends with an error of this code.
+pub fn breaks(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, why: (i32, &str)) {
+    let of = player(interpreter, mem, r);
+    if mem.get(of).ready != NOTHING {
+        mem.edit(of).network = IDLE;
+        return errs(interpreter, mem, r, why);
+    }
+    fails(interpreter, mem, r, why.1);
+    let stream = std::mem::take(&mut mem.edit(of).stream);
+    media_source::detaches(interpreter, mem, stream);
+}
+
+/// Whether it has its metadata.
+pub fn is_known(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> bool {
+    let of = player(interpreter, mem, r);
+    mem.get(of).ready != NOTHING
+}
+
+pub fn is_broken(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> bool {
+    let of = player(interpreter, mem, r);
+    mem.get(of).error != Value::NULL
+}
+
+/// Where it plays, in seconds.
+pub fn position(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> f64 {
+    let now = tasks::now(interpreter, mem);
+    let of = player(interpreter, mem, r);
+    mem.get(of).position(now)
 }
 
 /// All of the file is there: its size and length are known, and it can play through.
@@ -548,16 +1059,10 @@ fn begins(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     let facts = *mem.get(Row::at(mem.get(content).answer)).cells;
     let duration = facts.get(mem, request::LENGTH).and_then(Value::as_number);
     let start = std::mem::take(&mut mem.edit(of).start);
+    is_measured(interpreter, mem, r, duration.expect("how long a file is"));
     let now = tasks::now(interpreter, mem);
     let of = mem.edit(of);
-    of.duration = duration.expect("how long a file is");
     (of.ready, of.since) = (ENOUGH, now);
-    fire(interpreter, mem, r, "durationchange");
-    if is_video(mem, r) {
-        image::shows(interpreter, mem, r, content);
-        fire(interpreter, mem, r, "resize");
-    }
-    fire(interpreter, mem, r, "loadedmetadata");
     if request::is_here(mem, content) {
         // Chrome 159 says so of what the page itself has only once it was read.
         fire(interpreter, mem, r, "progress");
@@ -582,7 +1087,7 @@ fn can_go_on(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     fire(interpreter, mem, r, "canplay");
     if mem.get(of).has(flag::PLAYS) {
         settle(interpreter, mem, r, None);
-        beats(interpreter, mem, r);
+        starts(interpreter, mem, r);
     }
     fire(interpreter, mem, r, "canplaythrough");
     if !was_loaded {
@@ -632,6 +1137,16 @@ fn may_play(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> b
     is_still || window::is_touched(interpreter, mem)
 }
 
+/// It is to be heard, or no more, and what is said of that is another. As in Chrome 159 one that plays without the person's doing stops where it becomes loud.
+fn sounds(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
+    let of = player(interpreter, mem, r);
+    fire(interpreter, mem, r, "volumechange");
+    if mem.get(of).has(flag::PLAYS) && !may_play(interpreter, mem, r) {
+        pauses(interpreter, mem, r, BY_PAUSE);
+    }
+    tells(interpreter, mem, of);
+}
+
 /// "Internal play steps".
 fn plays(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     let of = player(interpreter, mem, r);
@@ -645,7 +1160,8 @@ fn plays(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     if mem.get(of).is_at_end(now) && mem.get(of).rate >= 0.0 {
         seek(interpreter, mem, r, 0.0);
     }
-    let is_ready = mem.get(of).ready > METADATA + 1;
+    let is_ready = mem.get(of).ready > CURRENT;
+    unveils(mem, r, of);
     if !mem.get(of).has(flag::PLAYS) {
         let is_in = is_connected(mem, r);
         let new = mem.edit(of);
@@ -656,7 +1172,7 @@ fn plays(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
         match is_ready {
             true => {
                 settle(interpreter, mem, r, None);
-                beats(interpreter, mem, r);
+                starts(interpreter, mem, r);
             }
             false => fire(interpreter, mem, r, "waiting"),
         }
@@ -664,6 +1180,7 @@ fn plays(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
         settle(interpreter, mem, r, None);
     }
     mem.edit(of).set(flag::AUTOPLAYS, false);
+    tells(interpreter, mem, of);
 }
 
 /// "Internal pause steps". `why`: what refuses the promises.
@@ -676,6 +1193,7 @@ fn pauses(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, why: &
         fire(interpreter, mem, r, "timeupdate");
         fire(interpreter, mem, r, "pause");
         settle(interpreter, mem, r, Some(("AbortError", why)));
+        tells(interpreter, mem, of);
     }
 }
 
@@ -684,8 +1202,10 @@ fn stands(interpreter: &Interpreter<'_>, mem: &mut Mem, of: Ref<Player>) {
     let now = tasks::now(interpreter, mem);
     let was = mem.get(of);
     let (from, to, moves) = (was.position, was.position(now), was.moves());
+    let since = was.since;
     let new = mem.edit(of);
-    (new.position, new.since) = (to, now);
+    // One that is to start yet still is.
+    (new.position, new.since) = (to, if moves { since.max(now) } else { now });
     new.beat += 1;
     if moves {
         let played = *mem.get(of).played;
@@ -713,17 +1233,31 @@ fn joined(all: impl Iterator<Item = f64>, mut from: f64, mut to: f64) -> Vec<f64
     before
 }
 
+/// It goes on from where it stood, once its sound can.
+fn starts(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
+    let now = tasks::now(interpreter, mem);
+    let of = player(interpreter, mem, r);
+    let content = mem.get(of).content;
+    let facts = *mem.get(Row::at(mem.get(content).answer)).cells;
+    let has_sound = facts.get(mem, request::SOUND) == Some(Value::TRUE);
+    mem.edit(of).since = now + if has_sound { LEAD } else { 0.0 };
+    mem.edit(of).set(flag::MOVED, true);
+    beats(interpreter, mem, r);
+}
+
 /// The next time that the clock is looked at.
 fn beats(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     let of = player(interpreter, mem, r);
     stands(interpreter, mem, of);
+    tells(interpreter, mem, of);
     let now = mem.get(of);
     if !now.moves() || now.rate == 0.0 {
         return;
     }
-    let left = ((now.duration - now.position) / now.rate * 1000.0).max(0.0);
+    let waits = (now.since - tasks::now(interpreter, mem)).max(0.0);
+    let left = waits + ((now.end() - now.position) / now.rate * 1000.0).max(0.0);
     let beat = Value::number(now.beat.into());
-    queue(interpreter, mem, r, Does::Beats, beat, left.min(BEAT));
+    queue(interpreter, mem, r, Then::Beats, beat, left.min(BEAT));
 }
 
 fn beat(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
@@ -735,10 +1269,18 @@ fn beat(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     mem.edit(of).set(flag::SHOWN, is_in);
     let now = tasks::now(interpreter, mem);
     // The clock's own steps may be finer than its times.
-    let is_end = mem.get(of).position(now) + 1e-6 >= mem.get(of).duration;
-    if !is_end {
+    let was = mem.get(of);
+    let position = was.position(now) + 1e-6;
+    let (is_before, is_there) = (position < was.duration, position < was.limit);
+    if is_before {
         fire(interpreter, mem, r, "timeupdate");
-        return beats(interpreter, mem, r);
+        if is_there {
+            return beats(interpreter, mem, r);
+        }
+        // What the page appended so far was played.
+        stands(interpreter, mem, of);
+        mem.edit(of).ready = CURRENT;
+        return fire(interpreter, mem, r, "waiting");
     }
     stands(interpreter, mem, of);
     if has(interpreter, mem, r, "loop") {
@@ -755,10 +1297,16 @@ fn beat(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
 /// §4.8.11.9 Seeking.
 fn seek(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, to: f64) {
     let of = player(interpreter, mem, r);
+    let stream = mem.get(of).stream;
+    if !stream.is_none() && media_source::seekable(mem, stream).is_none() {
+        return;
+    }
     stands(interpreter, mem, of);
+    unveils(mem, r, of);
     let new = mem.edit(of);
     new.position = to.clamp(0.0, new.duration.max(0.0));
-    new.ready = METADATA;
+    // What is there from its new place on is looked at once the seek ends.
+    (new.ready, new.limit) = (METADATA, f64::INFINITY);
     new.set(flag::SEEKS, true);
     let beat = Value::number(new.beat.into());
     let plays = new.has(flag::PLAYS);
@@ -766,21 +1314,34 @@ fn seek(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, to: f64)
     if plays {
         fire(interpreter, mem, r, "waiting");
     }
-    queue(interpreter, mem, r, Does::Seeks, beat, 0.0);
+    queue(interpreter, mem, r, Then::Seeks, beat, 0.0);
+    tells(interpreter, mem, of);
 }
 
 fn sought(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     let of = player(interpreter, mem, r);
     let now = tasks::now(interpreter, mem);
+    let was = mem.get(of);
+    if !was.has(flag::SEEKS) || was.has(flag::BROKEN) {
+        return;
+    }
+    if !was.stream.is_none() {
+        // It waits for a piece that has the place.
+        let Some(limit) = media_source::reaches(mem, was.stream, was.position) else {
+            return;
+        };
+        mem.edit(of).limit = limit;
+    }
     let new = mem.edit(of);
     (new.ready, new.since) = (ENOUGH, now);
     new.set(flag::SEEKS, false);
+    new.set(flag::MOVED, true);
     fire(interpreter, mem, r, "timeupdate");
     fire(interpreter, mem, r, "seeked");
     can_go_on(interpreter, mem, r);
 }
 
-/// The machine of `Does`: the element in `A`, what in `B`, the number of its load in `C`, and what goes with that in `D`.
+/// The machine of `Then`: the element in `A`, what in `B`, the number of its load in `C`, and what goes with that in `D`.
 pub fn run(s: &mut Step<'_, '_>) -> Next {
     /// Which of the promises is settled.
     const AT: usize = OWN;
@@ -791,11 +1352,11 @@ pub fn run(s: &mut Step<'_, '_>) -> Next {
     let is_last = s.number(C) as u32 == s.mem.get(of).turn;
     let is_beat = s.at(D) == Value::number(s.mem.get(of).beat.into());
     match does {
-        Does::Fires if is_last => {
+        Then::Fires if is_last => {
             let given = [s.at(A), s.at(D)];
             return s.run_last(web(s.interpreter.store).fire, given);
         }
-        Does::Settles => {
+        Then::Settles => {
             let all = *s.mem.get(s.row(D)).cells;
             let error = all.get(s.mem, 0).expect("an error or none");
             if s.stage() == 0 {
@@ -819,52 +1380,14 @@ pub fn run(s: &mut Step<'_, '_>) -> Next {
             return s.run(Machine::Settle, given, GOT, 1);
         }
         _ if !is_last => {}
-        Does::Selects => selects(s.interpreter, s.mem, r),
-        Does::Begins => begins(s.interpreter, s.mem, r),
-        Does::Seeks if is_beat => sought(s.interpreter, s.mem, r),
-        Does::Beats if is_beat => beat(s.interpreter, s.mem, r),
+        Then::Selects => selects(s.interpreter, s.mem, r),
+        Then::Begins => begins(s.interpreter, s.mem, r),
+        Then::Seeks if is_beat => sought(s.interpreter, s.mem, r),
+        Then::Beats if is_beat => beat(s.interpreter, s.mem, r),
         _ => {}
     }
+    tells(s.interpreter, s.mem, of);
     Next::Return(Value::UNDEFINED)
-}
-
-/// §4.8.11.3 MIME types, "canPlayType": what Chrome 159 says for a type and its codecs, on Linux.
-pub fn can_play(kind: &str) -> &'static str {
-    let mut parts = kind.split(';');
-    let essence = parts.next().unwrap_or("").trim().to_ascii_lowercase();
-    let codecs = parts.find_map(|part| {
-        let (name, value) = part.split_once('=')?;
-        name.trim().eq_ignore_ascii_case("codecs").then_some(value)
-    });
-    let codecs = codecs.unwrap_or("").trim().trim_matches('"').to_owned();
-    let mp4 = [
-        "avc1", "avc3", "av01", "vp09", "mp4a", "flac", "fLaC", "opus", "Opus", "mp3",
-    ];
-    let known: &[&str] = match &essence[..] {
-        "video/mp4" | "video/x-m4v" | "audio/mp4" | "audio/x-m4a" | "video/3gpp" => &mp4,
-        "video/webm" | "video/x-matroska" => {
-            &["vp8", "vp9", "vp08", "vp09", "av01", "vorbis", "opus"]
-        }
-        "audio/webm" => &["vorbis", "opus"],
-        "video/ogg" | "audio/ogg" | "application/ogg" => &["vorbis", "opus", "flac"],
-        "audio/wav" | "audio/x-wav" => &["1"],
-        "audio/mpeg" | "audio/mp3" => &["mp3"],
-        "audio/aac" | "audio/flac" => &[],
-        "application/vnd.apple.mpegurl" | "application/x-mpegurl" | "audio/mpegurl" => &mp4,
-        _ => return "",
-    };
-    // These say by themselves what is in them.
-    let is_whole = ["audio/mpeg", "audio/mp3", "audio/aac", "audio/flac"].contains(&&essence[..]);
-    let mut codecs = codecs
-        .split(',')
-        .map(str::trim)
-        .filter(|of| !of.is_empty())
-        .peekable();
-    if codecs.peek().is_none() {
-        return if is_whole { "probably" } else { "maybe" };
-    }
-    let is_known = |codec: &str| known.contains(&codec.split('.').next().unwrap_or(codec));
-    if codecs.all(is_known) { "probably" } else { "" }
 }
 
 /// A TimeRanges of these.
@@ -884,10 +1407,23 @@ fn this(call: &mut Call<'_, '_>) -> Ref<Player> {
     player(call.interpreter, call.mem, r)
 }
 
-/// All of the file, once it is there.
-fn whole(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+/// A TimeRanges of these, in seconds.
+pub fn ranges_of(call: &mut Call<'_, '_>, all: &[[f64; 2]]) -> Value {
+    let all = all.iter().flatten().map(|at| Value::number(*at));
+    ranges(call, all.collect())
+}
+
+/// All of the file, once it is there, or for a MediaSource what `of_stream` says.
+fn whole(
+    call: &mut Call<'_, '_>,
+    of_stream: impl FnOnce(&Mem, Ref<Object>) -> Vec<[f64; 2]>,
+) -> Result<Value, Stop> {
     let of = this(call);
     let of = call.mem.get(of);
+    if !of.stream.is_none() {
+        let all = of_stream(call.mem, of.stream);
+        return Ok(ranges_of(call, &all));
+    }
     let all = match of.ready {
         NOTHING => Vec::new(),
         _ => vec![Value::number(0.0), Value::number(of.duration)],
@@ -966,8 +1502,13 @@ pub const MEMBERS: &[Built] = &[
         let is_end = call.mem.get(of).is_at_end(now) && !has(call.interpreter, call.mem, r, "loop");
         Ok(Value::boolean(is_end))
     }),
-    does("buffered", whole),
-    does("seekable", whole),
+    does("buffered", |call| whole(call, media_source::buffered)),
+    does("seekable", |call| {
+        whole(call, |mem, of| {
+            let all = media_source::seekable(mem, of);
+            all.into_iter().collect()
+        })
+    }),
     does("played", |call| {
         let of = this(call);
         if call.mem.get(of).moves() {
@@ -1005,6 +1546,7 @@ pub const MEMBERS: &[Built] = &[
         |call| {
             let (of, shifts) = (this(call), call.given(0) == Value::FALSE);
             call.mem.edit(of).set(flag::SHIFTS, shifts);
+            tells(call.interpreter, call.mem, of);
             Ok(Value::UNDEFINED)
         },
     ),
@@ -1019,7 +1561,7 @@ pub const MEMBERS: &[Built] = &[
                 return Err(exception::throw(call, "IndexSizeError", &why));
             }
             if std::mem::replace(&mut call.mem.edit(of).volume, volume) != volume {
-                fire(call.interpreter, call.mem, r, "volumechange");
+                sounds(call.interpreter, call.mem, r);
             }
             Ok(Value::UNDEFINED)
         },
@@ -1032,7 +1574,7 @@ pub const MEMBERS: &[Built] = &[
             let is_muted = call.given(0) == Value::TRUE;
             if call.mem.get(of).has(flag::MUTED) != is_muted {
                 call.mem.edit(of).set(flag::MUTED, is_muted);
-                fire(call.interpreter, call.mem, r, "volumechange");
+                sounds(call.interpreter, call.mem, r);
                 autoplays(call.interpreter, call.mem, r);
             }
             Ok(Value::UNDEFINED)
@@ -1040,7 +1582,8 @@ pub const MEMBERS: &[Built] = &[
     ),
     does("canPlayType", |call| {
         let kind = text::whole(call.store(), call.mem, call.given(0)).to_string();
-        Ok(Value::name(call.store().name(can_play(&kind)).0))
+        let says = can_play(&kind, thread(call.interpreter).decodes);
+        Ok(Value::name(call.store().name(says).0))
     }),
     does("load", |call| {
         let r = call.this_node();
@@ -1052,7 +1595,9 @@ pub const MEMBERS: &[Built] = &[
         if !may_play(call.interpreter, call.mem, r) {
             return Err(refuse(call, "NotAllowedError", NOT_ALLOWED));
         }
-        if call.mem.get(of).error != Value::NULL {
+        // One whose film broke plays, though nothing of it goes on.
+        let has_none = call.mem.get(of).error != Value::NULL && !call.mem.get(of).has(flag::BROKEN);
+        if has_none {
             let why = "The element has no supported sources.";
             return Err(refuse(call, "NotSupportedError", why));
         }
@@ -1079,13 +1624,18 @@ fn refuse(call: &mut Call<'_, '_>, name: &str, why: &str) -> Stop {
 }
 
 /// The width or the height of the pictures, or 0.
-fn side(call: &mut Call<'_, '_>, axis: u32) -> Result<Value, Stop> {
+fn side(call: &mut Call<'_, '_>, axis: usize) -> Result<Value, Stop> {
     let of = this(call);
-    let of = call.mem.get(of);
+    Ok(Value::int(sides(call.mem, of)[axis]))
+}
+
+/// The size at which its pictures are shown, once it is known, or none of either side.
+fn sides(mem: &Mem, of: Ref<Player>) -> [i32; 2] {
+    let of = mem.get(of);
     let facts = of.content.some().filter(|_| of.ready >= METADATA);
-    let facts = facts.map(|content| Row::at(call.mem.get(content).answer));
-    let side = facts.and_then(|facts| call.mem.get(facts).cells.get(call.mem, axis));
-    Ok(side.unwrap_or(Value::int(0)))
+    let facts = facts.map(|content| Row::at(mem.get(content).answer));
+    let side = |axis: u32| facts.and_then(|facts| mem.get(facts).cells.get(mem, axis)?.as_int());
+    [0, 1].map(|axis| side(axis).unwrap_or(0))
 }
 
 /// §4.8.9 The audio element: `Audio`.

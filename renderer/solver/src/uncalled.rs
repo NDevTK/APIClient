@@ -3,12 +3,15 @@
 
 use crate::act::{Act, Does, Next, Stands};
 use crate::explorer::{Explorer, Here, Waiting};
+use crate::filled;
 use crate::in_place::{Ground, InPlace, name_of};
 use crate::inside::{Asked, Inside};
 use crate::queue::{Arm, Queue, To};
 use crate::readers::Readers;
+use crate::record;
 use crate::sources::Source;
 use crate::stand::Stand;
+use crate::stands;
 use crate::tally::{
     AGAIN, ELSEWHERE, HOLDS, IN_PLACE, INSIDE, READS, Stage, Tally, names_at, read_of,
 };
@@ -20,10 +23,13 @@ use renderer_heap::{Ref, Value};
 use renderer_js::closures::{Closure, closures};
 use renderer_js::inside::values_of;
 use renderer_js::interpret;
-use renderer_js::object::ObjectValue;
+use renderer_js::object::{Object, ObjectValue};
+use renderer_js::operate;
 use renderer_js::property::Key;
 use renderer_js::spot::{self, ARGUMENTS, SCOPE, Sort, Spot, is_of_code};
+use renderer_js::state::OneValue;
 use renderer_js::store::{Name, Store};
+use renderer_js::text;
 use renderer_js::unknown::{self, Question, as_unknown};
 use renderer_page::source::replied;
 use std::cmp::Reverse;
@@ -120,6 +126,12 @@ pub(crate) struct Uncalled {
     pub bases: Vec<Base>,
     /// The number of that of the visit as it stood last, and of one where it stood before that and functions were found.
     last: Option<usize>,
+    /// The visit stood there, and was not looked through so soon behind the last time: see [`Explorer::walks_late`].
+    is_owed: bool,
+    /// The visit was over with functions that it was not looked through for, and that is not owed either.
+    is_missed: bool,
+    /// The visit's own objects say what the page has under a name: see [`Explorer::sees_state`].
+    has_visits_state: bool,
     before: Option<(usize, usize)>,
     pub all: BTreeMap<Place, Of>,
     /// Each by a number that is the less the farther it is from all with a less one: its own among the functions of its script with the bits
@@ -189,8 +201,9 @@ const METHODS: [&str; 9] = [
     "valueOf",
 ];
 
-/// How many records a walk through a world looks at for a unit of work.
-const LOOKS: u64 = 4;
+/// How many units of the work of others lie between two walks through a world, for each record that the first of them came to:
+/// docs/scheduler-policy.md.
+const WALK: u64 = 4;
 
 impl Uncalled {
     /// The next: of one that is far from all that were called, and of one beside a function that led to a request, that of which more is said.
@@ -225,8 +238,10 @@ impl Uncalled {
         let waits = |place: &Place| matches!(self.all[place], Of::Waits(_));
         let reads = self.readers.next(waits, tally);
         let reads = reads.map(|(kind, place)| (For::Reads(kind), place));
-        let value =
-            |(why, place): &(For, Place)| tally.value(Stage::of(self.kind(*why, *place), false, 0));
+        let valued = |(why, place)| {
+            let stage = Stage::of(self.kind(why, place), false, 0);
+            (tally.value(stage), (why, place))
+        };
         let all = itself
             .into_iter()
             .chain(names)
@@ -235,7 +250,8 @@ impl Uncalled {
             .chain(elsewhere)
             .chain(inside)
             .chain(reads);
-        all.max_by(|a, b| value(a).total_cmp(&value(b)))
+        let best = all.map(valued).max_by(|(a, _), (b, _)| a.total_cmp(b));
+        best.map(|(_, next)| next)
     }
 
     /// What is counted of its calls: those of one that names an address by themselves, whatever they are made for.
@@ -428,12 +444,14 @@ impl Explorer<'_> {
         // What came of a call is there on its own path alone, and no more than the call made is to be looked through.
         let from = here.way.called().map_or(0, |_| here.way.placed);
         if from == 0 && self.worked < self.walks_at {
+            self.uncalled.is_owed |= here.is_visits();
             return;
         }
         // What a worker does goes on beside a call, whatever the page itself has set aside.
         if stands == Stands::Between && self.pages.has_workers(&mut self.world) {
             return;
         }
+        self.uncalled.is_owed &= !here.is_visits();
         let makes = std::mem::take(&mut here.way.makes);
         // Its first scripts are there, and there is more to do than what they go on with.
         self.has_stood |= here.is_visits();
@@ -442,12 +460,27 @@ impl Explorer<'_> {
         if from > 0 && !makes.iter().any(|code| self.is_unknown(code)) {
             return;
         }
-        let is_wanted = |code: u32| self.is_unknown(code);
         let before = here.way.before.clone();
-        let (found, looked) = closures(&self.world, from, before.borrow().as_ref(), is_wanted);
-        // As much work of others lies between two walks as twice what this one was. What one of a call made it paid for itself.
+        // Another path of the page's own is as good until the visit comes there.
+        self.uncalled.has_visits_state |= here.is_visits();
+        let is_wanted = |code: u32| self.is_unknown(code);
+        let sees = here.is_visits() || from == 0 && !self.uncalled.has_visits_state;
+        let mut state = sees.then(|| OneValue::new(self.store, &self.world.mem));
+        let also = &mut |r, object: &Object| {
+            if let Some(state) = &mut state {
+                state.sees(r, object);
+            }
+        };
+        let (found, looked) =
+            closures(&self.world, from, before.borrow().as_ref(), is_wanted, also);
+        if let Some(state) = state {
+            let state = state.ends().collect();
+            self.sees_state(state);
+        }
+        self.looked += looked as u64;
+        // What one of a call made it paid for itself.
         match from {
-            0 => self.walks_at = self.worked + 2 * looked as u64 / LOOKS,
+            0 => self.walks_at = self.worked + looked as u64 * WALK,
             _ => self.walked += looked as u64,
         }
         if found.is_empty() {
@@ -470,6 +503,81 @@ impl Explorer<'_> {
             self.uncalled.in_place.stands(ground, moment);
         }
         self.wait_to_be_called(found, base, moment);
+    }
+
+    /// The visit is over, and was looked through or will be.
+    pub(crate) fn sees_end(&mut self, here: &Here) {
+        let is_open = self.calls_uncalled && !here.way.makes.is_empty();
+        self.uncalled.is_missed = is_open && !self.uncalled.is_owed;
+    }
+
+    /// Whether functions of a page that is over were seen by nobody.
+    pub(crate) fn misses(&self) -> bool {
+        self.uncalled.is_missed || self.uncalled.is_owed
+    }
+
+    /// What the page's own objects have is an example for what nobody gave: see [`OneValue`].
+    fn sees_state(&mut self, all: Vec<(Name, Value, u32)>) {
+        let (store, mem) = (self.store, &self.world.mem);
+        // What a file of the app says under a name is one of all that may stand there, and no value of this page: its numbers for errors, its words for a
+        // sort. What a server said, be it in a script of the page's markup, is.
+        let of = |(name, v, _): (Name, Value, u32)| {
+            let (kind, text, is_of_app) = match operate::kind(v) {
+                operate::Kind::Text(v) => {
+                    let text = text::whole(store, mem, v);
+                    let is_literal = store.is_literal(&text);
+                    let text = text.to_string();
+                    // Where its servers are is no word of many.
+                    let is_of_app = is_literal && !filled::is_address(&text);
+                    (record::Kind::Text, text, is_of_app)
+                }
+                operate::Kind::Number(v) => {
+                    (record::Kind::Number, renderer_js::number::text(v), true)
+                }
+                // One of the two is as good as the other.
+                operate::Kind::Boolean(_) => return None,
+                _ => unreachable!("it is one of these"),
+            };
+            let is_told = !is_of_app || store.is_inline(&text);
+            let name = store.text(name).to_string();
+            // Nor is a number one, but for that of a thing.
+            let is_one = kind == record::Kind::Text || stands::identifies(&name).is_some();
+            (is_told && is_one).then_some((name, (kind, text)))
+        };
+        let better = self.examples.sees(all.into_iter().filter_map(of).collect());
+        self.is_better(better);
+    }
+
+    /// Looks the visit through as it stood last, where that was put off for the work of others and there is none. Whether anything is to be called now.
+    ///
+    /// Residual. Not covered: a visit whose world went there for want of memory. The next diff builds: the way back to it, as a path has one. Absence
+    /// shows as: a page of which nothing is called, whose memory others took as it came to rest.
+    pub(crate) fn walks_late(&mut self) -> bool {
+        let last = self.uncalled.last;
+        self.uncalled.is_missed &= !self.uncalled.is_owed;
+        let Some(last) = last.filter(|_| std::mem::take(&mut self.uncalled.is_owed)) else {
+            return false;
+        };
+        let Some(root) = self.uncalled.bases[last].stand.root.take() else {
+            return false;
+        };
+        let mine = self.world.switch(root);
+        self.has_stood = true;
+        let is_wanted = |code: u32| self.is_unknown(code);
+        let mut state = OneValue::new(self.store, &self.world.mem);
+        let also = &mut |r, object: &Object| state.sees(r, object);
+        let (found, looked) = closures(&self.world, 0, None, is_wanted, also);
+        let state = state.ends().collect();
+        self.sees_state(state);
+        self.looked += looked as u64;
+        let has_found = !found.is_empty();
+        if has_found {
+            self.uncalled.moments += 1;
+            self.wait_to_be_called(found, last, MADE + self.uncalled.moments);
+        }
+        let root = self.world.switch(mine);
+        self.uncalled.bases[last].stand.root = Some(root);
+        has_found
     }
 
     /// Whether nothing called the function yet, and nobody waits to. The code of a script, a module or the fields of a class is none that a page calls.

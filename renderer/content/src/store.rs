@@ -602,6 +602,8 @@ struct Indexes {
     /// for a form.
     pairs: HashSet<u64>,
     in_markup: HashSet<u64>,
+    /// Those of the constants of the scripts that stand in the page's own markup.
+    inline: HashSet<u64>,
 }
 
 impl Indexes {
@@ -637,6 +639,25 @@ fn pairs(text: &str) -> Vec<u64> {
             .is_some_and(|(_, value)| !value.is_empty())
     };
     pairs.filter(has_value).map(digest).collect()
+}
+
+/// The longest constant that is looked for in the text of a script.
+///
+/// A placeholder.
+const CONSTANT: usize = 200;
+
+/// The digests of what stands between two quotes of a script's text without another between them, and of its numbers. A lexer would tell a quote of a
+/// text from one of a comment: a digest more says no more than that.
+fn constants(text: &str) -> HashSet<u64> {
+    let mut all = HashSet::new();
+    for quote in ['"', '\'', '`'] {
+        let own = text.split(quote).filter(|of| of.len() <= CONSTANT);
+        all.extend(own.map(digest));
+    }
+    let is_of_number = |c: char| c.is_ascii_digit() || c == '.';
+    let numbers = text.split(|c: char| !is_of_number(c));
+    all.extend(numbers.filter(|of| !of.is_empty()).map(digest));
+    all
 }
 
 pub struct Store {
@@ -923,6 +944,18 @@ impl Store {
     /// Whether `name=value` of a query stands so in a text of a source, or in the markup.
     pub fn is_written_pair(&self, pair: &str) -> bool {
         self.indexes().pairs.contains(&digest(pair))
+    }
+
+    /// The text of a script that stands in the page's own markup: what a server wrote for this page and not a file of the app.
+    pub fn put_inline(&self, text: &str) {
+        if self.is_asked_constants() {
+            let all = constants(text);
+            self.indexes().inline.extend(all);
+        }
+    }
+
+    pub fn is_inline(&self, text: &str) -> bool {
+        self.indexes().inline.contains(&digest(text))
     }
 
     pub fn is_in_markup(&self, text: &str) -> bool {

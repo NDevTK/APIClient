@@ -2259,7 +2259,7 @@ impl<'s> Interpreter<'s> {
                                     at!(cell::PC) = Value::int(pc!() as i32);
                                     let is_deep = stack.is_deep();
                                     frame = stack.frame();
-                                    if is_deep {
+                                    if is_deep || self.is_given(mem, this) {
                                         invoke!(from, count, this, undefined);
                                     }
                                     settle!({

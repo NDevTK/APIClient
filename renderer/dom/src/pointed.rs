@@ -54,6 +54,11 @@ record! {
         pub keeps: Ref<Node>,
         /// The scroll bar that a press holds, if one does.
         slide: Ref<Slides>,
+        /// What the wheel scrolled last, or the document for the window: Chrome's "scroll latching". With where the pointer was on the screen as
+        /// that began, or what is no number where another renderer's window told of it, and the time of the last turn.
+        latch: Ref<Node>,
+        latched_from: [f64; 2],
+        latched_last: f64,
         /// The last act of the pointer, as `renderer_web::pointer` writes it, of one whose container is none of this renderer.
         pub last: Value,
     }
@@ -70,6 +75,40 @@ record! {
         from: f64,
         at: f64,
         timer: Value,
+    }
+}
+
+/// A turn of the wheel in a document: its time, and where the pointer is on the screen.
+#[derive(Clone, Copy)]
+pub struct Turned {
+    pub at: f64,
+    pub place: Option<[f64; 2]>,
+}
+
+/// What a turn of the wheel goes on with though the pointer may be over something else by now, as Chrome 159 has it: until half a second has
+/// no turn, or the pointer is further away than its slop.
+pub fn latched(mem: &Mem, document: Ref<Node>, turned: Turned) -> Option<Ref<Node>> {
+    const PAUSE: f64 = 500.0;
+    const SLOP: f64 = 10.0;
+    let of = of(mem, document)?;
+    let is_far = turned.place.is_some_and(|[left, top]| {
+        let [from_left, from_top] = of.latched_from;
+        let (x, y) = (left - from_left, top - from_top);
+        x * x + y * y > SLOP * SLOP
+    });
+    let is_on = !is_far && turned.at - of.latched_last < PAUSE;
+    let is_whole = |r: &Ref<Node>| *r == document || is_there(mem, document, *r).is_some();
+    of.latch.some().filter(|_| is_on).filter(is_whole)
+}
+
+/// The wheel scrolled this box of the document, or the document for the window.
+pub fn latches(mem: &mut Mem, document: Ref<Node>, turned: Turned, r: Ref<Node>) {
+    let goes_on = latched(mem, document, turned) == Some(r);
+    let of = edit(mem, document);
+    of.latched_last = turned.at;
+    if !goes_on {
+        of.latch = r;
+        of.latched_from = turned.place.unwrap_or([f64::NAN; 2]);
     }
 }
 
@@ -220,6 +259,11 @@ fn noted(mem: &mut Mem, r: Ref<Node>, note: fn(&mut Mem, Ref<Node>)) {
     let document = mem.get(r).owner();
     let of = edit(mem, document);
     of.noted = of.noted.wrapping_add(1);
+}
+
+/// The boxes of the element are others by a part that is pressed or no more.
+pub fn note(mem: &mut Mem, r: Ref<Node>) {
+    noted(mem, r, Changes::note);
 }
 
 /// The pointer is over the document no more: see `moved`.

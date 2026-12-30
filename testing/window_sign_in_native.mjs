@@ -30,32 +30,38 @@ const server = createServer((req, res) => {
   if (req.url === '/sends') return res.end(page('open', `<script>onclick = () => { const r = new XMLHttpRequest(); r.open('GET', '/other/x'); r.onload = () => fetch('/had ' + r.status); r.send(); };</script>`));
   return res.end(page(asks ? 'in' : 'open'));
 });
+let connections = 0;
+server.on('connection', () => { connections++; });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const port = server.address().port;
 
 const rows = [], at = (path) => go(`127.0.0.1:${port}${path}`);
-const { put, picture, text, close } = panelWindow(args.host, `http://127.0.0.1:${port}/`);
+const { put, picture, text, close } = panelWindow(args.host, `http://127.0.0.1:${port}/`, ['--disable-solver']);
 const dark = (of) => of.replace(/../g, (side) => (parseInt(side, 16) >> 1).toString(16).padStart(2, '0'));
 /** Does this, and waits until the page is of the colour that it is to have, a dark one while the window asks, behind so many of the server's requests. */
 async function step(what, acts, page, asks, count) {
+  const began = Date.now(), said = text().length;
+  let asked = 0;
   put(...acts);
-  const wanted = asks ? dark(COLORS[page]) : COLORS[page], from = 3 * ((TOP + 600) * 1400 + 700);
+  const goal = asks ? dark(COLORS[page]) : COLORS[page], from = 3 * ((TOP + 600) * 1400 + 700);
   let bytes = null, color = '';
   const is = await until(async () => {
     if (heard.length < count) return false;
+    asked ||= Date.now() - began;
     bytes = await picture();
     color = bytes?.subarray(from, from + 3).toString('hex');
-    return color === wanted;
+    return color === goal;
   });
   if (args.pictures && bytes) writeFileSync(join(args.pictures, `${rows.length}.ppm`), Buffer.concat([Buffer.from('P6\n1400 900\n255\n'), bytes]));
-  rows.push([what, is, `${color}, and it is to be ${wanted}`]);
+  const came = asked ? `the server was asked behind ${asked} ms, and the window ${bytes ? `shows ${color}` : 'gave no picture'}` : `the server never heard ${wanted[count - 1]}, on none of ${connections} connections`;
+  rows.push([what, is, is ? color : `${came}, and it is to be ${goal}; behind ${Date.now() - began} ms the host wrote:\n${text().slice(said).split('\n').slice(-30).join('\n')}`]);
   // What is pressed as the question comes up is not meant for it.
   await nap(700);
 }
+/* What it is to hear, in its order. */
+const wanted = ['/ -', '/in/one -', '/in/one me:no', '/in/one me:it', '/in/two me:it', '/other/one -', '/sends -', '/other/x -', '/open -', '/sends -', '/other/x -', '/in/one me:it'];
 const ENTER = 'key Enter Enter 13', TAB = 'key Tab Tab 9', ESCAPE = 'key Escape Escape 27';
-// Without the panel, which is there at the start.
 await step('a page that asks for nothing', [], 'open', false, 1);
-put('key F12 F12 123');
 await step('one that does', at('/in/one'), 'open', true, 2);
 await step('asks again for a wrong one', [...type('me'), TAB, ...type('no'), ENTER], 'open', true, 3);
 // The second field, by the pointer, then the first.
@@ -66,10 +72,12 @@ await step('and says what it has where it is given none', [ESCAPE], 'none', fals
 await step('a page that sends', at('/sends'), 'open', false, 7);
 await step('and what it sends asks', click(700, TOP + 600), 'open', true, 8);
 await step('and nobody is asked for a page that is left', at('/open'), 'open', false, 9);
+await step('that page once more', at('/sends'), 'open', false, 10);
+// The question comes up between two of the keys, which are the address line's as before.
+const keys = at('/in/one'), half = keys.length - 4;
+await step('a question that comes up while somebody writes an address takes none of its keys, and goes with the page', [...click(700, TOP + 600), ...keys.slice(0, half), 'wait 900', ...keys.slice(half)], 'in', false, 12);
 const crash = await close();
 server.close();
-
-const wanted = ['/ -', '/in/one -', '/in/one me:no', '/in/one me:it', '/in/two me:it', '/other/one -', '/sends -', '/other/x -', '/open -'];
 rows.push(['what the server heard', heard.join() === wanted.join(), heard.join(', ')]);
 rows.push(['no log has the password', !/bWU6/.test(text()), '']);
 rows.push(['the host ends', !crash && /@PROFILERELEASED/.test(text()), crash]);

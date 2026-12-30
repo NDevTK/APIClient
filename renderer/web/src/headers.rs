@@ -12,7 +12,7 @@ use renderer_js::spot;
 use renderer_js::store::Store;
 use renderer_js::text;
 use renderer_js::unknown;
-use request_headers::{forbidden_request_header, no_cors_safelisted};
+use request_headers::{self as rules, forbidden_request_header, no_cors_safelisted};
 
 record! {
     /// A header list and its guard.
@@ -52,8 +52,12 @@ pub type Refused = String;
 
 /// Fetch §2.2.2 "header name": RFC 9110 §5.6.2 Tokens.
 pub fn is_token(name: &str) -> bool {
-    let is_one = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
-    !name.is_empty() && name.bytes().all(is_one)
+    rules::is_token(name.as_bytes())
+}
+
+/// Fetch §2.2.1 Methods: one that is no "forbidden method".
+pub fn is_method(text: &str) -> bool {
+    rules::is_method(text.as_bytes())
 }
 
 /// A method that a script gives for a request.
@@ -181,7 +185,7 @@ impl Headers {
         if !is_token(&said) {
             return Err("Invalid name".to_owned());
         }
-        if worth.contains(['\0', '\r', '\n']) {
+        if !rules::is_value(&bytes(&worth)) {
             return Err("Invalid value".to_owned());
         }
         let written = name;

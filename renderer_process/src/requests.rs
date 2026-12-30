@@ -16,8 +16,8 @@ use apiclient_messages::streams::{Comes as Told, Ends as Ended, Wants as How};
 use apiclient_messages::visit::{Owner, Size, Zoom};
 use apiclient_messages::windows::Navigable;
 use apiclient_messages::{
-    Bytes, Cache, Client, Credentials, Destination, Document, End, Filter, FrameOf, Mode, Policy,
-    Redirect, Request, Str, ToHost, ToRenderer, Way,
+    AddressSpace, Bytes, Cache, Client, Credentials, Destination, Document, End, Filter, FrameOf,
+    Mode, Policy, Redirect, Request, Str, ToHost, ToRenderer, Way,
 };
 use renderer_page::ImageFile;
 use renderer_solver::caches::Does;
@@ -112,6 +112,10 @@ pub enum Asks {
 }
 
 impl Requests {
+    pub fn files(&self) -> &Files {
+        &self.files
+    }
+
     pub fn new(files: Arc<Files>) -> Requests {
         Requests {
             last: 0,
@@ -605,6 +609,7 @@ fn asking(
         policy,
         is_prefetch,
         keepalive,
+        target,
         document: _,
         client,
         frame,
@@ -721,6 +726,13 @@ fn asking(
         },
         is_prefetch: *is_prefetch,
         keepalive: *keepalive,
+        target: match *target {
+            "unknown" => None,
+            "public" => Some(AddressSpace::Public),
+            "local" => Some(AddressSpace::Local),
+            "loopback" => Some(AddressSpace::Loopback),
+            space => unreachable!("no address space is {space}"),
+        },
         frame,
         integrity: Str::new(integrity)?,
         guards: guards.len() as u32,
@@ -771,6 +783,5 @@ fn played(status: u16, body: &[u8]) -> Answer {
     if !(200..300).contains(&status) {
         return Answer::Failed;
     }
-    let facts = media::facts(body);
-    Answer::Media(facts.map(|of| (of.size.unwrap_or_default(), of.duration)))
+    Answer::Media(media::facts(body))
 }

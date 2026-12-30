@@ -1,7 +1,6 @@
 //! The Linux backend. A sandboxed program holds its channel on descriptor 3 (and, for the network role, the
 //! spawner's stderr on 2) and nothing else; `policy.rs` states each role's grants and seccomp allowlist.
 
-mod dbus;
 pub mod landlock;
 mod lockdown;
 pub(crate) mod os_crypt;
@@ -11,7 +10,7 @@ mod pump;
 pub mod seccomp;
 mod spawn;
 pub(crate) use crate::unix_local_socket as local_socket;
-pub(crate) use crate::unix_read_only::{ReadOnly, map_read_only};
+pub(crate) use crate::unix_read_only::{ReadOnly, map_read_only, unmap_read_only};
 pub(crate) use crate::unix_region::{Shared, take as take_region};
 pub(crate) use crate::unix_socket as socket;
 
@@ -104,7 +103,7 @@ pub fn no_new_privs() {
 fn kept(role: Role) -> &'static [RawFd] {
     match role {
         Role::Network => &[STDERR_FD, CHANNEL_FD],
-        Role::Renderer | Role::Fonts | Role::Cookies => &[CHANNEL_FD],
+        Role::Renderer | Role::Fonts | Role::Cookies | Role::Films => &[CHANNEL_FD],
     }
 }
 

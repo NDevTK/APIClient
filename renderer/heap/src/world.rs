@@ -3,7 +3,7 @@
 
 use crate::arena::{Arena, CONTENT, RECORDS};
 use crate::block;
-use crate::collect::{collect, each};
+use crate::collect::{self, Reached, collect};
 use crate::list::{Plain, Row};
 use crate::mem::{Era, Mem, PLACES, RUN_PLAIN, Shared, YOUNG};
 use crate::park;
@@ -214,6 +214,32 @@ impl Root {
     }
 }
 
+impl Root {
+    /// Another world that stands where this one does, as `World::fork` of it gives, with no thread to run this one. `None` for one that did
+    /// anything since it parted from another: what it made then is its own by its last fork, and would be that of two.
+    #[must_use]
+    pub fn beside(&self) -> Option<Root> {
+        let (arena, rest) = (&self.heap.arena, &self.rest);
+        let made_none = |parted: &Arc<Parted>| [parted.at, apart(parted.at)].contains(&rest.next);
+        let is_new = rest.turn.is_none() && rest.parted.as_ref().is_some_and(made_none);
+        is_new.then(|| Root {
+            heap: self.heap.clone(),
+            records: self.records.share(arena),
+            stack: self.stack.share(arena),
+            derived: self.derived.clone(),
+            rest: Rest {
+                next: apart(rest.next),
+                stood: rest.stood,
+                anchor: rest.anchor,
+                parted: rest.parted.clone(),
+                kept: 0,
+                whole: rest.whole,
+                turn: None,
+            },
+        })
+    }
+}
+
 impl Drop for Root {
     fn drop(&mut self) {
         let mut units = crate::arena::Units::default();
@@ -342,36 +368,28 @@ impl World {
 
     /// Shows every record of the type `T` that the world can reach, in the order in which they were made. How many it reached of any type.
     pub fn each<T: Record + ?Sized>(&self, show: &mut dyn FnMut(Ref<T>, &T)) -> usize {
-        each(
-            &self.mem,
-            &self.stack,
-            &self.roots(Vec::new()),
-            0,
-            None,
-            show,
-        )
+        self.each_of(&self.reached(0, None), show)
     }
 
-    /// The same of those made since the world gave this for [`World::now`], where `before` is what was forked from it then. Without that what the
-    /// world wrote before it was forked again into a record that is older is not looked at.
-    pub fn each_since<T: Record + ?Sized>(
+    /// Those records of the world that it can reach which were made since it gave this for [`World::now`], where `before` is what was forked from it then.
+    /// Without that what the world wrote before it was forked again into a record that is older is not looked at.
+    #[must_use]
+    pub fn reached(&self, from: u64, before: Option<&Root>) -> Reached {
+        let before = before.map(|before| &before.records);
+        let roots = self.roots(Vec::new());
+        collect::reached(&self.mem, &self.stack, &roots, from, before)
+    }
+
+    /// The same as `each`, of what this world reached as it is now.
+    pub fn each_of<T: Record + ?Sized>(
         &self,
-        from: u64,
-        before: Option<&Root>,
+        reached: &Reached,
         show: &mut dyn FnMut(Ref<T>, &T),
     ) -> usize {
-        let before = before.map(|before| &before.records);
-        each(
-            &self.mem,
-            &self.stack,
-            &self.roots(Vec::new()),
-            from,
-            before,
-            show,
-        )
+        collect::each(&self.mem, reached, show)
     }
 
-    /// Whether such a record of the type `T` was made since then, alive or not: what is cheap to ask before `each_since`. And how many blocks were
+    /// Whether such a record of the type `T` was made since then, alive or not: what is cheap to ask before `reached`. And how many blocks were
     /// looked at for that.
     pub fn may_have_since<T: Record + ?Sized>(
         &self,

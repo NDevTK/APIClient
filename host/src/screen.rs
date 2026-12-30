@@ -14,18 +14,20 @@ use crate::downloads;
 use crate::edit_line::{EditLine, Field};
 use crate::find_bar;
 use crate::full_screen;
-use crate::hover;
-use crate::lettering::{Sheet, plain};
+use crate::lettering::{Color, Sheet, plain};
 use crate::marker::{self, Colour};
 use crate::own_list::OwnList;
 use crate::own_text::OwnTexts;
 use crate::page_dialog::{self, Part};
 use crate::page_view::Place;
+use crate::panel_state::Solver;
 use crate::solving::Root;
+use crate::status_bubble;
 use crate::suggestions;
 use crate::tab_strip_model::TabId;
 use crate::text_edit::TextEdit;
 use crate::toolbar;
+use crate::tooltip;
 use crate::window_frame;
 use crate::zoom_levels::Zooms;
 
@@ -65,7 +67,7 @@ pub struct Shown {
     /// What the page asks the person.
     pub dialog: Option<page_dialog::Shown>,
     /// Where the link under the pointer leads, and the words that the page has for that place.
-    pub link: Option<String>,
+    pub link: Option<status_bubble::Shown>,
     pub tip: Option<String>,
     pub downloads: Vec<downloads::Line>,
     pub find: Option<find_bar::Shown>,
@@ -80,8 +82,7 @@ pub struct Shown {
     /// How many attacks and how many requests the solver has.
     pub findings: usize,
     pub requests: usize,
-    /// Whether it ended before it had run what it could reach, so that there may be more.
-    pub is_early: bool,
+    pub solver: Solver,
 }
 
 /// What the strip shows of a tab.
@@ -97,6 +98,17 @@ pub struct TabShown {
     pub is_loading: bool,
     /// That of the marker of its page's origin.
     pub marker: Option<Colour>,
+    pub sound: Sound,
+}
+
+/// What is heard of a tab.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sound {
+    #[default]
+    None,
+    Loud,
+    /// Nothing, by the person's word.
+    Silent,
 }
 
 impl Shown {
@@ -136,6 +148,8 @@ pub enum Act {
     Suggestion(usize),
     Tab(TabId),
     CloseTab(TabId),
+    /// Has the tab be silent, or heard again.
+    Silences(TabId),
     NewTab,
     /// Has the page larger or smaller, as the keys for that do.
     Zoom(Zooms),
@@ -165,13 +179,15 @@ pub enum Act {
     DialogTurn(i32),
 }
 
-pub const PAPER: u32 = 0x00ff_ffff;
-pub const CHOSEN: u32 = 0x00e8_f0fe;
-pub const INK: u32 = 0x0020_2124;
-pub const MUTED: u32 = 0x005f_6368;
-pub const FAINT: u32 = 0x00bd_c1c6;
-pub const BLUE: u32 = 0x001a_73e8;
-pub const RED: u32 = 0x00b3_261e;
+/// What a box over the page and a page of the browser's own are on, and what the toolbar is.
+pub const PAPER: Color = Color(0x00ff_ffff, 0x001f_1f1f);
+pub const BAR: Color = Color(0x00ff_ffff, 0x003c_3c3c);
+pub const CHOSEN: Color = Color(0x00e8_f0fe, 0x0000_4a77);
+pub const INK: Color = Color(0x0020_2124, 0x00e3_e3e3);
+pub const MUTED: Color = Color(0x005f_6368, 0x00c7_c7c7);
+pub const FAINT: Color = Color(0x00bd_c1c6, 0x005e_5e5e);
+pub const BLUE: Color = Color(0x001a_73e8, 0x00a8_c7fa);
+pub const RED: Color = Color(0x00b3_261e, 0x00f2_b8b5);
 
 /// The width of the panel in logical pixels where the person gave it none, and the least that it or the page's area is given.
 const PANEL_WIDTH: f64 = 640.0;
@@ -213,7 +229,7 @@ pub struct Parts {
     width: u32,
     height: u32,
     /// How many of its pixels are a logical one.
-    scale: f64,
+    pub scale: f64,
     /// Where the page and the panel begin.
     top: u32,
     /// The first pixel of the panel's edge, and how wide that is. The page ends before it, and the panel begins behind it.
@@ -225,6 +241,8 @@ pub struct Parts {
     pub pointed: Option<(window_frame::Part, bool)>,
     /// The person writes in another window.
     pub is_behind: bool,
+    /// The system is dark.
+    pub is_dark: bool,
 }
 
 impl Parts {
@@ -243,6 +261,7 @@ impl Parts {
             frame: Frame::default(),
             pointed: None,
             is_behind: false,
+            is_dark: false,
         }
     }
 
@@ -251,6 +270,12 @@ impl Parts {
         let buttons = toolbar::buttons(self.frame, self.scale);
         let width = self.width.saturating_sub(buttons);
         toolbar::tab_at(width, self.scale, x, count)
+    }
+
+    /// See `toolbar::drop_at`.
+    pub fn drop_at(self, x: f64, count: usize) -> (usize, bool) {
+        let buttons = toolbar::buttons(self.frame, self.scale);
+        toolbar::drop_at(self.width.saturating_sub(buttons), self.scale, x, count)
     }
 
     /// The page's area.
@@ -294,17 +319,23 @@ pub struct Screen {
     find: Option<find_bar::Layout>,
     suggestions: Option<suggestions::Layout>,
     marker: Option<marker::Layout>,
-    hover: hover::Layout,
+    tooltip: tooltip::Layout,
+    bubble: status_bubble::Layout,
     full: full_screen::Layout,
     /// Its pixels, once they were made.
     drawn: RefCell<Option<Vec<u32>>>,
 }
 
 impl Screen {
+    /// Whether the pointer went where something that it is not to be under is laid out.
+    pub fn is_in_the_way(&self, pointer: (f64, f64)) -> bool {
+        self.bubble.is_elsewhere(pointer)
+    }
+
     /// `pointer`: where that is, in the window's pixels.
     pub fn of(shown: &Shown, parts: Parts, pointer: (f64, f64), texts: &mut OwnTexts) -> Screen {
-        texts.is_behind = parts.is_behind;
-        let mut sheet = Sheet::default();
+        (texts.is_behind, texts.is_dark) = (parts.is_behind, parts.is_dark);
+        let mut sheet = Sheet::of(parts.is_dark);
         let whole = toolbar::Over {
             width: parts.width,
             frame: parts.frame,
@@ -321,13 +352,18 @@ impl Screen {
             find: None,
             suggestions: None,
             marker: None,
-            hover: hover::Layout::default(),
+            tooltip: tooltip::Layout::default(),
+            bubble: status_bubble::Layout::default(),
             full: full_screen::Layout::default(),
             drawn: RefCell::default(),
         };
         let page = parts.page(shown.is_panel_open);
-        let said = [&shown.link, &shown.tip].map(Option::as_deref);
-        screen.hover = hover::Layout::of(said, (page, pointer), parts.scale, texts);
+        let is_panel = shown.is_panel_open && pointer.0 >= f64::from(parts.panel().left);
+        let within = if is_panel { parts.panel() } else { page };
+        let tip = shown.tip.as_deref();
+        screen.tooltip = tooltip::Layout::of(tip, (within, pointer), parts.scale, texts);
+        let (link, look) = (shown.link.as_ref(), parts);
+        screen.bubble = status_bubble::Layout::of(link, (page, pointer), look);
         screen.full = full_screen::Layout::of(shown.full.as_ref(), page, parts.scale);
         let dialog = shown.dialog.as_ref();
         screen.dialog = dialog.map(|of| page_dialog::Layout::of(of, page, parts.scale, texts));
@@ -349,7 +385,7 @@ impl Screen {
         if let Some(marker::Shown::Written(_, colour)) = shown.marker
             && let Some((below, _)) = area_of(Act::MarkerField)
         {
-            screen.marker = Some(marker::Layout::of(colour, *below, parts.scale));
+            screen.marker = Some(marker::Layout::of(colour, *below, parts));
         }
         let below = area_of(Act::Address);
         let suggestions = shown.suggestions.as_ref().zip(below);
@@ -495,7 +531,8 @@ impl Screen {
             || self.find.is_some()
             || self.suggestions.is_some()
             || self.marker.is_some()
-            || !self.hover.is_empty()
+            || !self.tooltip.is_empty()
+            || !self.bubble.is_empty()
             || !self.full.is_empty()
     }
 
@@ -509,7 +546,8 @@ impl Screen {
 
     /// Draws what stands over the page over what is there.
     pub fn paint_over(&self, target: &mut [u32], page: Place) {
-        self.hover.paint(target, self.parts.width);
+        self.bubble.paint(target, self.parts.width);
+        self.tooltip.paint(target, self.parts.width);
         self.full.paint(target, self.parts.width);
         if let Some(dialog) = &self.dialog {
             dialog.paint(target, self.parts.width, page);
@@ -533,7 +571,7 @@ impl Screen {
         let Parts { width, height, .. } = self.parts;
         let mut drawn = self.drawn.borrow_mut();
         let pixels = drawn.get_or_insert_with(|| {
-            let mut pixels = vec![PAPER; target.len()];
+            let mut pixels = vec![PAPER.seen(self.parts.is_dark); target.len()];
             let side = |of: u32| i32::try_from(of).expect("a window's side");
             let whole = Area {
                 left: 0,
@@ -580,6 +618,7 @@ mod tests {
             title: "caf\u{e9}".to_owned(),
             is_loading: false,
             marker: None,
+            sound: Sound::None,
         };
         Shown {
             tabs: tabs.tabs().into_iter().map(of).collect(),
@@ -604,13 +643,16 @@ mod tests {
             marker: None,
             zoom: 100,
             dialog: None,
-            link: Some("https://c.test/".to_owned()),
+            link: Some(status_bubble::Shown {
+                address: url::Url::parse("https://c.test/", None).expect("an address"),
+                is_wide: false,
+            }),
             tip: Some("one\ntwo".to_owned()),
             downloads: Vec::new(),
             find: None,
             findings: 0,
             requests: 2,
-            is_early: false,
+            solver: Solver::Done,
         }
     }
 
@@ -633,6 +675,12 @@ mod tests {
         assert_eq!(strip(228.0), Some(Act::CloseTab(first)));
         assert_eq!(strip(300.0), Some(Act::Tab(second)));
         assert_eq!(strip(502.0), Some(Act::NewTab));
+        let mut shown = shown;
+        shown.tabs[1].sound = Sound::Loud;
+        let parts = Parts::of([1200, 800], 1.0, None, Above::Tabs);
+        let screen = Screen::of(&shown, parts, (0.0, 0.0), &mut OwnTexts::default());
+        assert_eq!(screen.at((446.0, 20.0)), Some(Act::Silences(second)));
+        assert_eq!(screen.at((420.0, 20.0)), Some(Act::Tab(second)));
         for nothing in [(800.0, 20.0), (40.0, 300.0), (-1.0, 58.0)] {
             assert_eq!(screen.at(nothing), None);
         }
@@ -692,10 +740,11 @@ mod tests {
                 (9.0, 700.0),
                 &mut OwnTexts::default(),
             );
-            let mut target = vec![0; (size[0] * size[1]) as usize];
+            // No pixel is so once it is painted.
+            let mut target = vec![u32::MAX; (size[0] * size[1]) as usize];
             screen.paint(&mut target);
             screen.paint_over(&mut target, screen.parts.page(true));
-            assert!(!target.contains(&0), "{size:?}");
+            assert!(!target.contains(&u32::MAX), "{size:?}");
         }
     }
 }

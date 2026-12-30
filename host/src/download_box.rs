@@ -45,7 +45,7 @@ impl Layout {
             right: right.round(),
             bottom: (top + high * by).round(),
         };
-        let mut sheet = Sheet::default();
+        let mut sheet = Sheet::of(texts.is_dark);
         sheet.fill_round(frame, [8.0 * by; 2], PAPER);
         sheet.frame_round(frame, 8.0 * by, by, FAINT);
         let (own, small) = (plain(14.0 * by), plain(12.0 * by));
@@ -168,7 +168,7 @@ mod tests {
             assert!(of.holds((700.0, 90.0)) && !of.holds((100.0, 90.0)));
             let mut target = vec![0; 900 * 600];
             of.paint(&mut target, 900);
-            assert_eq!(target[900 * 90 + 700], PAPER);
+            assert_eq!(target[900 * 90 + 700], PAPER.seen(false));
         }
     }
 }

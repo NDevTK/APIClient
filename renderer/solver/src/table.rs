@@ -72,6 +72,23 @@ impl<T: Clone> Table<T> {
     }
 }
 
+impl<T: PartialEq> Table<T> {
+    /// Whether they have the same values. What they share is not looked at.
+    pub fn is_same(&self, other: &Table<T>) -> bool {
+        fn are<T: PartialEq>(one: &Slot<T>, other: &Slot<T>) -> bool {
+            match (one, other) {
+                (Slot::Free, Slot::Free) => true,
+                (Slot::One(a, one), Slot::One(b, other)) => a == b && one == other,
+                (Slot::More(one), Slot::More(other)) => {
+                    Rc::ptr_eq(one, other) || one.iter().zip(&other[..]).all(|(a, b)| are(a, b))
+                }
+                _ => false,
+            }
+        }
+        self.len == other.len && are(&self.all, &other.all)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Table;

@@ -4,7 +4,6 @@
 
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Instant;
@@ -14,8 +13,8 @@ use apiclient_sandbox::platform;
 use apiclient_sandbox::pump::Waker;
 use apiclient_window::clipboard::Contents;
 use apiclient_window::{
-    Button, Cursor, CursorIcon, Display, Frame, FrameLaid, Frames, Input, Key, Modifiers, Part,
-    Shell, Writes,
+    Button, Carried, Cursor, CursorIcon, Display, Frame, FrameLaid, Frames, Input, Key, Modifiers,
+    Part, Shell, Writes,
 };
 
 use crate::confirmation::{Answer, Confirmation, Shown as Confirming};
@@ -37,6 +36,24 @@ use crate::text_edit::Points;
 use crate::toolbar;
 use crate::window_frame::{self, Hold};
 
+/// What a page has dragged.
+pub struct Dragged {
+    /// For other programs.
+    pub carried: Carried,
+    /// What is seen of it under the pointer.
+    pub seen: Option<Seen>,
+}
+
+/// Where something is dragged to that no page has.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Onto {
+    /// The line of the address.
+    Address,
+    Tab(TabId),
+    /// The strip, before the tab at that place or behind the last one.
+    Strip(usize),
+}
+
 /// What the person did in the window.
 pub enum PersonAct {
     /// The window has the keys from now on.
@@ -51,9 +68,13 @@ pub enum PersonAct {
     Points(Field, Points),
     /// A key pressed or let go.
     Key(Key),
-    /// These files of theirs, which another program has, are over the window with the pointer, or none any more.
-    Files(Vec<PathBuf>),
-    /// They let go of them.
+    /// This comes out of another program and is over the window with the pointer, or nothing any more.
+    Carries(Option<Box<Carried>>),
+    /// What is dragged is over this now, or over nothing of the browser's own any more.
+    Onto(Option<Onto>),
+    /// What a page has dragged is over another program: see `Input::Outside`.
+    Outside(Option<u32>),
+    /// They let go of it.
     Falls,
     /// The pointer or the wheel over this page, which the panel's is too.
     Page(Root, visit::Pointer),
@@ -112,8 +133,10 @@ pub struct Link {
     pub say: Says,
     /// Has the pointer look so over the page or the panel.
     pub point: Box<dyn Fn(Area, Cursor) + Send>,
-    /// What is dragged, or nothing any more.
-    pub drags: Box<dyn Fn(Option<Seen>) + Send>,
+    /// A page has this dragged, or nothing any more.
+    pub drags: Box<dyn Fn(Option<Dragged>) + Send>,
+    /// What would become of what `PersonAct::Carries` said, were it let go: see `Shell::drag_does`.
+    pub drag_does: Box<dyn Fn(u32) + Send>,
     /// Brings the window to the person's front.
     pub raise: Box<dyn Fn() + Send>,
     /// Gives it the whole screen, or as much as it had before.
@@ -144,7 +167,8 @@ enum Told {
     Texts(Writer, Option<Picture>),
     Picks(Option<Offer>),
     Menu(context_menu::Offer),
-    Drags(Option<Seen>),
+    Drags(Option<Option<Seen>>),
+    DragDoes(u32),
     Gone(Root),
     /// The page of this document is shown by another window from now on, which takes what is here of it.
     Hands(Root, Takes),
@@ -203,6 +227,11 @@ pub struct Ui {
     menu: Option<context_menu::Open>,
     /// What is dragged: its picture, once the window was painted since that was said.
     drags: Option<Result<DragPicture, Seen>>,
+    /// Something is dragged, of a page, or of another program with this effect.
+    has_drag: bool,
+    carries: bool,
+    drag_does: u32,
+    onto: Option<Onto>,
     frame: Frame,
     /// The pointer on the window's own frame.
     hold: Hold,
@@ -210,6 +239,8 @@ pub struct Ui {
     pointed: Option<(window_frame::Part, bool)>,
     /// The person writes in another window.
     is_behind: bool,
+    /// The system is dark.
+    is_dark: bool,
     window: apiclient_window::Waker,
     /// Something of the window is another than the pictures in it.
     is_other: bool,
@@ -275,10 +306,15 @@ pub fn ends(
         confirming: None,
         menu: None,
         drags: None,
+        has_drag: false,
+        carries: false,
+        drag_does: 0,
+        onto: None,
         frame: Frame::default(),
         hold: Hold::default(),
         pointed: None,
         is_behind: false,
+        is_dark: false,
         window: window.clone(),
         is_other: true,
         asks: 0,
@@ -300,8 +336,8 @@ pub fn ends(
     let (goes, picks) = (teller(), teller());
     let (hands, takes) = (teller(), teller());
     let (raises, fills) = (window.clone(), window.clone());
-    let (stands, names) = (window.clone(), window.clone());
-    let (menus, drawn, drags) = (teller(), teller(), teller());
+    let (stands, names, goes_out) = (window.clone(), window.clone(), window.clone());
+    let (menus, drawn, drags, does) = (teller(), teller(), teller(), teller());
     let link = Link {
         show: Box::new(move |shown| shows(Told::Shows(shown))),
         show_page: Box::new(move |picture| pictures(Told::Page(picture))),
@@ -315,7 +351,12 @@ pub fn ends(
         is_drawn: Box::new(move |root, number, frame| drawn(Told::Drawn(root, number, frame))),
         say: Box::new(move |text| says(Told::Says(text))),
         point: Box::new(move |over, cursor| cursors(Told::Cursor(over, cursor))),
-        drags: Box::new(move |of| drags(Told::Drags(of))),
+        drags: Box::new(move |of| {
+            let (carried, seen) = of.map(|of: Dragged| (of.carried, of.seen)).unzip();
+            goes_out.drags(carried);
+            drags(Told::Drags(seen));
+        }),
+        drag_does: Box::new(move |of| does(Told::DragDoes(of))),
         raise: Box::new(move || {
             raises.raise();
         }),
@@ -399,7 +440,7 @@ impl Ui {
     fn sized(&mut self, display: &Display) {
         self.scale = display.scale_factor;
         self.origin = (display.inner.x, display.inner.y);
-        self.frame = display.frame;
+        (self.frame, self.is_dark) = (display.frame, display.is_dark);
         self.act(PersonAct::Display(*display));
         let px = |of: f64| (of * self.scale).round() as u32;
         self.lay_out(px(display.inner.width), px(display.inner.height));
@@ -414,6 +455,7 @@ impl Ui {
         let mut parts = Parts::of([width, height], self.scale, self.panel_width, self.above);
         parts.frame = self.frame;
         (parts.pointed, parts.is_behind) = (self.pointed, self.is_behind);
+        parts.is_dark = self.is_dark;
         (self.width, self.height) = (width, height);
         if parts != self.parts {
             self.parts = parts;
@@ -544,20 +586,35 @@ impl Ui {
             self.act(PersonAct::Away);
             return false;
         }
-        if let Input::Files(files) = input {
+        if let Input::Carries(of) = input {
             self.closes_menu(None);
             self.leaves_picker();
             // A question of the browser's own is before the page.
             let is_free = self.confirming.is_none();
-            self.act(PersonAct::Files(if is_free { files } else { Vec::new() }));
+            let of = of.filter(|_| is_free);
+            (self.drag_does, self.carries) = (0, of.is_some());
+            self.act(PersonAct::Carries(of));
+            self.goes_onto();
             return true;
+        }
+        if let Input::Outside(of) = input {
+            self.act(PersonAct::Outside(of));
+            return false;
         }
         if input == Input::Falls {
             self.act(PersonAct::Falls);
+            self.carries = false;
+            self.goes_onto();
             return false;
         }
         if let Input::PointerMoved { x, y, .. } = input {
             self.pointer = (x, y);
+            self.goes_onto();
+            let screen = self.shown.as_ref().map(|(_, screen)| screen);
+            if screen.is_some_and(|screen| screen.is_in_the_way(self.pointer)) {
+                self.lays_again();
+                self.is_other = true;
+            }
             if let Some(held) = self.dragged {
                 self.drag(held);
                 return true;
@@ -757,6 +814,34 @@ impl Ui {
         }
     }
 
+    /// Says where on the browser's own something is that is dragged.
+    fn goes_onto(&mut self) {
+        let is_on = (self.has_drag || self.carries) && self.confirming.is_none();
+        let onto = self.onto_what().filter(|_| is_on);
+        if onto != self.onto {
+            self.onto = onto;
+            self.act(PersonAct::Onto(onto));
+        }
+    }
+
+    fn onto_what(&self) -> Option<Onto> {
+        let (shown, screen) = self.shown.as_ref()?;
+        if self.over(self.pointer) != Area::Browser {
+            return None;
+        }
+        if screen.field_at(self.pointer) == Some(Field::Address) {
+            return Some(Onto::Address);
+        }
+        let height = f64::from(toolbar::STRIP_HEIGHT) * self.scale;
+        let is_on = self.above == Above::Tabs && (0.0..height).contains(&self.pointer.1);
+        let tabs = &shown.tabs;
+        let (at, is_tab) = self.parts.drop_at(self.pointer.0, tabs.len());
+        is_on.then(|| match is_tab {
+            true => Onto::Tab(tabs[at].id),
+            false => Onto::Strip(at),
+        })
+    }
+
     fn is_over_line(&self) -> bool {
         let shown = self.shown.as_ref();
         self.writes.is_some() || shown.is_some_and(|(_, of)| of.field_at(self.pointer).is_some())
@@ -944,7 +1029,12 @@ impl Ui {
         let mut hand = std::mem::take(&mut self.picker_hand);
         let area = |_| is_over.then_some(Area::Picker);
         let acts = match *input {
-            Input::Key(_) | Input::Came | Input::Files(_) | Input::Falls | Input::Away => None,
+            Input::Key(_)
+            | Input::Came
+            | Input::Carries(_)
+            | Input::Outside(_)
+            | Input::Falls
+            | Input::Away => None,
             Input::Left => {
                 self.leaves_picker();
                 self.page_has_pointer();
@@ -1141,8 +1231,11 @@ impl Shell for Ui {
                 Told::Menu(offer) => self.opens_menu(offer),
                 Told::Drags(of) => {
                     self.is_other |= self.drags.is_some();
-                    self.drags = of.map(Err);
+                    self.has_drag = of.is_some();
+                    self.drags = of.flatten().map(Err);
+                    self.goes_onto();
                 }
+                Told::DragDoes(of) => self.drag_does = of,
                 Told::Gone(root) => {
                     self.is_other |= self.front.is_some_and(|front| front == root);
                     let is_its = |_: &Root, of: &mut TabView| of.page.root() == Some(root);
@@ -1224,8 +1317,8 @@ impl Shell for Ui {
                 }
             }
             None => {
-                target.fill(PAPER);
-                let mut sheet = Sheet::default();
+                target.fill(PAPER.seen(self.is_dark));
+                let mut sheet = Sheet::of(self.is_dark);
                 let own = plain((15.0 * self.scale) as f32);
                 for (k, text) in self.said.lines().enumerate() {
                     let at = [1.6 * own.size, (k as f32 + 2.0) * 1.6 * own.size];
@@ -1254,10 +1347,10 @@ impl Shell for Ui {
             self.is_other = true;
         }
         if let Some(menu) = &self.menu {
-            menu.paint(target, width);
+            menu.paint(target, width, self.is_dark);
         }
         if let Some(asked) = &mut self.confirming {
-            asked.paint(target, width, height, self.scale);
+            asked.paint(target, [width, height], (self.scale, self.is_dark));
             // What it stood over is drawn again once it is gone.
             self.is_other = true;
         }
@@ -1288,12 +1381,23 @@ impl Shell for Ui {
         if self.dragged.is_some() || self.edge().is_some() {
             return Cursor::Named(CursorIcon::EwResize);
         }
+        if self.has_drag {
+            return self.cursors[0].clone();
+        }
         match self.over(self.pointer) {
             _ if self.confirming.is_some() || self.has_picker() || self.menu.is_some() => PLAIN,
             Area::Page => self.cursors[0].clone(),
             Area::Panel => self.cursors[1].clone(),
             Area::Browser if self.is_over_line() => Cursor::Named(CursorIcon::Text),
             Area::Picker | Area::Browser => PLAIN,
+        }
+    }
+
+    fn drag_does(&self) -> u32 {
+        match self.over(self.pointer) {
+            Area::Page => self.drag_does,
+            _ if self.onto.is_some() => self.drag_does,
+            _ => 0,
         }
     }
 
