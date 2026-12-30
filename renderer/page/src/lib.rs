@@ -45,7 +45,7 @@ pub use renderer_web::locks::does as locks;
 pub use renderer_web::markup::Gives;
 pub use renderer_web::media_types;
 use renderer_web::media_types::{DECODED, Family};
-pub use renderer_web::member::{Faces, Images, ReadsImage};
+pub use renderer_web::member::{Faces, FilmPicture, Images, ReadsImage};
 use renderer_web::member::{thread, web};
 pub use renderer_web::others::{self, Became, Post};
 pub use renderer_web::own_page::Edit;

@@ -340,7 +340,17 @@ fn films() -> Vec<Act> {
         };
         [says(3, named), says(3, other)]
     });
+    let sizes = [(0, 0), (most, most), (1, most), (1920, 1080)];
+    let shows = (0..400).map(|i| {
+        let (width, height) = sizes[i % 4];
+        let does = films::Does::Shows {
+            at: u64::MAX - i as u64,
+            size: Size { width, height },
+        };
+        says([2, 3, 4999][i % 3], does)
+    });
     let more = ends.chain([says(3, films::Does::Opens)]).chain(pieces);
+    let more = more.chain(shows);
     let more = more.chain((0..200).map(|_| line_goes_on()));
     let all = vec![
         says(1, films::Does::Ends),

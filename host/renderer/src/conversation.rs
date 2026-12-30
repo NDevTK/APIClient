@@ -256,6 +256,8 @@ impl Conversation {
                 assert_eq!(was, Some(Asks::Asked), "{file:?} was not asked for");
                 return;
             }
+            // Whoever waits for it knows by itself what it asked for.
+            ToRenderer::FilmPicture { .. } => return,
             ToRenderer::Shown {
                 document, frame, ..
             } => {

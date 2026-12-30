@@ -3,18 +3,19 @@
 //! Residual. Not covered: `image-orientation: none`, and an animation, whose first picture stands. The next diff builds: the frames of an
 //! animation as moments of the page's clock. Absence shows as: a picture that does not move where Chrome's does.
 
-use crate::vectors;
+use crate::{films, vectors};
 use apiclient_images::{Decode, End, Goal, Image, Step};
 use raster::Pixel;
 use raster::image::Pixels;
 use raster::list::List;
 use renderer_base::dfail;
 use renderer_faces::Shared;
-use renderer_page::ImageFile;
 use renderer_page::drawing::Drawings;
+use renderer_page::{FilmPicture, ImageFile};
 use renderer_solver::Images;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::task::Poll;
 
 /// What an image is made of.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -55,6 +56,8 @@ pub struct Files {
     faces: Shared,
     /// What reads an SVG, once there is one.
     drawings: OnceLock<Drawings>,
+    /// What canvases have of films.
+    pub films: films::Pictures,
 }
 
 /// Work of one step of a decode, which nothing waits behind here.
@@ -151,6 +154,7 @@ impl Files {
             is_drawn,
             faces,
             drawings: OnceLock::new(),
+            films: films::Pictures::default(),
         }
     }
 
@@ -268,6 +272,10 @@ impl Images for Asked {
 
     fn played(&self, file: &[u8]) -> Option<media::Facts> {
         media::facts(file)
+    }
+
+    fn film(&self, of: FilmPicture) -> Option<Poll<Option<Pixels>>> {
+        self.0.is_drawn.then(|| self.0.films.takes(of))
     }
 }
 
