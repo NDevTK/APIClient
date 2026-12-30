@@ -46,6 +46,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use apiclient_loudspeaker::Loudspeaker;
 use apiclient_messages::caches::{self, Does, Of};
 use apiclient_messages::databases;
 use apiclient_messages::locks;
@@ -298,8 +299,7 @@ pub enum Standing {
 /// What a page said, as the rows of who keeps the records.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Said {
-    /// With how much work the solver was at, but for the slice that it is in.
-    Found(Box<FindingRow>, u64),
+    Found(Box<FindingRow>),
     Record(Box<ApiRow>),
     /// The page asks for that of a record with nothing of an attacker's: as it is opened, or, where that is said, as the person does something there.
     Unled(Identity, bool),
@@ -774,13 +774,15 @@ impl Zone<'_> {
 #[derive(Default)]
 pub struct Solving {
     last: u64,
+    /// Once a page has a film.
+    loudspeaker: Option<Loudspeaker>,
+    /// The tabs that the person has be silent.
+    silent: BTreeSet<WindowId>,
     pages: BTreeMap<PageId, Visited>,
     /// The last page whose solver was ended for its room while the person had it before them.
     paused: Option<PageId>,
     /// `--disable-popup-blocking`: a window needs no act of the person.
     pub opens_freely: bool,
-    /// `--solver-work`: how much work the solver of a page does at most, for who measures it.
-    pub most: Option<u64>,
     /// Whether a page may open a tab.
     pub has_tabs: bool,
     windows: Windows,
@@ -1406,6 +1408,7 @@ impl Solving {
 
     /// The tab is gone, with all that is in it.
     pub fn closes(&mut self, tab: WindowId) {
+        self.silent.remove(&tab);
         self.windows.closes(tab);
         self.lets_gone();
     }
@@ -2688,8 +2691,7 @@ impl Solving {
         }
         let page = self.pages.get_mut(&who.page).expect("just seen");
         let solver = page.solver.as_ref();
-        let is_all = |solver: &Worker| self.most.is_some_and(|most| solver.done >= most);
-        let is_done = solver.is_some_and(|solver| solver.is_done() || is_all(solver));
+        let is_done = solver.is_some_and(Worker::is_done);
         let done = solver.map(|solver| solver.done);
         heard.done = done.filter(|_| is_done && !page.is_told);
         let is_ended = solver.is_none_or(|solver| solver.state == State::Ends);
@@ -3834,8 +3836,7 @@ impl Solving {
         };
         self.pages.iter().filter_map(move |(id, page)| {
             let solver = page.solver.as_ref()?;
-            let is_there = matches!(solver.state, State::Rests(_))
-                && self.most.is_none_or(|most| solver.done < most);
+            let is_there = matches!(solver.state, State::Rests(_));
             (is_there && is_due(*id, page, solver)).then_some((*id, solver.done))
         })
     }
@@ -4012,11 +4013,6 @@ impl Solving {
             self.paused = shown;
         }
         let page = self.pages.get_mut(&id).expect("it is one of them");
-        let units = page.solver.as_ref().map_or(0, |solver| solver.done);
-        eprintln!(
-            "[host] @SOLVERROOM {}",
-            json_object!("url": page.document.url(), "units": units)
-        );
         page.solver.iter_mut().for_each(Worker::end);
         says_paused(page.document.url(), Some(id) == shown);
         true
@@ -4705,7 +4701,6 @@ impl Visited {
                     return done.err().and_then(|why| self.breaks(is_visits, &why));
                 }
                 Long::Finding { finding } => {
-                    let done = worker.done;
                     let Some(row) = self.solved(|of| rows::finding(of, &finding)) else {
                         eprintln!(
                             "[host] @FINDINGREFUSED {}",
@@ -4713,7 +4708,7 @@ impl Visited {
                         );
                         return None;
                     };
-                    Said::Found(Box::new(row), done)
+                    Said::Found(Box::new(row))
                 }
             },
             Event::Broke(broken) => return self.breaks(is_visits, &format!("{broken:?}")),

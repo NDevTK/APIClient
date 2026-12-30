@@ -1241,6 +1241,16 @@ fn a_fragment_scrolls_no_picture_in_a_frame() {
 }
 
 #[test]
+fn a_frame_whose_container_has_no_box_has_none() {
+    check("frame-unseen");
+}
+
+#[test]
+fn a_frame_hears_that_its_container_is_another() {
+    check("frame-heeds");
+}
+
+#[test]
 fn a_frame_has_the_size_of_its_container_as_that_is_now() {
     check("resized-frame");
 }
@@ -1369,6 +1379,11 @@ fn what_a_script_selects_in_a_list_box_comes_into_view() {
 #[test]
 fn scroll_bars_are_pressed_and_dragged_as_in_chrome() {
     check("scroll-bar-acts");
+}
+
+#[test]
+fn those_that_the_page_has_something_for_are_as_well() {
+    check("acts-on-own-bars");
 }
 
 #[test]
@@ -1565,6 +1580,12 @@ fn a_media_source_goes_as_in_chrome() {
 #[test]
 fn a_video_that_nobody_decodes_fails_as_in_chrome() {
     check("media-none");
+}
+
+/// Nothing is loud on a page that nobody did anything with: not by play(), and not as what plays without a sound gets one.
+#[test]
+fn a_page_is_not_loud_by_itself() {
+    check("media-unmuted");
 }
 
 /// Files that the page has itself, by a `data:` and a `blob:` address.
@@ -2110,6 +2131,16 @@ fn inline_boxes_are_painted_in_the_order_of_chrome() {
 }
 
 #[test]
+fn planes_in_space_are_where_chrome_has_them() {
+    check("planes");
+}
+
+#[test]
+fn planes_in_planes_are_where_chrome_has_them() {
+    check("planes-in-planes");
+}
+
+#[test]
 fn a_point_finds_what_a_clip_path_leaves_as_in_chrome() {
     check("clip-paths");
 }
@@ -2227,6 +2258,26 @@ fn an_element_is_what_it_is_whatever_its_prefix_as_in_chrome() {
 #[test]
 fn a_window_has_bars_as_wide_as_its_root_says() {
     check("window-bar-width");
+}
+
+#[test]
+fn what_is_seen_keeps_its_place_as_something_above_it_changes() {
+    check("scroll-anchors");
+}
+
+#[test]
+fn a_box_has_room_for_a_scroll_bar_that_is_not_there() {
+    check("scroll-gutters");
+}
+
+#[test]
+fn a_page_says_how_wide_the_scroll_bars_of_its_boxes_are() {
+    check("scroll-bars-of-own");
+}
+
+#[test]
+fn the_body_or_the_root_says_how_wide_those_of_the_window_are() {
+    check("window-bars-of-own");
 }
 
 #[test]

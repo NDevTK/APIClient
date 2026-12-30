@@ -14,6 +14,8 @@ softbuffer = { version = "=0.4.8", default-features = false, features = ["x11", 
 # The X11 connection the clipboard is owned over (src/clipboard.rs) and a window's frame is stated over (src/x11_frame.rs): the version winit already locks.
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = { version = "=0.13.2", default-features = false, features = ["shape", "xfixes"] }
+# The desktop's settings (src/scheme.rs).
+apiclient-dbus.workspace = true
 
 # The same on the connection of a Wayland session (src/wayland.rs), of the versions that winit locks.
 wayland-client = { version = "=0.31.15", features = ["system", "dlopen"] }

@@ -240,14 +240,15 @@ export function filesOf(dir) {
     .filter((of) => of.isFile()).map((of) => join(of.parentPath, of.name));
 }
 
-/* The app's directory, with `site` and `archive` in it, made once. An archive that names parts is unpacked to those alone. */
-export function prepared(name, dir, app = APPS[name]) {
+/* The app's directory, with `site` and `archive` in it, made once. */
+export function prepared(name, dir) {
+  const app = APPS[name];
   const own = join(dir, name);
   if (existsSync(join(own, 'site'))) return own;
   const fresh = join(dir, `${name}.new`);
   rmSync(fresh, { recursive: true, force: true });
   mkdirSync(join(fresh, 'archive'), { recursive: true });
-  for (const [address, sha256, parts = []] of app.archives) {
+  for (const [address, sha256, parts] of app.archives) {
     const file = join(fresh, basename(address));
     const curl = spawnSync('curl', ['-sSfL', '--retry', '3', '-o', file, address], { stdio: 'inherit' });
     if (curl.status !== 0) die(`${address} did not come`);
@@ -256,9 +257,7 @@ export function prepared(name, dir, app = APPS[name]) {
     /* npm calls the directory in each of its archives the same, so each has one of its own. */
     const into = join(fresh, 'archive', file.endsWith('.tgz') ? basename(file, '.tgz') : '');
     mkdirSync(into, { recursive: true });
-    const [program, given] = /\.(tgz|tar\.gz|gem)$/.test(file)
-      ? ['tar', ['-xf', file, '-C', into, ...(parts.length ? ['--wildcards', ...parts] : [])]]
-      : ['unzip', ['-q', file, ...parts, '-d', into]];
+    const [program, given] = file.endsWith('.tgz') ? ['tar', ['-xzf', file, '-C', into]] : ['unzip', ['-q', file, ...parts, '-d', into]];
     if (spawnSync(program, given, { stdio: 'inherit' }).status !== 0) die(`${file} was not unpacked`);
     rmSync(file);
   }

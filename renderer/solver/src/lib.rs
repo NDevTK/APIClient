@@ -31,6 +31,7 @@ mod queue;
 mod readers;
 pub mod record;
 mod recorder;
+mod rounds;
 mod shared;
 mod shorter;
 mod sources;
@@ -58,7 +59,7 @@ pub use person::{Finds, Input, Posted, Sender, Typed};
 pub use pictures::Shown;
 pub use renderer_heap::{Counting, rests, taken};
 pub use renderer_page::own_lines::Line as OwnLine;
-pub use renderer_page::picture::{Further, Picture, ScrollArea, Sticks};
+pub use renderer_page::picture::{Further, OwnBars, Picture, ScrollArea, Sticks, Thumb};
 pub use renderer_page::service_workers;
 pub use renderer_page::shared_worker;
 pub use renderer_page::{

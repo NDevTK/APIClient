@@ -24,6 +24,7 @@ mod download_name;
 mod downloads;
 mod drag_picture;
 mod edit_line;
+mod elide_url;
 mod embedder_policy;
 mod embeds;
 mod fetch;
@@ -36,7 +37,6 @@ mod full_screen;
 mod gap_list;
 mod history_page;
 mod history_store;
-mod hover;
 mod isolation;
 mod lettering;
 mod local_storage;
@@ -47,6 +47,7 @@ mod opener_policy;
 mod own_list;
 mod own_page;
 mod own_text;
+mod page_bars;
 mod page_dialog;
 mod page_leave;
 mod page_view;
@@ -86,6 +87,7 @@ mod site_settings_page;
 mod site_store;
 mod solver_switch;
 mod solving;
+mod status_bubble;
 mod suggestions;
 mod tab_icon;
 mod tab_strip_model;
@@ -94,6 +96,7 @@ mod test_sessions;
 mod text_edit;
 mod text_filter;
 mod toolbar;
+mod tooltip;
 mod ui;
 mod visit;
 mod web_storage;
@@ -528,11 +531,6 @@ fn host_main(
     // The solver is off for this run, as testing/wpt has it, and the profile keeps what it has.
     if has("--disable-solver") {
         session.disable_solver();
-    }
-    // Of testing/findings/published.mjs, which says how much work a finding took.
-    if let Some(millions) = option("--solver-work") {
-        let millions: u64 = millions.parse().expect("millions of units");
-        session.limits_solver(millions * 1_000_000);
     }
     // The same: a page opens windows without an act of the person, with a window of the host's or without (testing/wpt).
     if has("--disable-popup-blocking") {

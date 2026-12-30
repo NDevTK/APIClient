@@ -583,3 +583,40 @@ fn a_frame_in_a_window_of_another_renderer_sees_who_opened_that() {
     let printed = &page.ended.last().expect("it rested").printed;
     assert_eq!(printed[..], ["https://a.test true"]);
 }
+
+/// Where a document of another renderer goes, who runs the page alone knows: the page asks for the next one of its frame by the number of that, and has no
+/// address for it.
+#[test]
+fn a_frame_that_goes_by_another_renderer_is_asked_for() {
+    let store = renderer_page::asked_store();
+    let sources = [("location.href", "https://a.test/"), ("window.name", "")];
+    let visit = Visit {
+        is_plain: true,
+        ..Visit::of(&sources)
+    };
+    let markup = "<!doctype html><iframe src=/frame></iframe>";
+    let mut page = Explorer::new(&store, markup, &visit);
+    runs(&mut page);
+    let asks = page.asks();
+    let [first] = &asks[..] else {
+        panic!("{asks:?}");
+    };
+    let window = first.sent.frame.as_ref().expect("a frame's").window;
+    page.came(first.number, answered(5.0));
+    page.clock(50.0);
+    runs(&mut page);
+    let goes = Input::FrameGoes {
+        window,
+        number: 7,
+        is_first: false,
+    };
+    page.does(60.0, goes);
+    page.clock(100.0);
+    runs(&mut page);
+    let next: Vec<_> = page.asks().iter().map(|ask| ask.sent.clone()).collect();
+    let next: Vec<_> = next
+        .iter()
+        .map(|sent| (&sent.address[..], sent.frame.as_ref().map(|of| of.goes)))
+        .collect();
+    assert_eq!(next, [("", Some(7))]);
+}

@@ -14,7 +14,9 @@ mod ahem;
 use renderer_js::store::Store;
 use renderer_page::Visit;
 use renderer_solver::record::{Body, Field, Hole, Node, Record, Runs, Value, Why, Wired};
-use renderer_solver::{Answer, Ask, Came, Destination, Explorer, Reply, Seen, Visited, Waits};
+use renderer_solver::{
+    Answer, Ask, Came, Comes, Destination, Ends, Explorer, Reply, Seen, Visited, Waits, Wants,
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -31,7 +33,7 @@ const MILLISECOND: u64 = 3000;
 /// request has the same with another order of the paths. What settles it is how long those of live sites take.
 #[derive(Default)]
 struct Late {
-    all: BTreeMap<(u64, u32), Came>,
+    all: BTreeMap<(u64, u32), (Came, Wants)>,
     seed: u64,
     /// The time that went by while nothing was to be done, as work.
     idle: u64,
@@ -52,11 +54,11 @@ impl Late {
             None => (1, Came::Unsent),
         };
         let due = done + self.idle + took * MILLISECOND;
-        self.all.insert((due, ask.number), came);
+        self.all.insert((due, ask.number), (came, ask.sent.wants));
     }
 
     /// The next that is there once so much work is done, or without any more of it where nothing else is to be done.
-    fn takes(&mut self, done: u64, is_idle: bool) -> Option<(u32, Came)> {
+    fn takes(&mut self, done: u64, is_idle: bool) -> Option<(u32, (Came, Wants))> {
         let first = self.all.first_entry()?;
         let due = first.key().0;
         if due > done + self.idle {
@@ -67,6 +69,24 @@ impl Late {
         }
         let ((_, number), came) = first.remove_entry();
         Some((number, came))
+    }
+}
+
+/// Tells the solver what came of a request: in pieces where the page wants it so, as the product does.
+fn says(explorer: &mut Explorer<'_>, number: u32, (came, wants): (Came, Wants)) {
+    match came {
+        Came::Answer {
+            answer: Answer::Reply(mut reply),
+            took,
+        } if wants != Wants::Whole => {
+            let body = std::mem::take(&mut reply.body).to_vec();
+            explorer.heard(number, Comes::Head(reply), took);
+            if !body.is_empty() {
+                explorer.heard(number, Comes::Bytes(body), took);
+            }
+            explorer.heard(number, Comes::Ends(Ends::Whole), took);
+        }
+        came => explorer.came(number, came),
     }
 }
 
@@ -418,7 +438,7 @@ fn main() {
             late.puts(done, &ask, is_sent.then_some(answer));
         }
         while let Some((number, came)) = late.takes(done, is_idle) {
-            explorer.came(number, came);
+            says(&mut explorer, number, came);
             is_idle = false;
         }
         for (threw, is_visits) in explorer.threw.drain(..) {
@@ -472,5 +492,9 @@ fn main() {
     println!("it ended as {end}");
     let again = explorer.counts.again;
     println!("{again} units of work to come back to worlds that had gone");
+    println!(
+        "{} records at most that one turn went through beside the page",
+        explorer.longest
+    );
     println!("{count} records, {done} work");
 }

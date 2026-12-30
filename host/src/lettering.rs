@@ -130,19 +130,51 @@ pub fn code(scale: f64) -> (Type, u32, u32) {
     (Type { size, ..one }, width, height)
 }
 
+/// A colour of the browser's own as 0x00RRGGBB: in a light system and in a dark one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Color(pub u32, pub u32);
+
+impl Color {
+    /// The same in both.
+    pub const fn one(color: u32) -> Color {
+        Color(color, color)
+    }
+
+    pub const fn seen(self, is_dark: bool) -> u32 {
+        if is_dark { self.1 } else { self.0 }
+    }
+}
+
 fn pixel(color: u32) -> [u8; 4] {
     let [_, r, g, b] = color.to_be_bytes();
     [r, g, b, 255]
 }
 
-/// Shapes and texts, the last one uppermost. Colours are 0x00RRGGBB.
+/// Shapes and texts, the last one uppermost.
 #[derive(Default)]
 pub struct Sheet {
     list: List,
     clip: Option<u32>,
+    /// Which one of each colour is seen on it.
+    is_dark: bool,
 }
 
 impl Sheet {
+    pub fn of(is_dark: bool) -> Sheet {
+        Sheet {
+            is_dark,
+            ..Sheet::default()
+        }
+    }
+
+    pub fn seen(&self, color: Color) -> u32 {
+        color.seen(self.is_dark)
+    }
+
+    fn color(&self, color: Color) -> [u8; 4] {
+        pixel(self.seen(color))
+    }
+
     fn put(&mut self, shape: Shape, paint: Paint) {
         self.put_as(shape, paint, Mode::SrcOver);
     }
@@ -169,22 +201,40 @@ impl Sheet {
         });
     }
 
-    pub fn fill(&mut self, area: Rect, color: u32) {
-        self.put(Shape::Rect(area), Paint::Color(pixel(color)));
+    pub fn fill(&mut self, area: Rect, color: Color) {
+        self.put(Shape::Rect(area), Paint::Color(self.color(color)));
     }
 
     /// An area whose corners are round.
-    pub fn fill_round(&mut self, area: Rect, [upper, lower]: [f32; 2], color: u32) {
+    pub fn fill_round(&mut self, area: Rect, [upper, lower]: [f32; 2], color: Color) {
         let path = rounded(area, [upper, upper, lower, lower]);
-        self.put(Shape::Path(path, Rule::NonZero), Paint::Color(pixel(color)));
+        self.put(
+            Shape::Path(path, Rule::NonZero),
+            Paint::Color(self.color(color)),
+        );
     }
 
-    pub fn fill_path(&mut self, path: Path, color: u32) {
-        self.put(Shape::Path(path, Rule::NonZero), Paint::Color(pixel(color)));
+    /// The same with a radius for each corner, clockwise from the upper left one.
+    pub fn fill_corners(&mut self, area: Rect, radii: [f32; 4], color: Color) {
+        let shape = Shape::Path(rounded(area, radii), Rule::NonZero);
+        self.put(shape, Paint::Color(self.color(color)));
+    }
+
+    /// Such an area in a black so dense, of 255.
+    pub fn shade(&mut self, area: Rect, radii: [f32; 4], alpha: u8) {
+        let shape = Shape::Path(rounded(area, radii), Rule::NonZero);
+        self.put(shape, Paint::Color([0, 0, 0, alpha]));
+    }
+
+    pub fn fill_path(&mut self, path: Path, color: Color) {
+        self.put(
+            Shape::Path(path, Rule::NonZero),
+            Paint::Color(self.color(color)),
+        );
     }
 
     /// A line inside of the edge of such an area.
-    pub fn frame_round(&mut self, area: Rect, radius: f32, width: f32, color: u32) {
+    pub fn frame_round(&mut self, area: Rect, radius: f32, width: f32, color: Color) {
         let half = width / 2.0;
         let area = Rect {
             left: area.left + half,
@@ -195,18 +245,18 @@ impl Sheet {
         self.line(rounded(area, [radius - half; 4]), width, color);
     }
 
-    pub fn line(&mut self, path: Path, width: f32, color: u32) {
+    pub fn line(&mut self, path: Path, width: f32, color: Color) {
         let pen = Pen {
             width,
             cap: Cap::Round,
             join: Join::Round,
             limit: 4.0,
         };
-        self.put(Shape::Line(path, pen), Paint::Color(pixel(color)));
+        self.put(Shape::Line(path, pen), Paint::Color(self.color(color)));
     }
 
     /// A text from a place on its baseline. Where it ends.
-    pub fn text(&mut self, of: Type, [left, baseline]: [f32; 2], text: &str, color: u32) -> f32 {
+    pub fn text(&mut self, of: Type, [left, baseline]: [f32; 2], text: &str, color: Color) -> f32 {
         let (mut path, mut x) = (Path::new(), left);
         for c in text.chars() {
             let advance = of.advance(c);
@@ -217,7 +267,8 @@ impl Sheet {
         x
     }
 
-    /// A picture from this pixel on, whose colours are multiplied by those below it.
+    /// A picture of a text from this pixel on. On white it is multiplied onto what is below it, and on black, as a dark sheet has it, it is screened
+    /// onto that.
     pub fn picture(&mut self, image: &Arc<Pixels>, [left, top]: [f32; 2]) {
         let [width, height] = image.size.map(|side| side as f32);
         if image.pixels.is_empty() {
@@ -236,7 +287,11 @@ impl Sheet {
             is_smooth: false,
             alpha: 255,
         }));
-        self.put_as(shape, paint, Mode::Multiply);
+        let mode = match self.is_dark {
+            true => Mode::Screen,
+            false => Mode::Multiply,
+        };
+        self.put_as(shape, paint, mode);
     }
 
     /// The same with each character in a cell of its own.
@@ -246,7 +301,7 @@ impl Sheet {
         [left, baseline]: [f32; 2],
         cell: u32,
         text: &str,
-        color: u32,
+        color: Color,
     ) {
         let mut path = Path::new();
         for (c, at) in text.chars().zip(0u32..) {
@@ -256,9 +311,12 @@ impl Sheet {
         self.lettering(path, color);
     }
 
-    fn lettering(&mut self, path: Path, color: u32) {
+    fn lettering(&mut self, path: Path, color: Color) {
         if path.bounds().is_some() {
-            self.put(Shape::Path(path, Rule::NonZero), Paint::Text(pixel(color)));
+            self.put(
+                Shape::Path(path, Rule::NonZero),
+                Paint::Text(self.color(color)),
+            );
         }
     }
 
@@ -343,7 +401,7 @@ mod tests {
         let (own, cell, line) = code(1.0);
         assert_eq!((cell, line), (8, 19));
         let mut sheet = Sheet::default();
-        sheet.cells(own, [8.0, 14.0], cell, "W\u{4E2D}", 0);
+        sheet.cells(own, [8.0, 14.0], cell, "W\u{4E2D}", Color::one(0));
         let mut target = vec![0x00ff_ffff; 60 * 19];
         let area = Area {
             left: 0,

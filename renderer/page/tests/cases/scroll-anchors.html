@@ -1,0 +1,80 @@
+<!doctype html>
+<style>
+body { margin: 0; font: 10px/1 Ahem } .box { width: 100px; height: 100px; overflow: auto; float: left; position: relative } .box div { width: 80px }
+.a { height: 40px } .b { height: 30px } .add { height: 30px }
+</style>
+<body></body>
+<script>/*print*/
+const rows = n => Array.from({ length: n }, (_, i) => `<div class="a n${i}"></div>`).join("");
+const add = (to, before, kind = "add") => { const e = document.createElement("div"); e.className = kind; to.insertBefore(e, before); return e; };
+const $ = (box, q) => box.querySelector(q);
+const all = {
+  above: [rows(9), 60, b => add(b, b.firstChild)],
+  removed: [rows(9), 100, b => $(b, ".n0").remove()],
+  grown: [rows(9), 60, b => $(b, ".n0").style.height = "70px"],
+  within: [rows(9), 60, b => $(b, ".n1").style.height = "70px"],
+  hidden: [rows(9), 60, b => $(b, ".n0").style.display = "none"],
+  below: [rows(9), 60, b => add(b, $(b, ".n5"))],
+  off: [rows(9), 60, b => add(b, b.firstChild), b => b.style.overflowAnchor = "none"],
+  offOne: [rows(9), 60, b => add(b, $(b, ".n2")), b => $(b, ".n1").style.overflowAnchor = $(b, ".n2").style.overflowAnchor = "none"],
+  top: [rows(9), 0, b => add(b, b.firstChild)],
+  end: [rows(9), 260, b => add(b, b.firstChild)],
+  endShrinks: [rows(9), 260, b => $(b, ".n8").remove()],
+  text: ["<div>" + "xx xxxxx xxx xxxx ".repeat(20) + "</div>", 33, b => add(b, b.firstChild)],
+  inText: ["<div>aa <span>bbbb bbbb bbbb bbbb bbbb</span><br><i>cc</i> dddd dddd dddd dddd dddd dddd dddd</div><div class=a></div><div class=a></div><div class=a></div>", 15,
+    b => $(b, "span").textContent = "b ".repeat(90)],
+  deep: ["<div><div><div class=a></div></div><div class=in>" + rows(9) + "</div></div>", 60, b => add($(b, ".in"), $(b, ".n0"))],
+  padded: ["<div class=out><div class=in>" + rows(9) + "</div></div>", 60, b => $(b, ".in").style.paddingTop = "20px"],
+  paddedAnd: ["<div class=out><div class=in>" + rows(9) + "</div></div>", 60, b => { $(b, ".in").style.paddingTop = "20px"; add(b, b.firstChild); }],
+  colored: ["<div class=out><div class=in>" + rows(9) + "</div></div>", 60, b => { $(b, ".in").style.color = "red"; add(b, b.firstChild); }],
+  turned: ["<div class=in>" + rows(9) + "</div>", 60, b => $(b, ".in").style.transform = "translateY(20px)"],
+  moved: ["<div class=in>" + rows(9) + "</div>", 60, b => $(b, ".n0").style.marginBottom = "20px"],
+  sticky: ["<div class=b style='position: sticky; top: 0'></div>" + rows(9), 60, b => add(b, $(b, ".n0"))],
+  stickyShrinks: ["<div class=b style='position: sticky; top: 0'></div>" + rows(9), 60, b => $(b, ".b").style.height = "10px"],
+  absolute: ["<div class=a></div><div class=in style='height: 0'><div style='position: absolute; top: 90px; height: 300px'></div></div>", 60, b => add(b, b.firstChild)],
+  absoluteDeep: ["<div style='height: 5px'><div class=c style='position: absolute; top: 90px; height: 30px'></div></div><div style='height: 500px'></div>", 60, b => { add(b, b.firstChild); $(b, ".c").style.top = "100px"; }],
+  floats: ["<div><div class=a style='float: left'></div><div class=a style='float: left'></div><div style='float: left; height: 300px'></div></div>", 60, b => $(b, ".a").style.height = "60px"],
+  gone: [rows(9), 60, b => { $(b, ".n1").remove(); add(b, b.firstChild); }],
+  sameTask: [rows(9), 30, b => { b.scrollTop = 60; add(b, b.firstChild); }],
+  sameTaskBack: [rows(9), 30, b => { add(b, b.firstChild); b.scrollTop = 60; add(b, b.firstChild); }],
+  measured: [rows(9), 60, b => { add(b, b.firstChild); b.offsetTop; add(b, b.firstChild); return b.scrollTop; }],
+  toTop: [rows(9), 60, b => { add(b, b.firstChild); b.scrollTop = 0; }],
+  inner: ["<div class=box style='height: 60px'>" + rows(9) + "</div><div style='clear: both; height: 300px'></div>", 20, b => { const i = $(b, ".box"); i.scrollTop = 50; add(i, i.firstChild); add(b, b.firstChild); return i; }],
+  replaced: ["<div class=in>" + rows(9) + "</div>", 60, b => $(b, ".in").innerHTML = "<div class=add></div>" + rows(9)],
+  contents: ["<div style='display: contents'>" + rows(9) + "</div>", 60, b => add(b, b.firstChild)],
+  padding: [rows(9), 60, b => add(b, $(b, ".n2")), b => b.style.scrollPaddingTop = "30px"],
+  field: [rows(1) + "<textarea style='display: block; height: 20px; margin-top: 60px'></textarea>" + rows(9), 60, b => add(b, $(b, "textarea")), b => $(b, "textarea").focus({ preventScroll: true })],
+  part: ["<div style='height: 41.5px'></div>" + rows(9), 60, b => $(b, "div").style.height = "41.9px"],
+};
+const frames = async n => { while (n--) await new Promise(requestAnimationFrame); };
+(async () => {
+  for (const [name, [html, to, change, first]] of Object.entries(all)) {
+    const box = add(document.body, null, "box");
+    box.innerHTML = html;
+    first?.(box);
+    box.scrollTop = to;
+    await frames(2);
+    let events = 0;
+    box.onscroll = () => events++;
+    const own = change(box), before = box.scrollTop;
+    await frames(3);
+    print(name, before, box.scrollTop, events, own instanceof Element && own !== box && own.className === "box" ? own.scrollTop : "");
+    box.remove();
+  }
+  document.body.innerHTML = rows(90);
+  scrollTo(0, 60);
+  await frames(2);
+  add(document.body, document.body.firstChild);
+  await frames(2);
+  print("window", scrollY);
+  document.body.style.overflowAnchor = "none";
+  add(document.body, document.body.firstChild);
+  await frames(2);
+  print("window off", scrollY);
+  document.body.style.overflowAnchor = "";
+  await frames(2);
+  add(document.body, document.body.firstChild);
+  await frames(2);
+  print("window on", scrollY);
+})();
+</script>

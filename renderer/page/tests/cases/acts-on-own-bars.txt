@@ -1,0 +1,27 @@
+# Google Chrome for Testing 159.0.8154.112
+mousedown 190 40 0 0 0 180
+mouseup 190 60 0 139 0 180
+scrollend box 0 139 0 180
+mousedown 190 140 0 139 0 180
+mouseup 190 140 0 139 0 180
+scrollend box 0 309 0 180
+mousedown 190 5 0 309 0 180
+mouseup 190 5 0 309 0 180
+scrollend box 0 269 0 180
+mousedown 190 15 0 269 0 180
+mouseup 190 15 0 269 0 180
+scrollend box 0 309 0 180
+mousedown 190 185 0 309 0 180
+mouseup 190 185 0 309 0 180
+scrollend box 0 349 0 180
+mousedown 190 195 0 349 0 180
+mouseup 190 195 0 349 0 180
+mousedown 100 197 0 349 0 180
+mouseup 100 197 0 349 0 180
+scrollend box 158 349 0 180
+mousedown 494 30 158 349 0 180
+mouseup 494 60 158 349 150 180
+scrollend document 158 349 150 180
+mousedown 494 300 158 349 150 180
+mouseup 494 300 158 349 150 180
+scrollend document 158 349 500 180

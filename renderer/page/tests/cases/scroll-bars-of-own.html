@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<style>
+body { margin: 0 }
+.box { width: 100px; height: 60px; overflow: scroll }
+.box > p { margin: 0; width: 200px; height: 200px }
+#wide::-webkit-scrollbar { width: 20px; height: 8px }
+#none::-webkit-scrollbar { display: none }
+#zero::-webkit-scrollbar { width: 0; height: 0 }
+#half::-webkit-scrollbar { width: 0 }
+#plain::-webkit-scrollbar { background: red }
+#empty::-webkit-scrollbar { }
+#share::-webkit-scrollbar { width: 50%; height: calc(4px + 10%) }
+#least::-webkit-scrollbar { width: 4px; min-width: 9px; max-width: 6px; height: 40px; max-height: 12.6px }
+#em { font-size: 10px }
+#em::-webkit-scrollbar { width: 1.25em; height: 1vh }
+#down::-webkit-scrollbar:vertical { width: 6px }
+#along::-webkit-scrollbar:horizontal { height: 6px }
+#both::-webkit-scrollbar { width: 4px; height: 4px }
+#both::-webkit-scrollbar:vertical { width: 11px }
+#both::-webkit-scrollbar:horizontal { height: 7px }
+#not::-webkit-scrollbar:not(:vertical) { height: 5px; width: 5px }
+#thumb::-webkit-scrollbar-thumb { background: red; width: 3px }
+#thin { scrollbar-width: thin }
+#thin::-webkit-scrollbar { width: 30px }
+#colored { scrollbar-color: red blue }
+#colored::-webkit-scrollbar { width: 30px }
+#said { scrollbar-width: auto; scrollbar-color: auto }
+#said::-webkit-scrollbar { width: 30px }
+#border::-webkit-scrollbar { width: 5px; border: 3px solid; padding: 2px; margin: 4px }
+#words::-webkit-scrollbar { width: max-content; height: fit-content }
+#hovered::-webkit-scrollbar:hover { width: 5px }
+#blank::-webkit-scrollbar { width: 6px }
+#blank { overflow: auto }
+#blank > p { width: 50px }
+#blank2::-webkit-scrollbar:enabled { width: 6px }
+#blank3::-webkit-scrollbar:disabled { width: 6px }
+.late::-webkit-scrollbar { width: 3px; height: 2px }
+</style>
+<div id=wide class=box><p></div><div id=none class=box><p></div><div id=zero class=box><p></div><div id=half class=box><p></div>
+<div id=plain class=box><p></div><div id=empty class=box><p></div><div id=share class=box><p></div><div id=least class=box><p></div>
+<div id=em class=box><p></div><div id=down class=box><p></div><div id=along class=box><p></div><div id=both class=box><p></div>
+<div id=not class=box><p></div><div id=thumb class=box><p></div><div id=thin class=box><p></div><div id=colored class=box><p></div>
+<div id=said class=box><p></div><div id=border class=box><p></div><div id=words class=box><p></div><div id=hovered class=box><p></div>
+<div id=blank class=box><p></div><div id=blank2 class=box><p></div><div id=blank3 class=box><p></div>
+<div id=changes class=box><p></div>
+<script>/*print*/</script>
+<script>
+const says = box => print(box.id, 100 - box.clientWidth, 60 - box.clientHeight);
+document.querySelectorAll('.box').forEach(says);
+print(getComputedStyle(wide, '::-webkit-scrollbar').width, getComputedStyle(wide, '::-webkit-scrollbar').height);
+changes.classList.add('late');
+says(changes);
+changes.style.scrollbarWidth = 'none';
+says(changes);
+changes.style.scrollbarWidth = '';
+changes.classList.remove('late');
+says(changes);
+</script>

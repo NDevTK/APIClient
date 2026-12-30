@@ -19,7 +19,7 @@ use crate::way::{Makes, Way};
 use renderer_base::{Text, json};
 use renderer_content::code::{Compare, Op};
 use renderer_content::tree::FunctionKind;
-use renderer_heap::{Ref, Value};
+use renderer_heap::{Reached, Ref, Value};
 use renderer_js::closures::{Closure, closures};
 use renderer_js::inside::values_of;
 use renderer_js::interpret;
@@ -457,12 +457,14 @@ impl Explorer<'_> {
         }
         let is_wanted = |code: u32| self.is_unknown(code);
         let before = here.way.before.clone();
-        let (found, mut looked) = closures(&self.world, from, before.borrow().as_ref(), is_wanted);
+        let (found, mut looked, reached) =
+            closures(&self.world, from, before.borrow().as_ref(), is_wanted);
         // Another path of the page's own is as good until the visit comes there.
         self.uncalled.has_visits_state |= here.is_visits();
         if here.is_visits() || from == 0 && !self.uncalled.has_visits_state {
-            looked += self.sees_state();
+            looked += self.sees_state(&reached.expect("all of it was looked through"));
         }
+        self.looked += looked as u64;
         // As much work of others lies between two walks as twice what this one was. What one of a call made it paid for itself.
         match from {
             0 => self.walks_at = self.worked + 2 * looked as u64 / LOOKS,
@@ -502,9 +504,9 @@ impl Explorer<'_> {
     }
 
     /// What the page's own objects have is an example for what nobody gave. How many records were looked at.
-    fn sees_state(&mut self) -> usize {
+    fn sees_state(&mut self, reached: &Reached) -> usize {
         let (store, mem) = (self.store, &self.world.mem);
-        let (all, looked) = renderer_js::state::of_one_value(store, &self.world);
+        let (all, looked) = renderer_js::state::of_one_value(store, &self.world, reached);
         // What a file of the app says under a name is one of all that may stand there, and no value of this page: its numbers for errors, its words for a
         // sort. What a server said, be it in a script of the page's markup, is.
         let of = |(name, v, _): (Name, Value, u32)| {
@@ -551,8 +553,9 @@ impl Explorer<'_> {
         let mine = self.world.switch(root);
         self.has_stood = true;
         let is_wanted = |code: u32| self.is_unknown(code);
-        let (found, _) = closures(&self.world, 0, None, is_wanted);
-        self.sees_state();
+        let (found, looked, reached) = closures(&self.world, 0, None, is_wanted);
+        let looked = looked + self.sees_state(&reached.expect("all of it was looked through"));
+        self.looked += looked as u64;
         let has_found = !found.is_empty();
         if has_found {
             self.uncalled.moments += 1;

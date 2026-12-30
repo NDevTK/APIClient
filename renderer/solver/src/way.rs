@@ -218,6 +218,7 @@ impl Drop for Past {
 }
 
 /// What a path is before its first step: what it is to find, what is to be done to it, and what it is of.
+#[derive(Clone)]
 pub(crate) struct Start {
     later: Later,
     due: Shared<Act>,
@@ -229,6 +230,18 @@ pub(crate) struct Start {
 }
 
 impl Start {
+    /// Whether a path from there begins as one from here does.
+    pub fn is_same(&self, other: &Start) -> bool {
+        self.is_kept == other.is_kept
+            && self.is_led == other.is_led
+            && self.page == other.page
+            && self.due.is_same(&other.due)
+            && self.marks.is_same(&other.marks)
+            && self.lacks.is_same(&other.lacks)
+            && self.later.left == other.later.left
+            && self.later.texts.is_same(&other.later.texts)
+    }
+
     /// One that is to find these texts, and is due the acts of `way`.
     pub fn of(way: &Way, later: Later) -> Start {
         Start {
@@ -293,7 +306,7 @@ pub(crate) struct Leap {
 /// How many answers of a path are looked at for a loop, and how often it has to have gone round.
 ///
 /// A placeholder: a loop with more questions than eight in a round is taken for none.
-const LOOP: usize = 64;
+pub(crate) const LOOP: usize = 64;
 const ROUNDS: usize = 8;
 
 /// What a question is to a path that goes on round a loop.
@@ -374,7 +387,7 @@ impl Way {
             }
             Some(Learned::Value(mut wanted)) => {
                 (wanted.given, wanted.number) = (given, Some(number));
-                wanted.all.iter().for_each(|held| way.know(held));
+                wanted.around.iter().for_each(|held| way.know(held));
                 for source in wanted.held.sources() {
                     if let Some(of) = way.sources.get(source) {
                         let digest = digest(of.digest, wanted.digest());
@@ -386,6 +399,13 @@ impl Way {
                 }
                 if wanted.is_found() {
                     way.found.set(wanted.held.name.0, ());
+                }
+                // A loop asks for one after the other of the same JSON.
+                if let Some(last) = self.values.iter().next()
+                    && last.held.steps == wanted.held.steps
+                    && let Some(held) = Rc::get_mut(&mut wanted.held)
+                {
+                    held.steps = last.held.steps.clone();
                 }
                 way.values = self.values.with(Rc::new(wanted));
             }
@@ -447,6 +467,14 @@ impl Way {
                 self.sources.learn(learned);
             }
         }
+    }
+
+    /// The path with a source for each value in JSON that it was asked, as who says its questions names them.
+    #[must_use]
+    pub fn with_values(&self) -> Way {
+        let mut way = self.clone();
+        self.values.iter().for_each(|of| way.know(&of.held));
+        way
     }
 
     /// Has a source for the value in JSON, from now on.
@@ -669,9 +697,9 @@ impl Way {
         self.asks = Some((question, place));
     }
 
-    /// The question that it has not answered yet.
-    pub fn question(&self) -> Option<u32> {
-        self.asks.map(|(question, _)| question)
+    /// The question that it has not answered yet, and where in the page's code that is asked.
+    pub fn question_at(&self) -> Option<(u32, (u32, u32))> {
+        self.asks
     }
 
     /// Its questions, with the one that it has not answered yet as if it had.

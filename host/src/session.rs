@@ -77,7 +77,7 @@ use crate::navigation_controller::{
 };
 use crate::opener_policy::{self, Stands};
 use crate::own_list::{self, ListPage, OwnList};
-use crate::own_page::{Own, OwnPage};
+use crate::own_page::{self, Own, OwnPage};
 use crate::own_text::{self, TextPage, Writer};
 use crate::page_dialog::{self, Asker, By, Locks, PageDialog, SignIn};
 use crate::page_leave::{self, Load, PageLeave, Whose, Why};
@@ -97,7 +97,7 @@ use crate::quit_watch::Rests;
 use crate::record_detail::COPY_FORMS;
 use crate::record_list::Copied;
 use crate::removal::Removal;
-use crate::screen::{Act, Page, Shown, TabShown};
+use crate::screen::{Act, Page, Shown, Sound, TabShown};
 use crate::search_engine::SearchEngine;
 use crate::send_form;
 use crate::service_workers;
@@ -109,11 +109,13 @@ use crate::site_settings_page::{self, SiteSettings};
 use crate::site_store::{self, Answer, Asks, Kept, Lists, SiteStore};
 use crate::solver_switch::SolverSwitch;
 use crate::solving::{self, Framed, Hearer, Root, Solving, Taken, WindowId};
+use crate::status_bubble::Bubble;
 use crate::suggestions::{Does as OfBar, Known, Omnibox};
 use crate::tab_icon::{self, TabIcon};
 use crate::tab_strip_model::{Opened, TabId};
 use crate::text_edit::{self, Points, TextEdit};
 use crate::toolbar;
+use crate::tooltip;
 use crate::ui::{self, Link, Onto, PersonAct, Ui};
 use crate::visit::{self, Form, Missing, To, essence};
 use crate::web_storage::StorageAreas;
@@ -168,6 +170,8 @@ struct Tab {
     window: WindowId,
     /// It is a popup, whose page has none of the bars: HTML §7.2.2.5.
     is_popup: bool,
+    /// What is heard of it, as the strip shows it.
+    sound: Sound,
     /// The document that the person has there.
     solved: Option<Root>,
     /// What of that says which tabs reach this one: see `opener_policy::parts`.
@@ -281,6 +285,7 @@ impl Tab {
         Tab {
             window,
             is_popup: false,
+            sound: Sound::None,
             solved: None,
             stands: None,
             icon: TabIcon::default(),
@@ -365,26 +370,26 @@ fn asks(row: &ApiRow) -> Vec<String> {
 
 /// What the page has under the pointer: where a link leads, and words for it, which are shown once the pointer rests there.
 struct Under {
-    link: String,
+    link: Bubble,
     title: String,
     due: Instant,
 }
 
-/// How long it rests: views::TooltipController's delay.
-const RESTS: Duration = Duration::from_millis(500);
-
 impl Under {
     fn nothing() -> Under {
         Under {
-            link: String::new(),
+            link: Bubble::default(),
             title: String::new(),
             due: Instant::now(),
         }
     }
 
-    /// When the words are to be shown that are not yet.
+    /// When something is to be shown or hidden that is not yet.
     fn due(&self) -> Option<Instant> {
-        (!self.title.is_empty() && self.due > Instant::now()).then_some(self.due)
+        let now = Instant::now();
+        let title = [self.due, self.due + tooltip::STAYS].into_iter();
+        let title = title.filter(|at| !self.title.is_empty() && *at > now);
+        title.chain(self.link.due()).min()
     }
 }
 
@@ -667,9 +672,9 @@ impl View {
         speakers: &[Speaker],
     ) {
         self.is_through(solving);
-        let areas = (self.areas[1], self.scale());
+        let stands = self.stands_in(1);
         let is_due = self.is_panel_due && self.is_panel_open && !self.is_held;
-        if is_due && self.panel_page.is_ready((pump, &mut *solving), areas) {
+        if is_due && self.panel_page.is_ready((pump, &mut *solving), stands) {
             let state = self.panel.state(store, zone, speakers);
             self.panel_page.show(solving, state);
             self.is_panel_due = false;
@@ -677,12 +682,11 @@ impl View {
         }
     }
 
-    fn is_under(&mut self, link: String, title: &str) {
-        self.under = Under {
-            link,
-            title: title.trim().to_owned(),
-            due: Instant::now() + RESTS,
-        };
+    fn is_under(&mut self, link: Option<Url>, title: &str) {
+        let now = Instant::now();
+        self.under.link.points(link, now);
+        self.under.title = title.trim().to_owned();
+        self.under.due = now + tooltip::COMES;
         self.changed = true;
     }
 
@@ -724,7 +728,6 @@ impl View {
         }
     }
 
-    /// How many pixels of the screen one of the window's own is wide.
     /// The window has the screen from now on, or no more, where that is another than before.
     fn has_screen(&mut self, becomes: full_screen::Becomes) {
         self.changed = true;
@@ -733,6 +736,16 @@ impl View {
         }
     }
 
+    /// How a page of the browser's own stands in this one of its areas.
+    fn stands_in(&self, area: usize) -> own_page::Stands {
+        own_page::Stands {
+            size: self.areas[area],
+            scale: self.scale(),
+            is_dark: self.display.is_some_and(|display| display.is_dark),
+        }
+    }
+
+    /// How many pixels of the screen one of the window's own is wide.
     fn scale(&self) -> f64 {
         self.display.map_or(1.0, |display| display.scale_factor)
     }
@@ -760,7 +773,10 @@ impl View {
                 width: display.monitor.width.round() as u32,
                 height: display.monitor.height.round() as u32,
             },
-            owner: Owner::NONE,
+            owner: Owner {
+                asks_dark: display.is_dark,
+                ..Owner::NONE
+            },
             is_hidden: false,
             is_popup: false,
             is_full: self.full.is_on(),
@@ -2297,11 +2313,6 @@ impl Session {
     pub fn disable_solver(&mut self) {
         self.switch.is_off_for_now();
         self.is_switched();
-    }
-
-    /// The solver of each page does no more work than this, in this run.
-    pub fn limits_solver(&mut self, most: u64) {
-        self.solving.most = Some(most);
     }
 
     /// The person turns the solver on or off for the browser.
@@ -3935,7 +3946,7 @@ impl Session {
     fn is_under(&mut self, root: Root, link: &str, title: &str) {
         let seen = self.tab_of(root).filter(|tab| self.tabs.is_active(*tab));
         if let Some(view) = seen.and_then(|tab| self.view_mut(tab)) {
-            view.is_under(kept_as(link).unwrap_or_default(), title);
+            view.is_under(seen_as(link), title);
         }
     }
 
@@ -4146,7 +4157,7 @@ impl Session {
         match (own.did(did), of) {
             (None, _) => {}
             (Some(Own::Points(cursor)), _) => (view.link.point)(area, cursor),
-            (Some(Own::Says(title)), _) => view.is_under(String::new(), &title),
+            (Some(Own::Says(title)), _) => view.is_under(None, &title),
             (Some(Own::Asks(words)), OwnOf::Panel) => self.panel_asks(at, &words),
             (Some(Own::Asks(words)), OwnOf::List(of)) => self.list_asks(at, of, &words),
             (Some(Own::Asks(_)), OwnOf::Text(_)) => unreachable!("it was left above"),
@@ -5265,12 +5276,12 @@ impl Session {
     /// Takes what the solver says of a document, which came in a tab of this site.
     fn keep(&mut self, (document, site): (DocumentRecord, Site), said: solving::Said) {
         match said {
-            solving::Said::Found(row, units) => {
+            solving::Said::Found(row) => {
                 eprintln!(
                     "[host] @FOUND {}",
                     json_object!("url": document.url(), "identity": row.identity.to_string(), "sink": &row.sink, "source": row.sources.join(" and "),
                                  "poc": &row.poc, "attack": stated(&row.attack), "notAsked": !row.not_asked.is_empty(),
-                                 "isApart": row.is_apart, "isSilent": row.is_silent, "units": units)
+                                 "isApart": row.is_apart, "isSilent": row.is_silent)
                 );
                 self.store.found(*row);
             }
@@ -5441,6 +5452,36 @@ impl Session {
         }
     }
 
+    /// The person has the tab be silent, or heard again.
+    fn silences(&mut self, tab: TabId) {
+        if let Some(of) = self.tabs.get_mut(tab) {
+            let is_silent = of.sound != Sound::Silent;
+            of.sound = if is_silent {
+                Sound::Silent
+            } else {
+                Sound::None
+            };
+            self.solving.has_silent(of.window, is_silent);
+            self.is_changed(tab);
+        }
+    }
+
+    /// Has the strip show which tabs are heard.
+    fn listens(&mut self) {
+        for tab in self.tabs.tabs() {
+            let of = &self.tabs[tab];
+            let sound = match self.solving.is_heard(of.window) {
+                _ if of.sound == Sound::Silent => continue,
+                true => Sound::Loud,
+                false => Sound::None,
+            };
+            if sound != of.sound {
+                self.tabs[tab].sound = sound;
+                self.is_changed(tab);
+            }
+        }
+    }
+
     /// Goes on until the person closes the browser, or with no window until no page has anything left to do.
     pub fn run(&mut self) {
         while !platform::session_ending() {
@@ -5449,6 +5490,7 @@ impl Session {
                     self.window_closes(at);
                 }
             }
+            self.listens();
             let next_kept = [
                 self.keeps_windows(),
                 self.zone.cookies.settles(),
@@ -5808,6 +5850,7 @@ impl Session {
                 // It keeps its size until it comes again.
                 false => was.clone().map(|was| Window {
                     is_hidden: true,
+                    owner: window.as_ref().map_or(was.owner, |now| now.owner),
                     ..was
                 }),
             };
@@ -6105,6 +6148,7 @@ impl Session {
             PersonAct::TakesTab(tab, to) => self.takes_tab(tab, to),
             PersonAct::On(Act::Tab(tab)) => self.selects(tab),
             PersonAct::On(Act::CloseTab(tab)) => self.closes(tab, true),
+            PersonAct::On(Act::Silences(tab)) => self.silences(tab),
             PersonAct::On(Act::NewTab) => _ = self.opens_empty(at),
             PersonAct::On(Act::Answers(is_ok)) => {
                 let dialog = self.tabs[tab].dialog.as_ref();
@@ -6812,6 +6856,7 @@ impl Session {
             Act::Zoom(zooms) => self.zooms(tab, zooms),
             Act::Tab(_)
             | Act::CloseTab(_)
+            | Act::Silences(_)
             | Act::NewTab
             | Act::Suggestion(_)
             | Act::Answers(_)
@@ -7039,9 +7084,9 @@ impl Session {
                         Some(site_settings_page::body(settings, turned))
                     }
                 };
-                let size = (view.areas[0], view.scale());
+                let stands = view.stands_in(0);
                 let page = &mut view.lists[list as usize];
-                page.show((&self.pump, &mut self.solving), size, new);
+                page.show((&self.pump, &mut self.solving), stands, new);
                 Page::Runs
             }
             (page, _) => page.clone(),
@@ -7051,10 +7096,12 @@ impl Session {
                 own.leaves(&mut self.solving);
             }
         }
+        let now = Instant::now();
+        let link = view.under.link.passes(now).cloned();
         view.tells_at = view.under.due();
-        let link = Some(view.under.link.clone()).filter(|link| !link.is_empty());
         let tip = Some(view.under.title.clone());
-        let tip = tip.filter(|tip| !tip.is_empty() && view.tells_at.is_none());
+        let is_due = (view.under.due..view.under.due + tooltip::STAYS).contains(&now);
+        let tip = tip.filter(|tip| !tip.is_empty() && is_due);
         let own = view.lists.iter().find_map(ListPage::page);
         let own = own.map(|page| (page, solving::DOCUMENT));
         let front = of.solved.or(own);
@@ -7175,6 +7222,7 @@ fn shown(id: TabId, tab: &Tab, is_live: impl Fn(Root) -> bool) -> TabShown {
         title: tab.title.trim().to_owned(),
         is_loading: tab.history.is_loading() || is_open,
         marker: None,
+        sound: tab.sound,
     }
 }
 

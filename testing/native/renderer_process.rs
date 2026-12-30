@@ -1099,6 +1099,7 @@ fn stand_in(mode: &str) -> ! {
             ground: 0,
             thumb: 0,
             track: 0,
+            bars: None,
             writes: None,
             lines: List::new(Vec::new()).expect("none"),
             letters: List::new(Vec::new()).expect("none"),
