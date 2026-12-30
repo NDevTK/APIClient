@@ -4,6 +4,7 @@
 //! the specification has no number that leaves 32 bits, and what another one's are does not matter, so sums wrap.
 
 use super::size::Size;
+use crate::Sample;
 
 /// The transform types, by the numbers of §3 "Symbols and abbreviated terms".
 pub const DCT_DCT: u8 = 0;
@@ -392,8 +393,8 @@ fn row_shift(size: Size) -> u32 {
 }
 
 /// Transforms a block, and adds what comes of it to the samples that begin `to`. The coefficients are zero behind it.
-pub fn add(
-    to: &mut [u16],
+pub fn add<S: Sample>(
+    to: &mut [S],
     stride: usize,
     from: &mut Coefficients,
     size: Size,
@@ -474,7 +475,7 @@ pub fn add(
                     x
                 };
                 let value = value.wrapping_add((1 << shift) >> 1) >> shift;
-                to[x] = i32::from(to[x]).wrapping_add(value).clamp(0, most) as u16;
+                to[x] = S::of(to[x].get().wrapping_add(value).clamp(0, most));
             }
         }
     }

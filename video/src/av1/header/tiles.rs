@@ -11,6 +11,8 @@ pub struct Tiles {
     pub number_bits: u32,
     /// TileSizeBytes.
     pub size_bytes: usize,
+    /// context_update_tile_id.
+    pub last: usize,
 }
 
 const MOST: usize = 64;
@@ -80,9 +82,9 @@ impl Tiles {
             return None;
         }
         let number_bits = column_bits + row_bits;
-        let mut size_bytes = 0;
+        let (mut size_bytes, mut last) = (0, 0);
         if number_bits > 0 {
-            let _context_update_tile_id = bits.f(number_bits)?;
+            last = bits.f(number_bits)? as usize;
             size_bytes = bits.f(2)? as usize + 1;
         }
         Some(Tiles {
@@ -90,7 +92,9 @@ impl Tiles {
             rows: starts(&rows, units[1]),
             number_bits,
             size_bytes,
+            last,
         })
+        .filter(|of| of.last < of.count())
     }
 
     pub fn count(&self) -> usize {

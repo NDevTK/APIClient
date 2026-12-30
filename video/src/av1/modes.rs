@@ -1,57 +1,72 @@
-//! What a block says before its coefficients (AV1 §5.11.7 "Intra frame mode info syntax" to §5.11.17 "Block TX size syntax").
+//! What a block says before its coefficients, but for what a block has that is made from others (AV1 §5.11.7 "Intra frame mode info syntax" to §5.11.17 "Block TX size syntax").
 
+use super::blocks::{Block, Restored};
 use super::header::{Restoration, RestorationKind};
 use super::intra;
-use super::picture::Restored;
+use super::palette::Palettes;
 use super::size::{Size, TX_4X4};
 use super::symbols::Symbols;
-use super::tile::{Block, Decoding, Tile};
+use super::tile::{Reading, Tile};
 
-impl Decoding<'_> {
-    /// intra_frame_mode_info.
-    pub fn modes(&mut self, block: &mut Block) -> Option<()> {
+impl Reading<'_> {
+    /// intra_frame_mode_info, and the block's palettes.
+    pub fn intra_frame_modes(&mut self, block: &mut Block) -> Option<Palettes> {
         let is_before_skip = self.header.segmentation.is_before_skip;
         if is_before_skip {
             self.segment(block);
         }
-        if is_before_skip && self.header.segmentation.skips(block.segment) {
-            block.skips = true;
-        } else {
-            let above = block.has_above[0] && self.above(block).skips;
-            let left = block.has_left[0] && self.left(block).skips;
-            let cdf = &mut self.tile.cdfs.skip[usize::from(above) + usize::from(left)];
-            block.skips = self.tile.symbols.flag(cdf);
-        }
+        self.skip(block);
         if !is_before_skip {
             self.segment(block);
         }
-        block.is_lossless = self.header.lossless[block.segment];
-        self.cdef(block);
-        self.quantizer_and_filter_deltas(block);
-        self.tile.reads_deltas = false;
+        self.lossless_and_deltas(block);
         let Tile { symbols, cdfs, .. } = &mut *self.tile;
         if self.header.intrabc && symbols.flag(&mut cdfs.intrabc) {
-            block.is_copied = true;
-            return self.copied_from(block);
+            (block.is_inter, block.is_copied) = (true, true);
+            // BILINEAR.
+            block.filters = [3; 2];
+            self.copied_from(block)?;
+            return Some(Palettes::default());
         }
         /// Intra_Mode_Context.
         const CONTEXTS: [usize; 13] = [0, 1, 2, 3, 4, 4, 4, 4, 3, 0, 1, 2, 0];
-        let context = |mode: u8| CONTEXTS[usize::from(mode)];
-        let above = context(if block.has_above[0] {
-            self.above(block).mode
-        } else {
-            0
-        });
-        let left = context(if block.has_left[0] {
-            self.left(block).mode
-        } else {
-            0
-        });
+        let context = |of: Option<&Block>| CONTEXTS[of.map_or(0, |of| usize::from(of.modes[0]))];
+        let above = context(self.above(block));
+        let left = context(self.left(block));
         let Tile { symbols, cdfs, .. } = &mut *self.tile;
         let mode = symbols.symbol(&mut cdfs.y_mode[above][left]);
-        block.modes[0] = mode as u8;
+        self.intra_modes(block, mode as u8)
+    }
+
+    /// read_skip.
+    pub fn skip(&mut self, block: &mut Block) {
+        let segmentation = &self.header.segmentation;
+        if segmentation.is_before_skip && segmentation.skips(block.segment.into()) {
+            block.skips = true;
+            return;
+        }
+        let skips = |of: Option<&Block>| usize::from(of.is_some_and(|of| of.skips));
+        let context = skips(self.above(block)) + skips(self.left(block));
+        let Tile { symbols, cdfs, .. } = &mut *self.tile;
+        block.skips = symbols.flag(&mut cdfs.skip[context]);
+    }
+
+    /// Lossless, read_cdef, read_delta_qindex and read_delta_lf.
+    pub fn lossless_and_deltas(&mut self, block: &mut Block) {
+        block.is_lossless = self.header.lossless[usize::from(block.segment)];
+        self.cdef(block);
+        self.quantizer_and_filter_deltas(block);
+        self.tile.reads_deltas = false;
+    }
+
+    /// What is behind the mode of luma of a block that is predicted from itself.
+    pub fn intra_modes(&mut self, block: &mut Block, mode: u8) -> Option<Palettes> {
+        let mut palettes = Palettes::default();
+        block.modes[0] = mode;
+        let Tile { symbols, cdfs, .. } = &mut *self.tile;
+        let mode = usize::from(mode);
         if block.size.is_8x8_or_more() && intra::is_directional(mode as u8) {
-            block.angles[0] = symbols.symbol(&mut cdfs.angle_delta[mode - 1]) as i32 - 3;
+            block.angles[0] = symbols.symbol(&mut cdfs.angle_delta[mode - 1]) as i8 - 3;
         }
         if block.has_chroma {
             let subsampled = block.size.subsampled(self.sequence.color.subsampling)?;
@@ -71,41 +86,45 @@ impl Decoding<'_> {
                 for plane in 0..2 {
                     if signs[plane] > 0 {
                         let context = (signs[plane] - 1) * 3 + signs[1 - plane];
-                        let alpha = symbols.symbol(&mut cdfs.cfl_alpha[context]) as i32 + 1;
+                        let alpha = symbols.symbol(&mut cdfs.cfl_alpha[context]) as i8 + 1;
                         block.alphas[plane] = if signs[plane] == 1 { -alpha } else { alpha };
                     }
                 }
             } else if block.size.is_8x8_or_more() && intra::is_directional(uv_mode) {
                 let cdf = &mut cdfs.angle_delta[usize::from(uv_mode) - 1];
-                block.angles[1] = symbols.symbol(cdf) as i32 - 3;
+                block.angles[1] = symbols.symbol(cdf) as i8 - 3;
             }
         }
         if self.header.screen_content_tools && block.size.is_8x8_or_more() && block.size.long() <= 4
         {
-            self.palettes(block);
+            self.palettes(block, &mut palettes);
         }
         let Tile { symbols, cdfs, .. } = &mut *self.tile;
         if self.sequence.filter_intra
             && mode == 0
-            && block.palettes.sizes[0] == 0
+            && palettes.sizes[0] == 0
             && block.size.long() <= 3
             && symbols.flag(&mut cdfs.filter_intra[block.size.block_number()])
         {
-            block.filter = Some(symbols.symbol(&mut cdfs.filter_intra_mode));
+            block.filter = Some(symbols.symbol(&mut cdfs.filter_intra_mode) as u8);
         }
-        Some(())
+        Some(palettes)
     }
 
     /// intra_segment_id.
     fn segment(&mut self, block: &mut Block) {
-        let segmentation = &self.header.segmentation;
-        if !segmentation.is_enabled {
-            return;
+        if self.header.segmentation.is_enabled {
+            self.reads_segment(block);
         }
+    }
+
+    /// read_segment_id.
+    pub fn reads_segment(&mut self, block: &mut Block) {
+        let segmentation = &self.header.segmentation;
+        let [row, column] = block.at();
         let at = |up: usize, left: usize| {
             let is_there = (up == 0 || block.has_above[0]) && (left == 0 || block.has_left[0]);
-            let unit = || self.picture.unit(block.row - up, block.column - left);
-            is_there.then(|| usize::from(unit().segment))
+            is_there.then(|| usize::from(self.blocks.at(row - up, column - left).segment))
         };
         let (corner, above, left) = (at(1, 1), at(1, 0), at(0, 1));
         let predicted = match (above, left) {
@@ -120,7 +139,7 @@ impl Decoding<'_> {
             }
         };
         if block.skips {
-            block.segment = predicted;
+            block.segment = predicted as u8;
             return;
         }
         let context = match corner {
@@ -135,7 +154,7 @@ impl Decoding<'_> {
             .symbols
             .symbol(&mut self.tile.cdfs.segment[context]);
         let segment = nearest(read, predicted, count);
-        block.segment = if segment < count { segment } else { 0 };
+        block.segment = if segment < count { segment as u8 } else { 0 };
     }
 
     /// read_cdef.
@@ -143,14 +162,14 @@ impl Decoding<'_> {
         let Some(cdef) = &self.header.cdef else {
             return;
         };
-        let across = self.picture.cdef_across;
-        let (row, column) = (block.row / 16, block.column / 16);
-        if block.skips || self.picture.cdef[row * across + column].is_some() {
+        let across = self.blocks.cdef_across;
+        let [row, column] = block.at().map(|at| at / 16);
+        if block.skips || self.blocks.cdef[row * across + column].is_some() {
             return;
         }
         let which = self.tile.symbols.literal(cdef.bits) as u8;
         let [w, h] = block.size.units().map(|side| side.div_ceil(16));
-        let rows = self.picture.cdef.chunks_mut(across).skip(row).take(h);
+        let rows = self.blocks.cdef.chunks_mut(across).skip(row).take(h);
         for row in rows {
             row.iter_mut()
                 .skip(column)
@@ -208,33 +227,34 @@ impl Decoding<'_> {
     /// read_block_tx_size.
     pub fn transform_sizes(&mut self, block: &mut Block) {
         let largest = block.size.largest_transform();
+        let at = block.at();
         if block.is_lossless {
             block.tx = TX_4X4;
         } else if !self.header.tx_mode_select
             || block.size.is_4x4()
-            || block.is_copied && block.skips
+            || block.is_inter && block.skips
         {
             block.tx = largest;
-        } else if block.is_copied {
+        } else if block.is_inter {
             let [w, h] = largest.units();
             let [across, down] = block.size.units();
-            for row in (block.row..block.row + down).step_by(h) {
-                for column in (block.column..block.column + across).step_by(w) {
+            for row in (at[0]..at[0] + down).step_by(h) {
+                for column in (at[1]..at[1] + across).step_by(w) {
                     self.variable_transform(block, [row, column], largest, 0);
                 }
             }
             return;
         } else {
             let [w, h] = largest.units();
-            let above = match block.has_above[0] {
-                true if self.above(block).is_copied => self.above(block).size.units()[0],
-                true => self.transform_above(block, block.row, block.column),
-                false => 0,
+            let above = match self.above(block) {
+                Some(of) if of.is_inter => of.size.units()[0],
+                Some(_) => self.transform_above(block, at[0], at[1]),
+                None => 0,
             };
-            let left = match block.has_left[0] {
-                true if self.left(block).is_copied => self.left(block).size.units()[1],
-                true => self.transform_left(block, block.row, block.column),
-                false => 0,
+            let left = match self.left(block) {
+                Some(of) if of.is_inter => of.size.units()[1],
+                Some(_) => self.transform_left(block, at[0], at[1]),
+                None => 0,
             };
             let context = usize::from(above >= w) + usize::from(left >= h);
             let Tile { symbols, cdfs, .. } = &mut *self.tile;
@@ -244,9 +264,7 @@ impl Decoding<'_> {
             };
             block.tx = (0..depth).fold(largest, |size, _| size.split());
         }
-        let tx = block.tx;
-        self.picture
-            .each_unit([block.row, block.column], block.size, |unit| unit.tx = tx);
+        self.blocks.sets_transform(at, block.size, block.tx);
     }
 
     /// read_var_tx_size.
@@ -257,7 +275,7 @@ impl Decoding<'_> {
         size: Size,
         depth: u32,
     ) {
-        if row >= self.picture.down || column >= self.picture.across {
+        if row >= self.blocks.down || column >= self.blocks.across {
             return;
         }
         let mut is_split = false;
@@ -275,8 +293,7 @@ impl Decoding<'_> {
         }
         if !is_split {
             block.tx = size;
-            self.picture
-                .each_unit([row, column], size, |unit| unit.tx = size);
+            self.blocks.sets_transform([row, column], size, size);
             return;
         }
         let part = size.split();
@@ -290,44 +307,51 @@ impl Decoding<'_> {
 
     /// get_above_tx_width, in units of four samples.
     fn transform_above(&self, block: &Block, row: usize, column: usize) -> usize {
-        if row == block.row && !block.has_above[0] {
-            return 16;
+        if row == usize::from(block.row) {
+            if !block.has_above[0] {
+                return 16;
+            }
+            let of = self.blocks.at(row - 1, column);
+            if of.skips && of.is_inter {
+                return of.size.units()[0];
+            }
         }
-        let unit = self.picture.unit(row - 1, column);
-        match row == block.row && unit.skips && unit.is_copied {
-            true => unit.size.units()[0],
-            false => unit.tx.units()[0],
-        }
+        self.blocks.transform_size(row - 1, column).units()[0]
     }
 
     /// get_left_tx_height.
     fn transform_left(&self, block: &Block, row: usize, column: usize) -> usize {
-        if column == block.column && !block.has_left[0] {
-            return 16;
+        if column == usize::from(block.column) {
+            if !block.has_left[0] {
+                return 16;
+            }
+            let of = self.blocks.at(row, column - 1);
+            if of.skips && of.is_inter {
+                return of.size.units()[1];
+            }
         }
-        let unit = self.picture.unit(row, column - 1);
-        match column == block.column && unit.skips && unit.is_copied {
-            true => unit.size.units()[1],
-            false => unit.tx.units()[1],
-        }
+        self.blocks.transform_size(row, column - 1).units()[1]
     }
 
-    pub fn above(&self, block: &Block) -> &super::picture::Unit {
-        self.picture.unit(block.row - 1, block.column)
+    /// The blocks above and beside a block's first unit, where the tile has them.
+    pub fn above(&self, block: &Block) -> Option<&Block> {
+        let [row, column] = block.at();
+        block.has_above[0].then(|| self.blocks.at(row - 1, column))
     }
 
-    pub fn left(&self, block: &Block) -> &super::picture::Unit {
-        self.picture.unit(block.row, block.column - 1)
+    pub fn left(&self, block: &Block) -> Option<&Block> {
+        let [row, column] = block.at();
+        block.has_left[0].then(|| self.blocks.at(row, column - 1))
     }
 
     /// read_lr, of the superblock at a place.
     pub fn read_restoration(&mut self, row: usize, column: usize, side: usize) {
-        for plane in 0..self.picture.planes.len() {
+        for plane in 0..if self.sequence.color.is_mono { 1 } else { 3 } {
             let Some(Restoration { kind, unit }) = self.header.restoration[plane] else {
                 continue;
             };
             let [x, y] = self.subsampling(plane);
-            let [across, down] = self.picture.restored_across[plane];
+            let [across, down] = self.blocks.restored_across[plane];
             let first = |at: usize, by: usize, size: usize| (at * by).div_ceil(size);
             // An upscaled frame's units are of its samples as they will be.
             let (by, size) = match self.header.superres_denominator {
@@ -337,8 +361,7 @@ impl Decoding<'_> {
             let rows = first(row, 4 >> y, unit)..first(row + side, 4 >> y, unit).min(down);
             for row in rows {
                 for column in first(column, by, size)..first(column + side, by, size).min(across) {
-                    self.picture.restored[plane][row * across + column] =
-                        self.restored(plane, kind);
+                    self.blocks.restored[plane][row * across + column] = self.restored(plane, kind);
                 }
             }
         }

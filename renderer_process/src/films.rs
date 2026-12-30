@@ -82,6 +82,7 @@ pub fn does(of: FilmDoes, request: impl Fn(u32) -> Option<Request>, say: impl Fn
             let (coding, record) = match codec {
                 Codec::Avc(record) => (Coding::Avc, record),
                 Codec::Vp9 => (Coding::Vp9, Box::default()),
+                Codec::Av1(_) => (Coding::Av1, Box::default()),
                 Codec::Aac(record) => (Coding::Aac, record),
                 Codec::Mp3 => (Coding::Mp3, Box::default()),
                 Codec::Pcm(record) => (Coding::Pcm, record),

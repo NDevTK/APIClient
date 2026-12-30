@@ -1,17 +1,19 @@
 //! A decoder of whichever coding a film has.
 
-use crate::{Budget, Frame, Wrong, h264, vp9};
+use crate::{Budget, Frame, Wrong, av1, h264, vp9};
 use std::sync::Arc;
 
 pub enum Decoder {
     H264(Box<h264::Decoder>),
     Vp9(Box<vp9::Decoder>),
+    Av1(Box<av1::Decoder>),
 }
 
 /// Some of the making of a picture, on whichever thread. It waits there for what it takes from others, all of which are of works that began before it.
 pub enum Work {
     H264(Box<h264::Work>),
     Vp9(Box<vp9::Work>),
+    Av1(Box<av1::Work>),
 }
 
 impl Work {
@@ -19,6 +21,7 @@ impl Work {
         match self {
             Work::H264(of) => of.run(),
             Work::Vp9(of) => of.run(),
+            Work::Av1(of) => of.run(),
         }
     }
 }
@@ -34,13 +37,13 @@ impl Decoder {
             }
             Decoder::Vp9(of) => {
                 let (frame, works) = of.begins(sample)?;
-                (
-                    frame,
-                    works
-                        .into_iter()
-                        .map(|of| Work::Vp9(Box::new(of)))
-                        .collect(),
-                )
+                let works = works.into_iter().map(|of| Work::Vp9(Box::new(of)));
+                (frame, works.collect())
+            }
+            Decoder::Av1(of) => {
+                let (frame, works) = of.begins(sample)?;
+                let works = works.into_iter().map(|of| Work::Av1(Box::new(of)));
+                (frame, works.collect())
             }
         })
     }
@@ -50,6 +53,7 @@ impl Decoder {
         match self {
             Decoder::H264(of) => of.fits(),
             Decoder::Vp9(of) => of.fits(),
+            Decoder::Av1(of) => of.fits(),
         }
     }
 
@@ -58,6 +62,7 @@ impl Decoder {
         match self {
             Decoder::H264(of) => of.is_last(sample),
             Decoder::Vp9(_) => false,
+            Decoder::Av1(of) => of.is_last(sample),
         }
     }
 
@@ -66,6 +71,7 @@ impl Decoder {
         match self {
             Decoder::H264(of) => of.resets(),
             Decoder::Vp9(of) => of.resets(),
+            Decoder::Av1(of) => of.resets(),
         }
     }
 
@@ -76,5 +82,9 @@ impl Decoder {
 
     pub fn vp9(budget: Budget) -> Decoder {
         Decoder::Vp9(Box::new(vp9::Decoder::new(budget)))
+    }
+
+    pub fn av1(budget: Budget) -> Decoder {
+        Decoder::Av1(Box::new(av1::Decoder::new(budget)))
     }
 }

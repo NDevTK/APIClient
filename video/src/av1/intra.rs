@@ -1,11 +1,12 @@
 //! Intra prediction (AV1 §7.11.2 "Intra prediction process"), and that of chroma from luma (§7.11.5).
 
-use super::picture::Plane;
 use super::size::Size;
+use crate::{Plane, Sample};
 
 /// The intra modes, by the numbers of §6.10.7 "Intra frame mode info semantics".
 pub const DC: u8 = 0;
 pub const VERTICAL: u8 = 1;
+pub const HORIZONTAL: u8 = 2;
 const LAST_DIRECTIONAL: u8 = 8;
 pub const SMOOTH: u8 = 9;
 pub const SMOOTH_VERTICAL: u8 = 10;
@@ -81,12 +82,13 @@ pub enum How {
 
 /// What is around a transform block.
 #[derive(Clone, Copy, Debug)]
-pub struct Around {
+pub struct Around<'a, S> {
     pub has_left: bool,
-    pub has_above: bool,
+    /// The whole row above it, where there is one: where a filter went over it since, as it was before that.
+    pub above: Option<&'a [S]>,
     pub has_above_right: bool,
     pub has_below_left: bool,
-    /// The last column and row of the plane that there are samples of: maxX and maxY.
+    /// The last column of the plane that there are samples of, and how many rows below the block's first: maxX, and maxY from there.
     pub last: [usize; 2],
     /// enable_intra_edge_filter, with whether a neighbour is predicted by a smooth mode.
     pub edge_filter: Option<bool>,
@@ -147,56 +149,58 @@ impl Edge {
     }
 }
 
-/// Predicts a block of `size` at x and y of a plane, whose samples have `depth` bits.
-pub fn predict(
-    plane: &mut Plane,
+/// Predicts a block of `size` at a column of a plane, whose samples have `depth` bits and whose rows are given from the block's first on.
+pub fn predict<S: Sample>(
+    samples: &mut [S],
+    stride: usize,
     depth: u8,
-    [x, y]: [usize; 2],
+    x: usize,
     size: Size,
     how: How,
-    around: &Around,
+    around: &Around<S>,
 ) {
     let [w, h] = size.samples();
-    let stride = plane.stride;
-    let at = y * stride + x;
     let (mut above, mut left) = (Edge([0; EDGE]), Edge([0; EDGE]));
     let half = 1u16 << (depth - 1);
+    let word = |of: S| of.get() as u16;
     let to = &mut above.0[CORNER..CORNER + w + h];
-    match (around.has_above, around.has_left) {
-        (false, true) => to.fill(plane.samples[at - 1]),
-        (false, false) => to.fill(half - 1),
-        (true, _) => {
+    match (around.above, around.has_left) {
+        (None, true) => to.fill(word(samples[x - 1])),
+        (None, false) => to.fill(half - 1),
+        (Some(row), _) => {
             let there = if around.has_above_right { 2 * w } else { w };
             let there = there.min(w + h).min(around.last[0] + 1 - x);
-            let from = &plane.samples[at - stride..][..there];
-            to[..there].copy_from_slice(from);
-            to[there..].fill(from[there - 1]);
-        }
-    }
-    let to = &mut left.0[CORNER..CORNER + w + h];
-    match (around.has_left, around.has_above) {
-        (false, true) => to.fill(plane.samples[at - stride]),
-        (false, false) => to.fill(half + 1),
-        (true, _) => {
-            let there = if around.has_below_left { 2 * h } else { h };
-            let there = there.min(w + h).min(around.last[1] + 1 - y);
-            for (i, to) in to[..there].iter_mut().enumerate() {
-                *to = plane.samples[at - 1 + i * stride];
+            for (to, from) in to.iter_mut().zip(&row[x..x + there]) {
+                *to = word(*from);
             }
             let last = to[there - 1];
             to[there..].fill(last);
         }
     }
-    let corner = match (around.has_above, around.has_left) {
-        (true, true) => plane.samples[at - stride - 1],
-        (true, false) => plane.samples[at - stride],
-        (false, true) => plane.samples[at - 1],
-        (false, false) => half,
+    let to = &mut left.0[CORNER..CORNER + w + h];
+    match (around.has_left, around.above) {
+        (false, Some(row)) => to.fill(word(row[x])),
+        (false, None) => to.fill(half + 1),
+        (true, _) => {
+            let there = if around.has_below_left { 2 * h } else { h };
+            let there = there.min(w + h).min(around.last[1] + 1);
+            for (i, to) in to[..there].iter_mut().enumerate() {
+                *to = word(samples[x - 1 + i * stride]);
+            }
+            let last = to[there - 1];
+            to[there..].fill(last);
+        }
+    }
+    let corner = match (around.above, around.has_left) {
+        (Some(row), true) => word(row[x - 1]),
+        (Some(row), false) => word(row[x]),
+        (None, true) => word(samples[x - 1]),
+        (None, false) => half,
     };
     above.0[CORNER - 1] = corner;
     left.0[CORNER - 1] = corner;
     let into = Into {
-        samples: &mut plane.samples[at..],
+        samples: &mut samples[x..],
         stride,
         w,
         h,
@@ -206,13 +210,13 @@ pub fn predict(
         How::Filter(mode) => recursive(into, &above, &left, &FILTER_TAPS[mode], most),
         How::Mode(mode, delta) if is_directional(mode) => {
             let angle = ANGLES[usize::from(mode - VERTICAL)] + 3 * delta;
-            directional(into, above, left, angle, [x, y], around, most);
+            directional(into, above, left, angle, x, around, most);
         }
         How::Mode(DC, _) => {
             let sum = |of: &Edge, n: usize| -> u32 {
                 of.from(0)[..n].iter().map(|s| u32::from(*s)).sum()
             };
-            let value = match (around.has_left, around.has_above) {
+            let value = match (around.has_left, around.above.is_some()) {
                 (true, true) => {
                     let sum = sum(&left, h) + sum(&above, w);
                     let count = (w + h) as u32;
@@ -222,7 +226,8 @@ pub fn predict(
                 (false, true) => (sum(&above, w) + w as u32 / 2) / w as u32,
                 (false, false) => u32::from(half),
             };
-            into.rows().for_each(|(_, row)| row.fill(value as u16));
+            into.rows()
+                .for_each(|(_, row)| row.fill(S::of(value as i32)));
         }
         How::Mode(PAETH, _) => paeth(into, &above, &left),
         How::Mode(mode, _) => smooth(into, &above, &left, mode),
@@ -230,15 +235,15 @@ pub fn predict(
 }
 
 /// Where a prediction is written.
-struct Into<'a> {
-    samples: &'a mut [u16],
+struct Into<'a, S> {
+    samples: &'a mut [S],
     stride: usize,
     w: usize,
     h: usize,
 }
 
-impl<'a> Into<'a> {
-    fn rows(self) -> impl Iterator<Item = (usize, &'a mut [u16])> {
+impl<'a, S> Into<'a, S> {
+    fn rows(self) -> impl Iterator<Item = (usize, &'a mut [S])> {
         let w = self.w;
         let rows = self.samples.chunks_mut(self.stride).take(self.h);
         rows.map(move |row| &mut row[..w]).enumerate()
@@ -246,7 +251,7 @@ impl<'a> Into<'a> {
 }
 
 /// §7.11.2.2 "Basic intra prediction process".
-fn paeth(into: Into, above: &Edge, left: &Edge) {
+fn paeth<S: Sample>(into: Into<S>, above: &Edge, left: &Edge) {
     let corner = above.corner();
     for (i, row) in into.rows() {
         let beside = i32::from(left.from(0)[i]);
@@ -261,13 +266,13 @@ fn paeth(into: Into, above: &Edge, left: &Edge) {
             } else {
                 corner
             };
-            *to = nearest as u16;
+            *to = S::of(nearest);
         }
     }
 }
 
 /// §7.11.2.6 "Smooth intra prediction process".
-fn smooth(into: Into, above: &Edge, left: &Edge, mode: u8) {
+fn smooth<S: Sample>(into: Into<S>, above: &Edge, left: &Edge, mode: u8) {
     let (w, h) = (into.w, into.h);
     let (across, down) = (&SMOOTH_WEIGHTS[w - 4..][..w], &SMOOTH_WEIGHTS[h - 4..][..h]);
     let (above, left) = (above.from(0), left.from(0));
@@ -278,19 +283,20 @@ fn smooth(into: Into, above: &Edge, left: &Edge, mode: u8) {
     };
     for (i, row) in into.rows() {
         for (j, to) in row.iter_mut().enumerate() {
-            *to = match mode {
+            let of = match mode {
                 SMOOTH => {
                     (mix(down[i], above[j], below) + mix(across[j], left[i], right) + 256) >> 9
                 }
                 SMOOTH_VERTICAL => (mix(down[i], above[j], below) + 128) >> 8,
                 _ => (mix(across[j], left[i], right) + 128) >> 8,
-            } as u16;
+            };
+            *to = S::of(of as i32);
         }
     }
 }
 
 /// §7.11.2.3 "Recursive intra prediction process".
-fn recursive(into: Into, above: &Edge, left: &Edge, taps: &[[i8; 7]; 8], most: i32) {
+fn recursive<S: Sample>(into: Into<S>, above: &Edge, left: &Edge, taps: &[[i8; 7]; 8], most: i32) {
     // The prediction with the edges around it: a row above it, and a sample before each row.
     let (w, h) = (into.w, into.h);
     let mut made = [[0u16; 33]; 33];
@@ -323,7 +329,13 @@ fn recursive(into: Into, above: &Edge, left: &Edge, taps: &[[i8; 7]; 8], most: i
         }
     }
     for (i, row) in into.rows() {
-        row.copy_from_slice(&made[i + 1][1..=w]);
+        copies(row, &made[i + 1][1..=w]);
+    }
+}
+
+fn copies<S: Sample>(to: &mut [S], from: &[u16]) {
+    for (to, from) in to.iter_mut().zip(from) {
+        *to = S::of(i32::from(*from));
     }
 }
 
@@ -352,23 +364,24 @@ fn is_upsampled(sides: usize, is_smooth: bool, angle: i32) -> bool {
 }
 
 /// §7.11.2.4 "Directional intra prediction process".
-fn directional(
-    into: Into,
+fn directional<S: Sample>(
+    into: Into<S>,
     mut above: Edge,
     mut left: Edge,
     angle: i32,
-    [x, y]: [usize; 2],
-    around: &Around,
+    x: usize,
+    around: &Around<S>,
     most: i32,
 ) {
     let (w, h) = (into.w, into.h);
     if angle == 90 {
         return into
             .rows()
-            .for_each(|(_, row)| row.copy_from_slice(&above.from(0)[..w]));
+            .for_each(|(_, row)| copies(row, &above.from(0)[..w]));
     }
     if angle == 180 {
-        return into.rows().for_each(|(i, row)| row.fill(left.from(0)[i]));
+        let word = |i: usize| S::of(i32::from(left.from(0)[i]));
+        return into.rows().for_each(|(i, row)| row.fill(word(i)));
     }
     let (mut up_above, mut up_left) = (0, 0);
     if let Some(is_smooth) = around.edge_filter {
@@ -383,12 +396,12 @@ fn directional(
             if angle < 90 { h } else { 0 },
             if angle > 180 { w } else { 0 },
         );
-        if around.has_above {
+        if around.above.is_some() {
             let count = w.min(around.last[0] + 1 - x) + more_above + 1;
             above.filter(count, strength(sides, is_smooth, angle - 90));
         }
         if around.has_left {
-            let count = h.min(around.last[1] + 1 - y) + more_left + 1;
+            let count = h.min(around.last[1] + 1) + more_left + 1;
             left.filter(count, strength(sides, is_smooth, angle - 180));
         }
         if is_upsampled(sides, is_smooth, angle - 90) {
@@ -400,6 +413,7 @@ fn directional(
             up_left = 1;
         }
     }
+    let word = |of: u16| S::of(i32::from(of));
     let derivative = |angle: i32| i32::from(DERIVATIVES[angle as usize]);
     let shift = |at: i32, up: i32| ((at << up) >> 1) & 31;
     if angle < 90 {
@@ -410,10 +424,10 @@ fn directional(
             let (first, shift) = (at >> (6 - up_above), shift(at, up_above));
             for (j, to) in row.iter_mut().enumerate() {
                 let base = first + ((j as i32) << up_above);
-                *to = match base < last {
+                *to = word(match base < last {
                     true => above.between(base, shift),
                     false => above.from(last as usize)[0],
-                };
+                });
             }
         }
     } else if angle < 180 {
@@ -423,12 +437,12 @@ fn directional(
                 let (i, j) = (i as i32, j as i32);
                 let at = (j << 6) - (i + 1) * dx;
                 let base = at >> (6 - up_above);
-                *to = if base >= -(1 << up_above) {
+                *to = word(if base >= -(1 << up_above) {
                     above.between(base, shift(at, up_above))
                 } else {
                     let at = (i << 6) - (j + 1) * dy;
                     left.between(at >> (6 - up_left), shift(at, up_left))
-                };
+                });
             }
         }
     } else {
@@ -437,7 +451,7 @@ fn directional(
             for (j, to) in row.iter_mut().enumerate() {
                 let at = (j as i32 + 1) * dy;
                 let base = (at >> (6 - up_left)) + ((i as i32) << up_left);
-                *to = left.between(base, shift(at, up_left));
+                *to = word(left.between(base, shift(at, up_left)));
             }
         }
     }
@@ -453,8 +467,8 @@ pub struct Luma {
 }
 
 /// §7.11.5 "Predict chroma from luma process": adds to a block's prediction what luma differs from its mean, `alpha` times.
-pub fn from_luma(
-    planes: &mut [Plane],
+pub fn from_luma<S: Sample>(
+    planes: &mut [Plane<S>; 3],
     plane: usize,
     depth: u8,
     [x, y]: [usize; 2],
@@ -474,8 +488,8 @@ pub fn from_luma(
             let luma_x = ((x + j) << halves_x).min(there[0] - (1 << halves_x));
             let mut t = 0;
             for row in luma_y..=luma_y + halves_y {
-                for sample in &luma.row(row)[luma_x..=luma_x + halves_x] {
-                    t += i32::from(*sample);
+                for sample in &luma.samples[row * luma.stride..][luma_x..=luma_x + halves_x] {
+                    t += sample.get();
                 }
             }
             *value = t << (3 - halves_x - halves_y);
@@ -490,7 +504,7 @@ pub fn from_luma(
         for (to, value) in to.iter_mut().zip(row) {
             let scaled = alpha * (value - mean);
             let scaled = ((scaled.abs() + 32) >> 6) * scaled.signum();
-            *to = (i32::from(*to) + scaled).clamp(0, most) as u16;
+            *to = S::of((to.get() + scaled).clamp(0, most));
         }
     }
 }

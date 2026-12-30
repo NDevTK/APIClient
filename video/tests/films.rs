@@ -1,4 +1,4 @@
-//! Small films of our own beside what ffmpeg 6.1 makes of them (`ffmpeg -i <film> -f framecrc -`): a sum of all samples of each picture.
+//! Small films of our own beside what ffmpeg 6.1 makes of them (`ffmpeg -i <film> -fps_mode passthrough -f framecrc -`, with libdav1d for AV1): a sum of all samples of each picture.
 
 use media::track::{Codec, Sample};
 use video::{Budget, Decoder, Frame, Work};
@@ -7,14 +7,25 @@ use video::{Budget, Decoder, Frame, Work};
 fn sum(frame: &Frame) -> u32 {
     let (mut one, mut other) = (0u32, 0u32);
     for plane in 0..3 {
-        let part = if plane == 0 { 1 } else { 2 };
+        let [wide, high] = [0, 1].map(|of| match plane {
+            0 => 1,
+            _ => 1 << frame.halves[of],
+        });
         let [left, right, top, bottom] = frame.crop.map(|of| of as usize);
         // A column or row that is half of one is one.
-        let ends = [frame.width - right, frame.height - bottom].map(|of| of.div_ceil(part));
-        for row in top / part..ends[1] {
-            for of in &frame.row(plane, row)[left / part..ends[0]] {
-                one = (one + u32::from(*of)) % 65521;
-                other = (other + one) % 65521;
+        let end = (frame.width - right).div_ceil(wide);
+        let mut adds = |byte: u8| {
+            one = (one + u32::from(byte)) % 65521;
+            other = (other + one) % 65521;
+        };
+        for row in top / high..(frame.height - bottom).div_ceil(high) {
+            let columns = left / wide..end;
+            match frame.depth {
+                8 => (frame.row::<u8>(plane, row)[columns].iter()).for_each(|of| adds(*of)),
+                _ => {
+                    let row = frame.row::<u16>(plane, row)[columns].iter();
+                    row.flat_map(|of| of.to_le_bytes()).for_each(&mut adds);
+                }
             }
         }
     }
@@ -27,6 +38,7 @@ fn read(film: &[u8]) -> (Decoder, Vec<Sample>) {
     let decoder = match &track.codec {
         Codec::Avc(record) => Decoder::h264(record, budget).expect("its parameters"),
         Codec::Vp9 => Decoder::vp9(budget),
+        Codec::Av1(_) => Decoder::av1(budget),
         _ => panic!("a film that is decoded here"),
     };
     (decoder, samples)
@@ -79,6 +91,20 @@ fn a_film_of_vp9_without_loss_is_what_ffmpeg_makes_of_it() {
     check(film, include_str!("films/lossless.txt"));
 }
 
+/// AV1 with frames that are not shown, motion of the whole frame, each of the filters, and grain.
+#[test]
+fn a_film_of_av1_is_what_ffmpeg_makes_of_it() {
+    let film = include_bytes!("films/av1.webm");
+    check(film, include_str!("films/av1.txt"));
+}
+
+/// Ten bits for a sample, chroma that is not halved, the tools for screens, and an odd number of columns and rows.
+#[test]
+fn a_film_of_av1_with_ten_bits_is_what_ffmpeg_makes_of_it() {
+    let film = include_bytes!("films/deep.mp4");
+    check(film, include_str!("films/deep.txt"));
+}
+
 /// Works that run beside each other wait for what they take from one another.
 #[test]
 fn pictures_that_are_made_beside_each_other_are_the_same() {
@@ -90,6 +116,10 @@ fn pictures_that_are_made_beside_each_other_are_the_same() {
         (
             include_bytes!("films/vp9.webm"),
             include_str!("films/vp9.txt"),
+        ),
+        (
+            include_bytes!("films/av1.webm"),
+            include_str!("films/av1.txt"),
         ),
     ] {
         let (mut decoder, samples) = read(film);
@@ -116,11 +146,13 @@ fn pictures_that_are_made_beside_each_other_are_the_same() {
 #[test]
 fn a_broken_film_ends_nothing() {
     let mut seed = 1u32;
-    for film in [
-        &include_bytes!("films/arithmetic.mp4")[..],
-        include_bytes!("films/vp9.webm"),
+    for (film, rounds) in [
+        (&include_bytes!("films/arithmetic.mp4")[..], 300),
+        (include_bytes!("films/vp9.webm"), 300),
+        (include_bytes!("films/av1.webm"), 40),
+        (include_bytes!("films/deep.mp4"), 40),
     ] {
-        for _ in 0..300 {
+        for _ in 0..rounds {
             let (mut decoder, samples) = read(film);
             for of in samples.iter().take(6) {
                 let mut own = bytes(film, of).to_vec();

@@ -23,6 +23,7 @@ const SIZE = [800, 520], ROOT = new URL('..', import.meta.url);
 const FILES = {
   'cabac.mp4': 'video/tests/films/arithmetic.mp4', 'cavlc.mp4': 'video/tests/films/lengths.mp4', 'parts.mp4': 'renderer/page/tests/cases/pictures.mp4',
   'broken.mp4': 'video/tests/films/arithmetic.mp4', 'vp9.webm': 'video/tests/films/vp9.webm', 'both.webm': 'renderer/page/tests/cases/both.webm',
+  'av1.webm': 'video/tests/films/av1.webm', 'deep.mp4': 'video/tests/films/deep.mp4',
 };
 /* Of each video its name, where it stands, what it has and how it looks. */
 const page = (videos, script) => ({
@@ -94,6 +95,12 @@ const PAGES = {
   ], `const [first, large, later, played, own] = all, parts = await bytes('both.webm'); await Promise.all([first, large, later, played].map(there)); await at(later, 2.15);
     const ends = on(played, 'ended'); await played.play(); await ends;
     const [m, to] = await stream(own, 'video/webm; codecs="vp9, opus"'); for (let i = 0; i < parts.byteLength; i += 1000) await put(to, parts.slice(i, i + 1000)); m.endOfStream(); await rests(); await at(own, 2.45)`),
+  av1: page([
+    ['first', 10, 10, 196, 140, 'src=av1.webm'], ['later', 220, 10, 300, 200, 'src=av1.webm'], ['played', 540, 10, 98, 70, 'src=av1.webm'],
+    ['stream', 540, 100, 196, 140], ['ten', 10, 220, 97, 71, 'src=deep.mp4'], ['large', 120, 220, 291, 213, 'src=deep.mp4'],
+  ], `const [first, later, played, own, ten, large] = all, parts = await bytes('av1.webm'); await Promise.all([first, later, played, ten, large].map(there)); await rests();
+    await at(later, 1.35); await at(large, 0.75); const ends = on(played, 'ended'); await played.play(); await ends;
+    const [m, to] = await stream(own, 'video/webm; codecs="av01.0.00M.08"'); for (let i = 0; i < parts.byteLength; i += 1000) await put(to, parts.slice(i, i + 1000)); m.endOfStream(); await rests(); await at(own, 2.05)`),
   broken: page([], `const of = document.createElement('video'), all = []; of.muted = true; document.body.append(of);
     const now = () => [of.readyState, of.networkState, of.paused, of.seeking, of.error?.code, of.error?.message];
     for (const kind of ['error', 'play', 'playing', 'pause', 'ended', 'seeking', 'seeked']) of.addEventListener(kind, () => all.push([kind, ...now()]));

@@ -5,8 +5,8 @@
 
 use super::gaussian::GAUSSIAN;
 use super::header::Grain;
-use super::picture::Plane;
 use super::sequence::Color;
+use crate::{Plane, Sample};
 
 const ACROSS: usize = 82;
 const DOWN: usize = 73;
@@ -121,15 +121,16 @@ impl Synthesis {
         made
     }
 
-    /// How many stripes a frame of a height has.
-    pub fn stripes(height: usize) -> usize {
-        height.div_ceil(32)
-    }
-
-    /// The add noise process of §7.18.3.5, over a stripe of the frame. They go from the top on.
-    pub fn stripe(&mut self, planes: &mut [Plane], number: usize) {
+    /// The add noise process of §7.18.3.5, over a stripe of a frame of this width and height, whose first row is the row `top` of these planes of luma. They go from the
+    /// top of the frame on.
+    pub fn stripe<S: Sample>(
+        &mut self,
+        planes: &mut [Plane<S>; 3],
+        [width, height]: [usize; 2],
+        number: usize,
+        top: usize,
+    ) {
         let depth = u32::from(self.color.depth);
-        let (width, height) = (planes[0].width, planes[0].height);
         let mut random = Random(u32::from(self.grain.seed));
         random.0 ^= ((number as u32 * 37 + 178) & 255) << 8;
         random.0 ^= (number as u32 * 173 + 105) & 255;
@@ -141,7 +142,7 @@ impl Synthesis {
             .collect();
         let [least, most] = self.range();
         // Chroma is scaled by luma without its noise.
-        for plane in (0..planes.len()).rev() {
+        for plane in (0..if self.color.is_mono { 1 } else { 3 }).rev() {
             if !self.grain.has(plane) {
                 continue;
             }
@@ -196,6 +197,7 @@ impl Synthesis {
             let (luma, chroma) = planes.split_at_mut(1);
             let first = number * step_h;
             let rows = step_h.min(height.div_ceil(1 << y_by) - first);
+            let first = top >> y_by;
             let restricted = self.grain.is_restricted;
             let [low, high] = match (restricted, plane) {
                 (false, _) => [0, (256 << (depth - 8)) - 1],
@@ -205,28 +207,28 @@ impl Synthesis {
             let scales = &self.scales[plane];
             let shift = self.grain.scaling_shift;
             let noisy = |of: i32, by: i32, noise: i32| {
-                (of + round(scale(scales, by, depth) * noise, shift)).clamp(low, high) as u16
+                S::of((of + round(scale(scales, by, depth) * noise, shift)).clamp(low, high))
             };
             for (i, noise) in noise.chunks(across).take(rows).enumerate() {
                 if plane == 0 {
                     let of = &mut luma[0];
                     let row = &mut of.samples[(first + i) * of.stride..][..across];
                     for (to, noise) in row.iter_mut().zip(noise) {
-                        let of = i32::from(*to);
+                        let of = to.get();
                         *to = noisy(of, of, *noise);
                     }
                     continue;
                 }
                 let of = &mut chroma[plane - 1];
                 let row = &mut of.samples[(first + i) * of.stride..][..across];
-                let luma = &luma[0].row((first + i) << y_by)[..width];
+                let luma = &luma[0].samples[((first + i) << y_by) * luma[0].stride..][..width];
                 let [own_by, luma_by, offset] = self.grain.mixes[plane - 1];
                 for (x, (to, noise)) in row.iter_mut().zip(noise).enumerate() {
-                    let of = i32::from(*to);
+                    let of = to.get();
                     let at = x << x_by;
-                    let mut by = i32::from(luma[at]);
+                    let mut by = luma[at].get();
                     if x_by == 1 {
-                        by = (by + i32::from(luma[(at + 1).min(width - 1)]) + 1) >> 1;
+                        by = (by + luma[(at + 1).min(width - 1)].get() + 1) >> 1;
                     }
                     if !self.grain.chroma_from_luma {
                         let mixed = (by * luma_by + of * own_by) >> 6;

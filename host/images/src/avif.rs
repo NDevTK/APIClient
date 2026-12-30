@@ -2,8 +2,8 @@
 //! damaged or cut has a size and shows nothing.
 //!
 //! Residual. Not covered: a picture in layers, one whose coded size is not its own, and the frames of an animation behind the
-//! first. The next diff builds: AV1's inter prediction, with which the frames follow each other. Absence shows as: a picture that
-//! is broken where Chrome shows it, and an animation that stands still.
+//! first. The next diff builds: one decoder for all frames of an animation, whose later ones are made of those before. Absence shows as: a
+//! picture that is broken where Chrome shows it, and an animation that stands still.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -390,14 +390,13 @@ impl Picture {
         };
         let mut of = of.ok_or(NO_PICTURE)?;
         for coded in [Some(&of.color), of.alpha.as_ref()].into_iter().flatten() {
-            let head = coded
-                .parts
-                .first()
-                .and_then(|(bytes, place)| av1::head(&bytes[place.clone()]));
-            if let Some(what) = head.as_ref().and_then(|head| head.unbuilt(coded.part)) {
+            let first = coded.parts.first();
+            let head =
+                first.and_then(|(bytes, place)| av1::head(&bytes[place.clone()], coded.part));
+            if let Some((_, Some(what))) = head {
                 return Err(End::Unbuilt(what));
             }
-            of.stated = of.stated.or(head.map(|head| Nclx::of(&head.color)));
+            of.stated = of.stated.or(head.map(|(color, _)| Nclx::of(&color)));
         }
         Ok(of)
     }

@@ -1,6 +1,6 @@
 //! The upscaling of a frame that was coded narrower than it is (AV1 §7.16 "Upscaling process").
 
-use super::picture::Plane;
+use crate::Sample;
 
 /// Upscale_Filter, by 64ths of a sample.
 #[rustfmt::skip]
@@ -56,11 +56,7 @@ impl Scale {
         }
     }
 
-    pub fn width(&self) -> usize {
-        self.width
-    }
-
-    pub fn row(&self, from: &[u16], to: &mut [u16], most: i32) {
+    pub fn row<S: Sample>(&self, from: &[S], to: &mut [S], most: i32) {
         for (x, to) in to[..self.width].iter_mut().enumerate() {
             let at = self.first + x as i64 * self.step;
             let whole = at >> 14;
@@ -68,20 +64,9 @@ impl Scale {
             let mut sum = 64;
             for (k, tap) in taps.iter().enumerate() {
                 let i = (whole + k as i64 - 3).clamp(0, self.there as i64 - 1);
-                sum += i32::from(*tap) * i32::from(from[i as usize]);
+                sum += i32::from(*tap) * from[i as usize].get();
             }
-            *to = (sum >> 7).clamp(0, most) as u16;
-        }
-    }
-
-    /// A plane of the made width and as many rows.
-    pub fn plane(&self, of: &Plane) -> Plane {
-        let stride = self.width.next_multiple_of(8);
-        Plane {
-            samples: vec![0; stride * of.height],
-            stride,
-            width: self.width,
-            height: of.height,
+            *to = S::of((sum >> 7).clamp(0, most));
         }
     }
 }

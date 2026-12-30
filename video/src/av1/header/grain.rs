@@ -26,9 +26,10 @@ pub struct Grain {
 }
 
 impl Grain {
-    pub fn read(bits: &mut Bits, color: &Color) -> Option<Grain> {
+    /// Behind its seed.
+    pub fn read(bits: &mut Bits, seed: u16, color: &Color) -> Option<Grain> {
         let mut of = Grain {
-            seed: bits.f(16)? as u16,
+            seed,
             ..Grain::default()
         };
         of.points[0] = points(bits, 14)?;

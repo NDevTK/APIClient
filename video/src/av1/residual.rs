@@ -1,14 +1,13 @@
-//! What is added to a block's prediction (AV1 §5.11.34 "Residual syntax" to §5.11.39 "Coefficients syntax"). An intra block is
-//! predicted here too, transform block by transform block.
+//! What is added to a block's prediction, as it is read (AV1 §5.11.34 "Residual syntax" to §5.11.39 "Coefficients syntax").
 
 use std::cmp::Ordering;
 
-use super::intra::{self, Around, How, Luma};
+use super::blocks::{Block, Transform, level as kept};
 use super::quantizers::{AC, DC};
 use super::scan;
 use super::size::{Size, TX_4X4};
-use super::tile::{Block, Context, Decoding, Tile};
-use super::transform::{self, DCT_DCT, IDTX, V_DCT};
+use super::tile::{Context, Reading, Tile};
+use super::transform::{DCT_DCT, IDTX, V_DCT};
 
 /// How the coefficients of a transform type are near each other: TX_CLASS_2D, TX_CLASS_HORIZ and TX_CLASS_VERT.
 const BOTH_WAYS: usize = 0;
@@ -54,171 +53,97 @@ fn weight(level: u8, plane: usize, size: Size, row: usize, column: usize) -> u32
     })
 }
 
-impl Decoding<'_> {
+impl Reading<'_> {
     /// residual.
-    pub fn residual(&mut self, block: &Block) {
+    pub fn residual(&mut self, block: &Block) -> Option<()> {
         let [across, down] = block.size.units();
+        let [first_row, first_column] = block.at();
         // Blocks beyond 64 by 64 samples go by parts of as many, luma and chroma of each together.
         let part = Size::new(block.size.w.min(4), block.size.h.min(4));
         let planes = if block.has_chroma { 3 } else { 1 };
-        let mut there = [0; 2];
-        for row in (block.row..block.row + down).step_by(16) {
-            for column in (block.column..block.column + across).step_by(16) {
+        for row in (first_row..first_row + down).step_by(16) {
+            for column in (first_column..first_column + across).step_by(16) {
                 for plane in 0..planes {
                     let [x, y] = self.subsampling(plane);
                     let at = [column >> x, row >> y];
                     let [w, h] =
                         [1 << part.w >> x, 1 << part.h >> y].map(|side: usize| side.max(1));
-                    if block.is_copied && !block.is_lossless && plane == 0 {
-                        self.transform_tree(block, at, part);
+                    if block.is_inter && !block.is_lossless && plane == 0 {
+                        self.transform_tree(block, at, part)?;
                         continue;
                     }
-                    let tx = self.transform_size(block, plane);
+                    let tx = transform_size(block, plane, self.sequence.color.subsampling);
                     let [step_x, step_y] = tx.units();
                     for y in (at[1]..at[1] + h).step_by(step_y) {
                         for x in (at[0]..at[0] + w).step_by(step_x) {
-                            self.transform_block(block, plane, tx, [x, y], &mut there);
+                            self.transform_block(block, plane, tx, [x, y])?;
                         }
                     }
                 }
             }
         }
-    }
-
-    /// get_tx_size.
-    fn transform_size(&self, block: &Block, plane: usize) -> Size {
-        if block.is_lossless {
-            return TX_4X4;
-        }
-        if plane == 0 {
-            return block.tx;
-        }
-        let [x, y] = self.sequence.color.subsampling;
-        let (w, h) = (
-            block.size.w.saturating_sub(x),
-            block.size.h.saturating_sub(y),
-        );
-        Size::new(w.min(3), h.min(3))
+        Some(())
     }
 
     /// transform_tree, of luma at a column and a row of units.
-    fn transform_tree(&mut self, block: &Block, [column, row]: [usize; 2], size: Size) {
-        if column >= self.picture.across || row >= self.picture.down {
-            return;
+    fn transform_tree(
+        &mut self,
+        block: &Block,
+        [column, row]: [usize; 2],
+        size: Size,
+    ) -> Option<()> {
+        if column >= self.blocks.across || row >= self.blocks.down {
+            return Some(());
         }
-        let tx = self.picture.unit(row, column).tx;
+        let tx = self.blocks.transform_size(row, column);
         if size.w <= tx.w && size.h <= tx.h {
-            return self.transform_block(block, 0, size, [column, row], &mut [0; 2]);
+            return self.transform_block(block, 0, size, [column, row]);
         }
         let part = size.split();
         let ([w, h], [across, down]) = (part.units(), size.units());
         for y in (0..down).step_by(h) {
             for x in (0..across).step_by(w) {
-                self.transform_tree(block, [column + x, row + y], part);
+                self.transform_tree(block, [column + x, row + y], part)?;
             }
         }
+        Some(())
     }
 
-    /// transform_block, at a column and a row of units of the plane. Of luma, `there` is where the last one ended.
+    /// transform_block, at a column and a row of units of the plane.
     fn transform_block(
         &mut self,
         block: &Block,
         plane: usize,
-        tx: Size,
-        [column, row]: [usize; 2],
-        there: &mut [usize; 2],
-    ) {
+        size: Size,
+        at: [usize; 2],
+    ) -> Option<()> {
         let by = self.subsampling(plane);
-        let last = [self.picture.across, self.picture.down];
-        let last = [(last[0] * 4) >> by[0], (last[1] * 4) >> by[1]];
-        let at = [column * 4, row * 4];
-        if at[0] >= last[0] || at[1] >= last[1] {
-            return;
+        if at[0] >= self.blocks.across >> by[0] || at[1] >= self.blocks.down >> by[1] {
+            return Some(());
         }
-        let units = tx.units();
-        let mask = if self.sequence.is_large { 31 } else { 15 };
-        // Its place in BlockDecoded.
-        let inside = [column & mask >> by[0], row & mask >> by[1]];
-        let first = [block.column >> by[0], block.row >> by[1]];
-        let kind = usize::from(plane > 0);
-        let depth = self.sequence.color.depth;
-        if block.is_copied {
-            // It is predicted as a whole.
-        } else if block.palettes.sizes[kind] > 0 {
-            let from = [(column - first[0]) * 4, (row - first[1]) * 4];
-            self.predict_from_palette(block, plane, at, from, tx);
-        } else {
-            let decoded = &self.tile.decoded[plane];
-            let around = Around {
-                has_left: block.has_left[kind] || column > first[0],
-                has_above: block.has_above[kind] || row > first[1],
-                has_above_right: decoded[inside[1]][inside[0] + units[0] + 1],
-                has_below_left: decoded[inside[1] + units[1] + 1][inside[0]],
-                last: last.map(|side| side - 1),
-                edge_filter: (self.sequence.intra_edge_filter
-                    && intra::is_directional(block.modes[kind]))
-                .then(|| self.is_beside_smooth(block, plane)),
-            };
-            let is_from_luma = plane > 0 && block.modes[1] == intra::FROM_LUMA;
-            let how = match block.filter {
-                Some(filter) if plane == 0 => How::Filter(filter),
-                _ if is_from_luma => How::Mode(intra::DC, 0),
-                _ => How::Mode(block.modes[kind], block.angles[kind]),
-            };
-            let planes = &mut self.picture.planes;
-            intra::predict(&mut planes[plane], depth, at, tx, how, &around);
-            if is_from_luma {
-                let alpha = block.alphas[plane - 1];
-                let luma = Luma { by, there: *there };
-                intra::from_luma(planes, plane, depth, at, tx, alpha, luma);
-            }
+        let first = self.blocks.levels.len();
+        if let Some(kind) = self.coefficients(block, plane, size, at) {
+            let count = self.blocks.levels.len() - first;
+            self.blocks.transforms.push(Transform {
+                at: at.map(|of| of as u16),
+                plane: plane as u8,
+                kind,
+                size,
+                count: count as u16,
+            });
         }
-        if plane == 0 {
-            *there = [at[0] + units[0] * 4, at[1] + units[1] * 4];
-        }
-        if !block.skips
-            && let Some(of) = self.coefficients(block, plane, tx, [column, row])
-        {
-            let to = &mut self.picture.planes[plane];
-            transform::add(
-                &mut to.samples[at[1] * to.stride + at[0]..],
-                to.stride,
-                &mut self.tile.coefficients,
-                tx,
-                of,
-                block.is_lossless,
-                depth,
-            );
-        }
-        for row in &mut self.tile.decoded[plane][inside[1] + 1..][..units[1]] {
-            row[inside[0] + 1..][..units[0]].fill(true);
-        }
-    }
-
-    /// The intra filter type process of §7.11.2.8: whether the block above or beside is predicted by a smooth mode.
-    fn is_beside_smooth(&self, block: &Block, plane: usize) -> bool {
-        let kind = usize::from(plane > 0);
-        let [x, y] = self.subsampling(plane);
-        let (row, column) = (block.row, block.column);
-        let is_smooth = |row: usize, column: usize| {
-            let unit = self.picture.unit(row, column);
-            intra::is_smooth(if plane == 0 { unit.mode } else { unit.uv_mode })
-        };
-        let (odd_row, odd_column) = (row & 1, column & 1);
-        block.has_above[kind] && is_smooth(row - 1 - (y & odd_row), column + (x & !odd_column & 1))
-            || block.has_left[kind]
-                && is_smooth(row + (y & !odd_row & 1), column - 1 - (x & odd_column))
+        Some(())
     }
 
     /// transform_type, of luma at a column and a row of units.
     fn transform_type(&mut self, block: &Block, tx: Size) -> u8 {
-        let set = set(block.is_copied, self.header.reduced_tx_set, tx);
-        if set == 0 || self.header.quantizer_index(block.segment) == 0 {
+        let set = set(block.is_inter, self.header.reduced_tx_set, tx);
+        if set == 0 || self.header.quantizer_index(block.segment.into()) == 0 {
             return DCT_DCT;
         }
         let Tile { symbols, cdfs, .. } = &mut *self.tile;
         let short = usize::from(tx.short());
-        if block.is_copied {
+        if block.is_inter {
             return match set {
                 1 => {
                     let which = symbols.symbol(&mut cdfs.inter_tx_1[short]);
@@ -233,9 +158,10 @@ impl Decoding<'_> {
         }
         /// Filter_Intra_Mode_To_Intra_Dir.
         const DIRECTIONS: [usize; 5] = [0, 1, 2, 6, 0];
-        let mode = block
-            .filter
-            .map_or(usize::from(block.modes[0]), |filter| DIRECTIONS[filter]);
+        let mode = match block.filter {
+            Some(filter) => DIRECTIONS[usize::from(filter)],
+            None => usize::from(block.modes[0]),
+        };
         match set {
             1 => [IDTX, 0, 10, 11, 3, 1, 2][symbols.symbol(&mut cdfs.intra_tx_1[short][mode])],
             _ => [IDTX, 0, 3, 1, 2][symbols.symbol(&mut cdfs.intra_tx_2[short][mode])],
@@ -248,17 +174,18 @@ impl Decoding<'_> {
             return DCT_DCT;
         }
         let [x, y] = self.subsampling(1);
-        let of = match block.is_copied {
+        let of = match block.is_inter {
             true => {
-                let (row, column) = ((row << y).max(block.row), (column << x).max(block.column));
+                let [first_row, first_column] = block.at();
+                let (row, column) = ((row << y).max(first_row), (column << x).max(first_column));
                 self.tile.tx_types[row & 31][column & 31]
             }
             // Mode_To_Txfm.
             false => [0, 1, 2, 0, 3, 1, 2, 2, 1, 3, 1, 2, 3, 0][usize::from(block.modes[1])],
         };
         let is_in_set = match (
-            block.is_copied,
-            set(block.is_copied, self.header.reduced_tx_set, tx),
+            block.is_inter,
+            set(block.is_inter, self.header.reduced_tx_set, tx),
         ) {
             (_, 0) => false,
             (true, 1) => true,
@@ -270,7 +197,7 @@ impl Decoding<'_> {
         if is_in_set { of } else { DCT_DCT }
     }
 
-    /// coeffs: reads a transform block's coefficients, and gives its transform's type where one of them is not zero.
+    /// coeffs: reads a transform block's coefficients, and gives its transform's type where there are any.
     fn coefficients(
         &mut self,
         block: &Block,
@@ -285,8 +212,8 @@ impl Decoding<'_> {
         let column = at[0] - (self.tile.columns.start >> by[0]);
         let row = at[1] & 31 >> by[1];
         let there = [
-            units[0].min((self.picture.across >> by[0]) - at[0]),
-            units[1].min((self.picture.down >> by[1]) - at[1]),
+            units[0].min((self.blocks.across >> by[0]) - at[0]),
+            units[1].min((self.blocks.down >> by[1]) - at[1]),
         ];
         let above = &self.tile.above[plane][column..][..there[0]];
         let beside = &self.tile.beside[plane][row..][..there[1]];
@@ -324,7 +251,7 @@ impl Decoding<'_> {
             (false, 0) => self.transform_type(block, tx),
             (false, _) => self.chroma_transform_type(block, tx, at),
         };
-        if plane == 0 && block.is_copied {
+        if plane == 0 && block.is_inter {
             for row in 0..units[1] {
                 let types = &mut self.tile.tx_types[(at[1] + row) & 31];
                 types[at[0] & 31..][..units[0]].fill(of);
@@ -362,7 +289,6 @@ impl Decoding<'_> {
         let Tile {
             symbols,
             cdfs,
-            coefficients,
             quantizer,
             ..
         } = &mut *self.tile;
@@ -465,7 +391,7 @@ impl Decoding<'_> {
         let index = self
             .header
             .segmentation
-            .quantizer_index(block.segment, index);
+            .quantizer_index(block.segment.into(), index);
         let deltas = self.header.quantizer.deltas[plane];
         let depths = usize::from(depth - 8) / 2;
         let quantizers = [(&DC, deltas[0]), (&AC, deltas[1])]
@@ -476,7 +402,6 @@ impl Decoding<'_> {
         let most = (1i32 << (7 + depth)) - 1;
         let mut leaves = Context::default();
         let mut sum = 0u32;
-        let mut rows = 0;
         for i in 0..count {
             let (row, column) = place(i);
             let mut level = u32::from(levels[row * stride + column]);
@@ -491,7 +416,7 @@ impl Decoding<'_> {
                 level = level.wrapping_add(golomb(symbols)) & 0xf_ffff;
             }
             let is_first = row == 0 && column == 0;
-            if is_first && level > 0 {
+            if is_first {
                 leaves.dc = if is_below { 1 } else { 2 };
             }
             sum = sum.saturating_add(level);
@@ -505,13 +430,23 @@ impl Decoding<'_> {
             } else {
                 value.min(most)
             };
-            coefficients.values[row * w + column] = value;
-            rows = rows.max(row + 1);
+            self.blocks.levels.push(kept(row * w + column, value));
         }
-        coefficients.rows = rows;
         leaves.level = sum.min(63) as u8;
         leaves
     }
+}
+
+/// get_tx_size.
+pub fn transform_size(block: &Block, plane: usize, [x, y]: [u8; 2]) -> Size {
+    if block.is_lossless {
+        return TX_4X4;
+    }
+    if plane == 0 {
+        return block.tx;
+    }
+    let side = |of: u8, by: u8| of.saturating_sub(by).min(3);
+    Size::new(side(block.size.w, x), side(block.size.h, y))
 }
 
 /// Coeff_Base_Ctx_Offset, by whether the transform is square, tall or wide.
@@ -546,8 +481,10 @@ fn set(is_copied: bool, is_reduced: bool, tx: Size) -> usize {
 /// What the golomb bits of coeffs add to a level of 15.
 fn golomb(symbols: &mut super::symbols::Symbols) -> u32 {
     let mut length = 0;
-    while !symbols.bit() && length < 31 {
+    // No stream has more than 20, and Chrome's decoder goes on up to here for one that does.
+    while !symbols.bit() && length < 32 {
         length += 1;
     }
-    (1 << length | symbols.literal(length)) - 1
+    let all = (0..length).fold(1_u32, |all, _| all << 1 | u32::from(symbols.bit()));
+    all.wrapping_sub(1)
 }

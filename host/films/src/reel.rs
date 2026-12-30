@@ -251,6 +251,7 @@ impl Reel {
             let new = head.and_then(|of| match of.coding {
                 Coding::Avc => Decoder::h264(&of.record, budget).ok(),
                 Coding::Vp9 => Some(Decoder::vp9(budget)),
+                Coding::Av1 => Some(Decoder::av1(budget)),
                 _ => None,
             });
             self.decoder = new.map(|new| (number, new));
@@ -339,6 +340,8 @@ fn read(file: &[u8]) -> Option<(Head, Shots)> {
         Some(match of {
             Codec::Avc(record) => (Coding::Avc, record.clone()),
             Codec::Vp9 => (Coding::Vp9, Box::default()),
+            // Its samples have themselves what the record says.
+            Codec::Av1(_) => (Coding::Av1, Box::default()),
             _ => return None,
         })
     };

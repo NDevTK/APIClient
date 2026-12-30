@@ -1,19 +1,19 @@
-//! A tile's superblocks: how they are divided into blocks (AV1 §5.11.2 "Decode tile syntax" to §5.11.5 "Decode block syntax").
+//! A tile's superblocks: how they are divided into blocks, and what is read of each (AV1 §5.11.2 "Decode tile syntax" to §5.11.5 "Decode block syntax").
 //!
 //! What is read of a stream that does not keep to the specification is None where it would be used as a place or a size.
 
 use std::ops::Range;
 use std::sync::Arc;
 
+use super::blocks::{Block, Blocks, Mix, Moves, NOBODY};
 use super::cdfs::Cdfs;
-use super::header::Header;
+use super::header::{Header, INTRA, KEPT};
 use super::intra;
+use super::motion_field::Field;
 use super::palette::Palettes;
-use super::picture::{Picture, Unit};
 use super::sequence::Sequence;
 use super::size::Size;
 use super::symbols::Symbols;
-use super::transform::Coefficients;
 
 /// What the coefficients along an edge leave for the next ones, of four samples: AboveLevelContext and AboveDcContext.
 #[derive(Clone, Copy, Debug, Default)]
@@ -33,6 +33,9 @@ pub struct Tile {
     /// Each plane's contexts, above from the tile's left and beside from the superblock's top.
     pub above: [Vec<Context>; 3],
     pub beside: [[Context; 32]; 3],
+    /// AboveSegPredContext and LeftSegPredContext.
+    pub predicted_above: Vec<bool>,
+    pub predicted_beside: [bool; 32],
     pub palettes_above: Vec<Palettes>,
     pub palettes_beside: Vec<Palettes>,
     /// CurrentQIndex and DeltaLF, and whether the next block says how they change.
@@ -42,43 +45,19 @@ pub struct Tile {
     /// RefLrWiener and RefSgrXqd.
     pub wiener: [[[i8; 3]; 2]; 3],
     pub self_guided: [[i8; 2]; 3],
-    /// BlockDecoded: each plane's units of the superblock that are there, with those around it, by row and column plus one.
-    pub decoded: [[[bool; 34]; 34]; 3],
-    /// ColorMapY and ColorMapUV, in rows of 64.
-    pub color_maps: [Vec<u8>; 2],
     /// TxTypes, of the units of 128 by 128 samples.
     pub tx_types: [[u8; 32]; 32],
-    pub coefficients: Box<Coefficients>,
-}
-
-/// What is known of the block that is decoded.
-#[derive(Clone, Debug)]
-pub struct Block {
-    pub row: usize,
-    pub column: usize,
-    pub size: Size,
-    pub has_chroma: bool,
-    /// AvailU and AvailL, of luma and of chroma.
-    pub has_above: [bool; 2],
-    pub has_left: [bool; 2],
-    pub segment: usize,
-    pub is_lossless: bool,
-    pub skips: bool,
-    /// use_intrabc.
-    pub is_copied: bool,
-    pub mv: [i16; 2],
-    /// YMode and UVMode, with their angles' deltas.
-    pub modes: [u8; 2],
-    pub angles: [i32; 2],
-    pub filter: Option<usize>,
-    pub alphas: [i32; 2],
-    pub palettes: Palettes,
-    pub tx: Size,
 }
 
 impl Tile {
-    /// `bytes` are the tile's in `of`, and `at` is its column and row of tiles.
-    pub fn new(of: Arc<[u8]>, bytes: Range<usize>, header: &Header, at: [usize; 2]) -> Tile {
+    /// `bytes` are the tile's in `of`, `at` is its column and row of tiles, and `cdfs` are those that the frame begins with.
+    pub fn new(
+        of: Arc<[u8]>,
+        bytes: Range<usize>,
+        header: &Header,
+        at: [usize; 2],
+        cdfs: &Cdfs,
+    ) -> Tile {
         let columns = header.tiles.columns[at[0]]..header.tiles.columns[at[0] + 1];
         let rows = header.tiles.rows[at[1]]..header.tiles.rows[at[1] + 1];
         // A block at the frame's side goes beyond it.
@@ -89,12 +68,14 @@ impl Tile {
         };
         Tile {
             symbols: Symbols::new(of, bytes, !header.disable_cdf_update),
-            cdfs: Cdfs::new(header.quantizer.base),
+            cdfs: Box::new(cdfs.clone()),
             at: [rows.start, columns.start],
             columns,
             rows,
             above: std::array::from_fn(|_| vec![Context::default(); across]),
             beside: [[Context::default(); 32]; 3],
+            predicted_above: vec![false; across],
+            predicted_beside: [false; 32],
             palettes_above: palettes(across),
             palettes_beside: palettes(32),
             quantizer: header.quantizer.base,
@@ -102,10 +83,7 @@ impl Tile {
             reads_deltas: false,
             wiener: [[[3, -7, 15]; 2]; 3],
             self_guided: [[-32, 31]; 3],
-            decoded: [[[false; 34]; 34]; 3],
-            color_maps: [vec![0; 64 * 64], vec![0; 64 * 64]],
             tx_types: [[0; 32]; 32],
-            coefficients: Coefficients::new(),
         }
     }
 
@@ -114,26 +92,34 @@ impl Tile {
     }
 }
 
-/// A tile at work.
-pub struct Decoding<'a> {
+/// A tile that is read.
+pub struct Reading<'a> {
     pub sequence: &'a Sequence,
     pub header: &'a Header,
-    pub picture: &'a mut Picture,
+    pub blocks: &'a mut Blocks,
     pub tile: &'a mut Tile,
+    /// MotionFieldMvs, where the frame has them, and PrevSegmentIds.
+    pub field: Option<&'a Field>,
+    pub segments: Option<&'a [u8]>,
+    /// Which of the frames that it is made from are of another size, by their names.
+    pub scaled: [bool; KEPT],
 }
 
-impl Decoding<'_> {
-    /// Decodes the tile's next superblock, and says whether it was its last.
+impl Reading<'_> {
+    /// Reads the tile's next superblock, and says whether it was its last.
     pub fn superblock(&mut self) -> Option<bool> {
         let log = if self.sequence.is_large { 5 } else { 4 };
         let [row, column] = self.tile.at;
         if column == self.tile.columns.start {
             self.tile.beside = [[Context::default(); 32]; 3];
+            self.tile.predicted_beside = [false; 32];
         }
+        let number = (row >> log) * self.blocks.superblocks_across + (column >> log);
+        let begins = self.blocks.ends();
         self.tile.reads_deltas = self.header.delta_q.is_some();
-        self.clear_decoded(row, column, 1 << log);
         self.read_restoration(row, column, 1 << log);
         self.partition(row, column, Size::new(log, log))?;
+        self.blocks.parts[number] = [begins, self.blocks.ends()];
         let [across, down] = [self.tile.columns.end, self.tile.rows.end];
         self.tile.at = match column + (1 << log) {
             next if next < across => [row, next],
@@ -143,31 +129,12 @@ impl Decoding<'_> {
     }
 
     pub fn subsampling(&self, plane: usize) -> [usize; 2] {
-        match plane {
-            0 => [0, 0],
-            _ => self.sequence.color.subsampling.map(usize::from),
-        }
-    }
-
-    /// clear_block_decoded_flags.
-    fn clear_decoded(&mut self, row: usize, column: usize, side: usize) {
-        for plane in 0..self.picture.planes.len() {
-            let [x, y] = self.subsampling(plane);
-            let across = (self.tile.columns.end - column) >> x;
-            let down = (self.tile.rows.end - row) >> y;
-            let decoded = &mut self.tile.decoded[plane];
-            *decoded = [[false; 34]; 34];
-            decoded[0][..=across.min(33)].fill(true);
-            // The row behind the last of the superblock's stays as it is.
-            for row in &mut decoded[1..=down.min(side >> y)] {
-                row[0] = true;
-            }
-        }
+        self.sequence.color.halves(plane).map(usize::from)
     }
 
     /// decode_partition.
     fn partition(&mut self, row: usize, column: usize, size: Size) -> Option<()> {
-        let [across, down] = [self.picture.across, self.picture.down];
+        let [across, down] = [self.blocks.across, self.blocks.down];
         if row >= down || column >= across {
             return Some(());
         }
@@ -177,9 +144,9 @@ impl Decoding<'_> {
             return self.block(row, column, size);
         }
         let above = self.tile.is_inside(row.wrapping_sub(1), column)
-            && self.picture.unit(row - 1, column).size.w < size.w;
+            && self.blocks.at(row - 1, column).size.w < size.w;
         let left = self.tile.is_inside(row, column.wrapping_sub(1))
-            && self.picture.unit(row, column - 1).size.h < size.w;
+            && self.blocks.at(row, column - 1).size.h < size.w;
         let context = usize::from(left) * 2 + usize::from(above);
         let Tile { symbols, cdfs, .. } = &mut *self.tile;
         // Those of which a side of the frame leaves only two are read by what they add up to.
@@ -318,8 +285,8 @@ impl Decoding<'_> {
                 .is_inside(row.wrapping_sub(up), column.wrapping_sub(left))
         };
         let mut block = Block {
-            row,
-            column,
+            row: row as u16,
+            column: column as u16,
             size,
             has_chroma,
             has_above: [
@@ -333,56 +300,56 @@ impl Decoding<'_> {
             segment: 0,
             is_lossless: false,
             skips: false,
+            is_inter: false,
             is_copied: false,
-            mv: [0; 2],
+            is_skip_mode: false,
+            is_masked: false,
+            is_even: false,
             modes: [intra::DC; 2],
             angles: [0; 2],
             filter: None,
             alphas: [0; 2],
-            palettes: Palettes::default(),
+            palettes: [0; 2],
+            palette: 0,
             tx: size.largest_transform(),
+            delta_lf: [0; 4],
+            references: [INTRA, NOBODY],
+            vectors: [[0; 2]; 2],
+            filters: [0; 2],
+            mix: Mix::Mean,
+            moves: Moves::Simple,
+            transforms: 0,
         };
-        self.modes(&mut block)?;
+        let palettes = match self.header.known.is_intra {
+            true => self.intra_frame_modes(&mut block)?,
+            false => self.inter_frame_modes(&mut block)?,
+        };
         if self.header.screen_content_tools {
-            self.color_indices(&block);
-            self.keeps_palettes(&block);
+            self.color_indices(&mut block, &palettes);
+            self.keeps_palettes(&block, &palettes);
         }
-        let of = Unit {
-            is_decoded: true,
-            size,
-            tx: block.tx,
-            mode: block.modes[0],
-            uv_mode: block.modes[1],
-            segment: block.segment as u8,
-            skips: block.skips,
-            is_copied: block.is_copied,
-            mv: block.mv,
-            delta_lf: self.tile.delta_lf,
-        };
-        // A block without chroma leaves what its place has for a mode of it.
-        self.picture.each_unit([row, column], size, |unit| {
-            let uv_mode = if has_chroma { of.uv_mode } else { unit.uv_mode };
-            *unit = Unit { uv_mode, ..of };
-        });
+        block.delta_lf = self.tile.delta_lf;
         self.transform_sizes(&mut block);
         if block.skips {
             self.clear_contexts(&block);
+        } else {
+            let first = self.blocks.transforms.len();
+            self.residual(&block)?;
+            block.transforms = (self.blocks.transforms.len() - first) as u16;
         }
-        if block.is_copied {
-            self.copy(&block);
-        }
-        self.residual(&block);
+        self.blocks.begins(block);
         Some(())
     }
 
     /// reset_block_context.
     fn clear_contexts(&mut self, block: &Block) {
         let [across, down] = block.size.units();
+        let [row, column] = block.at();
         for plane in 0..if block.has_chroma { 3 } else { 1 } {
             let [x, y] = self.subsampling(plane);
-            let column = block.column - self.tile.columns.start;
+            let column = column - self.tile.columns.start;
             self.tile.above[plane][column >> x..(column + across) >> x].fill(Context::default());
-            let row = block.row & 31;
+            let row = row & 31;
             self.tile.beside[plane][row >> y..(row + down) >> y].fill(Context::default());
         }
     }
