@@ -224,7 +224,8 @@ pub(crate) struct Site {
     calls: Vec<(u32, u32)>,
     place: Stands,
     /// How the text is made of its sources, without its known texts, which only say where the parser stands, and without its
-    /// cuts: a loop over the parts of an address uses each in one way, whether another part stands behind it or not.
+    /// cuts: a loop over the parts of an address uses each in one way, whether another part stands behind it or not. Each step is there once, for a
+    /// loop that adds to what an element holds has as many as it went round.
     steps: Vec<Step>,
 }
 
@@ -241,7 +242,8 @@ struct SentFrom {
 /// could meet come to it once.
 #[derive(Default)]
 pub(crate) struct Sites {
-    /// What this loses: of two cuts of one source at one call with the same callers, the first that fires is stated alone.
+    /// What this loses: of two cuts of one source at one call with the same callers, and of two texts that the same sources make there in another
+    /// order, the first that fires is stated alone.
     /// With how many steps each fired at the least.
     fired: HashMap<Rc<Site>, usize>,
     /// The requests to the attacker's server that were stated.
@@ -451,6 +453,7 @@ impl Explorer<'_> {
                 (Stands::Address(before), self.calls())
             }
         };
+        let mut known = HashSet::new();
         let site = Rc::new(Site {
             calls,
             place,
@@ -462,6 +465,7 @@ impl Explorer<'_> {
                     Step::Of(name) => Step::Of(act::of_any(self.store, *name)),
                     step => without_text(step),
                 })
+                .filter(|step| known.insert(step.clone()))
                 .collect(),
         });
         let tried = Tried {
