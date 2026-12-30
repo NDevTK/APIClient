@@ -7,28 +7,34 @@ use raster::path::{Path, Point, Rect, Step};
 use url::Url;
 
 use crate::edit_line::{EditLine, Field};
-use crate::lettering::{Sheet, Type, plain};
+use crate::lettering::{Color, Sheet, Type, plain};
 use crate::marker;
 use crate::own_text::{OwnTexts, Writer};
 use crate::panel_state::Solver;
 use crate::record_row::counted;
-use crate::screen::{Above, Act, BLUE, CHOSEN, FAINT, INK, MUTED, PAPER, RED, Shown, TabShown};
-use crate::signs::{CROSS, GLOBE, PLUS};
+use crate::screen::{
+    Above, Act, BAR, BLUE, CHOSEN, FAINT, INK, MUTED, RED, Shown, Sound, TabShown,
+};
+use crate::signs::{CROSS, GLOBE, LOUD, PLUS, SILENT};
 use crate::window_frame::{self, Part};
 use crate::zoom_levels::Zooms;
 
 /// The ground of the strip, in the window that the person writes in and in one behind it.
-const STRIP: [u32; 2] = [0x00d3_e3fd, 0x00dd_e3e9];
+pub const STRIP: [Color; 2] = [
+    Color(0x00d3_e3fd, 0x001f_2020),
+    Color(0x00dd_e3e9, 0x002b_2b2b),
+];
 /// The line below the toolbar.
-const BELOW: u32 = 0x00dd_e2e9;
+const BELOW: Color = Color(0x00dd_e2e9, 0x0044_4746);
 /// The line along the upper edge of a window of Windows, which the system draws along the others alone (`BrowserFrameViewWin::PaintTitlebar`), and what is
 /// shown of the button that closes with the pointer on it (`kColorCaptionCloseButtonBackgroundHovered`).
 const TOP_LINE: [(u32, u8); 2] = [(0x0026_2626, 0xa8), (0x0055_5555, 0x80)];
 const CLOSES: u32 = 0x00e8_1123;
+const WHITE: u32 = 0x00ff_ffff;
 /// The ground of the address.
-const FIELD: u32 = 0x00ed_f1f7;
+const FIELD: Color = Color(0x00ed_f1f7, 0x0028_2828);
 /// The ground of what the solver has, once it proved something.
-const ALARM: u32 = 0x00fc_e8e6;
+const ALARM: Color = Color(0x00fc_e8e6, 0x008c_1d18);
 
 /// In logical pixels: how high the strip and the toolbar are, and how far a button is from the next.
 pub const STRIP_HEIGHT: f32 = 40.0;
@@ -61,8 +67,10 @@ const NEW_TAB: f32 = 28.0;
 /// The size of a title's letters: Chrome's 12 of the system's face are as high.
 const TITLE: f32 = 12.5;
 /// A title that stands behind with its cross, and the line there (`kColorTabForegroundInactiveFrameActive` and `GetTabSeparatorColor`).
-const BEHIND: u32 = 0x0047_4747;
-const BETWEEN: u32 = 0x00a8_c7fa;
+/// The sign of what cannot be done.
+const UNABLE: Color = Color(0x00bd_c1c6, 0x007b_7b7b);
+const BEHIND: Color = Color(0x0047_4747, 0x00c7_c7c7);
+const BETWEEN: Color = Color(0x00a8_c7fa, 0x003c_3c3c);
 
 /// How high the address of a popup is, in logical pixels. Chrome 159 on Linux has as much above its page, and so an engine takes it for a window
 /// that nobody has seen yet.
@@ -281,7 +289,7 @@ pub fn lay_out(
     }
     let bottom = STRIP_HEIGHT + BAR_HEIGHT;
     bar.fill([0.0, 0.0, right, STRIP_HEIGHT], bar.strip());
-    bar.fill([0.0, STRIP_HEIGHT, right, bottom], PAPER);
+    bar.fill([0.0, STRIP_HEIGHT, right, bottom], BAR);
     bar.tabs(shown, beside);
     bar.frame(over, [right, STRIP_HEIGHT]);
     bar.buttons(shown);
@@ -293,8 +301,15 @@ pub fn lay_out(
 }
 
 impl Bar<'_> {
-    fn strip(&self) -> u32 {
+    fn strip(&self) -> Color {
         STRIP[usize::from(self.texts.is_behind)]
+    }
+
+    /// So much of a colour over the strip.
+    fn blend(&self, (color, alpha): (Color, u8)) -> Color {
+        let is_dark = self.texts.is_dark;
+        let on = self.strip().seen(is_dark);
+        Color::one(blend((color.seen(is_dark), alpha), on))
     }
 
     fn area(&self, sides: [f32; 4]) -> Rect {
@@ -311,7 +326,7 @@ impl Bar<'_> {
         plain(size * self.scale)
     }
 
-    fn fill(&mut self, sides: [f32; 4], color: u32) {
+    fn fill(&mut self, sides: [f32; 4], color: Color) {
         let area = self.area(sides);
         self.sheet.fill(area, color);
     }
@@ -342,7 +357,8 @@ impl Bar<'_> {
             }
             if !is_large {
                 let line = self.scale.floor() / self.scale;
-                let color = blend(TOP_LINE[usize::from(over.is_behind)], self.strip());
+                let (color, alpha) = TOP_LINE[usize::from(over.is_behind)];
+                let color = self.blend((Color::one(color), alpha));
                 self.fill([0.0, 0.0, right, line], color);
             }
             return;
@@ -377,14 +393,15 @@ impl Bar<'_> {
         } else {
             self.scale.round()
         };
+        let sign = Color(0, WHITE);
         let ground = pointed.map(|(_, is_down)| {
             let of = match (is_closes, is_down) {
-                (true, false) => (CLOSES, 0xff),
-                (true, true) => (CLOSES, 0x98),
-                (false, false) => (0, 0x1a),
-                (false, true) => (0, 0x33),
+                (true, false) => (Color::one(CLOSES), 0xff),
+                (true, true) => (Color::one(CLOSES), 0x98),
+                (false, false) => (sign, 0x1a),
+                (false, true) => (sign, 0x33),
             };
-            blend(of, self.strip())
+            self.blend(of)
         });
         let own = Rect {
             left: area.left + gap,
@@ -394,9 +411,9 @@ impl Bar<'_> {
             self.sheet.fill(own, ground);
         }
         let color = match pointed {
-            Some(_) if is_closes => 0x00ff_ffff,
-            None if over.is_behind => blend((0, 0x66), self.strip()),
-            _ => 0,
+            Some(_) if is_closes => Color::one(WHITE),
+            None if over.is_behind => self.blend((sign, 0x66)),
+            _ => sign,
         };
         let (side, line) = ((10.0 * self.scale).round(), self.scale.round());
         let left = ((own.left + own.right - side) / 2.0).floor();
@@ -499,7 +516,7 @@ impl Bar<'_> {
             [right + foot, bottom],
         );
         path.close();
-        self.sheet.fill_path(path, PAPER);
+        self.sheet.fill_path(path, BAR);
     }
 
     /// The title of a tab's page, or its address where it has none, behind a mark while a document is on its way.
@@ -514,12 +531,27 @@ impl Bar<'_> {
         let half = APART / 2.0;
         self.act([left - half, 0.0, to + half, STRIP_HEIGHT], Act::Tab(of.id));
         let closes = to - INSIDE - SIGN / 2.0;
+        let around = |at: f32| {
+            let around = SIGN / 2.0 + AROUND;
+            [at - around, MIDDLE - around, at + around, MIDDLE + around]
+        };
+        // Where what stands at the right side begins.
+        let mut ends = to - INSIDE;
         if is_front || to - left >= WITH_CROSS {
             self.icon([closes, MIDDLE], &CROSS, ink);
-            let around = SIGN / 2.0 + AROUND;
-            let [above, below] = [MIDDLE - around, MIDDLE + around];
-            let sides = [closes - around, above, closes + around, below];
-            self.act(sides, Act::CloseTab(of.id));
+            self.act(around(closes), Act::CloseTab(of.id));
+            ends = closes - SIGN / 2.0 - BESIDE;
+        }
+        let sign = match of.sound {
+            Sound::None => None,
+            Sound::Loud => Some(&LOUD[..]),
+            Sound::Silent => Some(&SILENT[..]),
+        };
+        if let Some(sign) = sign.filter(|_| ends - left >= INSIDE + SIGN) {
+            let at = ends - SIGN / 2.0;
+            self.icon([at, MIDDLE], sign, ink);
+            self.act(around(at), Act::Silences(of.id));
+            ends = at - SIGN / 2.0 - BESIDE;
         }
         if to - left < 2.0 * (INSIDE + SIGN) {
             return;
@@ -543,19 +575,14 @@ impl Bar<'_> {
         };
         let own = self.of(TITLE);
         let from = left + INSIDE + SIGN + BESIDE;
-        let sides = [
-            from,
-            ABOVE,
-            closes - SIGN / 2.0 - BESIDE,
-            2.0 * MIDDLE - ABOVE,
-        ];
+        let sides = [from, ABOVE, ends, 2.0 * MIDDLE - ABOVE];
         let within = self.area(sides);
         let texts = &mut *self.texts;
         texts.says((self.sheet, own), Writer::Page, within, (title, ink));
     }
 
     /// One of signs.rs around this place.
-    fn icon(&mut self, [x, y]: [f32; 2], sign: &[Step], color: u32) {
+    fn icon(&mut self, [x, y]: [f32; 2], sign: &[Step], color: Color) {
         let corner = [x, y].map(|at| ((at - SIGN / 2.0) * self.scale).round());
         let place = |p: Point| {
             let [left, top] = corner;
@@ -574,7 +601,7 @@ impl Bar<'_> {
     }
 
     /// The most of a circle.
-    fn turning(&mut self, [x, y]: [f32; 2], radius: f32, color: u32) {
+    fn turning(&mut self, [x, y]: [f32; 2], radius: f32, color: Color) {
         const PARTS: u8 = 40;
         let mut path = Path::new();
         for part in 0..=PARTS {
@@ -589,7 +616,7 @@ impl Bar<'_> {
         self.sheet.line(path, 1.7 * self.scale, color);
     }
 
-    fn sign(&mut self, [x, y]: [f32; 2], by: f32, sign: &[&[[f32; 2]]], width: f32, color: u32) {
+    fn sign(&mut self, [x, y]: [f32; 2], by: f32, sign: &[&[[f32; 2]]], width: f32, color: Color) {
         let mut path = Path::new();
         for line in sign {
             for (k, [across, down]) in line.iter().enumerate() {
@@ -604,7 +631,7 @@ impl Bar<'_> {
     }
 
     fn buttons(&mut self, shown: &Shown) {
-        let ink = |can: bool| if can { INK } else { FAINT };
+        let ink = |can: bool| if can { INK } else { UNABLE };
         let middle = STRIP_HEIGHT + BAR_HEIGHT / 2.0;
         let place = |k: u8| 8.0 + STEP * (f32::from(k) + 0.5);
         for (k, sign, can, act) in [
@@ -814,7 +841,7 @@ impl Bar<'_> {
     /// The address of a popup, which nobody edits. The end of its host is always there, since that says whose the page is.
     fn origin(&mut self, shown: &Shown, [beside, right]: [f32; 2]) {
         let bottom = POPUP as f32;
-        self.fill([0.0, 0.0, right, bottom], PAPER);
+        self.fill([0.0, 0.0, right, bottom], BAR);
         self.fill([0.0, bottom - 1.0, right, bottom], BELOW);
         let area = self.area([12.0, 0.0, beside - 12.0, bottom - 1.0]);
         if area.is_empty() {
@@ -869,7 +896,7 @@ impl Bar<'_> {
         let is_edited = shown.editing.is_some();
         let has_keys = is_edited && !self.texts.is_behind;
         self.sheet
-            .fill_round(area, [radius; 2], if has_keys { PAPER } else { FIELD });
+            .fill_round(area, [radius; 2], if has_keys { BAR } else { FIELD });
         let has_site = shown.has_site && !is_edited && area.right - area.left > 80.0 * self.scale;
         if has_site {
             self.site_sign(shown, [left + 20.0, f32::midpoint(sides[1], sides[3])]);
@@ -950,7 +977,7 @@ fn has(findings: usize, requests: usize, solver: Solver) -> String {
 ///
 /// Residual. Not covered: the letters of a host and of a path in another script. The next diff builds: Chromium's IDNSpoofChecker, which says
 /// where such a host is shown, and both by own_text.rs. Absence shows as: `xn--` and percent signs where Chrome has the letters.
-fn parts(address: Option<&Url>) -> [(&str, u32); 3] {
+fn parts(address: Option<&Url>) -> [(&str, Color); 3] {
     let host = address.and_then(|url| Some((url.front(), url.host_str()?)));
     let (from, to) = host.map_or((0, 0), |(front, _)| {
         let from = front.protocol().len() + "//".len();

@@ -2,8 +2,10 @@
 //! that each sample of it is a little more or less than one of the page's, and where the two are far apart it goes there at once.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 
+use super::State;
 use apiclient_messages::sounds::{self, FRAMES, RATE};
 use apiclient_sandbox::region::Region;
 use sound::Pair;
@@ -50,17 +52,33 @@ pub struct Source {
     /// The moment that comes next.
     next: Option<f64>,
     resampler: Option<(u32, Resampler)>,
+    state: Arc<State>,
+    /// When something of it was heard last.
+    loud: Option<Instant>,
 }
 
+/// How loud something has to be for a person to hear it, and how long it counts as heard, as Chromium's AudioStreamMonitor has it.
+const LEAST: f32 = 1.0 / 4096.0;
+const HOLD: Duration = Duration::from_secs(2);
+
 impl Source {
-    pub fn new(id: u64, memory: Arc<Region>, began: Instant) -> Source {
+    pub fn new(id: u64, memory: Arc<Region>, began: Instant, state: Arc<State>) -> Source {
         Source {
             id,
             memory,
             began,
             next: None,
             resampler: None,
+            state,
+            loud: None,
         }
+    }
+
+    /// Whether it is heard now and was not before, or the other way round, which its state says from now on. `now`: none where nothing is heard at all.
+    pub fn is_other(&mut self, now: Option<Instant>) -> bool {
+        let is_near = |(loud, now): (Instant, Instant)| now.saturating_duration_since(loud) < HOLD;
+        let is_loud = self.loud.zip(now).is_some_and(is_near);
+        self.state.is_loud.swap(is_loud, Ordering::Relaxed) != is_loud
     }
 
     pub fn id(&self) -> u64 {
@@ -91,6 +109,10 @@ impl Source {
         self.next = Some(from + step * to.len() as f64);
         let there = There::of(&self.memory);
         let has = |moment: i64| there.has(moment);
+        if self.state.is_silent.load(Ordering::Relaxed) {
+            self.loud = None;
+            return false;
+        }
         let last = self.next.expect("just set") as i64;
         if !has(from as i64) && !has(last) {
             return false;
@@ -111,6 +133,9 @@ impl Source {
         };
         let mut own = vec![Pair::default(); to.len()];
         resampler.makes((from, step), &mut own, reads);
+        if own.as_flattened().iter().any(|of| of.abs() > LEAST) {
+            self.loud = Some(Instant::now());
+        }
         for (to, own) in to.iter_mut().zip(own) {
             *to = [to[0] + own[0], to[1] + own[1]];
         }
@@ -139,7 +164,7 @@ mod tests {
     #[test]
     fn a_device_hears_what_stands_at_its_moment() {
         let began = Instant::now();
-        let mut source = Source::new(1, memory(48_000, 20_000), began);
+        let mut source = Source::new(1, memory(48_000, 20_000), began, Arc::default());
         let second = began + Duration::from_secs(1);
         let mut to = vec![Pair::default(); 480];
         assert!(!source.adds(began, 48_000, &mut to), "that is too early");
@@ -162,12 +187,27 @@ mod tests {
     }
 
     #[test]
+    fn one_that_is_silenced_is_not_heard() {
+        let (began, state) = (Instant::now(), Arc::<State>::default());
+        let mut source = Source::new(1, memory(48_000, 20_000), began, state.clone());
+        let mut to = vec![Pair::default(); 480];
+        let second = began + Duration::from_secs(1);
+        assert!(source.adds(second, 48_000, &mut to) && source.is_other(Some(Instant::now())));
+        assert!(state.is_loud.load(Ordering::Relaxed) && !source.is_other(Some(Instant::now())));
+        state.is_silent.store(true, Ordering::Relaxed);
+        let mut to = vec![Pair::default(); 480];
+        assert!(!source.adds(second + Duration::from_millis(10), 48_000, &mut to));
+        assert!(to == [[0.0; 2]; 480] && source.is_other(Some(Instant::now())));
+        assert!(!state.is_loud.load(Ordering::Relaxed));
+    }
+
+    #[test]
     fn the_moments_begin_again() {
         // A page of a day and an hour: 2^32 of them are 24.9 hours.
         let first = (1u64 << 32) - 100;
         let long = Duration::from_secs_f64(first as f64 / f64::from(RATE));
         let began = Instant::now();
-        let mut source = Source::new(1, memory(first as u32, 20_000), began);
+        let mut source = Source::new(1, memory(first as u32, 20_000), began, Arc::default());
         let mut to = vec![Pair::default(); 480];
         assert!(source.adds(began + long, 48_000, &mut to));
         let apart = to[400][0] - to[0][0];

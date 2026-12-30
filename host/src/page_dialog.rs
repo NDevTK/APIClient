@@ -21,7 +21,7 @@ use crate::edit_line::{self, EditLine};
 use crate::fetch::{FetchId, serialized_origin};
 use crate::file_chooser::PAGE;
 use crate::isolation::Stopped;
-use crate::lettering::{self, Sheet, Type, plain};
+use crate::lettering::{self, Color, Sheet, Type, plain};
 use crate::marker::Colour;
 use crate::own_text::{Found, OwnTexts, Writer};
 use crate::page_view::Place;
@@ -568,7 +568,7 @@ const PAD: f32 = 20.0;
 const LINE: f32 = 21.0;
 const BUTTON: f32 = 38.0;
 const ROW: f32 = 28.0;
-const FOLDER: u32 = 0x008a_b4f8;
+const FOLDER: Color = Color::one(0x008a_b4f8);
 /// How far it covers the toolbar.
 const OVER: f32 = 5.0;
 
@@ -666,7 +666,7 @@ impl Layout {
             (side(page.top) - OVER * by).round(),
         );
         let (from, room) = (left + PAD * by, (wide - 2.0 * PAD * by).max(1.0));
-        let mut sheet = Sheet::default();
+        let mut sheet = Sheet::of(texts.is_dark);
         // What the buttons and the field need stays, however long the text is.
         let below = |count: usize| match count {
             0 => 0.0,
@@ -882,7 +882,7 @@ impl Layout {
             let from = (row * width + page.left) as usize;
             for pixel in &mut target[from..from + page.width as usize] {
                 *pixel = match self.covers {
-                    true => PAPER,
+                    true => self.sheet.seen(PAPER),
                     false => (*pixel >> 1) & 0x007f_7f7f,
                 };
             }

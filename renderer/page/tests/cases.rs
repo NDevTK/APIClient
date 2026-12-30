@@ -1241,6 +1241,16 @@ fn a_fragment_scrolls_no_picture_in_a_frame() {
 }
 
 #[test]
+fn a_frame_whose_container_has_no_box_has_none() {
+    check("frame-unseen");
+}
+
+#[test]
+fn a_frame_hears_that_its_container_is_another() {
+    check("frame-heeds");
+}
+
+#[test]
 fn a_frame_has_the_size_of_its_container_as_that_is_now() {
     check("resized-frame");
 }

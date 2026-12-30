@@ -1,0 +1,19 @@
+<!doctype html><body><script>/*print*/
+const make = (style, inner) => new Promise(done => { const f = document.createElement("iframe"); f.style.cssText = style; f.srcdoc = inner; f.onload = () => done(f); document.body.append(f) });
+const inner = "<div style='height:10px;color:red'>x</div>";
+const says = (what, f) => { const w = f.contentWindow, d = w.document.querySelector("div"), of = w.getComputedStyle(d);
+  print(what, w.innerWidth, w.innerHeight, d.offsetWidth, d.getBoundingClientRect().width, d.getClientRects().length, of.color, of.width, of.height, w.matchMedia("(min-width: 200px)").matches, w.document.elementFromPoint(12, 12)?.tagName, w.document.documentElement.clientWidth, w.document.documentElement.scrollHeight, d.checkVisibility()) };
+(async () => {
+  const f = await make("", inner); says("there", f);
+  f.style.display = "none"; says("none", f);
+  f.contentWindow.document.querySelector("div").style.width = "50px"; says("changed meanwhile", f);
+  f.style.display = ""; says("again", f);
+  f.style.width = "0"; says("zero", f); f.style.width = "";
+  const g = await make("display: none", inner); says("never", g);
+  g.style.display = ""; says("at last", g); g.style.display = "none"; says("no more", g);
+  const h = await make("", "<iframe srcdoc=\"<div style='height:20px'>y</div>\"></iframe>"), k = h.contentDocument.querySelector("iframe"); says("within", k);
+  h.style.display = "none"; says("within none", k);
+  h.style.display = ""; says("within again", k); k.style.display = "none"; says("within its own none", k);
+  h.contentDocument.body.style.display = "none"; k.style.display = ""; says("in a body without a box", k);
+})();
+</script>

@@ -530,6 +530,10 @@ pub struct Explorer<'s> {
     /// The work of all turns, and how far trails were walked in them.
     pub(crate) worked: u64,
     pub(crate) walked: u64,
+    /// How many records this turn went through.
+    pub(crate) looked: u64,
+    /// The most that one did, for the functions and the values that a world has: the thread does nothing else meanwhile.
+    pub longest: u64,
     pub(crate) queue: Queue,
     /// The scripts that came to the visit and are read before its page has them: see [`Explorer::reads_ahead`].
     pub(crate) ahead: VecDeque<Ahead>,
@@ -722,6 +726,8 @@ impl<'s> Explorer<'s> {
             painted: 0,
             worked: 0,
             walked: 0,
+            looked: 0,
+            longest: 0,
             marked: 0,
             queue: Queue::default(),
             ahead: VecDeque::new(),
@@ -961,6 +967,7 @@ impl<'s> Explorer<'s> {
         self.spent = work.charged() + std::mem::take(&mut self.copied);
         self.ahead_first = self.spent.max(u64::from(READS));
         self.checks_walks();
+        self.longest = self.longest.max(std::mem::take(&mut self.looked));
         self.listens.extend(self.pages.listens());
         if self.begun.path.is_some() {
             return Waits::New;
@@ -2702,7 +2709,7 @@ impl Put {
 
 /// Whether the path found all that it was to find, and that is what the visit finds.
 fn is_visits(way: &Way) -> bool {
-    Marks::of(way) == Marks::default() && way.later.is_over()
+    Marks::of(way) == Marks::default() && !way.has_acts() && way.later.is_over()
 }
 
 /// The JSON that the value stands in with another one there, or with none, as a text of what it is made of.
@@ -2793,7 +2800,8 @@ impl Here {
 
     /// Whether it is the path that a visit takes, as it goes the first time: the one of neither of [`Marks`].
     pub fn is_visits(&self) -> bool {
-        Marks::of(&self.way) == Marks::default() && !self.way.is_led && !self.is_made_again()
+        let is_its = Marks::of(&self.way) == Marks::default() && !self.way.has_acts();
+        is_its && !self.way.is_led && !self.is_made_again()
     }
 
     /// The last station on the way to where it was, as long as it is made again.

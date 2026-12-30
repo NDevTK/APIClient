@@ -21,6 +21,7 @@ mod message_box;
 mod pointer_place;
 #[cfg(target_os = "linux")]
 mod rim;
+mod scheme;
 mod scripted;
 #[cfg(target_os = "linux")]
 mod wayland;
@@ -92,6 +93,8 @@ pub struct Display {
     /// Bits of colour per pixel, alpha excluded.
     pub depth: u32,
     pub frame: Frame,
+    /// The person has their system dark (mediaqueries-5 §11.5).
+    pub is_dark: bool,
 }
 
 /// Who draws a window's frame: its title and its buttons, and what the person moves it by.
@@ -294,7 +297,7 @@ pub trait Shell {
     fn woken(&mut self) -> bool;
     /// The window opened on `display`, before any other call but `woken`.
     fn opened(&mut self, display: Display);
-    /// The window was resized or moved, or its scale factor changed: the display it is now on.
+    /// The window was resized or moved, its scale factor changed or the system became dark or light: the display as it is now.
     fn resized(&mut self, display: Display);
     /// The window is as `Waker::fills_screen` asked, which `resized` said before where it has another size: once for each such asking.
     fn followed(&mut self) {}
@@ -331,6 +334,9 @@ pub trait Shell {
 enum Wake<S> {
     Opens(Number, Spec, S),
     Tells(Number, Told),
+    /// The system is dark or light now.
+    #[cfg(target_os = "linux")]
+    Turned,
     /// What the person drags over a window.
     #[cfg(not(target_os = "macos"))]
     Over(drag_over::Said),

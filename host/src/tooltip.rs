@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use raster::path::{Area, Rect};
 
-use crate::lettering::{self, Sheet, Type, plain};
+use crate::lettering::{self, Color, Sheet, Type, plain};
 use crate::own_text::{Found, OwnTexts, Writer};
 use crate::page_view::Place;
 
@@ -22,9 +22,12 @@ const WIDTH: f32 = 800.0;
 const BESIDE: [f32; 2] = [10.0, 15.0];
 
 /// kColorTooltipBackground and kColorTooltipForeground, by ui/color/ui_color_mixer.cc in a light system, and by ui/linux/fallback_linux_ui.cc.
-const COLOURS: [u32; 2] = match cfg!(target_os = "linux") {
-    true => [0x0000_0000, 0x00ff_ffff],
-    false => [0x00ff_ffff, 0x003d_3e40],
+const COLOURS: [Color; 2] = match cfg!(target_os = "linux") {
+    true => [Color::one(0), Color::one(0x00ff_ffff)],
+    false => [
+        Color(0x00ff_ffff, 0x001f_1f1f),
+        Color(0x003d_3e40, 0x00e3_e3e3),
+    ],
 };
 
 /// It laid out.
@@ -111,7 +114,7 @@ impl Layout {
         let [from, top] = [from, top].map(f32::round);
         let area = Rect::new(from, top, from + size[0], top + size[1]);
         let line = by.round().max(1.0);
-        let mut sheet = Sheet::default();
+        let mut sheet = Sheet::of(texts.is_dark);
         sheet.fill(area, ink);
         sheet.fill(
             Rect::new(

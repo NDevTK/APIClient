@@ -58,7 +58,9 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
   with each broken video.
 - Its sound is samples by the time of the page, which a thread of the zone reads at each moment that the system's device comes to, adds up with that of other pages and
   gives to that (`host/loudspeaker`): any bits are a sample, one that is no number is silence, and none is louder than the loudest that there is. How much there is it
-  says by two numbers, which name a place in that memory or none. So one that lies lets other sound be heard than the page's, or sound of a page that is muted.
+  says by two numbers, which name a place in that memory or none. So one that lies lets other sound be heard than the page's. That a page nobody touched is not loud is
+  its renderer's rule, as in Chrome. A tab that the person has be silent is so by the zone's own act (`Solving::has_silent`): it reads nothing of a page all of whose
+  films are in such tabs, and tells the process of one that is in others too that the films of this tab are at the loudness of nothing.
 - One that ends takes its pictures and its sound with it, and the page hears that its videos are broken; another is started once the page loads a video after that. Its work
   is on its own threads, fourteen at most, of which eight work and the others wait nearly always.
 - All of a page's films, those in its frames of other origins too, have the one budget of memory that its visits have (`Solving::has_room`), and at most 1 GiB

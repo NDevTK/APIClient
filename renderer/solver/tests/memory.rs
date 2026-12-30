@@ -490,3 +490,43 @@ fn an_act_behind_a_worker_comes_behind_it_again() {
     );
     assert_eq!(short, free);
 }
+
+/// The browser's answer to what the page asked it before somebody did something is the visit's on each path that has the act, also where the page is made
+/// again with that due from its start.
+#[test]
+fn a_lock_that_was_asked_for_before_an_act_comes_as_it_did() {
+    let store = renderer_page::asked_store();
+    let markup = "<button id=b>go</button><script>var got = 0;
+        b.onclick = () => { for (let n = 0; n < 9000; n++); print(unknown('h', '') === 'a' ? 'a' : 'b', got); };
+        navigator.locks.request('of the page', () => { got = 1; for (let n = 0; n < 9000; n++); });</script>";
+    let run = |is_short: bool| {
+        let sources = [("location.href", "https://a.test/")];
+        let mut explorer = Explorer::new(&store, markup, &Visit::of(&sources));
+        let mut turns = 0;
+        loop {
+            turns += 1;
+            if is_short && turns % 2 == 0 {
+                explorer.limit(1);
+                explorer.limit(1 << 33);
+            }
+            let waits = explorer.turn(1000);
+            for ask in explorer.asks() {
+                let (answer, took) = (Answer::Failed, 100.0);
+                explorer.came(ask.number, Came::Answer { answer, took });
+            }
+            if turns > 400 || matches!(waits, Waits::Nothing | Waits::Again(4..)) {
+                break;
+            }
+        }
+        let ends = explorer.ended.iter().map(|end| end.printed.join(" "));
+        let mut ends: Vec<_> = ends.collect();
+        ends.sort();
+        ends.dedup();
+        (ends, explorer.counts.again)
+    };
+    let (free, _) = run(false);
+    let (short, again) = run(true);
+    println!("{free:?}, {again} units again");
+    assert!(again > 0);
+    assert_eq!(short, free);
+}

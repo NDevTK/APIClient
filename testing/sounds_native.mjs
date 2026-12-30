@@ -61,6 +61,7 @@ onmousedown = async () => {
   for (let i = 0; i < 20; i++) { await nap(20); begins.push(Date.now() - click.currentTime * 1000); }
   await new Promise((r) => { click.onended = r; }); tells(JSON.stringify(['the click', begins.sort((a, b) => a - b)[10]]));
   for (const name of ${JSON.stringify(Object.keys(CODED))}) { const from = Date.now(), a = await plays(name); await new Promise((r) => { a.onended = r; }); await nap(200); tells(JSON.stringify([name, from, Date.now()])); }
+  onmousedown = () => { const a = new Audio('tone.wav'); a.loop = true; for (const kind of ['volumechange', 'pause']) a.addEventListener(kind, () => tells(kind)); a.play().then(() => tells('long')); };
   tells('all'); };
 tells('there');</script>`;
 function answer(path, res) {
@@ -133,5 +134,27 @@ for (const end = Date.now() + 90000; !s.told().includes('all') && Date.now() < e
 const rows = judged(sounds, s.told());
 s.holds('each sound was heard', rows.length === 2 * Object.keys(CASES).length + 1 + Object.keys(CODED).length, `${rows.length} were, and the page said ${s.told().at(-1)}`);
 for (const row of rows) s.holds(...row);
+// The tab's own sign, at the left of its cross: it is there while something is heard of the page, and a press on it has the tab be silent, of which the page hears nothing.
+const SIGN = [204, 20], nap = (ms) => new Promise((r) => setTimeout(r, ms));
+const lines = async () => (await s.area([], [SIGN[0] - 8, SIGN[1] - 8, SIGN[0] + 8, SIGN[1] + 8]));
+const press = [`move ${SIGN[0]} ${SIGN[1]}`, 'press', 'release'];
+await nap(2500);
+const empty = await lines();
+await s.step('a long tone begins', [`move 90 ${TOP + 90}`, 'press', 'release'], ['long']);
+await nap(500);
+const loud = await lines();
+s.holds('a tab that is heard has a sign', loud !== empty);
+const how = async (what, wanted) => {
+  await nap(300);
+  const [own] = most(sounds.heard(Date.now() - 200, Date.now())[0], 440);
+  s.holds(what, Math.abs(own - wanted) < 0.02, `${own.toFixed(3)}, which is to be ${wanted}`);
+};
+await how('it is heard', 0.5);
+await s.step('a press on the sign', press, [], ['volumechange', 'pause']);
+await how('it is heard no more', 0);
+const silent = await lines();
+s.holds('its sign is another', silent !== loud && silent !== empty);
+await s.step('a press on that', press, [], ['volumechange', 'pause']);
+await how('it is heard again', 0.5);
 await s.ends();
 sounds.ends();
