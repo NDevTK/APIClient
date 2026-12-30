@@ -5,9 +5,9 @@ use super::cabac::Arithmetic;
 use super::cabac_block::{AC, CHROMA_AC, CHROMA_DC, CODED, DC, EIGHT, FOUR};
 use super::cavlc::{self, Near};
 use super::deblock::{self, Filter};
-use super::frame::{BAND, Desk, Frame, NOBODY};
 use super::inter::{self, Block, Weight};
 use super::intra::{self, Beside, Place};
+use super::picture::{Desk, NOBODY, Picture};
 use super::sets::{Sequence, Set};
 use super::slice::{Header, Kind};
 use super::tables::{
@@ -15,6 +15,7 @@ use super::tables::{
 };
 use super::transform;
 use crate::Wrong;
+use crate::frame::BAND;
 use std::sync::Arc;
 
 /// How a macroblock was predicted.
@@ -96,7 +97,7 @@ const MEAN: u8 = 2;
 /// A picture that a slice takes samples from.
 #[derive(Clone)]
 pub struct Reference {
-    pub frame: Arc<Frame>,
+    pub frame: Arc<Picture>,
     pub is_long: bool,
 }
 
@@ -160,7 +161,7 @@ pub struct Slice<'a> {
     pub order: i32,
     /// Where the picture is made, and what others see of that.
     pub desk: &'a mut Desk,
-    pub frame: &'a Frame,
+    pub frame: &'a Picture,
 }
 
 struct Worker<'a, 'b> {

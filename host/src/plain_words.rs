@@ -4,7 +4,9 @@
 use std::collections::HashSet;
 
 use apiclient_view::surface::{InputClass, Provenance, RequestPart};
-use apiclient_view::unknown::{CHOSEN, How, PARAMETER, STATUS, Span, Stands, TYPED, Unknown, Why};
+use apiclient_view::unknown::{
+    self, CHOSEN, How, PARAMETER, STATUS, Span, Stands, TYPED, Unknown, Why,
+};
 
 /// How the solver came to know a record.
 pub fn provenance(p: Provenance) -> &'static str {
@@ -82,6 +84,9 @@ pub fn source(name: &str, origin: &str) -> String {
     if let Some(reply) = name.strip_prefix(STATUS) {
         return format!("the status of {}", source(reply, origin));
     }
+    if let Some((header, reply)) = unknown::header(name) {
+        return format!("the {header} header of {}", source(reply, origin));
+    }
     if let Some((method, address)) = replied(name) {
         let own = address.strip_prefix(origin).filter(|r| r.starts_with('/'));
         let address = own.unwrap_or(address);
@@ -149,6 +154,7 @@ pub fn source(name: &str, origin: &str) -> String {
         "document.referrer" => "the address of the page that linked here",
         "document.cookie" => "the page's cookies",
         "window.name" => "the window's name",
+        "window.opener" => "whether another page opened this one",
         "permission to show notifications" | "answer to the question for notifications" => {
             "whether the person allows notifications"
         }
@@ -162,6 +168,9 @@ pub fn source(name: &str, origin: &str) -> String {
 pub fn short_source(name: &str, origin: &str) -> String {
     if let Some(reply) = name.strip_prefix(STATUS) {
         return format!("status of {}", short_source(reply, origin));
+    }
+    if let Some((header, reply)) = unknown::header(name) {
+        return format!("{header} of {}", short_source(reply, origin));
     }
     if let Some((_, address)) = replied(name) {
         let own = address.strip_prefix(origin).filter(|r| r.starts_with('/'));
@@ -220,6 +229,7 @@ pub fn short_source(name: &str, origin: &str) -> String {
         "document.referrer" => "referrer",
         "document.cookie" => "cookies",
         "window.name" => "window name",
+        "window.opener" => "opener",
         _ => return format!("`{name}`"),
     }
     .to_owned()
@@ -353,6 +363,10 @@ mod tests {
             (
                 "status of reply 7 to GET http://a.test/api/me",
                 "the status of the reply of /api/me",
+            ),
+            (
+                "header x-nonce of reply 7 to GET http://a.test/api/me",
+                "the x-nonce header of the reply of /api/me",
             ),
             (
                 "arguments of getUser at 3:17 of script 4",

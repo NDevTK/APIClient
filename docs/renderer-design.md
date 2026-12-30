@@ -272,7 +272,7 @@ The messages start from what a page, its requests and the window need, divided a
 | The machine's fonts | `Face`: which font, or none; `FontBytes`: its tables alone, as memory that nobody can write | `AskFace`: a family, a generic one, a face's own name or a character; `AskFont`, once of each font |
 | Input and the window | `Input`, with its moment on the page's clock: the window's sizes, the pointer, the wheel and the keys so far; editing command, display, visibility | `Resting`: how many inputs it had by then; the cursor, as what the page did; `Took` (which input, prevented or not), menu, dialog, an ask for the clipboard |
 | Frames | `Shown`: which frame the window shows, and which part of the page and of each box that scrolls is wanted | `Drawn`: a frame with its number, the moment of the page's clock, the page's size and its tiles, its layers and the boxes in it that scroll, how many turns of the wheel it has, and where another may be for something else in the page; `Moves`: when something that the person sees is another by an animation alone |
-| Films (`messages/src/films.rs`) | | `Film`: a video has a new film, which the zone has the file of by the number of its request, or whose bytes and order the page says itself (Media Source Extensions); where it stands and how fast it goes from there on; it is there no more |
+| Films (`messages/src/films.rs`) | `FilmPicture`: the pixels of a film at a time, or that it has none | `Film`: a video has a new film, which the zone has the file of by the number of its request, or whose bytes and order the page says itself (Media Source Extensions); where it stands and how fast it goes from there on; it is there no more; a canvas asks for its picture of a time |
 | Findings and the API's records | the names already known | `Record`, `Found`, `Gap`, `Threw`, `Reached` |
 | Parked paths | `Resume`, `Rest` | `Parked`: its value, what it waits for, its bytes |
 | Other renderers, of a page's frames or its popups | `Posted`, with the zone's stamp and its moment; `Tree`: a navigable is there, has another name, or is gone | `Frame`: what a document did to a frame of its own, with its name, sandbox, permissions and content box; `Post`; `Goes`: a navigation of another window; `Focuses`; `Passes`: an input is the frame's |
@@ -305,6 +305,7 @@ side makes room for; a download is a request whose answer the zone keeps for the
 - **A video's clock is path state, and its pictures are not.** The element's position is a function of its path's clock (`renderer/web/src/player.rs`), and which picture
   belongs to a time is one of the file alone. So the visit says when the one is no more what its last word comes to, a process of the zone's
   decodes and draws (`host/films`), and the frame has a layer that names the film. A solver plays the same film by the same clock and draws none.
+  Where a script draws the video on a canvas, its path waits for those pixels as for an answer from outside, and the canvas names the film and the time.
 - **A sound follows the page's clock, not the other way round.** The device's own is another one, so its reader (`host/loudspeaker`) takes the samples of the moment that the
   device is at, a thousandth faster or slower where the two drift apart. A path needs no word of a device, plays the same with none, and starts a sound so
   much later as a device needs (`LEAD` in `renderer/web/src/player.rs`).
@@ -470,30 +471,36 @@ person chose reaches the page in the field's renderer alone, and is an input of 
 - The container's `load` waits for that of the frame, which the zone passes on as `FrameLoaded`.
 - Each document has its own clock and its work its own. The zone knows by how much two of a page differ, from when each began. On the visit both go
   with the person's, and a message is there when it comes.
-- For the solver a message has the sender's moment, turned into the receiver's clock, as its due point. It takes its place there among the timers
-  and the replies of the receiver. One that is past that point has the message in a fork made again up to it (CLAUDE.md, Scheduler).
+- For the solver a message has the sender's moment, turned into the receiver's clock, as its due point: the next part.
 
-**What the solver does with them.**
+**What the solver does with them.** Each document is solved by itself, by the solver of its cluster, and what comes of another is an input of its paths. No
+world spans two processes, and no path waits for another process.
 
-- A visit's messages are part of its record. The solver's unforced path is given each `Posted` that the visit had, at its moment, as it is given
-  replies. A reply is owed to a path because the path asked for it, so a `Post` says how many of the receiver's messages the sender had read, for
-  each two documents: a path of the receiver that did not send all of these, or sent others, does not get the answer to them. What the path
-  posts itself goes nowhere where the visit posted the same. Another value, from a path that is only pinned, is a proposal.
+- What a path does that a document of another origin can notice is a *said* event: a message, a navigation of a window with its name and its referrer, a window
+  that closes or opens, and a cookie that another host of the site reads. What the path has of these from others is *heard*. Both lie on the path in one line,
+  and lines part where paths do, so what the paths of a document said and heard is a tree. An event names the one before it on its line. The zone puts the
+  origin of the sender on it and keeps it by these numbers, and orders nothing by what it says.
+- A run hears an event that it *fits*: it said all that the line of the sender had heard of it, it heard all that this line said to it before, and it rests on no
+  other line of that sender. So what answers a message goes to the run that posted it, at that place or behind it, where a run that is past the due point
+  hears it as it stands, since no two processes promise an order between a message and a timer. Only where no such run is left is one made again up to there.
+- An event of a line that nobody forced is owed, as a reply is. One of a forced line is a proposal: the run that hears it parts from one that does not, and is
+  forced where the line is. With it go the replies that were made up, the acts, and for each leaf of a value which attacker's source stands from where to
+  where (`records::Run`). A record of such a run names the documents that had a hand in it, since who sends it has to have those windows open.
+- A thing is said each time, whatever its shape: the third message of a kind may be the one that matters. A line whose last one brought nothing new is ranked
+  behind, as with acts.
+- Where several senders speak, the runs that fit are as many as their combinations. Which of them hears an event is a choice of the scheduler, whose evidence
+  is how many senders the frames of real pages have at once.
 - A channel of a solver never speaks to one of a visit. The zone asserts it where it routes a `Post`: the sender's role is the receiver's.
-- A `Post` of a path that is not the visit's has a number that the sender finds again, and says what the path rests on: whether it is forced,
-  and apart from that whether a text or an act of it is another than the visit's; the replies that were made up, the acts, and whether a source
-  is an address that no server was asked for, which a finding states as its steps in both documents. For each leaf of the value it says which
-  attacker's source stands from where to where, with the same runs that a record has (`records::Run`).
-- The zone keeps it as a proposal to the solver of the receiver's cluster, for each document there that the target origin allows. It enters as an
-  act does: at the first place at or behind its due point where the receiver's path stands, since no two processes promise an order between a
-  message and a timer. Only where no such place is left is the path made again up to one. The fork that it makes is forced where the sender's
-  is, and nothing that rests on it is then a finding.
-- Where the sender's path is not forced, the places that hold an attacker's text are unknowns of the receiver, with the sender's document and
-  source as their provenance. A text that the receiver's sink wants goes back as a question, "this leaf of this post is that", and a post is a
-  place of the sender's path at which its solver may ask, as at a sink. The sender's document runs with the answer. Only what it then posts is
-  delivered, and only a fire behind that is a finding. So a relay is proven by two runs, and nothing is inverted
+- Where a path is not forced, the places that hold an attacker's text are unknowns of the receiver, with the sender's document and source as their provenance. A
+  text that the receiver's sink wants goes back as a question, "this leaf of this post is that", and a post is a place of the sender's path at which its solver
+  may ask, as at a sink. The sender's document runs with the answer. Only what it then posts is delivered, so nothing is inverted
   (docs/spec/attacker-sources.md).
-- A solver says a post once for each receiver and shape of its value, and again only where it rests on less. The zone counts all the same.
+- What the documents did together is then shown by one run through the browser with all its processes, where nothing is proposed. A finding needs one that nobody
+  forced. For a record of a forced path each document makes its path again by its answers, and the messages alone are real: that shows that the
+  conversation fits, and not that a visit comes there.
+- Not in this: a script that reads `document.cookie` twice in one task, between which another host's document wrote it, sees the same twice.
+- What the visit heard is part of its record. A path that nobody forced hears each at its moment, behind the solver's own path of the visit, and only if it
+  posted to others what that one had by then (`renderer/solver/src/told.rs`).
 - An attacker reaches such a document in two ways, and a finding in it says which: directly, by a page that frames or opens it itself, under
   the document's own refusals and with the cookies that it has there, which needs nothing of the container; or through a relay of its container.
 - Such a document is a document of Level 1 as any other, of its own site, with its solver begun behind that of the page that the person sees and
@@ -505,8 +512,8 @@ person chose reaches the page in the field's renderer alone, and is an input of 
 
 1. Until a later one: an IntersectionObserver sees no more than its own window; a frame that stands in one group with something else by a
    blending, a filter or a mask, or by two opacities, has an empty place.
-2. Of the solver of such documents, which each renderer's first one has: the visit's messages for its unforced path, the documents that come
-   beside the first, forced worlds' messages and relays.
+2. Of the solver of such documents, which each renderer's first one has: the documents that come beside the first; what forced paths say, between documents that
+   the visit has; the documents that only a path makes, with navigations, closes and cookies as events; the question to the sender and the run that shows it.
 3. What the first left out.
 
 ### Workers that outlive their page

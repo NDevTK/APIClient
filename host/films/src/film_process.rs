@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use apiclient_messages::films::{Clock, Does, Film, FromFilms, Kind, ToFilms};
 use apiclient_messages::picture::Wanted;
 use apiclient_messages::visit::Size;
-use apiclient_messages::{Reader, Str, frame};
+use apiclient_messages::{List, Reader, Str, frame};
 use apiclient_sandbox::read_only::Handed;
 use apiclient_sandbox::socket::Inbox;
 use apiclient_sandbox::{Channel, Role, lockdown};
@@ -41,6 +41,8 @@ pub const EXIT_REFUSED: i32 = 13;
 /// How many threads see to the films at most, and how many there are in the crew.
 const MOST: usize = 4;
 const CREW: usize = 8;
+/// When a picture is tried again for which there was no room.
+const SOON: Duration = Duration::from_millis(5);
 
 static CHANNEL: OnceLock<Channel> = OnceLock::new();
 /// Held while a message is sent.
@@ -82,6 +84,8 @@ enum Told {
     /// Its clock, and the time of the page as that was said.
     Goes(Clock, u32, Instant),
     Shown(u32, Size, Wanted),
+    /// The zone has the first picture that it was given for a canvas.
+    Took,
     Ends,
 }
 
@@ -124,6 +128,7 @@ fn plays(from: &Receiver<(Film, Told)>, wall: &Wall, crew: &Crew, budget: &Budge
                 Told::Shown(frame, size, wants) => {
                     of.screen.is_shown(frame, &size, wants, wall);
                 }
+                Told::Took => of.screen.is_taken(wall),
                 Told::Ends => {
                     of.screen.lets_go(wall);
                     films.remove(&film);
@@ -134,6 +139,13 @@ fn plays(from: &Receiver<(Film, Told)>, wall: &Wall, crew: &Crew, budget: &Budge
         for (film, of) in &mut films {
             let (at, since) = of.page;
             let now = f64::from(at) + since.elapsed().as_secs_f64() * 1000.0;
+            while let Some(places) = of.screen.shows(wall) {
+                let places = List::new(places).expect("no more than there are");
+                say(&FromFilms::Shows {
+                    film: *film,
+                    places,
+                });
+            }
             let (frame, next) = of.screen.next(now, wall);
             if let Some(frame) = frame {
                 say(&FromFilms::Drawn { film: *film, frame });
@@ -147,6 +159,9 @@ fn plays(from: &Receiver<(Film, Told)>, wall: &Wall, crew: &Crew, budget: &Budge
                 Next::Told => None,
             };
             let next = next.map(|more| Instant::now() + more);
+            // There is room for it once the window has let go of something.
+            let waits = of.screen.has_asks().then(|| Instant::now() + SOON);
+            let next = next.into_iter().chain(waits).min();
             until = until.into_iter().chain(next).min();
         }
     }
@@ -167,10 +182,11 @@ fn heard(told: &Told) -> (bool, Option<Heard>) {
                 Kind::Pictures => (false, None),
                 Kind::Sound => (true, Some(Heard::Does(does.clone()))),
             },
+            Does::Shows { .. } => (false, None),
             does => (false, Some(Heard::Does(does.clone()))),
         },
         Told::Goes(clock, now, since) => (false, Some(Heard::Goes(*clock, *now, *since))),
-        Told::Shown(..) => (false, None),
+        Told::Shown(..) | Told::Took => (false, None),
         Told::Ends => (false, Some(Heard::Ends)),
     }
 }
@@ -214,6 +230,7 @@ fn listen(threads: &[Sender<(Film, Told)>], sound: &Sender<(Film, Heard)>) -> ! 
                     size,
                     wants,
                 } => (film, Told::Shown(frame, size, wants)),
+                ToFilms::Took { film } => (film, Told::Took),
             };
             // Its sound is one thread's, whichever has its pictures.
             let (is_sounds, heard) = heard(&told);

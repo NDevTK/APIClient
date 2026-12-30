@@ -2,9 +2,15 @@
 //! and no byte of a stranger's ends it with more than a [`Wrong`].
 
 mod budget;
+mod decoder;
+mod frame;
 pub mod h264;
+mod lanes;
+pub mod vp9;
 
 pub use budget::{Budget, Taken};
+pub use decoder::{Decoder, Work};
+pub use frame::Frame;
 
 /// Why bytes are no picture.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

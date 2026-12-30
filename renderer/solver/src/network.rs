@@ -241,7 +241,27 @@ pub(crate) struct Given {
     is_made: bool,
 }
 
+/// The number in the page of the request that stands for what the page hears of other renderers, and its place among those of all paths: see
+/// told.rs. Each path has it open, and what comes of it has its moment on the page's clock.
+pub(crate) const TOLD: u32 = u32::MAX;
+pub(crate) const TOLD_AT: u32 = 0;
+
+/// The place of that of the page's own document, where its text comes in pieces.
+const PAGE_AT: u32 = 1;
+
+impl Open {
+    /// The request that the clock of its agent is asked by.
+    fn clock(&self) -> u32 {
+        if self.id == TOLD { 0 } else { self.id }
+    }
+}
+
 impl Given {
+    /// Which of the things that come of its request it is.
+    pub fn heard(&self) -> u32 {
+        self.open.heard
+    }
+
     /// The number of its request in the page.
     pub fn id(&self) -> u32 {
         self.open.id
@@ -324,6 +344,39 @@ fn refused(sent: &Sent) -> Option<String> {
 }
 
 impl Network {
+    pub fn new() -> Network {
+        let mut new = Network::default();
+        new.entries.push(Entry {
+            marks: Marks::default(),
+            script: None,
+            heard: Vec::new(),
+            sent: Sent::of_page("").into(),
+            is_whole: true,
+            before: 0,
+            came: None,
+            load: Load::default(),
+            at: 0.0,
+            asked: 0.0,
+            waiting: Vec::new(),
+        });
+        new
+    }
+
+    /// This came of other renderers, at this moment on the page's clock.
+    pub fn has_told(&mut self, comes: Comes, at: f64) {
+        self.entries[TOLD_AT as usize].heard.push((comes, at));
+    }
+
+    /// Those of the paths that rest which are such rest no more.
+    pub fn lets_go(&mut self, mut is_such: impl FnMut(&mut Waiting) -> bool) -> Vec<Waiting> {
+        let mut all = Vec::new();
+        for of in &mut self.entries {
+            let these = of.waiting.extract_if(.., |(_, path)| is_such(path));
+            all.extend(these.map(|(_, path)| path));
+        }
+        all
+    }
+
     /// What a path knows that begins, by its clock, with a document whose text is still to come. That is as a request with the number 0, of which
     /// nobody is told, and whose pieces come to each path at the moment that they came.
     pub fn page(&mut self, address: &str, start: f64) -> Requests {
@@ -331,6 +384,7 @@ impl Network {
         let (sent, now) = (Sent::of_page(address), (Some((0.0, 0)), 0.0));
         let entry = self.entry(&mut way, Marks::default(), (sent, true), now);
         self.asks.clear();
+        debug_assert_eq!(entry, Some(PAGE_AT), "nobody asked before");
         let page = Open {
             id: 0,
             entry: entry.expect("nobody asked before"),
@@ -438,6 +492,26 @@ impl Network {
         };
         let entry = self.entry(&mut Way::default(), marks, (sent, true), (Some(at), gone));
         entry.expect("it is asked now")
+    }
+}
+
+/// What a path hears of a reply that is there whole, where it heard this piece of the one before: all of it with the head, since that one's pieces say
+/// nothing of how long this is.
+fn in_its_place(reply: Reply, comes: &Comes) -> Vec<Comes> {
+    match comes {
+        Comes::Head(_) => {
+            let body = reply.body.to_vec();
+            let head = Reply {
+                body: Vec::new().into(),
+                ..reply
+            };
+            vec![Comes::Head(head), Comes::Bytes(body)]
+        }
+        Comes::Bytes(_) => Vec::new(),
+        Comes::Ends(_) | Comes::Forbidden(_) => vec![Comes::Ends(Ends::Whole)],
+        Comes::Socket(_) | Comes::Markup(_) | Comes::Told(_) => {
+            unreachable!("none of these is of a reply")
+        }
     }
 }
 
@@ -597,10 +671,10 @@ impl Explorer<'_> {
     /// The next piece of the text of a document that comes in pieces, or its end, so many milliseconds after the page began.
     pub fn reads(&mut self, text: TextPiece<&str>, at: f64) {
         let text = text.map(|text| self.store.name(text));
-        let first = self.network.entries.first();
+        let first = self.network.entries.get(PAGE_AT as usize);
         let first = first.map(|of| of.sent.destination);
         assert_eq!(first, Some(Destination::Document), "its text was whole");
-        self.heard(0, Comes::Markup(text), at);
+        self.heard(PAGE_AT, Comes::Markup(text), at);
     }
 
     /// Says what came next of a request that has more than one answer, so many milliseconds behind its asking, and lets the paths go on that
@@ -955,7 +1029,7 @@ impl Explorer<'_> {
         self.time() - self.pages.interpreter.start
     }
 
-    fn time(&self) -> f64 {
+    pub(crate) fn time(&self) -> f64 {
         self.world.mem.get(Pages::path(&self.world)).time
     }
 
@@ -1009,6 +1083,7 @@ impl Explorer<'_> {
                 if passes.is_some_and(|passes| next.at > now + passes) {
                     return Then::Goes;
                 }
+                self.passes_to_told(here, &next);
                 match here.way.composing.of.is_some() {
                     true => self.give_answer(here, next),
                     false => self.has_answer(here, next),
@@ -1018,9 +1093,10 @@ impl Explorer<'_> {
             (None, Some(_)) => Then::Goes,
             // A socket that is open holds nothing up, and what comes over it may be all that is to come.
             (None, None) => {
-                let last = of.unsent.iter().next().or(of.open.first());
+                let asked = |all: &Shared<Open>| all.iter().find(|open| open.id != TOLD).copied();
+                let last = of.unsent.iter().next().copied().or_else(|| asked(&of.open));
                 // A call that nobody made may wait for what the page itself asked before it.
-                let last = last.or(of.aside.first());
+                let last = last.or_else(|| asked(&of.aside));
                 Then::Rests(last.expect("it waits for one of its requests").entry, None)
             }
         }
@@ -1047,6 +1123,9 @@ impl Explorer<'_> {
     /// open any more.
     pub(crate) fn next_answer(&mut self, here: &mut Here) -> Option<Given> {
         let is_composing = here.way.composing.of.is_some();
+        let mut told = here.way.requests.open.iter().filter(|open| open.id == TOLD);
+        let told = told.next().map(|open| open.heard);
+        let may_hear = !is_composing && told.is_some_and(|number| self.may_hear(here, number));
         let of = &mut here.way.requests;
         let entries = &self.network.entries;
         let (mut unsent, passed) = (of.unsent.clone(), of.passed);
@@ -1054,7 +1133,7 @@ impl Explorer<'_> {
         of.open.retain(|open| {
             let of = &entries[open.entry as usize];
             let mut comes = |took: f64| {
-                let now = self.pages.time_of(&self.world, open.id);
+                let now = self.pages.time_of(&self.world, open.clock());
                 let came = open.at + took;
                 let at = came.max(now);
                 let at = passed.map_or(at, |passed| at.max(passed.next_up()));
@@ -1070,6 +1149,7 @@ impl Explorer<'_> {
                 }
             };
             match of.came {
+                None if open.id == TOLD && !may_hear => {}
                 None => {
                     let heard = of.heard.get(open.heard as usize);
                     heard.iter().for_each(|(_, took)| comes(*took));
@@ -1094,6 +1174,9 @@ impl Explorer<'_> {
     /// Whether something may come of the request that a path's clock waits for: its answer, or the next piece of a body, where none is there
     /// that the path has not. A socket that is open and an event stream that has begun hold no clock.
     fn awaits_at(&self, open: &Open) -> bool {
+        if open.id == TOLD {
+            return false;
+        }
         let of = &self.network.entries[open.entry as usize];
         let holds = matches!(of.sent.wants, Wants::Sniffed)
             || of.sent.wants == Wants::Pieces && of.sent.destination != Destination::Events;
@@ -1123,10 +1206,8 @@ impl Explorer<'_> {
 
     /// Whether anything may come yet of one of them.
     pub(crate) fn awaits_of(&self, of: &Requests) -> bool {
-        let mut entries = of
-            .open
-            .iter()
-            .map(|open| &self.network.entries[open.entry as usize]);
+        let asked = of.open.iter().filter(|open| open.id != TOLD);
+        let mut entries = asked.map(|open| &self.network.entries[open.entry as usize]);
         entries.any(|of| of.came.is_none() && of.heard.last().is_none_or(|last| !last.0.is_last()))
     }
 
@@ -1201,14 +1282,24 @@ impl Explorer<'_> {
 
     pub(crate) fn give_answer(&mut self, here: &mut Here, given: Given) {
         self.gives(&mut here.way, given);
+        if given.id() == TOLD {
+            self.has_heard(here, given.heard());
+        }
     }
 
     fn gives(&mut self, way: &mut Way, given: Given) {
         let of = &mut way.requests;
         of.given = of.given.with(given);
         of.count += 1;
-        let (id, at) = (given.open.id, given.at);
+        let (id, at) = (given.open.clock(), given.at);
         self.pages.passes_to(&mut self.world, id, at);
+        let renewed = way.composing.renewed(id).cloned().map(|reply| {
+            let is_own = self.is_own(&reply.url);
+            Reply {
+                kind: if is_own { Filter::Basic } else { Filter::Cors },
+                ..reply
+            }
+        });
         let of = &mut way.requests;
         let entry = &mut self.network.entries[given.open.entry as usize];
         if let Some((comes, _)) = entry.heard.get_mut(given.open.heard as usize) {
@@ -1228,10 +1319,20 @@ impl Explorer<'_> {
                     let text = text.map(|text| Value::name(text.0));
                     self.pages.feed(&mut self.world, 0, text);
                 }
+                Comes::Told(number) => {
+                    let changes = self.told.get(number).changes();
+                    self.pages.changed(&mut self.world, &changes);
+                }
                 comes => {
                     let (which, load) = ((given.open.id, given.open.entry + 1), &entry.load);
-                    self.pages
-                        .hears_with(&mut self.world, which, &comes, Some(load));
+                    let all = match renewed {
+                        Some(reply) => in_its_place(reply, &comes),
+                        None => vec![comes],
+                    };
+                    for comes in all {
+                        self.pages
+                            .hears_with(&mut self.world, which, &comes, Some(load));
+                    }
                 }
             }
             return;
@@ -1243,16 +1344,8 @@ impl Explorer<'_> {
         }
         let entry = &self.network.entries[given.open.entry as usize];
         let is_unsent = matches!(entry.came, Some(Came::Unsent));
-        let renewed = way.composing.renewed(given.open.id).cloned();
         let answer = match &entry.came {
-            _ if renewed.is_some() => {
-                let reply = renewed.expect("just seen");
-                let is_own = self.is_own(&reply.url);
-                Answer::Reply(Reply {
-                    kind: if is_own { Filter::Basic } else { Filter::Cors },
-                    ..reply
-                })
-            }
+            _ if let Some(reply) = renewed => Answer::Reply(reply),
             Some(Came::Answer { answer, .. }) if !given.is_made => answer.clone(),
             Some(Came::Unsent) if given.open.behind == Behind::File => Answer::Failed,
             Some(Came::Unsent) if given.open.behind == Behind::Sheet => {
@@ -1303,7 +1396,7 @@ impl Explorer<'_> {
         let given = &way.requests.given;
         let last = given.len().checked_sub(1).and_then(|last| given.get(last));
         let last = last.expect("an answer was given to it");
-        self.network.entries[last.open.entry as usize].before > 0
+        self.network.entries[last.open.entry as usize].before > 0 || self.was_told_again(last)
     }
 
     /// Whether the request at this place did not leave: a path that rests for it does so for good.
@@ -1342,7 +1435,8 @@ impl Explorer<'_> {
 
     /// Whether a path rests for an answer that is to come.
     pub(crate) fn awaits(&self) -> bool {
-        let mut entries = self.network.entries.iter();
+        let asked = &self.network.entries[TOLD_AT as usize + 1..];
+        let mut entries = asked.iter();
         entries.any(|of| of.came.is_none() && !of.waiting.is_empty())
     }
 }
@@ -1363,9 +1457,16 @@ impl Requests {
     /// What the same path knew as it began.
     /// `page`: see [`Requests::page`].
     pub fn start(page: Option<Open>) -> Requests {
+        let told = Open {
+            id: TOLD,
+            entry: TOLD_AT,
+            at: 0.0,
+            heard: 0,
+            behind: Behind::Nothing,
+        };
         Requests {
             page,
-            open: page.into_iter().collect(),
+            open: page.into_iter().chain([told]).collect(),
             ..Requests::default()
         }
     }
@@ -1381,7 +1482,8 @@ impl Requests {
 
     /// The numbers of those that may have an answer to come, in the page and among the requests of all paths.
     pub fn open_ones(&self) -> impl Iterator<Item = (u32, u32)> {
-        self.open.iter().map(|open| (open.id, open.entry))
+        let asked = self.open.iter().filter(|open| open.id != TOLD);
+        asked.map(|open| (open.id, open.entry))
     }
 
     /// Whether one of them did not leave, for which a path waits for good.

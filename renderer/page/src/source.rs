@@ -1,7 +1,10 @@
 //! What a script reads from outside of its page: who says what it holds, and which texts it can hold.
 
+use renderer_base::Text;
+use renderer_js::pattern;
+pub use renderer_web::auxiliary::OPENER;
 pub use renderer_web::filling::{CHOSEN, TYPED};
-use renderer_web::{media, notification, push};
+use renderer_web::{address, media, notification, push};
 
 /// Whether a cross-origin page sets it (docs/spec/attacker-sources.md).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -27,8 +30,6 @@ pub struct Source {
     pub class: Class,
     /// A pattern that all its texts match and no other text does, or `None` for any text.
     pub texts: Option<&'static str>,
-    /// Patterns of those that are taken where one of them does, the first before the next.
-    pub wishes: &'static [&'static str],
 }
 
 const PATH: &str = "^(?:\\/(?:\\.{3,}|\\.*(?:[!$&-,\\-0-;=@A-\\[\\]_a-z~]|%(?:[013-9a-fA-F][\\da-fA-F]|2[\\da-dfA-DF]))\
@@ -45,6 +46,9 @@ const ORIGIN: &str = "^https?:\\/\\/(?:[a-z0-9_\\-]+\\.)*attacker[a-z0-9\\-]*\\.
 /// `unsafe-url` (Referrer Policy §3.8), as URL §4.5 writes it. A path with a segment that begins with a dot is left out.
 const REFERRER: &str = "^(?:https?:\\/\\/(?:[a-z0-9_\\-]+\\.)*attacker[a-z0-9\\-]*\\.[a-z]{2,}\\/\
 (?:(?:[!$&-\\-0-;=@A-\\[\\]_a-z~]|%[\\da-fA-F]{2})(?:[!$&-;=@A-\\[\\]_a-z~]|%[\\da-fA-F]{2})*)?(?:\\?[!$-&(-;=?-~]*)?)?$";
+
+/// What `OPENER` holds: nothing, or the origin of the page that opened this one, which says no more of it.
+const OPENED: &str = "^(?:https:\\/\\/attacker\\.test)?$";
 
 /// Whoever repeats an attack has a site of one name, which `ATTACKER` stands for: another is taken only where the page asks for a host that
 /// ends as that does not, and `http` where it asks for that.
@@ -75,9 +79,10 @@ pub fn replied(name: &str) -> Option<(&str, &str)> {
     request.split_once(' ')
 }
 
-/// The number of that request in its page, and what it was. Also of its status, which is a source of its own.
+/// The number of that request in its page, and what it was. Also of its status and of its headers, which are sources of their own.
 pub fn replied_to(name: &str) -> Option<(u32, &str)> {
-    let name = name.strip_prefix(STATUS).unwrap_or(name);
+    let of_header = || header(name).map(|(_, reply)| reply);
+    let name = name.strip_prefix(STATUS).or_else(of_header).unwrap_or(name);
     let (number, request) = name.strip_prefix("reply ")?.split_once(" to ")?;
     Some((number.parse().ok()?, request))
 }
@@ -99,11 +104,28 @@ pub use renderer_js::spot::is_item;
 /// What the name of the status of a reply has before that of its text.
 pub const STATUS: &str = "status of ";
 
+/// Of a source that is a header of a reply, the name of that header and the source that the text of the reply is: see `Headers::read`.
+pub fn header(name: &str) -> Option<(&str, &str)> {
+    name.strip_prefix("header ")?.split_once(" of ")
+}
+
+/// Whether the source is the path of an address. Of another query a server mostly has the same page, of another path mostly not.
+pub fn is_path(name: &str) -> bool {
+    name == "location.pathname" || name.starts_with("request ") && !name.ends_with(" query")
+}
+
+/// Whether the source is what a server says beside the text of its reply.
+pub fn is_beside(name: &str) -> bool {
+    name.starts_with(STATUS) || header(name).is_some()
+}
+
 /// The source of this name, as `Rest::Source` says it.
 pub fn source(name: &str) -> Source {
     let (class, texts) = match name {
         // HTML §7.3.1 a navigable's target name: any text, set by who opens the window.
         "window.name" => (Class::Attacker, None),
+        // §7.2.2.2 `opener`: an attacker's page opens this one by `window.open()`, or by a link that leaves it none.
+        OPENER => (Class::Attacker, Some(OPENED)),
         // URL §1.3 "fragment percent-encode set", §4.4 "fragment state": what a person or a link writes there comes back with
         // these units and all beyond ASCII as `%XX`, and an empty fragment is no text at all. Asked of Chrome 159.
         "location.hash" => (Class::Attacker, Some("^(?:#[!#-;=?-_a-~]+)?$")),
@@ -113,7 +135,7 @@ pub fn source(name: &str) -> Source {
         //
         // Residual: a `%` that is no escape and one that spells a dot are left out, though the parser keeps some of them. The diff
         // that gives a pattern what must not follow says which; until then no text with one is proposed.
-        "location.pathname" => (Class::Other, Some(PATH)),
+        "location.pathname" => (Class::Address, Some(PATH)),
         "document.referrer" => (Class::Attacker, Some(REFERRER)),
         // HTML §9.3.3 Posting messages: any data, of whoever has the window.
         name if name.starts_with("message ") => match name.ends_with(" origin") {
@@ -143,20 +165,32 @@ pub fn source(name: &str) -> Source {
         name if name.starts_with(TYPED) || name.starts_with(CHOSEN) => (Class::Person, None),
         // RFC 9110 §15 Status Codes, and none below 200, which end no exchange.
         name if name.starts_with(STATUS) => (Class::Other, Some("^[2-5][0-9][0-9]$")),
+        // Fetch §2.2.2 Headers, "header value": any bytes but some, and no space at either end.
+        name if header(name).is_some() => (Class::Other, Some("^(?:[!-~]+(?: [!-~]+)*)?$")),
         // What a server answers is the attacker's where the server is.
         name => match replied(name) {
             Some((_, address)) if is_attackers(address) => (Class::Attacker, None),
             _ => (Class::Other, None),
         },
     };
-    let wishes: &[&str] = match texts {
+    Source { class, texts }
+}
+
+/// Patterns of the texts of the source that are taken where one of them does, the first before the next, on the page of this address.
+///
+/// Of paths those are the ones below the page's own, and then those beside it: the nearer an address is to the page's, the more likely it is that a
+/// server which has one document for many has this one there.
+pub fn wishes(name: &str, address: &str) -> Vec<String> {
+    let all: &[&str] = match source(name).texts {
         Some(ORIGIN) => &ORIGINS,
         Some(REFERRER) => &REFERRERS,
         _ => &[],
     };
-    Source {
-        class,
-        texts,
-        wishes,
-    }
+    let mut parts = address::parts(address).into_iter();
+    let own = parts.find(|(part, _)| name == "location.pathname" && *part == name);
+    let near = own.iter().flat_map(|(_, path)| {
+        let beside = path.rfind('/').map_or("", |at| &path[..=at]);
+        [path, beside].map(|of| format!("^{}", pattern::literal(&Text::from(of))))
+    });
+    all.iter().map(|of| (*of).to_owned()).chain(near).collect()
 }
