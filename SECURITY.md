@@ -56,9 +56,11 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
   the window lays what the page has above it, and a click there is the page's; and that a video is broken where it is not. It has the bytes of the other
   videos of the same page too, some of them of other origins. It can show them there, which no script reads, and can say them to the page only by the five numbers that go
   with each broken video, and by the pixels of a canvas.
-- A canvas has the pixels of a video by the zone, which copies them for the renderer that asked, of a film of its own document and one after the other, in no
-  more than a fourth of its time (`Own` in `host/src/solving/films.rs`). So the renderer has them of a video of another origin too, as it has the bytes of any
-  image that it shows: that no script reads those is its own rule (`player::is_foreign`), as in Chrome.
+- A canvas has the pixels of a video in memory that the zone makes for the two of them, the process of the page's films and the renderer of the page's visit
+  (`SHEET` in `messages/src/films.rs`). The process writes there. The renderer has it by a handle for reading alone, copies each picture once, and takes any bytes there as
+  colours, so a process that lies or writes late shows it other pixels and no more. The zone reads none of it: it passes on the places of a picture's tiles, each of
+  which it holds against how many there are. No other page has any of that memory. So the renderer has the pixels of a video of another origin too, as it has the bytes
+  of any image that it shows: that no script reads those is its own rule (`player::is_foreign`), as in Chrome.
 - Its sound is samples by the time of the page, which a thread of the zone reads at each moment that the system's device comes to, adds up with that of other pages and
   gives to that (`host/loudspeaker`): any bits are a sample, one that is no number is silence, and none is louder than the loudest that there is. How much there is it
   says by two numbers, which name a place in that memory or none. So one that lies lets other sound be heard than the page's. That a page nobody touched is not loud is
