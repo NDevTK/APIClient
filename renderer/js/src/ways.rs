@@ -11,7 +11,8 @@ use renderer_heap::{Era, Mem, Ref, Value};
 use std::cell::Cell;
 use std::hash::{BuildHasher, BuildHasherDefault};
 
-const COUNT: usize = 1024;
+const BITS: u32 = 12;
+const COUNT: usize = 1 << BITS;
 
 /// No cell: neither the object nor one above it has the name.
 const NOWHERE: u32 = u32::MAX;
@@ -54,7 +55,7 @@ struct Own {
 
 fn place(name: Name, shape: ShapeId) -> usize {
     let mixed = (name.0 ^ shape.0.rotate_left(16)).wrapping_mul(0x9E37_79B9);
-    (mixed >> 22) as usize & (COUNT - 1)
+    (mixed >> (u32::BITS - BITS)) as usize
 }
 
 /// The names of texts that were made at run time and served as keys, each where its handle has it.

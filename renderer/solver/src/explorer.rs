@@ -1633,10 +1633,13 @@ impl<'s> Explorer<'s> {
         } = *waiting;
         let mut here = self.stand(stand, from, others, aim);
         here.rank = rank;
-        self.leaves_station(&mut here);
-        self.is_way_back = here.is_made_again();
         let mut asked = std::mem::take(&mut self.begun.asked);
         let mut reading = self.begun.reading.take();
+        // A world that waits for a text to be read is none to begin at, as the reading is not in it.
+        if reading.is_none() {
+            self.leaves_station(&mut here);
+        }
+        self.is_way_back = here.is_made_again();
         self.pages.interpreter.printed = std::mem::take(&mut here.way.printed);
         #[cfg(debug_assertions)]
         if self.forgets && !self.begun.is_on {
@@ -1721,6 +1724,13 @@ impl<'s> Explorer<'s> {
                         gap = Some(NO_ROOM);
                         break Pages::thrown(&self.world);
                     }
+                }
+                // The picture before it is not done yet.
+                Rest::Quantum if reading.is_some() => {
+                    let left = u32::try_from(work.left()).unwrap_or(0).max(1);
+                    self.goes_on_in(here, asked, (left, false), work);
+                    self.begun.reading = reading;
+                    return;
                 }
                 Rest::Quantum | Rest::Script(Script::Quantum) => {
                     if let Some(left) = work.rested().filter(|_| self.is_ranked(&here)) {
