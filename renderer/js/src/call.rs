@@ -850,8 +850,9 @@ impl<'s> Interpreter<'s> {
         callee: Value,
         given: &[Value],
     ) -> Result<Value, Stop> {
-        if spot::of(mem, callee).is_some() {
+        if let Some(member) = spot::of(mem, callee) {
             // Nothing in JSON is a function.
+            self.no_function = mem.get(member).above.some();
             let shown = unknown::example(mem, callee).unwrap_or(Value::UNDEFINED);
             let shown = self.show(mem, shown);
             let error = self.type_error(mem, &format!("{shown} is not a function"));
