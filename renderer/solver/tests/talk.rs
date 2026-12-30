@@ -8,30 +8,34 @@ use renderer_page::Around;
 use renderer_solver::{Answer, Became, Came, Explorer, Input, Proposal, Reply, Visit, Waits};
 
 const PAGE: &str = "https://a.test";
-const FRAME: &str = "https://b.test";
-/// The window of the page, as the frame knows it, and that of the frame as the page does.
+/// Of the frames, the first of which the page knows as the window 1, and so on.
+const FRAMES: [&str; 2] = ["https://b.test", "https://c.test"];
+/// The window of the page as a frame knows it.
 const TOP: u32 = 1 << 31;
-const WINDOW: u32 = 1;
 
 struct Side<'s> {
     explorer: Explorer<'s>,
     origin: &'static str,
-    /// The other's window here.
-    other: u32,
     asked: Vec<String>,
     /// Nothing is left to do but what is some acts away.
     is_over: bool,
 }
 
 impl<'s> Side<'s> {
-    fn new(store: &'s Store, origin: &'static str, script: &str, forgets: bool) -> Side<'s> {
+    /// The page at this origin, with so many of the frames.
+    fn new(
+        store: &'s Store,
+        origin: &'static str,
+        (script, frames): (&str, usize),
+        forgets: bool,
+    ) -> Side<'s> {
         let is_page = origin == PAGE;
-        let frame = match is_page {
-            true => "<iframe src='https://b.test/f'></iframe>",
-            false => "",
-        };
-        let markup =
-            format!("<!doctype html><body><button id=b>b</button>{frame}<script>{script}</script>");
+        let frames = FRAMES[..frames].iter();
+        let frames = frames.map(|of| format!("<iframe src='{of}/f'></iframe>"));
+        let frames = String::from_iter(frames);
+        let markup = format!(
+            "<!doctype html><body><button id=b>b</button>{frames}<script>{script}</script>"
+        );
         let address = format!("{origin}/p#7");
         let all = [("location.href", &address[..]), ("window.name", "")];
         let around = Around {
@@ -52,7 +56,6 @@ impl<'s> Side<'s> {
         Side {
             explorer,
             origin,
-            other: if is_page { WINDOW } else { TOP },
             asked: Vec::new(),
             is_over: false,
         }
@@ -66,7 +69,9 @@ impl<'s> Side<'s> {
         let asks = self.explorer.asks();
         let is_over = asks.is_empty();
         for ask in asks {
-            let is_frames = ask.sent.address == "https://b.test/f";
+            let is_frames = FRAMES
+                .iter()
+                .any(|of| ask.sent.address == format!("{of}/f"));
             let answer = match is_frames {
                 true => Answer::Elsewhere,
                 false => Answer::Reply(Reply {
@@ -86,54 +91,72 @@ impl<'s> Side<'s> {
         self.is_over = is_over && is_far;
     }
 
-    /// The other one's solver said this, which the zone brings with the origin that it knows and by the windows as they are here.
-    fn hears(&mut self, of: Proposal, origin: &str) {
+    /// The solver of the document in this other window said this, which the zone brings with the origin that it knows and by the windows as they are here.
+    fn hears(&mut self, of: Proposal, (other, origin): (u32, &str)) {
         assert!(["*", self.origin].contains(&&of.origin[..]));
         self.is_over = false;
         self.explorer.is_proposed(Proposal {
-            windows: [0, self.other],
+            windows: [0, other],
             origin: origin.to_owned(),
             ..of
         });
     }
 }
 
-/// What both ask for, sorted, each once.
-fn asked(page: &str, frame: &str, forgets: bool) -> Vec<String> {
-    let stores = [0; 2].map(|_| renderer_page::asked_store());
-    let mut a = Side::new(&stores[0], PAGE, page, forgets);
-    let mut b = Side::new(&stores[1], FRAME, frame, forgets);
-    let shows = Became::Shows {
-        window: WINDOW,
-        origin: FRAME.to_owned(),
-    };
-    a.explorer.is_told(20.0, Input::Windows(shows));
+/// What the page and its frames ask for, sorted, each once, with the origins that had a hand in what the page asks for.
+fn asked(page: &str, frames: &[&str], forgets: bool) -> Vec<String> {
+    let stores: Vec<Store> = (0..=frames.len())
+        .map(|_| renderer_page::asked_store())
+        .collect();
+    let mut page = Side::new(&stores[0], PAGE, (page, frames.len()), forgets);
+    let frames = stores[1..].iter().zip(FRAMES).zip(frames);
+    let frames = frames.map(|((store, of), script)| Side::new(store, of, (script, 0), forgets));
+    let mut frames: Vec<Side> = frames.collect();
+    for (window, of) in (1..).zip(&frames) {
+        let origin = of.origin.to_owned();
+        let shows = Input::Windows(Became::Shows { window, origin });
+        page.explorer.is_told(20.0, shows);
+    }
     for turn in 0.. {
         assert!(turn < 100_000, "it does not end");
-        a.turn();
-        b.turn();
-        let said = [a.explorer.proposes(), b.explorer.proposes()];
-        if a.is_over && b.is_over && said.iter().all(Vec::is_empty) {
+        page.turn();
+        let said = page.explorer.proposes();
+        let mut is_over = page.is_over && said.is_empty();
+        for of in said {
+            let frame = &mut frames[of.windows[1] as usize - 1];
+            frame.hears(of, (TOP, PAGE));
+        }
+        for (window, frame) in (1..).zip(&mut frames) {
+            frame.turn();
+            let said = frame.explorer.proposes();
+            is_over &= frame.is_over && said.is_empty();
+            for of in said {
+                page.hears(of, (window, frame.origin));
+            }
+        }
+        if is_over {
             break;
         }
-        let [from_page, from_frame] = said;
-        from_page.into_iter().for_each(|of| b.hears(of, PAGE));
-        from_frame.into_iter().for_each(|of| a.hears(of, FRAME));
     }
     let mut all = Vec::new();
-    for side in [a, b] {
+    for side in frames.into_iter().chain([page]) {
         assert_eq!(side.explorer.threw, []);
         assert!(side.explorer.ended.iter().all(|end| end.gap.is_none()));
-        all.extend(side.asked);
+        for record in &side.explorer.records {
+            let address = record.address.iter().filter_map(|run| run.text.as_deref());
+            let address = String::from_iter(address).replace(side.origin, "");
+            let is_there = side.asked.contains(&address);
+            all.extend(is_there.then(|| format!("{address} {}", record.heard_of.join(" "))));
+        }
     }
     all.sort();
     all.dedup();
     all
 }
 
-fn check(page: &str, frame: &str, expected: &[&str]) {
+fn check(page: &str, frames: &[&str], expected: &[&str]) {
     for forgets in [false, true] {
-        assert_eq!(asked(page, frame, forgets), expected, "{forgets}");
+        assert_eq!(asked(page, frames, forgets), expected, "{forgets}");
     }
 }
 
@@ -144,7 +167,7 @@ fn a_click_asks_the_frame_and_goes_on_with_its_answer() {
         b.onclick = () => { is_asked = true; frames[0].postMessage({ ask: 'token' }, 'https://b.test'); };
         onmessage = e => { if (e.origin === 'https://b.test' && e.source === frames[0]) fetch(`/orders/${is_asked}/${e.data.token}`); };";
     let frame = "onmessage = e => { if (e.data.ask === 'token') e.source.postMessage({ token: 't' + e.data.ask.length }, e.origin); };";
-    check(page, frame, &["/orders/true/t5"]);
+    check(page, &[frame], &["/orders/true/t5 https://b.test"]);
 }
 
 /// Each word is for the path that had all those before it.
@@ -156,13 +179,40 @@ fn a_conversation_of_many_turns_goes_to_its_end() {
         onmessage = e => { if (e.origin !== 'https://b.test') return; if (e.data.count !== count) fetch('/strays'); else if (count < 4) says(); else fetch('/end/' + e.data.last); };";
     let frame = "let last = '';
         onmessage = e => { if (e.origin !== 'https://a.test') return; last += e.data.count; parent.postMessage({ count: e.data.count, last }, '*'); if (last === '1234') fetch('/all'); };";
-    check(page, frame, &["/all", "/end/1234"]);
+    check(
+        page,
+        &[frame],
+        &["/all https://a.test", "/end/1234 https://b.test"],
+    );
 }
 
 /// A text that nobody knows on the path that posts it is none that the other one knows.
 #[test]
 fn an_unknown_text_stays_one() {
     let page = "b.onclick = () => frames[0].postMessage({ of: location.hash, kind: 'open' }, '*');";
-    let frame = "onmessage = e => { if (e.data.kind === 'open') { if (e.data.of === '#admin') fetch('/admin'); else fetch('/other'); } };";
-    check(page, frame, &["/admin", "/other"]);
+    let frame = "onmessage = e => { if (e.origin === 'https://a.test' && e.data.kind === 'open') { if (e.data.of === '#admin') fetch('/admin'); else fetch('/other'); } };";
+    check(
+        page,
+        &[frame],
+        &["/admin https://a.test", "/other https://a.test"],
+    );
+}
+
+/// Two frames that know nothing of each other are asked at one click, and the page goes on once it has the word of both.
+#[test]
+fn a_page_goes_on_with_the_words_of_two() {
+    let page = "const said = {};
+        b.onclick = () => { for (const of of frames) of.postMessage('go', '*'); };
+        for (const of of [0, 1]) addEventListener('message', e => { if (e.source === frames[of]) said[of] = e.data; });
+        addEventListener('message', () => { if (said[0] && said[1]) fetch(`/both/${said[0]}/${said[1]}`); });";
+    let frame = |word: &str| {
+        format!(
+            "onmessage = e => {{ if (e.origin === 'https://a.test' && e.data === 'go') parent.postMessage('{word}', '*'); }};"
+        )
+    };
+    check(
+        page,
+        &[&frame("one"), &frame("two")],
+        &["/both/one/two https://b.test https://c.test"],
+    );
 }

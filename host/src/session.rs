@@ -5335,7 +5335,7 @@ impl Session {
                     "[host] @RECORD {}",
                     json_object!("url": document.url(), "identity": row.identity.to_string(), "kind": format!("{:?}", row.kind),
                                        "method": row.method.spelled(), "address": spelled(&row.address), "resolved": row.resolved.as_ref(),
-                                       "provenance": format!("{:?}", row.provenance), "asks": asks(&row), "stands": stands(&row),
+                                       "provenance": format!("{:?}", row.provenance), "heardOf": row.heard_of.clone(), "asks": asks(&row), "stands": stands(&row),
                                        "endpoints": groups::endpoints(&row).iter().map(ToString::to_string).collect::<Vec<_>>())
                 );
                 let speaker = Speaker {

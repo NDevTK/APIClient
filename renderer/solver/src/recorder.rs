@@ -1181,7 +1181,11 @@ impl Explorer<'_> {
                 .take(MADE_SAID)
                 .map(|of| of.words())
                 .collect(),
-            heard_of: way.heard_of(),
+            heard_of: way
+                .heard_of()
+                .into_iter()
+                .filter(|of| !self.is_own(of))
+                .collect(),
         };
         record.leaves_out_attackers();
         for (source, name) in record.sources.iter_mut().zip(&named.names) {
