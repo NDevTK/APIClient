@@ -312,7 +312,7 @@ fn refused(sent: &Sent) -> Option<String> {
     let mut all = Vec::new();
     for (name, value) in &sent.headers {
         let Some(value) = bytes(value) else {
-            return Some(format!("the header {name:?} with {value:?}"));
+            return Some(format!("the value of the header {name:?}"));
         };
         all.push((name.as_bytes(), value));
     }
@@ -380,7 +380,11 @@ impl Network {
         let is_one = is_whole && !sent.method.is_empty();
         let why = refused(&sent).filter(|_| is_one);
         if let Some(why) = &why {
-            debug_assert!(false, "a request that no script can make: {why}");
+            let headers = &sent.headers;
+            debug_assert!(
+                false,
+                "a request that no script can make: {why} of {headers:?}"
+            );
             renderer_base::check::reached(
                 file!(),
                 line!(),
