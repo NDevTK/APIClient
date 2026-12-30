@@ -41,7 +41,7 @@ impl Decoder {
             Coding::Pcm => Pcm::new(&head.record).map(Decoder::Pcm),
             Coding::Opus => Opus::new(&head.record).map(|of| Decoder::Opus(Box::new(of))),
             Coding::Vorbis => Vorbis::new(&head.record).map(|of| Decoder::Vorbis(Box::new(of))),
-            Coding::Avc | Coding::Other => Err(Wrong::Unknown("a coding of sound")),
+            Coding::Avc | Coding::Vp9 | Coding::Other => Err(Wrong::Unknown("a coding of sound")),
         }
     }
 

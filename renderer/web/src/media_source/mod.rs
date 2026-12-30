@@ -13,7 +13,7 @@ mod coded;
 
 use crate::exception;
 use crate::given::Given;
-use crate::media_types::{self, Family};
+use crate::media_types::{self, Container, Family};
 use crate::member::{Built, NEW, attribute, does, thread, type_error, web};
 use crate::{blob, platform, player, tasks};
 use renderer_dom::node::Node;
@@ -334,7 +334,7 @@ fn is_updating(mem: &Mem, r: Ref<Object>) -> bool {
 }
 
 /// What the type says that a SourceBuffer is to be given, or none for one that is not supported.
-fn taken(call: &mut Call<'_, '_>, kind: &str) -> Option<Vec<Family>> {
+fn taken(call: &mut Call<'_, '_>, kind: &str) -> Option<(Container, Vec<Family>)> {
     let decodes = thread(call.interpreter).decodes;
     media_types::taken(kind, decodes)
 }
@@ -435,7 +435,7 @@ pub const MEDIA_SOURCE: &[Built] = &[
             let why = "This MediaSource has reached the limit of SourceBuffer objects it can handle. No additional SourceBuffer objects may be added.";
             return Err(exception::throw(call, "QuotaExceededError", why));
         }
-        let new = buffer::make(call.interpreter, call.mem, r, &kinds);
+        let new = buffer::make(call.interpreter, call.mem, r, (kinds.0, &kinds.1));
         let mut all = members(call.mem, source.all);
         all.push(new);
         has(call.mem, source.all, &all);

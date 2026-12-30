@@ -5,13 +5,11 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use apiclient_messages::films::{Break, Coding, Does};
-use media::isobmff;
 use media::track::Codec;
 
 use crate::crew::Crew;
 use crate::strip::{Head, Held, Name, Placed, Shots, Strip, shots};
-use video::h264::{Decoder, Frame};
-use video::{Budget, Wrong};
+use video::{Budget, Decoder, Frame, Wrong};
 
 #[derive(Default)]
 pub struct Reel {
@@ -66,9 +64,8 @@ impl Reel {
     /// Of the first track of a file whose pictures are decoded here, or one without any.
     pub fn of_file(file: Held, crew: Crew, budget: Budget) -> Reel {
         let mut reel = Reel::new(crew, budget);
-        if let Some((record, shots)) = read(&file) {
-            let coding = Coding::Avc;
-            reel.strip = Strip::of_file(Head { coding, record }, shots, file);
+        if let Some((head, shots)) = read(&file) {
+            reel.strip = Strip::of_file(head, shots, file);
             reel.is_laid();
         }
         reel
@@ -238,9 +235,13 @@ impl Reel {
         let (number, head) = found.head;
         let is_first = self.last.is_none();
         if self.decoder.as_ref().map(|(head, _)| *head) != Some(number) {
-            let head = head.filter(|of| of.coding == Coding::Avc);
-            let new = head.map(|of| Decoder::new(&of.record, self.budget.clone()));
-            self.decoder = new.and_then(Result::ok).map(|new| (number, new));
+            let budget = self.budget.clone();
+            let new = head.and_then(|of| match of.coding {
+                Coding::Avc => Decoder::h264(&of.record, budget).ok(),
+                Coding::Vp9 => Some(Decoder::vp9(budget)),
+                _ => None,
+            });
+            self.decoder = new.map(|new| (number, new));
         }
         let decoder = self.decoder.as_mut().map(|(_, decoder)| decoder);
         let mut begun = Err(Wrong::Broken);
@@ -276,7 +277,7 @@ impl Reel {
             shot: next.unwrap_or(Break::GONE.shot),
             is_cut: next.is_none(),
         });
-        let (frame, work) = begun.ok().unzip();
+        let (frame, works) = begun.ok().unzip();
         if let Some(frame) = frame
             .as_ref()
             .filter(|_| shown >= self.floor.saturating_sub(self.behind))
@@ -289,7 +290,7 @@ impl Reel {
             frame,
             breaks,
         });
-        if let Some(work) = work {
+        for work in works.into_iter().flatten() {
             // Whether it is whole its frame says.
             self.crew.later(move || _ = work.run());
         }
@@ -297,15 +298,19 @@ impl Reel {
     }
 }
 
-/// The record of the decoder of a file's pictures, and where these are.
-fn read(file: &[u8]) -> Option<(Box<[u8]>, Shots)> {
-    let is_one = |of: &Codec| matches!(of, Codec::Avc(_));
-    let (track, samples) = isobmff::samples(file, is_one)?;
-    let Codec::Avc(record) = &track.codec else {
-        unreachable!("it was asked for");
+/// How a file's pictures are coded, and where they are.
+fn read(file: &[u8]) -> Option<(Head, Shots)> {
+    let one = |of: &Codec| {
+        Some(match of {
+            Codec::Avc(record) => (Coding::Avc, record.clone()),
+            Codec::Vp9 => (Coding::Vp9, Box::default()),
+            _ => return None,
+        })
     };
+    let (track, samples) = media::samples(file, |of| one(of).is_some())?;
+    let (coding, record) = one(&track.codec)?;
     u32::try_from(samples.len()).ok()?;
-    Some((record.clone(), shots(&track, &samples)))
+    Some((Head { coding, record }, shots(&track, &samples)))
 }
 
 #[cfg(test)]
@@ -399,12 +404,12 @@ pub mod tests {
         let mut wanted = Vec::new();
         let mut line = Vec::new();
         for (number, file, by) in [(0, FILM, 0), (1, OTHER, 1_600_000)] {
-            let (record, shots) = read(file).expect("a film");
+            let (head, shots) = read(file).expect("a film");
             film.does(&Does::Head {
                 of: Kind::Pictures,
                 head: number,
-                coding: Coding::Avc,
-                record: Bytes::new(&record[..]).expect("short"),
+                coding: head.coding,
+                record: Bytes::new(&head.record[..]).expect("short"),
             });
             let shots = shots.into_iter().map(|(at, shot)| {
                 let bytes = &file[at as usize..][..shot.length as usize];
