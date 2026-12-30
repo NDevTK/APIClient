@@ -144,20 +144,24 @@ pub fn attacked(page: &Solved<'_>, run: &records::Attacked) -> Option<Attacked> 
     })
 }
 
+/// The path of an address, its query with the `?` and its fragment with the `#`.
+fn cut(address: &str) -> (&str, &str, &str) {
+    let (rest, hash) = address.split_at(address.find('#').unwrap_or(address.len()));
+    let (rest, query) = rest.split_at(rest.find('?').unwrap_or(rest.len()));
+    let host = rest.find("://").map_or(0, |at| at + 3);
+    let path = rest[host..].find('/').map_or(rest.len(), |at| host + at);
+    (&rest[path..], query, hash)
+}
+
 /// What an attacker has otherwise than the page's own address has it, each source by its name with what they put there. Of a query that is what no
 /// parameter of the page's own says.
 fn through(page: &str, steps: &[Step]) -> Vec<(String, String)> {
-    let cut = |address: &str| {
-        let (rest, hash) = address.split_at(address.find('#').unwrap_or(address.len()));
-        let query = &rest[rest.find('?').unwrap_or(rest.len())..];
-        (query.to_owned(), hash.to_owned())
-    };
-    let (own_query, own_hash) = cut(page);
+    let (own_path, own_query, own_hash) = cut(page);
     let parameters = |query: &str| -> Vec<String> {
         let all = query.trim_start_matches('?').split('&');
         all.filter(|of| !of.is_empty()).map(str::to_owned).collect()
     };
-    let own = parameters(&own_query);
+    let own = parameters(own_query);
     let mut all: Vec<(String, String)> = Vec::new();
     let mut messages = 0;
     let mut says = |source: &str, text: String| all.push((source.to_owned(), text));
@@ -169,14 +173,17 @@ fn through(page: &str, steps: &[Step]) -> Vec<(String, String)> {
                 referrer,
                 ..
             } => {
-                let (query, hash) = cut(address);
+                let (path, query, hash) = cut(address);
+                if path != own_path {
+                    says("location.pathname", path.to_owned());
+                }
                 if query != own_query {
-                    let mut others = parameters(&query);
+                    let mut others = parameters(query);
                     others.retain(|of| !own.contains(of));
                     says("location.search", format!("?{}", others.join("&")));
                 }
                 if hash != own_hash {
-                    says("location.hash", hash);
+                    says("location.hash", hash.to_owned());
                 }
                 let named = name.as_ref().map(|name| ("window.name", name));
                 let referred = referrer.as_ref().map(|from| ("document.referrer", from));
@@ -272,9 +279,19 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> Option<FindingRow> {
             })
             .collect(),
         not_asked: {
-            let query = finding.not_asked.then_some(RequestPart::Query);
-            let site = page.is_for_own_site.then_some(RequestPart::Site);
-            query.into_iter().chain(site).collect()
+            let (path, query, _) = cut(page.address);
+            let opened = finding.steps.iter().filter_map(|step| match step {
+                Step::Open { address, .. } if finding.not_asked => Some(cut(address)),
+                _ => None,
+            });
+            let (mut paths, mut queries) = (opened.clone(), opened);
+            let parts = [
+                (paths.any(|of| of.0 != path), RequestPart::Path),
+                (queries.any(|of| of.1 != query), RequestPart::Query),
+                (page.is_for_own_site, RequestPart::Site),
+            ];
+            let parts = parts.into_iter().filter(|(is_so, _)| *is_so);
+            parts.map(|(_, part)| part).collect()
         },
         is_apart: sandbox.is_alone(),
         is_silent: !sandbox.may_show_dialogs(),
@@ -334,7 +351,7 @@ fn is_whole(source: &SourceOf, (from, to): (u32, u32)) -> bool {
     let is_to_its_end = source.texts.as_ref().map(|of| of.held.length) == Some(to);
     match &*source.name {
         "document.referrer" => true,
-        "location.search" => from <= 1 && is_to_its_end,
+        "location.search" | "location.pathname" => from <= 1 && is_to_its_end,
         name => name.starts_with("location.") && from == 0 && is_to_its_end,
     }
 }
@@ -1062,6 +1079,10 @@ mod tests {
             of(&[query]),
             ["location.search: ?action=delete", "location.hash: #top"]
         );
+        assert_eq!(
+            of(&[open("https://a.test/y/z?lang=en", None)]),
+            ["location.pathname: /y/z"]
+        );
         let post = Step::Post {
             data: Str::new("7").unwrap(),
             from: Str::new("https://attacker.test").unwrap(),
@@ -1267,7 +1288,7 @@ mod tests {
             }])
             .unwrap(),
             request: None,
-            not_asked: false,
+            not_asked: true,
             sandbox: 0,
         };
         let page = Solved {
@@ -1320,6 +1341,9 @@ mod tests {
             crate::plain_words::not_asked(&row?.not_asked)
         };
         assert_eq!(of(false), None);
+        let other = finding_at("https://a.test/x?a", "https://a.test/y?b#c", false);
+        let differ = other.expect("it opens a page of the web").not_asked;
+        assert_eq!(differ, [RequestPart::Path, RequestPart::Query]);
         assert!(of(true).unwrap().contains("comes from another site"));
     }
 
