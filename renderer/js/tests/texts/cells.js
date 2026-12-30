@@ -58,3 +58,14 @@ says(both.length, both[199], both[200], 300 in both, both[329], both[330], long.
 const bytes = new Uint8Array(4), wide = new Float32Array(2), bigs = new BigInt64Array(1);
 bytes[0] = 257, bytes[1] = -1, bytes[2] = 2.9, bytes[4] = 9, wide[0] = 1.1, bigs[0] = 5n;
 says(bytes, bytes[4], bytes[-1], wide[0] === Math.fround(1.1), bigs[0], ((a) => { try { a[0] = 1; } catch (e) { return e.message; } })(bigs));
+const pair = (n, last) => { let a = '', b = ''; for (let i = 0; i < n; i++) a += 'abcdefg' + i % 10, b += 'abcdef'; b = a.slice(0, -1) + last; return [a, b]; };
+says([40, 100, 200, 3000, 20000].map((n) => { const [a, b] = pair(n, String((n - 1) % 10)), [c, d] = pair(n, 'x'); return [a === b, a == b, a !== b, c === d, c != d, a < d, a.slice(3) === b.slice(3), a.slice(3) === b.slice(2, -1)].map(Number).join(''); }));
+const deep = [0, 1, 2, 3, 4, 5].reduce((above, i) => { const o = Object.create(above); for (let k = 0; k < (i % 2 ? 1 : 80); k++) o['k' + i + '_' + k] = i * 100 + k; return o; }, null);
+const reads = (o) => { const all = []; for (let turn = 0; turn < 3; turn++) all.push(o.k0_79, o['k2_' + turn], o.k4_1, o.k5_0, o.none, o.k3_0); return all.join(); };
+says(reads(deep));
+const above = Object.getPrototypeOf(Object.getPrototypeOf(deep));
+above.none = 'now'; above.k0_79 = 'nearer'; delete above.k3_0;
+Object.defineProperty(Object.getPrototypeOf(deep), 'k4_1', { get() { return 'asked ' + (this === deep); } });
+says(reads(deep));
+says(Object.keys(Object.assign([1, 2], { a: 1, b: 2 })), Object.keys(function () {}), Object.keys('ab'), Reflect.ownKeys([1]), Reflect.ownKeys(Object.assign(() => 1, { z: 1 })));
+says([NaN, 1, 'a', , null].includes(NaN), [NaN].indexOf(NaN), [, 1].includes(undefined), [, 1].indexOf(undefined), [1, 2, 1].lastIndexOf(1), [1, 2, 1].indexOf(1, 1), Array(100).fill('ab').concat('ab' + 1).indexOf('ab1'), [1n, 2n].indexOf(2n));

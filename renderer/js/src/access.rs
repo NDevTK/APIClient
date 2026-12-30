@@ -313,14 +313,6 @@ impl Interpreter<'_> {
             Put::Done => Ok(()),
             Put::Refused(why) if strict => Err(Leave::Throw(self.refused(mem, why, key, into))),
             Put::Refused(_) => Ok(()),
-            // A number is converted to itself, unless a BigInt is asked for.
-            Put::Element(r, key)
-                if value.as_number().is_some()
-                    && typed_array::conversion(mem, r) == Unary::Number =>
-            {
-                typed_array::set_element(self.store, mem, r, key, value);
-                Ok(())
-            }
             Put::Setter(setter) => Err(call(setter, into, Args::of_slice(mem, &[value]))),
             Put::Proxy(_) | Put::Length | Put::Element(..) | Put::Ask(_) => {
                 Err(self.write_by_machine(into, key, value, strict))
@@ -343,7 +335,7 @@ impl Interpreter<'_> {
         if let (Some(r), Some(at @ 0..)) = (from.as_object(), key.as_int())
             && mem.get(r).is(Class::TypedArray)
         {
-            let element = typed_array::element(self.store, mem, r, f64::from(at));
+            let element = typed_array::element_at(self.store, mem, r, at as u32);
             return Ok(element.unwrap_or(Value::UNDEFINED));
         }
         if text::is_text(from)
@@ -357,6 +349,11 @@ impl Interpreter<'_> {
             && index < text::len(self.store, mem, from)
         {
             return self.unit_at(mem, from, index);
+        }
+        if let (Key::Name(name), Some(r)) = (key, from.as_object())
+            && let Some(Got::Value(value)) = self.ways.find(self.store, mem, r, name)
+        {
+            return Ok(value);
         }
         let got = self.get_of(mem, from, key);
         self.reached(mem, got, from, key)
@@ -496,6 +493,12 @@ impl Interpreter<'_> {
         value: Value,
         strict: bool,
     ) -> Slow<()> {
+        if let (Some(r), Some(at @ 0..)) = (into.as_object(), key.as_int())
+            && mem.get(r).is(Class::TypedArray)
+            && typed_array::set_number_at(mem, r, at as u32, value)
+        {
+            return Ok(());
+        }
         let is_key = !matches!(operate::kind(key), Kind::Object(_) | Kind::Unknown(_));
         let Some(r) = into.as_object().filter(|_| is_key) else {
             let given = [into, key, value, Value::boolean(strict)];
@@ -587,7 +590,7 @@ impl Interpreter<'_> {
             let map = crate::property::names_of(mem, r);
             Map::get(self.store, mem, map, Value::name(name.0))?.value
         } else {
-            let (cell, _) = self.store.find(shape, name)?;
+            let (cell, _) = self.ways.own(self.store, shape, name)?;
             Object::cell(mem, r, cell)
         };
         v.as_handle::<{ tag::STATE }, Lexical>()

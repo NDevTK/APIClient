@@ -465,9 +465,9 @@ impl<'s> Interpreter<'s> {
     #[inline(never)]
     pub fn get_at(&mut self, mem: &mut Mem, from: Ref<Object>, name: Name, site: usize) -> Got {
         let shape = mem.get(from).shape();
-        if let Some(got) = self.ways.find(mem, from, name) {
+        if let Some(got) = self.ways.find(self.store, mem, from, name) {
             if let Some(way) = self.ways.to_value(shape, name) {
-                let [first, second] = way.above;
+                let [first, second, ..] = way.above;
                 self.seen[site] = Seen {
                     shape,
                     how: [How::Own, How::First, How::Second][usize::from(way.climbs)],
@@ -508,7 +508,7 @@ impl<'s> Interpreter<'s> {
                 return Got::Ask(question);
             }
             if let Some(property) = self.own(mem, at, Key::Name(name)) {
-                if let Place::Cell(cell) = property.place {
+                if let Place::Cell(cell) | Place::Entry(_, cell) = property.place {
                     let found = Some((cell, property.is_accessor()));
                     self.ways.note(mem, (from, name), depth, found);
                 }
@@ -604,7 +604,7 @@ impl<'s> Interpreter<'s> {
             && object.shape() != DICTIONARY
             && !object.is(Class::TypedArray)
             && name != Name::PROTO;
-        let found = is_said.then(|| self.store.find(object.shape(), name))?;
+        let found = is_said.then(|| self.ways.own(self.store, object.shape(), name))?;
         let (cell, attributes) = found?;
         (attributes & (WRITABLE | ACCESSOR) == WRITABLE).then_some(cell)
     }
@@ -675,7 +675,14 @@ impl<'s> Interpreter<'s> {
     /// Residual: a long text is read in one step, since interning it is one act of the store. The diff that gives the
     /// store a reader of pieces makes a machine of it; until then a key of a million units takes one step.
     pub fn key(&self, mem: &Mem, v: Value) -> Key {
-        let Some(v) = unknown::known(mem, v) else {
+        if let Some(at @ 0..) = v.as_int() {
+            return Key::Index(at as u32);
+        }
+        let known = match v.as_name() {
+            Some(_) => Some(v),
+            None => unknown::known(mem, v),
+        };
+        let Some(v) = known else {
             return Key::Open(v);
         };
         if let Some(name) = v.as_name() {
