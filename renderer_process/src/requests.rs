@@ -112,6 +112,10 @@ pub enum Asks {
 }
 
 impl Requests {
+    pub fn files(&self) -> &Files {
+        &self.files
+    }
+
     pub fn new(files: Arc<Files>) -> Requests {
         Requests {
             last: 0,

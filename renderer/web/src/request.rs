@@ -1055,6 +1055,16 @@ pub fn is_here(mem: &Mem, r: Ref<Request>) -> bool {
     mem.get(r).is_here != 0
 }
 
+/// Whether the page may not read what it was answered with: it was asked for without CORS, and of another origin.
+pub fn is_foreign(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> bool {
+    let of = mem.get(r);
+    let mode = MODES[usize::from(of.how().mode)];
+    let address = text::whole(interpreter.store, mem, of.address);
+    let own = window::origin(interpreter, mem);
+    let own = text::whole(interpreter.store, mem, own).to_string();
+    mode != "cors" && !address::is_of_origin(&address.to_string(), &own)
+}
+
 /// Whether it was not sent, and its element still wants it.
 pub fn is_waited_for(mem: &Mem, r: Ref<Request>) -> bool {
     let of = mem.get(r);

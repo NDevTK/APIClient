@@ -40,6 +40,7 @@ pub use renderer_layout::lines::Faces;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
+use std::task::Poll;
 
 /// The algorithm of a member, given `this` and its arguments converted.
 #[derive(Clone, Copy)]
@@ -600,6 +601,20 @@ pub trait Images {
     fn played(&self, _file: &[u8]) -> Option<Facts> {
         None
     }
+    /// What a film shows, for whoever asks for it first, or that it comes yet, and is asked for where it was not; or none where nobody here makes it. A film
+    /// without a picture at that time has none.
+    fn film(&self, _of: FilmPicture) -> Option<Poll<Option<Pixels>>> {
+        None
+    }
+}
+
+/// What a film shows at a time, in microseconds, in a size.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct FilmPicture {
+    /// Its number, as `visit::Happened::Film` has it.
+    pub film: u32,
+    pub at: u64,
+    pub size: [i32; 2],
 }
 
 /// One that has sizes only.
