@@ -39,6 +39,8 @@ pub struct Patterns {
     index: Mutex<HashMap<(Name, Name, u32), u32>>,
     /// See `one_of`.
     choices: Mutex<HashMap<Box<[Name]>, u32>>,
+    /// The names of each of those.
+    chosen: Mutex<HashMap<u32, Box<[Name]>>>,
 }
 
 impl Store {
@@ -90,6 +92,13 @@ fn spells(out: &mut String, units: impl Iterator<Item = u16>) {
     }
 }
 
+/// The names that the pattern was made of, if `one_of` made it.
+pub fn names_of(store: &Store, id: u32) -> Option<Box<[Name]>> {
+    let chosen = &store.patterns.chosen;
+    let chosen = chosen.lock().unwrap_or_else(PoisonError::into_inner);
+    chosen.get(&id).cloned()
+}
+
 /// The pattern of the texts that are one of these, with its program. It is found by the names, so that it is written once.
 pub fn one_of(store: &Store, names: &[Name]) -> u32 {
     let choices = &store.patterns.choices;
@@ -100,6 +109,9 @@ pub fn one_of(store: &Store, names: &[Name]) -> u32 {
     let texts = names.iter().map(|name| store.text(*name).units().collect());
     let id = ready(store, &choice(texts.collect()), "");
     lock().insert(names.into(), id);
+    let chosen = &store.patterns.chosen;
+    let mut chosen = chosen.lock().unwrap_or_else(PoisonError::into_inner);
+    chosen.entry(id).or_insert_with(|| names.into());
     id
 }
 

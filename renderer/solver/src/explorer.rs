@@ -124,6 +124,8 @@ pub(crate) struct Aim {
     is_far: bool,
     /// How many paths they led.
     led: usize,
+    /// The last text is of this source alone, and the text that is compared has others in it, which are sought where the path is asked for it.
+    half: Option<Name>,
     pub arm: Option<Box<Waiting>>,
     first: Option<Rc<First>>,
     mark: Mark,
@@ -158,6 +160,7 @@ impl Aim {
             tried: Vec::new(),
             is_far: false,
             led: 0,
+            half: None,
             arm: None,
             first: None,
             mark: Mark::default(),
@@ -189,6 +192,7 @@ impl Aim {
             tried: Vec::new(),
             is_far: false,
             led: 0,
+            half: None,
             arm: None,
             first: None,
             mark: Mark::default(),
@@ -261,6 +265,8 @@ pub(crate) struct Side {
 struct Otherwise {
     plans: Vec<Plan>,
     sources: Vec<Name>,
+    /// Behind all those, the sources whose own part is sought by itself: see [`Plan::half`].
+    halves: Vec<Name>,
     last: Option<Fact>,
     /// As [`Aim`] has it.
     is_far: bool,
@@ -1120,7 +1126,11 @@ impl<'s> Explorer<'s> {
                 if !seek.plan.is_at_end() {
                     return self.wait(seek);
                 }
-                if !seek.aim.has_tried(seek.plan.source, &seek.held) {
+                let (source, held) = (seek.plan.source, &seek.held);
+                let is_same = |of: &Source| of.held == *held;
+                // The source may have its part already, and then the others are sought.
+                let has_it = seek.plan.is_half() && seek.of.source(source).is_some_and(is_same);
+                if !has_it && !seek.aim.has_tried(source, held) {
                     return self.lead(*seek);
                 }
             }
@@ -1142,6 +1152,7 @@ impl<'s> Explorer<'s> {
             Answer::None | Answer::Unproven => {}
         }
         let next = seek.otherwise.sources.last();
+        let next = next.or(seek.otherwise.halves.last());
         let next = next.and_then(|of| seek.arm.source(*of));
         work.charge(next.map_or(0, |of| of.facts.len().into()));
         match self.next_plan(&mut seek.otherwise, &seek.arm) {
@@ -1224,17 +1235,21 @@ impl<'s> Explorer<'s> {
     /// Goes back to where the source was read and on with the text that was found. That of a value in JSON goes into the JSON first.
     fn lead(&mut self, seek: Seek) {
         let Seek {
-            plan: Plan { source, .. },
+            plan,
             held,
             of,
             arm,
             mut aim,
             ..
         } = seek;
+        let source = plan.source;
         if aim.has_tried(source, &held) {
             return self.give(&mut aim);
         }
         aim.tried.push((source, held.clone()));
+        if plan.is_half() {
+            aim.half = Some(source);
+        }
         if let Some(value) = of.source(source).and_then(|of| of.within.clone()) {
             let units: Vec<u16> = held.units().collect();
             let literal = Text::from_units(&json::quoted(&units));
@@ -2415,6 +2430,15 @@ impl<'s> Explorer<'s> {
                 }
             }
         }
+        // The other sources' part may be missed at a question before that.
+        let is_missed = |aim: &mut Aim| {
+            let before = aim.before.first(number);
+            let of = aim.before.get(number).filter(|_| aim.half.is_some());
+            of.is_some_and(|of| likely == Some(!of.answer)) && here.way.answered(&before)
+        };
+        if let Some(aim) = here.aim.take_if(is_missed) {
+            again = Some(aim);
+        }
         let arm = here.way.with(!answer, likely, other.clone());
         let arm = Rc::new(arm);
         if let Some(aim) = again {
@@ -2613,6 +2637,7 @@ impl<'s> Explorer<'s> {
             tried: Vec::new(),
             is_far: false,
             led: 0,
+            half: None,
             arm: Some(arm.into()),
             first: None,
             mark,
@@ -2636,8 +2661,14 @@ impl<'s> Explorer<'s> {
             if let Some(plan) = left.plans.pop() {
                 return Some(plan);
             }
-            let source = left.sources.pop()?;
-            let last = left.last.as_ref().expect("the sources are of a fact");
+            let last = left.last.as_ref();
+            let Some(source) = left.sources.pop() else {
+                let half = left.halves.pop()?;
+                let last = last.expect("the sources are of a fact");
+                left.plans.extend(Plan::half(last, half, &arm.sources));
+                continue;
+            };
+            let last = last.expect("the sources are of a fact");
             let plans = Plan::of(last, source, &arm.sources).into_iter();
             let far = last.farther().filter(|_| left.is_far).map(Rc::new);
             let plans = plans.flat_map(|plan| {
@@ -2695,11 +2726,18 @@ impl<'s> Explorer<'s> {
             None => None,
         };
         let mut sources = last.map_or_else(Vec::new, |last| self.sources_of(from, last));
+        let half = aim.half.take();
+        // The others before the one that has its part.
+        sources.sort_by_key(|source| Some(*source) != half);
         if aim.attack.is_some() || aim.fills.is_some() {
             sources.retain(|source| self.is_attackers(from, *source));
         }
         let mut otherwise = Otherwise {
             plans: Vec::new(),
+            halves: match sources.len() {
+                0 | 1 => Vec::new(),
+                _ => sources.clone(),
+            },
             sources,
             last: last.cloned(),
             is_far: aim.is_far,

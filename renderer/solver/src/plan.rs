@@ -97,6 +97,9 @@ pub(crate) struct Plan {
     only: Option<Rc<Fact>>,
     /// What is asked beside, though no path has to have it: another plan seeks without.
     wish: Option<Rc<Fact>>,
+    /// What this source has to hold so that the last fact holds once the others that it is about are found behind it. It is asked in the place of that,
+    /// and no fact that another source has a part in is.
+    first: Option<Rc<Fact>>,
 }
 
 impl Plan {
@@ -109,6 +112,7 @@ impl Plan {
             proves: false,
             only: None,
             wish: None,
+            first: None,
         }
     }
 
@@ -132,6 +136,7 @@ impl Plan {
             proves: false,
             only: Some(Rc::new(fact)),
             wish: None,
+            first: None,
         })
     }
 
@@ -146,13 +151,15 @@ impl Plan {
             proves: false,
             only: Some(Rc::new(fact)),
             wish: None,
+            first: None,
         })
     }
 
     /// What is sought for the last fact in one of the sources it is about, one plan after the other, the others staying as they are.
     ///
-    /// Residual: a pair of texts that leads there only together is not found, and the arm runs with its answer given. The diff
-    /// that seeks the texts of a fact's sources at once finds it; the tests over scripts made by chance count such pages.
+    /// Residual: of a pair of texts that leads there only together the first is found where a text is compared that the page's own units part (see
+    /// `parted.rs`), and else the arm runs with its answer given. The diff that seeks the texts of a fact's sources at once finds it; the tests over
+    /// scripts made by chance count such pages.
     pub fn of(last: &Fact, name: Name, of: &Sources) -> Vec<Plan> {
         let source = source(of, name);
         let whole = source.whole();
@@ -177,6 +184,7 @@ impl Plan {
             proves,
             only: None,
             wish: None,
+            first: None,
         };
         let mut plans = Vec::new();
         if parts != [whole] {
@@ -189,10 +197,30 @@ impl Plan {
         plans
     }
 
+    /// What is sought where none of those finds a text: the source's own part of one that several have a part in, whatever the others hold.
+    pub fn half(last: &Fact, name: Name, of: &Sources) -> Option<Plan> {
+        let source = source(of, name);
+        let first = last.first(name, source.facts.iter())?;
+        Some(Plan {
+            source: name,
+            kind: Kind::Whole,
+            left: vec![source.whole()],
+            proves: false,
+            only: None,
+            wish: None,
+            first: Some(first.into()),
+        })
+    }
+
     /// Whether it says the whole text that is to be made of the source, with all that is to be in it.
     pub fn says_all(&self) -> bool {
         let only = self.only.as_deref();
         only.is_some_and(|fact| fact.yes && matches!(fact.test, Test::Equal(_)))
+    }
+
+    /// Whether what it seeks is only the source's own part of a text that has others in it.
+    pub fn is_half(&self) -> bool {
+        self.first.is_some()
     }
 
     /// The questions about the next part to be found, where the source holds this text. None of the texts that were tried has it.
@@ -204,7 +232,14 @@ impl Plan {
         let mut matches: Vec<Matched> = Vec::new();
         let is_asked = |fact: &&Rc<Fact>| self.only.is_none() || fact.number.is_none();
         let facts = source.facts.iter().filter(is_asked);
-        for (i, fact) in facts.chain(&self.only).chain(&self.wish).enumerate() {
+        let is_first = |i: usize, fact: &Fact| {
+            let mut sources = fact.sources();
+            i > 0 && sources.all(|source| source == self.source)
+        };
+        let facts = facts.enumerate();
+        let facts = facts.filter(|(i, fact)| self.first.is_none() || is_first(*i, fact));
+        let beside = [&self.only, &self.first, &self.wish].into_iter().flatten();
+        for (i, fact) in facts.chain(beside.map(|fact| (0, fact))) {
             let Some(sought) = Sought::of(fact, self.source, part, held, of) else {
                 continue;
             };
