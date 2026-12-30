@@ -26,6 +26,8 @@ const HANDLES_END: u64 = 1 << 48;
 const WAYS: usize = if cfg!(miri) { 16 } else { 4096 };
 /// The same for what goes over bytes, which has addresses of its own: it reads far more blocks than records lie in.
 const BYTE_WAYS: usize = if cfg!(miri) { 16 } else { 2048 };
+/// Nodes that it remembers, each above sixteen blocks.
+const NODE_WAYS: usize = if cfg!(miri) { 4 } else { 1024 };
 /// Bits of a remembered block's tag below its number: that it may be written, and above that which
 /// run of a world remembered it.
 const RUN_BITS: u32 = 21;
@@ -85,6 +87,8 @@ pub struct Mem {
     near: Box<[Cell<Near>; WAYS]>,
     /// Those of `load` and `store`. Where both rows remember a block a write puts the new address into both.
     near_bytes: Box<[Cell<Near>; BYTE_WAYS]>,
+    /// The nodes that had the entries of blocks which neither remembers, each with the number of its first block over `ENTRIES` above its run.
+    nodes: Box<[Cell<(u64, u32)>; NODE_WAYS]>,
     /// Which of all it is.
     number: u64,
     /// The run of a world that is on, and the last one of all. A world that comes back has its own again: see [`Era`].
@@ -150,6 +154,7 @@ impl Mem {
             table: Table::default(),
             near: Box::new([const { Cell::new(NONE) }; WAYS]),
             near_bytes: Box::new([const { Cell::new(NONE) }; BYTE_WAYS]),
+            nodes: Box::new([const { Cell::new((0, ZERO)) }; NODE_WAYS]),
             number: MEMS.fetch_add(1, Relaxed),
             this_run: 1,
             runs: 1,
@@ -175,6 +180,7 @@ impl Mem {
         if self.runs.is_multiple_of(RUNS) {
             self.near.fill(Cell::new(NONE));
             self.near_bytes.fill(Cell::new(NONE));
+            self.nodes.fill(Cell::new((0, ZERO)));
             // The tag of none has the number 0.
             self.runs += 1;
             self.since = self.runs;
@@ -240,11 +246,35 @@ impl Mem {
         }
     }
 
+    /// Where the node of the blocks from `above` times `ENTRIES` on is remembered.
+    fn node_of(&self, above: u64) -> &Cell<(u64, u32)> {
+        &self.nodes[above as usize % NODE_WAYS]
+    }
+
+    /// The table may have another node above `block` than it had.
+    fn forgets_node(&self, block: u64) {
+        self.node_of(block / ENTRIES as u64).set((0, ZERO));
+    }
+
     #[inline(never)]
     fn read_far<const BYTES: bool>(&self, place: u64) -> *const AtomicU64 {
         let block = place / PLACES;
         let arena = &self.heap.arena;
-        let words = arena.words(self.table.find(arena, block));
+        let (above, index) = (block / ENTRIES as u64, block as usize % ENTRIES);
+        let (kept, tag) = (self.node_of(above), self.tag(above) & !MAY_WRITE);
+        let node = match kept.get() {
+            (of, node) if of == tag => node,
+            _ => {
+                let node = self.table.lowest(arena, block);
+                kept.set((tag, node));
+                node
+            }
+        };
+        let unit = match node {
+            ZERO => ZERO,
+            node => entry(arena, node, index),
+        };
+        let words = arena.words(unit);
         self.row::<BYTES>(block).set(Near {
             tag: self.tag(block) & !MAY_WRITE,
             at: words.as_ptr(),
@@ -266,6 +296,7 @@ impl Mem {
 
     #[inline(never)]
     fn write_far<const BYTES: bool>(&mut self, block: u64, run: Option<u64>) -> *const AtomicU64 {
+        self.forgets_node(block);
         let mut unit = self.table.own(&self.heap.arena, &mut self.units, block);
         if unit == ZERO {
             let Some(run) = run else {
@@ -456,7 +487,10 @@ impl Mem {
         let first = block - index as u64;
         let node = match self.leaf {
             Some((node, of)) if of == first => node,
-            _ => self.table.entry(arena, &mut self.units, first).node,
+            _ => {
+                self.forgets_node(first);
+                self.table.entry(arena, &mut self.units, first).node
+            }
         };
         self.leaf = Some((node, first));
         assert_eq!(

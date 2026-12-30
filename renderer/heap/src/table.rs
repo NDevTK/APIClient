@@ -131,7 +131,7 @@ impl Table {
     }
 
     /// The node that has the entry of `block`, or the zero unit.
-    fn lowest(&self, arena: &Arena, block: u64) -> u32 {
+    pub fn lowest(&self, arena: &Arena, block: u64) -> u32 {
         if !self.covers(block) {
             return ZERO;
         }
