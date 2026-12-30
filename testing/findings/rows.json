@@ -158,6 +158,12 @@
       "why": "the page parts the pair at its = and decodes the value behind that, so the attack's own = is an escape" },
     { "id": "query-split-raw", "verdict": "none",
       "steps": [{ "open": "http://page.test/query-split-raw.html?q=%3Cimg%20src%3Dx%20onerror%3D%22W%22%3E" }],
-      "why": "nothing decodes the value" }
+      "why": "nothing decodes the value" },
+    { "id": "name-twice", "verdict": "finding", "sink": "innerHTML",
+      "steps": [{ "open": "http://page.test/name-twice.html", "name": "\"><img src=x onerror=\"W\">" }],
+      "why": "the name stands in two places of one markup" },
+    { "id": "name-twice-encoded", "verdict": "none",
+      "steps": [{ "open": "http://page.test/name-twice-encoded.html", "name": "\"><img src=x onerror=\"W\">" }],
+      "why": "it is encoded for both" }
   ]
 }
