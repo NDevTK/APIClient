@@ -721,6 +721,7 @@ impl Interpreter<'_> {
         }
         match self.get(mem, r, key) {
             Got::Value(v) => Some(v),
+            Got::Absent if spot::opens(self, mem, r, key) => None,
             Got::Absent => (!Spot::may_have(mem, r, key)).then_some(Value::UNDEFINED),
             Got::Getter(_) | Got::Proxy(_) | Got::Ask(_) => None,
         }

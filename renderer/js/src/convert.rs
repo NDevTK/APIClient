@@ -511,6 +511,9 @@ pub fn get_value(s: &mut Step<'_, '_>) -> Next {
                 s.at(C)
             };
             if let Some(r) = from.as_object() {
+                if spot::opens(s.interpreter, s.mem, r, key) {
+                    need!(spot::turns(s.interpreter, s.mem, r).map_err(Next::Ask));
+                }
                 if key == Key::Name(Name::LENGTH) {
                     need!(s.ask_end(r));
                 }
