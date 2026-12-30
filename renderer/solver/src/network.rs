@@ -122,6 +122,27 @@ struct Entry {
     waiting: Vec<(Option<f64>, Waiting)>,
 }
 
+impl Entry {
+    /// Whether what came first is an error of the network, whether the server refuses, and whether it has nothing to say, whole or in pieces.
+    fn says_nothing(&self) -> (bool, bool, bool) {
+        let first = self.heard.first().map(|(comes, _)| comes);
+        let ends = |comes: &Comes| matches!(comes, Comes::Ends(_));
+        match (&self.came, first) {
+            (Some(Came::Answer { answer, .. }), _) => match answer {
+                Answer::Failed | Answer::Forbidden(_) => (true, true, true),
+                Answer::Reply(reply) => (false, reply.status >= 400, reply.body.is_empty()),
+                _ => (false, false, false),
+            },
+            (_, Some(Comes::Head(reply))) => {
+                let is_empty = self.heard.get(1).is_some_and(|(next, _)| ends(next));
+                (false, reply.status >= 400, is_empty)
+            }
+            (_, Some(Comes::Ends(_) | Comes::Forbidden(_))) => (true, true, true),
+            _ => (false, false, false),
+        }
+    }
+}
+
 /// The requests that are equal, by how many equal ones their paths had asked before.
 struct Equal {
     number: u32,
@@ -1256,15 +1277,8 @@ impl Explorer<'_> {
         if self.is_unsent(given.open.entry) {
             return self.makes_up(here, given);
         }
-        let came = &self.network.entries[given.open.entry as usize].came;
-        let (has_failed, is_refused, is_empty) = match came {
-            Some(Came::Answer { answer, .. }) => match answer {
-                Answer::Failed | Answer::Forbidden(_) => (true, true, true),
-                Answer::Reply(reply) => (false, reply.status >= 400, reply.body.is_empty()),
-                _ => (false, false, false),
-            },
-            _ => (false, false, false),
-        };
+        let (has_failed, is_refused, is_empty) = self.network.entries[given.open.entry as usize]
+            .says_nothing();
         // What the server refuses who is not signed in is no answer to the visitor who was here before.
         let is_first = given.open.behind == Behind::Reply && given.open.heard == 0;
         let is_forced = Marks::of(&here.way).forced;
@@ -1302,7 +1316,8 @@ impl Explorer<'_> {
         });
         let of = &mut way.requests;
         let entry = &mut self.network.entries[given.open.entry as usize];
-        if let Some((comes, _)) = entry.heard.get_mut(given.open.heard as usize) {
+        let piece = entry.heard.get_mut(given.open.heard as usize);
+        if let Some((comes, _)) = piece.filter(|_| !given.is_made) {
             let is_last = comes.is_last();
             of.open.retain_mut(|open| {
                 let is_it = open.id == given.open.id;
@@ -1352,7 +1367,7 @@ impl Explorer<'_> {
                 let empty = self.made_up(given.open.entry, "text/css", "");
                 Answer::Reply(empty)
             }
-            Some(_) if given.is_made || is_unsent => {
+            _ if given.is_made || is_unsent => {
                 let to = format!("{} {}", entry.sent.method, entry.sent.address);
                 let id = given.open.id;
                 way.made = way.made.with(Rc::new(Made { id, to }));
