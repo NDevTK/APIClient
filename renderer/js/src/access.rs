@@ -405,6 +405,11 @@ impl Interpreter<'_> {
                 return self.property_of_unknown(mem, from, of);
             }
         }
+        // Of a key in JSON that no text at hand has, the path says what it is.
+        let is_said_nowhere = spot::of(mem, key).is_some() && unknown::example(mem, key).is_none();
+        if from.as_object().is_some() && is_said_nowhere {
+            return Err(Leave::Call(Machine::MemberOf, operands([from, key])));
+        }
         if let (Some(r), Some((_, example))) = (from.as_object(), known)
             && (text::is_text(example)
                 || self.has_objects(mem, r, example)

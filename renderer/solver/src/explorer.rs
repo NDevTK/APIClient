@@ -2438,7 +2438,9 @@ impl<'s> Explorer<'s> {
             Round::Given(answer) => Some(answer),
             Round::Has | Round::None => given.or(likely),
         };
-        let answer = answer.unwrap_or_else(|| here.way.goes_round(question, yes));
+        let answer = answer.unwrap_or_else(|| {
+            !self.is_of_every_object(question) && here.way.goes_round(question, yes)
+        });
         let (mine, other) = (fact(answer), fact(!answer));
         if matches!(&other, Some(Learned::Text(fact)) if fact.is_refuted()) {
             self.counts.proven += 1;

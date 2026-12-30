@@ -289,3 +289,17 @@ fn who_signed_in_has_one_of_the_roles_that_the_page_knows() {
     assert!(of("own") < of("pending") && of("own").is_some(), "{all:?}");
     assert!(of("all").is_some(), "{all:?}");
 }
+
+/// A page puts what it was given under an identifier of it: that is no name which every object has.
+#[test]
+fn what_has_an_identifier_is_found_by_it() {
+    let script = "if (localStorage.getItem('seen')) fetch('folders').then(r => r.json()).then(all => {
+            const by = {};
+            for (const one of all) by[one.id] = { ...one };
+            for (const one of all) if (one.parent && by[one.parent]) by[one.parent].inside = [...by[one.parent].inside ?? [], one.id];
+            fetch(Object.keys(by).length ? 'some' : 'none');
+        })";
+    let all = asked(script, 40);
+    let of = |of: &str| all.iter().position(|(to, _)| to == of);
+    assert!(of("some").is_some_and(|at| at <= 1), "{all:?}");
+}

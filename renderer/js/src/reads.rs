@@ -674,7 +674,7 @@ pub(crate) fn own_name_in(step: &mut Step<'_, '_>) -> Next {
 }
 
 /// The name of the property. The cells hold the object, the key, a `Row` of the names so far, the object that is looked at, and its
-/// own names.
+/// own names. One that is asked for last stands behind a hole there: see [`Asks`].
 fn named(step: &mut Step<'_, '_>, own_only: bool) -> Early<Option<Value>> {
     let key = step.at(B);
     if step.stage() == 0 {
@@ -689,11 +689,19 @@ fn named(step: &mut Step<'_, '_>, own_only: bool) -> Early<Option<Value>> {
             let is_built_in = is_built_in(step);
             for i in 0..own.len() {
                 let name = Key::from_kept(own.get(step.mem, i).expect("a key"));
-                if is_built_in && !stands_for_all(step, name) {
-                    continue;
-                }
+                let asks = match is_built_in {
+                    true => asks_built_in(step, name),
+                    false => Asks::First,
+                };
                 let (names, name) = (step.row(C), name.value(step.mem));
-                Row::push(step.mem, names, name);
+                match asks {
+                    Asks::First => Row::push(step.mem, names, name),
+                    Asks::Last => {
+                        Row::push(step.mem, names, Value::HOLE);
+                        Row::push(step.mem, names, name);
+                    }
+                    Asks::Never => {}
+                }
             }
             let above = step.mem.get(step.object(D)).prototype;
             let above = above.some().filter(|_| !own_only);
@@ -710,10 +718,19 @@ fn named(step: &mut Step<'_, '_>, own_only: bool) -> Early<Option<Value>> {
         step.enter(2);
     }
     let names = *step.mem.get(step.row(C)).cells;
-    let names: Vec<Value> = (0..names.len())
-        .map(|i| names.get(step.mem, i).expect("a name"))
-        .collect();
-    among(step, key, &names)
+    let mut names = (0..names.len()).map(|i| names.get(step.mem, i).expect("a name"));
+    let (mut first, mut last) = (Vec::new(), Vec::new());
+    while let Some(name) = names.next() {
+        match name {
+            Value::HOLE => last.push(names.next().expect("behind its hole")),
+            name => first.push(name),
+        }
+    }
+    last.dedup();
+    match among(step, key, &first)? {
+        Some(name) => Ok(Some(name)),
+        None => among(step, key, &last),
+    }
 }
 
 /// Whether what `named` looks at now is above the object, and a prototype of the engine's and not of the page's: a function of the engine's makes such
@@ -725,16 +742,27 @@ fn is_built_in(step: &mut Step<'_, '_>) -> bool {
     step.at(D) != step.at(A) && makes.is_some_and(|r| step.mem.get(r).is(Class::Native))
 }
 
-/// Whether a name of such a prototype is asked for. A page looks an action or a route up in a table and does not mean what every object has, so two
-/// stand for the rest: a function, and the prototype. What the page put there is its own.
+/// When a path is asked whether a key is this name.
+enum Asks {
+    First,
+    /// Behind all that are asked first, by itself.
+    Last,
+    Never,
+}
+
+/// The same of a name of such a prototype. A page looks an action or a route up in a table and does not mean what every object has, so two stand for
+/// the rest, a function and the prototype, and are asked for last. What the page put there is its own.
 ///
 /// Residual: not covered: a page that has a use of its own for `toString` or `hasOwnProperty` where its table has none of that name. The next diff asks
 /// for each once all else of the page is seen. It would show as an arm behind such a name that no path runs.
-fn stands_for_all(step: &mut Step<'_, '_>, name: Key) -> bool {
-    let known = [Name::CONSTRUCTOR, Name::PROTO].map(Key::Name);
+fn asks_built_in(step: &mut Step<'_, '_>, name: Key) -> Asks {
     let of = step.object(D);
     let own = step.interpreter.own(step.mem, of, name);
-    known.contains(&name) || own.is_some_and(|own| own.has(ENUMERABLE))
+    match name {
+        _ if own.is_some_and(|own| own.has(ENUMERABLE)) => Asks::First,
+        Key::Name(Name::CONSTRUCTOR | Name::PROTO) => Asks::Last,
+        _ => Asks::Never,
+    }
 }
 
 /// A property of a value in a JSON text that has none there: whether the value is of the sort that has it is asked of the path, and
