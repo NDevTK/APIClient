@@ -1720,7 +1720,11 @@ impl Builder {
                 .first()
                 .is_none_or(|root| !is_standard(&root.style));
             if is_root || is_body && is_free && has_box && bars.is_some() {
-                let own = bars.clone().unwrap_or_else(|| styled.own.bars.clone());
+                let mut own = bars.clone().unwrap_or_else(|| styled.own.bars.clone());
+                // The gutter is what the root says.
+                if let Some(of_root) = &self.boxes.bars {
+                    own.is_stable = of_root.is_stable;
+                }
                 self.boxes.bars = Some(own);
             }
             if let Some(bars) = bars {
