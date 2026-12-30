@@ -1,6 +1,6 @@
-//! §8.7 Deblocking filter process, of a whole picture once all of its macroblocks are there.
+//! §8.7 Deblocking filter process.
 
-use super::frame::{Frame, Motion, NOBODY};
+use super::frame::{Desk, Motion, NOBODY};
 use super::macroblock::Macroblock;
 use super::tables::{ALPHA, BETA, CLIP};
 use crate::Plane;
@@ -11,6 +11,17 @@ pub struct Filter {
     pub kind: u32,
     pub offsets: [i32; 2],
 }
+
+/// Table 8-17 by the strength, with one more in front for none.
+const CLIPS: [[u8; 4]; 52] = {
+    let mut all = [[0; 4]; 52];
+    let mut a = 0;
+    while a < 52 {
+        all[a] = [0, CLIP[a][0], CLIP[a][1], CLIP[a][2]];
+        a += 1;
+    }
+    all
+};
 
 /// The strengths of the four parts of an edge.
 type Strengths = [u8; 4];
@@ -29,10 +40,8 @@ fn limits(quantizer: i32, filter: Filter, strengths: Strengths) -> Limits {
         .offsets
         .map(|of| (quantizer + of).clamp(0, 51) as usize);
     let (alpha, beta) = (i16::from(ALPHA[a]), i16::from(BETA[b]));
-    let clips = strengths.map(|of| match of {
-        1..=3 => i16::from(CLIP[a][usize::from(of) - 1]),
-        _ => 0,
-    });
+    // The strongest edges have no such limit, and 0 is none.
+    let clips = strengths.map(|of| i16::from(CLIPS[a][usize::from(of % 4)]));
     Limits { alpha, beta, clips }
 }
 
@@ -42,86 +51,72 @@ type Lane = [i16; 16];
 /// Those of luma on both sides of an edge, from the farthest before it to the farthest behind.
 type Lanes = [Lane; 8];
 
-fn lane(of: impl Fn(usize) -> i16) -> Lane {
-    std::array::from_fn(of)
+/// All bits of one that is so, and none of another: what is chosen by it needs no branch, so that eight places are worked on at once.
+#[inline(always)]
+fn mask(is: bool) -> i16 {
+    -i16::from(is)
 }
 
 /// Which places are filtered at all: those with a strength whose samples differ by less than the limits.
 #[inline(always)]
-fn passes([p1, p0, q0, q1]: [&Lane; 4], limits: Limits, strengths: Strengths) -> [bool; 16] {
-    let strong = lane(|i| strengths[i / 4].into());
-    // Without a branch, so that all are looked at at once.
-    std::array::from_fn(|i| {
-        ((p0[i] - q0[i]).abs() < limits.alpha)
-            & ((p1[i] - p0[i]).abs() < limits.beta)
-            & ((q1[i] - q0[i]).abs() < limits.beta)
-            & (strong[i] != 0)
-    })
+fn passes(all: &Lanes, limits: Limits, strengths: Strengths) -> Lane {
+    let [_, _, p1, p0, q0, q1, _, _] = all;
+    let has: Lane = std::array::from_fn(|i| mask(strengths[i / 4] != 0));
+    let mut passes = [0; 16];
+    for i in 0..16 {
+        let is_near = mask((p0[i] - q0[i]).abs() < limits.alpha)
+            & mask((p1[i] - p0[i]).abs() < limits.beta)
+            & mask((q1[i] - q0[i]).abs() < limits.beta);
+        passes[i] = is_near & has[i];
+    }
+    passes
 }
 
 /// §8.7.2.3 Filtering process for edges with bS less than 4, of luma.
-#[inline]
-fn soft(all: &mut Lanes, passes: [bool; 16], limits: Limits) {
+#[inline(always)]
+fn soft(all: &mut Lanes, passes: &Lane, limits: Limits) {
+    let clips: Lane = std::array::from_fn(|i| limits.clips[i / 4]);
     let [_, p2, p1, p0, q0, q1, q2, _] = *all;
-    let clip = lane(|i| limits.clips[i / 4]);
-    let near = |a: &Lane, b: &Lane| lane(|i| i16::from((a[i] - b[i]).abs() < limits.beta));
-    let (ap, aq) = (near(&p2, &p0), near(&q2, &q0));
-    let delta = lane(|i| {
-        let most = clip[i] + ap[i] + aq[i];
-        let delta = (((q0[i] - p0[i]) << 2) + (p1[i] - q1[i]) + 4) >> 3;
-        delta.max(-most).min(most)
-    });
-    let half = lane(|i| (p0[i] + q0[i] + 1) >> 1);
-    let outer = |one: &Lane, two: &Lane, near: &Lane| {
-        lane(|i| {
-            let more = (two[i] + half[i] - 2 * one[i]) >> 1;
-            let more = more.max(-clip[i]).min(clip[i]);
-            one[i] + if passes[i] && near[i] != 0 { more } else { 0 }
-        })
-    };
-    all[2] = outer(&p1, &p2, &ap);
-    all[5] = outer(&q1, &q2, &aq);
-    all[3] = lane(|i| {
-        if passes[i] {
-            (p0[i] + delta[i]).clamp(0, 255)
-        } else {
-            p0[i]
-        }
-    });
-    all[4] = lane(|i| {
-        if passes[i] {
-            (q0[i] - delta[i]).clamp(0, 255)
-        } else {
-            q0[i]
-        }
-    });
+    let within = |of: i16, most: i16| of.max(-most).min(most);
+    let mut to = [[0i16; 16]; 4];
+    for i in 0..16 {
+        let (p2, p1, p0, q0, q1, q2) = (p2[i], p1[i], p0[i], q0[i], q1[i], q2[i]);
+        let clip = clips[i];
+        let ap = mask((p2 - p0).abs() < limits.beta);
+        let aq = mask((q2 - q0).abs() < limits.beta);
+        let delta = (((q0 - p0) << 2) + (p1 - q1) + 4) >> 3;
+        let delta = within(delta, clip - ap - aq) & passes[i];
+        let half = (p0 + q0 + 1) >> 1;
+        to[0][i] = p1 + (within((p2 + half - 2 * p1) >> 1, clip) & ap & passes[i]);
+        to[1][i] = (p0 + delta).clamp(0, 255);
+        to[2][i] = (q0 - delta).clamp(0, 255);
+        to[3][i] = q1 + (within((q2 + half - 2 * q1) >> 1, clip) & aq & passes[i]);
+    }
+    [all[2], all[3], all[4], all[5]] = to;
 }
 
 /// §8.7.2.4 Filtering process for edges for bS equal to 4, of luma.
-#[inline]
-fn strong(all: &mut Lanes, passes: [bool; 16], limits: Limits) {
+#[inline(always)]
+fn strong(all: &mut Lanes, passes: &Lane, limits: Limits) {
     let [p3, p2, p1, p0, q0, q1, q2, q3] = *all;
-    let is_flat: [bool; 16] =
-        std::array::from_fn(|i| (p0[i] - q0[i]).abs() < (limits.alpha >> 2) + 2);
+    let mut flat = [0; 16];
+    for i in 0..16 {
+        flat[i] = mask((p0[i] - q0[i]).abs() < (limits.alpha >> 2) + 2) & passes[i];
+    }
     // The three samples of a side, by those of the other: a side is made smooth far where it is flat itself.
     let side = |p3: &Lane, p2: &Lane, p1: &Lane, p0: &Lane, q0: &Lane, q1: &Lane| {
-        let far: [bool; 16] =
-            std::array::from_fn(|i| is_flat[i] && (p2[i] - p0[i]).abs() < limits.beta);
-        [
-            lane(|i| match (passes[i], far[i]) {
-                (true, true) => (p2[i] + 2 * p1[i] + 2 * p0[i] + 2 * q0[i] + q1[i] + 4) >> 3,
-                (true, false) => (2 * p1[i] + p0[i] + q1[i] + 2) >> 2,
-                _ => p0[i],
-            }),
-            lane(|i| match passes[i] && far[i] {
-                true => (p2[i] + p1[i] + p0[i] + q0[i] + 2) >> 2,
-                false => p1[i],
-            }),
-            lane(|i| match passes[i] && far[i] {
-                true => (2 * p3[i] + 3 * p2[i] + p1[i] + p0[i] + q0[i] + 4) >> 3,
-                false => p2[i],
-            }),
-        ]
+        let mut to = [[0i16; 16]; 3];
+        for i in 0..16 {
+            let far = flat[i] & mask((p2[i] - p0[i]).abs() < limits.beta);
+            let (p3, p2, p1, p0, q0, q1) = (p3[i], p2[i], p1[i], p0[i], q0[i], q1[i]);
+            let choose = |is: i16, one: i16, other: i16| one & is | other & !is;
+            let middle = p1 + p0 + q0;
+            let near = choose(passes[i], (2 * p1 + p0 + q1 + 2) >> 2, p0);
+            to[0][i] = choose(far, (p2 + 2 * middle + q1 + 4) >> 3, near);
+            to[1][i] = choose(far, (p2 + middle + 2) >> 2, p1);
+            to[2][i] = choose(far, (2 * p3 + 3 * p2 + middle + 4) >> 3, p2);
+        }
+        to
     };
     [all[3], all[2], all[1]] = side(&p3, &p2, &p1, &p0, &q0, &q1);
     [all[4], all[5], all[6]] = side(&q3, &q2, &q1, &q0, &p0, &p1);
@@ -133,6 +128,35 @@ fn rows<const N: usize>(plane: &Plane, at: usize) -> [&[u8; N]; 8] {
         let row = plane.samples[at + i * plane.stride..].first_chunk();
         row.expect("samples of the plane")
     })
+}
+
+/// Eight rows of eight samples, each as one number from the lowest byte on, by their columns.
+#[inline(always)]
+fn turned(mut rows: [u64; 8]) -> [u64; 8] {
+    #[inline(always)]
+    fn swaps<const BITS: u32>(rows: &mut [u64; 8], mask: u64, pairs: [[usize; 2]; 4]) {
+        for [one, other] in pairs {
+            let both = (rows[one] >> BITS ^ rows[other]) & mask;
+            rows[other] ^= both;
+            rows[one] ^= both << BITS;
+        }
+    }
+    swaps::<32>(
+        &mut rows,
+        0x0000_0000_FFFF_FFFF,
+        [[0, 4], [1, 5], [2, 6], [3, 7]],
+    );
+    swaps::<16>(
+        &mut rows,
+        0x0000_FFFF_0000_FFFF,
+        [[0, 2], [1, 3], [4, 6], [5, 7]],
+    );
+    swaps::<8>(
+        &mut rows,
+        0x00FF_00FF_00FF_00FF,
+        [[0, 1], [2, 3], [4, 5], [6, 7]],
+    );
+    rows
 }
 
 /// Makes 16 places of an edge of luma smooth: the edge above or at the left of the sample at `at`.
@@ -147,20 +171,20 @@ fn luma(plane: &mut Plane, at: usize, is_down: bool, strengths: Strengths, limit
     } else {
         for half in 0..2 {
             let rows = rows::<8>(plane, from + 8 * half * stride);
-            for (x, lane) in all.iter_mut().enumerate() {
-                for (y, row) in rows.iter().enumerate() {
-                    lane[8 * half + y] = i16::from(row[x]);
-                }
+            let columns = turned(rows.map(|row| u64::from_le_bytes(*row)));
+            for (lane, column) in all.iter_mut().zip(columns) {
+                let to: &mut [i16; 8] = &mut lane.as_chunks_mut().0[half];
+                *to = column.to_le_bytes().map(i16::from);
             }
         }
     }
-    let passes = passes([&all[2], &all[3], &all[4], &all[5]], limits, strengths);
-    if passes == [false; 16] {
+    let passes = passes(&all, limits, strengths);
+    if passes == [0; 16] {
         return;
     }
     match strengths {
-        [4, ..] => strong(&mut all, passes, limits),
-        _ => soft(&mut all, passes, limits),
+        [4, ..] => strong(&mut all, &passes, limits),
+        _ => soft(&mut all, &passes, limits),
     }
     if is_down {
         for (i, lane) in all.iter().enumerate().skip(1).take(6) {
@@ -168,9 +192,15 @@ fn luma(plane: &mut Plane, at: usize, is_down: bool, strengths: Strengths, limit
             *row.expect("samples of the plane") = lane.map(|of| of as u8);
         }
     } else {
-        for y in 0..16 {
-            let row = plane.samples[from + y * stride..].first_chunk_mut::<8>();
-            *row.expect("samples of the plane") = std::array::from_fn(|x| all[x][y] as u8);
+        for half in 0..2 {
+            let columns = all.each_ref().map(|lane| {
+                let of: &[i16; 8] = &lane.as_chunks().0[half];
+                u64::from_le_bytes(of.map(|of| of as u8))
+            });
+            for (y, row) in turned(columns).into_iter().enumerate() {
+                let to = plane.samples[from + (8 * half + y) * stride..].first_chunk_mut();
+                *to.expect("samples of the plane") = row.to_le_bytes();
+            }
         }
     }
 }
@@ -201,29 +231,35 @@ fn chroma(
             }
         }
         let [p1, p0, q0, q1] = &all;
-        let strength: [i16; 8] = std::array::from_fn(|i| strengths[i / 2].into());
+        let has: [i16; 8] = std::array::from_fn(|i| mask(strengths[i / 2] != 0));
+        let is_strong: [i16; 8] = std::array::from_fn(|i| mask(strengths[i / 2] == 4));
         let clip: [i16; 8] = std::array::from_fn(|i| limits.clips[i / 2] + 1);
-        let both: [[i16; 2]; 8] = std::array::from_fn(|i| {
+        let mut both = [[0i16; 8]; 2];
+        for i in 0..8 {
             let [p1, p0, q0, q1] = [p1[i], p0[i], q0[i], q1[i]];
-            let passes = ((p0 - q0).abs() < limits.alpha)
-                & ((p1 - p0).abs() < limits.beta)
-                & ((q1 - q0).abs() < limits.beta)
-                & (strength[i] != 0);
+            let passes = mask((p0 - q0).abs() < limits.alpha)
+                & mask((p1 - p0).abs() < limits.beta)
+                & mask((q1 - q0).abs() < limits.beta)
+                & has[i];
             let delta = (((q0 - p0) << 2) + (p1 - q1) + 4) >> 3;
             let delta = delta.max(-clip[i]).min(clip[i]);
-            let soft = [(p0 + delta).clamp(0, 255), (q0 - delta).clamp(0, 255)];
-            let strong = [(2 * p1 + p0 + q1 + 2) >> 2, (2 * q1 + q0 + p1 + 2) >> 2];
-            match (passes, strength[i] == 4) {
-                (false, _) => [p0, q0],
-                (true, false) => soft,
-                (true, true) => strong,
+            let choose = |own: i16, soft: i16, strong: i16| {
+                let to = strong & is_strong[i] | soft & !is_strong[i];
+                to & passes | own & !passes
+            };
+            both[0][i] = choose(p0, (p0 + delta).clamp(0, 255), (2 * p1 + p0 + q1 + 2) >> 2);
+            both[1][i] = choose(q0, (q0 - delta).clamp(0, 255), (2 * q1 + q0 + p1 + 2) >> 2);
+        }
+        if is_down {
+            for (i, of) in both.iter().enumerate() {
+                let row = plane.samples[from + (i + 1) * stride..].first_chunk_mut::<8>();
+                *row.expect("samples of the plane") = of.map(|of| of as u8);
             }
-        });
-        for (y, of) in both.into_iter().enumerate() {
-            let place = from + if is_down { y } else { y * stride };
-            let step = if is_down { stride } else { 1 };
-            plane.samples[place + step] = of[0] as u8;
-            plane.samples[place + 2 * step] = of[1] as u8;
+        } else {
+            for y in 0..8 {
+                let row = plane.samples[from + 1 + y * stride..].first_chunk_mut::<2>();
+                *row.expect("samples of the plane") = [both[0][y] as u8, both[1][y] as u8];
+            }
         }
     }
 }
@@ -259,16 +295,22 @@ fn differs(motion: &Motion, width: usize, one: [usize; 2], other: [usize; 2]) ->
     }
 }
 
-/// Filters all of a picture, each slice as its own header says, by its number.
-pub fn all(frame: &mut Frame, macroblocks: &[Macroblock], filters: &[Filter]) {
-    let width = frame.width / 16;
-    for at in 0..macroblocks.len() {
-        one(frame, macroblocks, filters, [at % width, at / width]);
+/// Filters a row of macroblocks behind all that are above it, each slice as its own header says, by its number. What is below it changes three rows of it
+/// yet.
+pub fn row(desk: &mut Desk, filters: &[Filter], y: usize) {
+    let width = desk.planes[0].stride / 16;
+    for x in 0..width {
+        one(desk, filters, [x, y], width);
     }
 }
 
-fn one(frame: &mut Frame, all: &[Macroblock], filters: &[Filter], [x, y]: [usize; 2]) {
-    let width = frame.width / 16;
+fn one(desk: &mut Desk, filters: &[Filter], [x, y]: [usize; 2], width: usize) {
+    let Desk {
+        planes,
+        motion,
+        all,
+        ..
+    } = desk;
     let own = &all[y * width + x];
     let Some(filter) = filters.get(usize::from(own.slice)).copied() else {
         return;
@@ -282,7 +324,7 @@ fn one(frame: &mut Frame, all: &[Macroblock], filters: &[Filter], [x, y]: [usize
         (is_there && (filter.kind != 2 || of.slice == own.slice)).then_some(of)
     };
     // No edge in it has a strength by its motion.
-    let is_whole = !own.is_intra() && !has_parts(&frame.motion, 4 * width, [x, y]);
+    let is_whole = own.is_plain;
     for is_down in [false, true] {
         let near = match is_down {
             false => beside(x > 0, 1),
@@ -302,7 +344,7 @@ fn one(frame: &mut Frame, all: &[Macroblock], filters: &[Filter], [x, y]: [usize
             if edge > 0 && is_whole && own.coded == 0 {
                 break;
             }
-            let motion = (edge == 0 || !is_whole).then_some(&frame.motion);
+            let motion = (edge == 0 || !is_whole).then_some(&*motion);
             let strengths = strengths(motion, 4 * width, [x, y], [own, other], edge, is_down);
             if strengths == [0; 4] {
                 continue;
@@ -315,16 +357,17 @@ fn one(frame: &mut Frame, all: &[Macroblock], filters: &[Filter], [x, y]: [usize
                 let corner = y * side * plane.stride + x * side;
                 corner + if is_down { far * plane.stride } else { far }
             };
-            let limits = [0, 1, 2].map(|plane| limits(mean(plane), filter, strengths));
-            if limits[0].alpha != 0 && limits[0].beta != 0 {
-                let at = place(&frame.planes[0], 16, 4 * edge);
-                luma(&mut frame.planes[0], at, is_down, strengths, limits[0]);
+            let limits = |plane: usize| limits(mean(plane), filter, strengths);
+            let own = limits(0);
+            if own.alpha != 0 && own.beta != 0 {
+                let at = place(&planes[0], 16, 4 * edge);
+                luma(&mut planes[0], at, is_down, strengths, own);
             }
             // The edges of chroma are those of its own blocks of 4x4, whatever size luma has.
             if edge % 2 == 0 {
-                let [_, cb, cr] = &mut frame.planes;
+                let [_, cb, cr] = planes;
                 let at = place(cb, 8, 2 * edge);
-                chroma([cb, cr], at, is_down, strengths, [limits[1], limits[2]]);
+                chroma([cb, cr], at, is_down, strengths, [1, 2].map(limits));
             }
         }
     }
@@ -342,37 +385,34 @@ fn strengths(
     if own.is_intra() || other.is_intra() {
         return [if edge == 0 { 4 } else { 3 }; 4];
     }
-    std::array::from_fn(|i| {
-        // The block of 4x4 at this side of the edge, and that at the other.
-        let (q, p) = match (is_down, edge) {
-            (false, 0) => (4 * i, 4 * i + 3),
-            (false, edge) => (4 * i + edge, 4 * i + edge - 1),
-            (true, 0) => (i, 12 + i),
-            (true, edge) => (4 * edge + i, 4 * edge + i - 4),
-        };
-        if own.coded >> q & 1 != 0 || other.coded >> p & 1 != 0 {
-            return 2;
-        }
+    // The blocks of 4x4 at this side of the edge, and those at the other.
+    let places: [(usize, usize); 4] = std::array::from_fn(|i| match (is_down, edge) {
+        (false, 0) => (4 * i, 4 * i + 3),
+        (false, edge) => (4 * i + edge, 4 * i + edge - 1),
+        (true, 0) => (i, 12 + i),
+        (true, edge) => (4 * edge + i, 4 * edge + i - 4),
+    });
+    let by_motion = |i: usize| {
+        let Some(motion) = motion else { return 0 };
+        let q = places[i].0;
         let one = [4 * x + q % 4, 4 * y + q / 4];
         let back = match is_down {
             false => [one[0] - 1, one[1]],
             true => [one[0], one[1] - 1],
         };
-        u8::from(motion.is_some_and(|motion| differs(motion, width, one, back)))
-    })
-}
-
-/// Whether the vectors or the pictures of a macroblock are not the same all over.
-fn has_parts(motion: &Motion, width: usize, [x, y]: [usize; 2]) -> bool {
-    (0..2).any(|list| {
-        let eights = [0, 1].map(|row| {
-            let from = (2 * y + row) * (width / 2) + 2 * x;
-            [motion.pictures[list][from], motion.pictures[list][from + 1]]
-        });
-        let first = eights[0][0];
-        let fours = |row: usize| &motion.vectors[list][(4 * y + row) * width + 4 * x..][..4];
-        let vector = fours(0)[0];
-        eights != [[first; 2]; 2]
-            || first != NOBODY && (0..4).any(|row| fours(row).iter().any(|of| *of != vector))
+        u8::from(differs(motion, width, one, back))
+    };
+    // Where both have one motion all over, the first says it for all.
+    let is_one = motion.is_none() || own.is_plain && other.is_plain;
+    let all = if is_one { by_motion(0) } else { 0 };
+    std::array::from_fn(|i| {
+        let (q, p) = places[i];
+        if (own.coded >> q | other.coded >> p) & 1 != 0 {
+            2
+        } else if is_one {
+            all
+        } else {
+            by_motion(i)
+        }
     })
 }

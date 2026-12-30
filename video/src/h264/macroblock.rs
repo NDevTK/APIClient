@@ -4,7 +4,8 @@ use super::bits::Bits;
 use super::cabac::Arithmetic;
 use super::cabac_block::{AC, CHROMA_AC, CHROMA_DC, CODED, DC, EIGHT, FOUR};
 use super::cavlc::{self, Near};
-use super::frame::{Frame, NOBODY};
+use super::deblock::{self, Filter};
+use super::frame::{BAND, Desk, Frame, NOBODY};
 use super::inter::{self, Block, Weight};
 use super::intra::{self, Beside, Place};
 use super::sets::{Sequence, Set};
@@ -53,6 +54,8 @@ pub struct Macroblock {
     /// The `coded_block_flag` of the DC of luma and both of chroma.
     dcs: [bool; 3],
     chroma_mode: u8,
+    /// All of it is predicted by one motion.
+    pub is_plain: bool,
     /// Which of its blocks of 8x8 have the motion that B_Direct has.
     direct: u8,
     /// Which blocks of 4x4 have a coefficient, or lie in one of 8x8 that has.
@@ -75,6 +78,7 @@ impl Macroblock {
         chroma: 0,
         dcs: [false; 3],
         chroma_mode: 0,
+        is_plain: false,
         direct: 0,
         coded: 0,
         counts: [0; 24],
@@ -149,11 +153,14 @@ pub struct Slice<'a> {
     pub set: &'a Set,
     pub header: &'a Header,
     pub lists: &'a [Vec<Reference>; 2],
+    /// Its own among the slices of the picture, and what each of these says of the filter behind all.
     pub number: u16,
-    pub frame: &'a mut Frame,
-    pub all: &'a mut [Macroblock],
-    /// Of each block of 4x4 for each list the difference of its vector, as far as the contexts tell it.
-    pub differences: &'a mut [Vec<[u8; 2]>; 2],
+    pub filters: &'a [Filter],
+    /// §8.2.1 PicOrderCnt of the picture.
+    pub order: i32,
+    /// Where the picture is made, and what others see of that.
+    pub desk: &'a mut Desk,
+    pub frame: &'a Frame,
 }
 
 struct Worker<'a, 'b> {
@@ -172,6 +179,8 @@ struct Worker<'a, 'b> {
     between: Between,
     /// §8.4.2.3 "implicit", the weight of the second for each pair of references.
     implicit: Vec<[i32; 32]>,
+    /// A picture that it takes something from is broken there.
+    is_lost: bool,
 }
 
 type Vector = [i16; 2];
@@ -210,6 +219,7 @@ impl<'a> Slice<'a> {
             }),
             between,
             implicit,
+            is_lost: false,
             reader,
             of: self,
         };
@@ -218,7 +228,7 @@ impl<'a> Slice<'a> {
 
     /// §8.4.1.2.3 DistScaleFactor, and §8.4.2.3.1 for the implicit weights.
     fn between(&self) -> (Between, Vec<[i32; 32]>) {
-        let order = self.frame.order;
+        let order = self.order;
         let factor = |one: &Reference, other: &Reference| {
             let (a, b) = (one.frame.order, other.frame.order);
             let tb = order.saturating_sub(a).clamp(-128, 127);
@@ -254,8 +264,23 @@ impl<'a> Slice<'a> {
 }
 
 impl<'b> Worker<'_, 'b> {
+    /// The row of macroblocks that was read last is whole. The one above it is no more predicted from then, so that the filter goes over it, and what that leaves behind it
+    /// is given to others.
+    fn row_ends(&mut self) {
+        const ROWS: usize = BAND / 16;
+        let Some(above) = self.y.checked_sub(1) else {
+            return;
+        };
+        deblock::row(self.of.desk, self.of.filters, above);
+        if above % ROWS == 0 && above > 0 {
+            let motion = self.of.header.is_reference.then_some(&self.of.desk.motion);
+            let at = above / ROWS - 1;
+            self.of.frame.gives(at, &self.of.desk.planes, motion);
+        }
+    }
+
     fn all(&mut self) -> Result<usize, Wrong> {
-        let count = self.of.all.len();
+        let count = self.of.desk.all.len();
         let first = self.at;
         let is_intra = self.of.header.kind == Kind::I;
         let mut skips: Option<u32> = None;
@@ -281,7 +306,13 @@ impl<'b> Worker<'_, 'b> {
             } else {
                 self.reads()?;
             }
+            if self.is_lost {
+                return Err(Wrong::Broken);
+            }
             self.at += 1;
+            if self.at.is_multiple_of(self.width) {
+                self.row_ends();
+            }
             let ends = match &mut self.reader {
                 Reader::Lengths(bits) => match skips {
                     // What was skipped last may be the end of the slice.
@@ -309,7 +340,7 @@ impl<'b> Worker<'_, 'b> {
         let (at, width) = (self.at, self.width);
         (self.x, self.y) = (at % width, at / width);
         let own = |place: Option<usize>, is_in: bool| {
-            place.filter(|place| is_in && self.of.all[*place].slice == self.of.number)
+            place.filter(|place| is_in && self.of.desk.all[*place].slice == self.of.number)
         };
         self.near = Near4 {
             left: own(at.checked_sub(1), self.x > 0),
@@ -318,7 +349,7 @@ impl<'b> Worker<'_, 'b> {
             corner: own(at.checked_sub(width + 1), self.x > 0),
         };
         let quantizers = self.quantizers();
-        self.of.all[at] = Macroblock {
+        self.of.desk.all[at] = Macroblock {
             slice: self.of.number,
             quantizers,
             ..Macroblock::NEW
@@ -334,11 +365,11 @@ impl<'b> Worker<'_, 'b> {
     }
 
     fn own(&mut self) -> &mut Macroblock {
-        &mut self.of.all[self.at]
+        &mut self.of.desk.all[self.at]
     }
 
     fn beside(&self, place: Option<usize>) -> Option<&Macroblock> {
-        place.map(|place| &self.of.all[place])
+        place.map(|place| &self.of.desk.all[place])
     }
 
     /// How many of the left and the upper neighbour are so.
@@ -382,7 +413,7 @@ impl<'b> Worker<'_, 'b> {
             Err(_) => NOBODY,
         };
         let motion = (self.eights([x, y]), 2 * self.width);
-        let of = &mut self.of.frame.motion;
+        let of = &mut self.of.desk.motion;
         for row in 0..h {
             let from = motion.0 + row * motion.1;
             of.indices[list][from..from + w].fill(index);
@@ -392,7 +423,7 @@ impl<'b> Worker<'_, 'b> {
 
     fn sets_vector(&mut self, list: usize, at: [usize; 2], [w, h]: [usize; 2], vector: Vector) {
         let (from, stride) = (self.fours(at), 4 * self.width);
-        let all = &mut self.of.frame.motion.vectors[list];
+        let all = &mut self.of.desk.motion.vectors[list];
         for row in 0..h {
             all[from + row * stride..][..w].fill(vector);
         }
@@ -400,7 +431,7 @@ impl<'b> Worker<'_, 'b> {
 
     fn sets_difference(&mut self, list: usize, at: [usize; 2], [w, h]: [usize; 2], of: [u8; 2]) {
         let (from, stride) = (self.fours(at), 4 * self.width);
-        let all = &mut self.of.differences[list];
+        let all = &mut self.of.desk.differences[list];
         for row in 0..h {
             all[from + row * stride..][..w].fill(of);
         }
@@ -440,7 +471,7 @@ impl<'b> Worker<'_, 'b> {
         let column = (4 * self.x) as i32 + x;
         let row = (4 * self.y) as i32 + y;
         let (column, row) = (column as usize, row as usize);
-        let of = &self.of.frame.motion;
+        let of = &self.of.desk.motion;
         let index = of.indices[list][row / 2 * 2 * self.width + column / 2];
         if index < 0 {
             return (UNUSED, [0; 2]);
@@ -509,6 +540,10 @@ impl<'b> Worker<'_, 'b> {
         if self.of.lists.iter().any(Vec::is_empty) {
             return Err(Wrong::Broken);
         }
+        // Its motion is that of the first picture of the second list.
+        if !self.of.lists[1][0].frame.has(16 * self.y) {
+            return Err(Wrong::Broken);
+        }
         match self.of.header.is_direct_spatial {
             true => self.directs_in_space(which),
             false => self.directs_in_time(which),
@@ -518,8 +553,13 @@ impl<'b> Worker<'_, 'b> {
 
     /// §8.4.1.2.1: the motion of the block at the same place of the first picture of the second list, by the index there and the picture's number.
     fn colocated(&self, at: [usize; 2]) -> (i8, u32, Vector) {
-        let of = &self.of.lists[1][0].frame.motion;
-        let (four, eight) = (self.fours(at), self.eights(at.map(|of| of / 2)));
+        let Some((of, row)) = self.of.lists[1][0].frame.motion(self.y) else {
+            // It is no picture that others are made from.
+            return (UNUSED, NOBODY, [0; 2]);
+        };
+        let [x, y] = at;
+        let four = (4 * row + y) * 4 * self.width + 4 * self.x + x;
+        let eight = (2 * row + y / 2) * 2 * self.width + 2 * self.x + x / 2;
         for list in 0..2 {
             let index = of.indices[list][eight];
             if index >= 0 {
@@ -607,11 +647,33 @@ impl<'b> Worker<'_, 'b> {
 
     /// §8.4.2: predicts the samples of the macroblock by its motion.
     fn moves(&mut self) {
-        let motion = &self.of.frame.motion;
-        let eight = |list: usize, i: usize| motion.indices[list][self.eights([i % 2, i / 2])];
+        let motion = &self.of.desk.motion;
+        let indices: [[i8; 4]; 2] = std::array::from_fn(|list| {
+            let row = |y: usize| {
+                let row = motion.indices[list][self.eights([0, y])..].first_chunk::<2>();
+                *row.expect("two blocks of 8x8")
+            };
+            let ([a, b], [c, d]) = (row(0), row(1));
+            [a, b, c, d]
+        });
         let four = |list: usize, i: usize| motion.vectors[list][self.fours([i % 4, i / 4])];
-        let indices: [[i8; 4]; 2] =
-            std::array::from_fn(|list| std::array::from_fn(|i| eight(list, i)));
+        let is_plain = (0..2).all(|list| {
+            let first = four(list, 0);
+            let is_one = |y: usize| {
+                let row = &motion.vectors[list][self.fours([0, y])..][..4];
+                row.iter().fold(true, |is, of| is & (*of == first))
+            };
+            let index = indices[list][0];
+            indices[list] == [index; 4] && (index == UNUSED || (0..4).all(is_one))
+        });
+        if is_plain {
+            self.own().is_plain = true;
+            let of = [0, 1].map(|list| {
+                let vector = self.of.desk.motion.vectors[list][self.fours([0, 0])];
+                (indices[list][0], vector)
+            });
+            return self.compensates([0, 0], 4, of);
+        }
         let vectors: [[Vector; 16]; 2] = std::array::from_fn(|list| {
             std::array::from_fn(|i| match indices[list][i % 4 / 2 + i / 8 * 2] {
                 UNUSED => [0; 2],
@@ -622,11 +684,6 @@ impl<'b> Worker<'_, 'b> {
             let mut all = vectors.iter();
             all.all(|of| places.iter().all(|i| of[*i] == of[places[0]]))
         };
-        let all: [usize; 16] = std::array::from_fn(|i| i);
-        if indices.iter().all(|of| *of == [of[0]; 4]) && is_one(&all) {
-            let of = [0, 1].map(|list| (indices[list][0], vectors[list][0]));
-            return self.compensates([0, 0], 4, of);
-        }
         for (i, [x, y]) in [[0, 0], [2, 0], [0, 2], [2, 2]].into_iter().enumerate() {
             let own = [0, 1, 4, 5].map(|of| of + x + 4 * y);
             let of = |at: usize| [0, 1].map(|list| (indices[list][i], vectors[list][at]));
@@ -651,22 +708,23 @@ impl<'b> Worker<'_, 'b> {
             let Ok(index) = usize::try_from(index) else {
                 continue;
             };
-            let from = &lists[list][index].frame;
+            let from = &*lists[list][index].frame;
+            // `inter` looks at three rows behind the block, each of which is two of luma where it is one of chroma.
+            let end = 4 * (4 * self.y + y + size) as i32 + i32::from(vector[1] >> 2) + 8;
+            if !from.has(end.clamp(0, from.height as i32 - 1) as usize) {
+                self.is_lost = true;
+                return;
+            }
             for plane in 0..3 {
                 let is_luma = plane == 0;
                 let side = if is_luma { 4 } else { 2 };
                 let at = [4 * self.x + x, 4 * self.y + y].map(|of| of * side);
                 let size = [size * side; 2];
-                let samples = &from.planes[plane];
-                let samples = inter::Plane {
-                    samples: &samples.samples,
-                    width: samples.stride,
-                    height: samples.samples.len() / samples.stride,
-                };
+                let samples = inter::Plane { of: from, plane };
                 // Quarters of a sample of luma are eighths of one of chroma.
                 let whole = at.map(|of| of as i32 * if is_luma { 4 } else { 8 });
                 let place = [0, 1].map(|i| whole[i] + i32::from(vector[i]));
-                let to = &mut self.of.frame.planes[plane];
+                let to = &mut self.of.desk.planes[plane];
                 let stride = to.stride;
                 let to = &mut to.samples[at[1] * stride + at[0]..];
                 let does = if is_luma { inter::luma } else { inter::chroma };
@@ -678,8 +736,8 @@ impl<'b> Worker<'_, 'b> {
                     }
                     continue;
                 }
-                let second = second.as_flattened_mut();
-                does(samples, place, size, second, 16);
+                does(samples, place, size, second.as_flattened_mut(), 16);
+                let second = &second;
                 match &weights {
                     None => inter::both(to, stride, second, size),
                     Some((weights, shifts)) => {
@@ -850,7 +908,7 @@ impl<'b> Worker<'_, 'b> {
 
     fn puts(&mut self, plane: usize, side: usize, of: &[u8]) {
         let (x, y) = (self.x * side, self.y * side);
-        let to = &mut self.of.frame.planes[plane];
+        let to = &mut self.of.desk.planes[plane];
         let rows = to.samples[y * to.stride..].chunks_mut(to.stride);
         for (to, of) in rows.zip(of.chunks_exact(side)) {
             to[x..x + side].copy_from_slice(of);
@@ -878,11 +936,11 @@ impl<'b> Worker<'_, 'b> {
             };
             let left = match x {
                 0 => mode(self.near.left, 4 * y + 3),
-                _ => Some(self.of.all[self.at].modes[4 * y + x - 1]),
+                _ => Some(self.of.desk.all[self.at].modes[4 * y + x - 1]),
             };
             let above = match y {
                 0 => mode(self.near.above, 12 + x),
-                _ => Some(self.of.all[self.at].modes[4 * y + x - 4]),
+                _ => Some(self.of.desk.all[self.at].modes[4 * y + x - 4]),
             };
             let usual = left.zip(above).map_or(MEAN, |(a, b)| a.min(b));
             let said = match &mut self.reader {
@@ -913,7 +971,7 @@ impl<'b> Worker<'_, 'b> {
         }
         self.reads_chroma_mode()?;
         self.reads_pattern()?;
-        if self.of.all[self.at].luma | self.of.all[self.at].chroma != 0 {
+        if self.of.desk.all[self.at].luma | self.of.desk.all[self.at].chroma != 0 {
             self.reads_quantizer()?;
             self.reads_levels()?;
         } else {
@@ -955,7 +1013,7 @@ impl<'b> Worker<'_, 'b> {
 
     /// `coded_block_pattern`.
     fn reads_pattern(&mut self) -> Result<(), Wrong> {
-        let is_intra = self.of.all[self.at].is_intra();
+        let is_intra = self.of.desk.all[self.at].is_intra();
         let has_color = self.of.sequence.has_color;
         if let Reader::Lengths(bits) = &mut self.reader {
             let code = bits.unsigned() as usize;
@@ -1044,11 +1102,11 @@ impl<'b> Worker<'_, 'b> {
             _ => self.reads_parts(is_two, kind)?,
         }
         self.reads_pattern()?;
-        if self.of.all[self.at].luma != 0 && self.of.set.has_eight && is_large {
+        if self.of.desk.all[self.at].luma != 0 && self.of.set.has_eight && is_large {
             let has_eight = self.reads_size();
             self.own().has_eight = has_eight;
         }
-        let own = &self.of.all[self.at];
+        let own = &self.of.desk.all[self.at];
         if own.luma | own.chroma != 0 {
             self.reads_quantizer()?;
             self.reads_levels()?;
@@ -1128,8 +1186,8 @@ impl<'b> Worker<'_, 'b> {
                     let (Some(place), Some(at)) = (place, at) else {
                         return false;
                     };
-                    let is_said = self.of.all[place].direct >> eight & 1 == 0;
-                    is_said && self.of.frame.motion.indices[list][at] > 0
+                    let is_said = self.of.desk.all[place].direct >> eight & 1 == 0;
+                    is_said && self.of.desk.motion.indices[list][at] > 0
                 };
                 let left = if x == 0 {
                     self.near.left
@@ -1170,7 +1228,7 @@ impl<'b> Worker<'_, 'b> {
             Reader::Arithmetic(_) => {
                 let [x, y] = at;
                 let place = self.fours(at);
-                let of = &self.of.differences[list];
+                let of = &self.of.desk.differences[list];
                 let left = (x > 0 || self.near.left.is_some()).then(|| of[place - 1]);
                 let above =
                     (y > 0 || self.near.above.is_some()).then(|| of[place - 4 * self.width]);
@@ -1271,7 +1329,7 @@ impl<'b> Worker<'_, 'b> {
 
     /// §7.3.5.3 Residual data syntax.
     fn reads_levels(&mut self) -> Result<(), Wrong> {
-        let own = self.of.all[self.at];
+        let own = self.of.desk.all[self.at];
         let is_intra = own.is_intra();
         let set = self.of.set;
         let list = if is_intra { 0 } else { 3 };
@@ -1389,7 +1447,7 @@ impl<'b> Worker<'_, 'b> {
             count = of.block::<EIGHT, 64>(gives);
             // Its flag is said to be 1 whatever it has.
             for at in own {
-                self.of.all[self.at].counts[at] = 1;
+                self.of.desk.all[self.at].counts[at] = 1;
             }
         } else {
             for (i, at) in own.into_iter().enumerate() {
@@ -1418,7 +1476,7 @@ impl<'b> Worker<'_, 'b> {
         at: usize,
         gives: impl FnMut(usize, i32),
     ) -> Result<u8, Wrong> {
-        let own = &self.of.all[self.at];
+        let own = &self.of.desk.all[self.at];
         // Those at the left and above, as far as they are there: how many coefficients they have.
         let count = |place: Option<usize>, at: usize| self.beside(place).map(|of| of.counts[at]);
         let [left, above] = match CAT {
@@ -1507,7 +1565,7 @@ impl<'b> Worker<'_, 'b> {
 
     fn place(&mut self, plane: usize, [x, y]: [usize; 2]) -> Place<'_> {
         let side = if plane == 0 { 16 } else { 8 };
-        let to = &mut self.of.frame.planes[plane];
+        let to = &mut self.of.desk.planes[plane];
         Place {
             stride: to.stride,
             at: (self.y * side + y) * to.stride + self.x * side + x,
@@ -1517,7 +1575,7 @@ impl<'b> Worker<'_, 'b> {
 
     /// Intra_4x4 or Intra_8x8, a block after the other, each by what the one before it came to.
     fn makes_small(&mut self) -> Result<(), Wrong> {
-        let own = self.of.all[self.at];
+        let own = self.of.desk.all[self.at];
         let step = if own.has_eight { 4 } else { 1 };
         for i in (0..16).step_by(step) {
             let [x, y] = ORDER[i];
@@ -1554,7 +1612,7 @@ impl<'b> Worker<'_, 'b> {
             return Ok(());
         }
         let beside = self.samples([0, 0], 4);
-        let mode = self.of.all[self.at].chroma_mode;
+        let mode = self.of.desk.all[self.at].chroma_mode;
         for plane in 1..3 {
             if !intra::chroma(&mut self.place(plane, [0, 0]), mode, beside) {
                 return Err(Wrong::Broken);
@@ -1571,7 +1629,7 @@ impl<'b> Worker<'_, 'b> {
     }
 
     fn adds_luma(&mut self) {
-        if self.of.all[self.at].has_eight {
+        if self.of.desk.all[self.at].has_eight {
             (0..4).for_each(|i| self.adds_eight(i));
         } else {
             (0..16).for_each(|i| self.adds_four(i));
@@ -1588,7 +1646,7 @@ impl<'b> Worker<'_, 'b> {
         }
         let is_flat = self.levels.flat[0] >> at & 1 != 0;
         let from = (16 * self.y + at / 4 * 4, 16 * self.x + at % 4 * 4);
-        let to = &mut self.of.frame.planes[0];
+        let to = &mut self.of.desk.planes[0];
         let samples = &mut to.samples[from.0 * to.stride + from.1..];
         let block = &mut self.levels.four[at];
         if is_flat {
@@ -1604,7 +1662,7 @@ impl<'b> Worker<'_, 'b> {
         }
         let is_flat = self.levels.flat[0] >> eight & 1 != 0;
         let from = (16 * self.y + eight / 2 * 8, 16 * self.x + eight % 2 * 8);
-        let to = &mut self.of.frame.planes[0];
+        let to = &mut self.of.desk.planes[0];
         let samples = &mut to.samples[from.0 * to.stride + from.1..];
         let block = &mut self.levels.eight[eight];
         if is_flat {
@@ -1619,7 +1677,7 @@ impl<'b> Worker<'_, 'b> {
             let (has, flat) = (self.levels.has[plane], self.levels.flat[plane]);
             for i in (0..4).filter(|i| has >> i & 1 != 0) {
                 let from = (8 * self.y + i / 2 * 4, 8 * self.x + i % 2 * 4);
-                let to = &mut self.of.frame.planes[plane];
+                let to = &mut self.of.desk.planes[plane];
                 let samples = &mut to.samples[from.0 * to.stride + from.1..];
                 let block = &mut self.levels.chroma[4 * (plane - 1) + i];
                 if flat >> i & 1 != 0 {
