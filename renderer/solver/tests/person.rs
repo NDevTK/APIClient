@@ -77,7 +77,10 @@ fn an_input_has_its_moment_among_timers_and_answers() {
         panic!("a frame is due");
     };
     assert_eq!((frame.floor(), page.visit_at()), (33.0, 29.0));
-    page.came(0, answer());
+    let [ask] = &page.asks()[..] else {
+        panic!("it asks once");
+    };
+    page.came(ask.number, answer());
     page.clock(59.0);
     assert_eq!(runs(&mut page), Waits::Time(60.0));
     page.clock(500.0);
@@ -134,11 +137,13 @@ fn what_comes_from_outside_keeps_its_order() {
         runs(&mut page);
         page.clock(5.9);
         runs(&mut page);
-        assert_eq!(page.asks().len(), 1);
+        let [ask] = &page.asks()[..] else {
+            panic!("it asks once");
+        };
         for what in order {
             match what {
                 0 => page.reads(TextPiece::End(Sizes::default()), 10.0),
-                1 => page.came(1, answered(3.0)),
+                1 => page.came(ask.number, answered(3.0)),
                 // Of the same moment as the bytes, by a clock of whole milliseconds.
                 _ => page.does(
                     10.0,
@@ -195,7 +200,10 @@ fn an_answer_comes_behind_what_was_told_before() {
     let mut page = Explorer::new(&store, page, &visit);
     runs(&mut page);
     page.does(30.6, wide(500));
-    page.came(0, answer());
+    let [ask] = &page.asks()[..] else {
+        panic!("it asks once");
+    };
+    page.came(ask.number, answer());
     page.clock(500.0);
     runs(&mut page);
     page.clock(600.0);

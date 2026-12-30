@@ -11,6 +11,7 @@ use crate::matching::{self, Matching};
 use crate::need;
 use crate::object::{Class, Object, ObjectValue, Row, function, tag};
 use crate::operate;
+use crate::origin::{Cutting, Grouped};
 use crate::pattern;
 use crate::property::{Got, Key, Put};
 use crate::reads::piece;
@@ -817,9 +818,35 @@ impl Found {
             return unknown::without_example(store, s.mem, &[self.text], Sort::Text);
         }
         match self.bounds(s.mem, group) {
-            Some((from, to)) => piece(store, s.mem, self.text, from, to),
+            Some((from, to)) => self.cut(store, s.mem, group, (from, to)),
             None => Value::UNDEFINED,
         }
+    }
+
+    /// The units that a group has. Of an unknown's they say which group of which pattern it is, since another text has it at another place.
+    fn cut(&self, store: &Store, mem: &mut Mem, group: u32, (from, to): (u32, u32)) -> Value {
+        let (Ok(group), None) = (u16::try_from(group), unknown::known(mem, self.text)) else {
+            return piece(store, mem, self.text, from, to);
+        };
+        let whole = unknown::example(mem, self.text).expect("a text that has a match");
+        let cutting = Cutting::Group(Grouped {
+            pattern: self.pattern,
+            group,
+            at: self.began(store, mem),
+            from,
+            count: to - from,
+        });
+        let v = text::cut_as(store, mem, whole, cutting);
+        unknown::derived_text(mem, &[self.text], v)
+    }
+
+    /// The unit from which on this match is the first one, as far as the path has to know it: where a RegExp goes from match to match, that where it
+    /// begins.
+    fn began(&self, store: &Store, mem: &Mem) -> u32 {
+        let flags = program(store, self.pattern).flags;
+        let moves = flags.has(Flags::GLOBAL) || flags.has(Flags::STICKY);
+        let bounds = self.bounds(mem, 0).filter(|_| moves);
+        bounds.map_or(0, |(from, _)| from)
     }
 
     /// Of a group that a match may leave out, whether an unknown text has a match with it: as good as whether this one has,
@@ -830,11 +857,7 @@ impl Found {
         if unknown::known(s.mem, self.text).is_some() || !program.optional.contains(&group) {
             return None;
         }
-        let moves = program.flags.has(Flags::GLOBAL) || program.flags.has(Flags::STICKY);
-        let from = match self.bounds(s.mem, 0) {
-            Some((from, _)) if moves => from,
-            _ => 0,
-        };
+        let from = self.began(store, s.mem);
         let pattern = pattern::made(store, store.pattern_taking(self.pattern, group));
         Some(Question::Match(pattern, self.text, from))
     }
@@ -1368,10 +1391,16 @@ fn replace(s: &mut Step<'_, '_>) -> Next {
             if !is_nowhere && s.number(PLACE) < s.number(DONE) {
                 return s.to(11);
             }
+            let (place, done) = match is_nowhere {
+                true => (0.0, 0.0),
+                false => (s.number(PLACE), s.number(DONE)),
+            };
             let before = if is_nowhere {
                 unknown::without_example(s.interpreter.store, s.mem, &[v], Sort::Text)
+            } else if place == done {
+                // Nothing of the text, and no place in it for more: what stands there is the match.
+                Value::name(Name::EMPTY.0)
             } else {
-                let (place, done) = (s.number(PLACE), s.number(DONE));
                 piece(store, s.mem, v, done as u32, place as u32)
             };
             let out = s.at(OUT);

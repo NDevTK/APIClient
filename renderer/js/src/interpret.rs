@@ -130,6 +130,8 @@ enum How {
     Added,
 }
 
+/// How many shapes of values without a property say that a site asks any value for it.
+const PROBED: usize = 4;
 const NO_SHAPE: ShapeId = ShapeId(u32::MAX);
 const UNSEEN: Seen = Seen {
     shape: NO_SHAPE,
@@ -148,6 +150,10 @@ pub type Later = fn(&mut Interpreter<'_>, &mut Mem, Ref<Realm>, (Machine, Value)
 pub struct Interpreter<'s> {
     pub store: &'s Store,
     seen: Vec<Seen>,
+    /// The value in JSON of which the page called a member that is no function, as no JSON holds one: its place, for who takes this.
+    pub no_function: Option<Ref<spot::Spot>>,
+    /// The shapes of the first values of which each site read a property that they had not: see [`Interpreter::probes`].
+    lacked: Vec<[ShapeId; PROBED]>,
     pub ways: Ways,
     pub(crate) named: Named,
     /// The shapes that new objects begin with: an object without keys, a function that constructs, an array, the
@@ -234,6 +240,8 @@ impl<'s> Interpreter<'s> {
         Interpreter {
             store,
             seen: Vec::new(),
+            no_function: None,
+            lacked: Vec::new(),
             roots: [
                 ordinary,
                 store.grown(named, Name::PROTOTYPE, WRITABLE),
@@ -333,6 +341,36 @@ impl<'s> Interpreter<'s> {
         (self.path, self.realm) = (path, mem.get(path).realm);
         self.is_inner = mem.get(self.realm).is_inner != 0;
         self.seen.resize(self.store.site_count(), UNSEEN);
+        (self.lacked).resize(self.store.site_count(), [NO_SHAPE; PROBED]);
+    }
+
+    /// The site read a property of a value of this shape, which has it not.
+    pub fn lacks_at(&mut self, site: usize, shape: ShapeId) {
+        let of = &mut self.lacked[site];
+        if !of.contains(&shape)
+            && let Some(free) = of.iter_mut().find(|of| **of == NO_SHAPE)
+        {
+            *free = shape;
+        }
+    }
+
+    /// Whether the site looks at any value for a mark that a library puts on its own, as `value.__v_isRef` does, and not for what a value of the
+    /// page's has there. It says something of what a reply holds only where it is seldom left without an answer.
+    pub fn probes(&self, site: usize) -> bool {
+        self.lacked[site][PROBED - 1] != NO_SHAPE
+    }
+
+    /// The site that reads this name last before an instruction, if one of the few before it does.
+    pub fn site_before(&self, code: u32, at: usize, name: Name) -> Option<usize> {
+        const NEAR: usize = 16;
+        let code = self.store.code(code);
+        let near = code.ops[..at].iter().rev().take(NEAR);
+        let mut sites = near.filter_map(|op| match op {
+            Op::GetProperty { site, .. } => Some(*site),
+            _ => None,
+        });
+        let site = sites.find(|site| code.sites[*site as usize].name == name)?;
+        Some((code.first_site + site) as usize)
     }
 
     /// Sites this thread remembers something for.

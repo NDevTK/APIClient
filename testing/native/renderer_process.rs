@@ -47,26 +47,18 @@ const PATIENCE: Duration = Duration::from_secs(120);
 const WORK: u32 = 1_000_000;
 const WITNESS: &str = "alert(1)";
 
-/// The rows that the renderer finds today. One that is found and not here is to be added; one that is here and not found is lost.
-const FOUND: [&str; 18] = [
-    "apart-hash",
-    "apart-message-none",
-    "apart-name-reports",
-    "hash-decoded",
-    "hash-srcdoc",
-    "helper-hash",
-    "helper-name",
-    "helper-unchecked",
-    "name-attribute",
-    "name-twice",
-    "name-write",
-    "opener-listens",
-    "query-decoded",
-    "query-fetch",
-    "query-fetch-slash",
-    "query-script",
-    "query-split",
-    "source-answered",
+/// The rows that are to be found and that the renderer does not find yet: each other one that rows.json states is found.
+const NOT_YET: [&str; 10] = [
+    "cookie-same-host",
+    "cookie-subdomain",
+    "expression",
+    "named-assign",
+    "named-called",
+    "named-eval",
+    "named-timer",
+    "named-write",
+    "relay",
+    "stored-item",
 ];
 
 fn findings_directory() -> PathBuf {
@@ -226,6 +218,7 @@ fn reply(address: &str, status: u16, body: Vec<u8>) -> Reply {
         body,
         violates: Vec::new(),
         referrer: String::new(),
+        is_apart: false,
         load: Box::new(apiclient_messages::timing::Load::none()),
     }
 }
@@ -485,7 +478,16 @@ fn rows_are_as_stated() {
         found.len()
     );
     assert!(wrong.is_empty(), "{wrong:#?}");
-    assert_eq!(found, FOUND.map(str::to_owned).into(), "the rows found");
+    let of = |id: &&str| found.contains(*id);
+    let now: Vec<&str> = NOT_YET.into_iter().filter(of).collect();
+    assert!(
+        now.is_empty(),
+        "take it out of the list, it is found: {now:?}"
+    );
+    let stated = visits.values().flat_map(|visit| &visit.finding);
+    let is_lost = |id: &&str| !found.contains(*id) && !NOT_YET.contains(id);
+    let lost: Vec<&str> = stated.map(|(id, ..)| &id[..]).filter(is_lost).collect();
+    assert!(lost.is_empty(), "not found any more, or never: {lost:?}");
 }
 
 /// Two documents of one renderer are told apart, each by its number, however their messages cross.
@@ -1029,6 +1031,8 @@ fn stand_in(mode: &str) -> ! {
             is_awaited: false,
             memory: 0,
             done: 0,
+            heard: 0,
+            woken: 0,
             again: 0,
         })
     };
@@ -1234,7 +1238,30 @@ fn stand_in(mode: &str) -> ! {
     }
 }
 
-/// The next picture of the page, with its pixel at each of these places, or none where no tile of it is there.
+/// When a timer of the pages that are drawn changes them.
+const CHANGES: u32 = 5000;
+
+/// The first picture of a page. It is drawn beside the page, so the page has the time of its change only once the picture is there.
+fn first_drawn(heard: &mut Heard, places: &[[u32; 2]]) -> (Frame, Vec<Option<[u8; 3]>>) {
+    let mut change = None;
+    let frame = loop {
+        match heard.next() {
+            Event::Said(ToHost::Drawn { frame, .. }) => break frame,
+            event if is_change(&event) => change = Some(event),
+            event => _ = heard.gives_time(&event),
+        };
+    };
+    if let Some(change) = change {
+        heard.gives_time(&change);
+    }
+    pixels(heard, frame, places)
+}
+
+fn is_change(event: &Event) -> bool {
+    matches!(event, Event::Said(ToHost::Resting { waits: Waits::Time { at }, .. }) if *at >= CHANGES)
+}
+
+/// The next picture of the page.
 fn drawn(heard: &mut Heard, places: &[[u32; 2]]) -> (Frame, Vec<Option<[u8; 3]>>) {
     let frame = loop {
         match heard.next() {
@@ -1242,6 +1269,11 @@ fn drawn(heard: &mut Heard, places: &[[u32; 2]]) -> (Frame, Vec<Option<[u8; 3]>>
             event => heard.gives_time(&event),
         };
     };
+    pixels(heard, frame, places)
+}
+
+/// A picture with its pixel at each of these places, or none where no tile of it is there.
+fn pixels(heard: &Heard, frame: Frame, places: &[[u32; 2]]) -> (Frame, Vec<Option<[u8; 3]>>) {
     let pixel = |[x, y]: &[u32; 2]| {
         let is_there = |tile: &&Tile| [tile.column, tile.row] == [x / TILE, y / TILE];
         let tile = frame.tiles.iter().find(is_there)?;
@@ -1282,7 +1314,7 @@ fn a_page_is_drawn_where_it_is_wanted() {
     heard.commit(1, "http://a.test/", "", PAGE);
     heard.renderer.say(&shown(0, 0, 720));
     let places = [[10, 10], [1264, 700], [10, 3100]];
-    let (frame, pixels) = drawn(&mut heard, &places);
+    let (frame, pixels) = first_drawn(&mut heard, &places);
     // Beside the scroll bar.
     assert_eq!([frame.number, frame.width, frame.height], [1, 1265, 3200]);
     assert_eq!(pixels, [BLUE, BLUE, None]);
@@ -1369,7 +1401,7 @@ fn what_stands_still_is_drawn_once() {
         },
     });
     let places = [[50, 50], [300, 50], [1050, 50], [1050, 600]];
-    let (before, pixels) = drawn(&mut heard, &places);
+    let (before, pixels) = first_drawn(&mut heard, &places);
     assert_eq!(pixels, [GREEN, red, blue, blue]);
     let (frame, pixels) = drawn(&mut heard, &places);
     assert_eq!(pixels, [red, red, GREEN, blue]);

@@ -9,6 +9,12 @@ pub fn monotonic_ns() -> u64 {
     backend::platform::monotonic_ns()
 }
 
+/// Has the thread that calls it go before others, as Chromium's `ThreadType::kRealtimeAudio` does (base/threading): it does little at a time, and a person hears where
+/// it is late. Where the system lets this program have no such thread, it stays as it was.
+pub fn goes_first() {
+    backend::platform::goes_first();
+}
+
 /// Fills `out` from the OS's cryptographically secure randomness.
 pub fn fill_random(out: &mut [u8]) {
     backend::platform::fill_random(out);

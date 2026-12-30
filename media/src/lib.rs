@@ -5,9 +5,9 @@
 //! file wants it.
 
 pub mod isobmff;
-mod matroska;
+pub mod matroska;
 mod mpeg;
-mod ogg;
+pub mod ogg;
 mod riff;
 pub mod track;
 
@@ -43,10 +43,17 @@ pub fn facts(bytes: &[u8]) -> Option<Facts> {
 
 /// The first sound of a file, and where its samples are in that, or none of a file without any or of a kind of which nobody here plays the sound.
 pub fn sound(bytes: &[u8]) -> Option<(track::Track, Vec<track::Sample>)> {
-    let is_sound = |of: &track::Codec| !of.is_video();
-    isobmff::samples(bytes, is_sound)
+    samples(bytes, |of| !of.is_video())
         .or_else(|| riff::samples(bytes))
         .or_else(|| mpeg::samples(bytes))
+}
+
+/// The first track of a file with a coding like that, whose samples are named one by one in it, and where these are.
+pub fn samples(
+    bytes: &[u8],
+    is_one: impl Fn(&track::Codec) -> bool,
+) -> Option<(track::Track, Vec<track::Sample>)> {
+    isobmff::samples(bytes, &is_one).or_else(|| matroska::samples(bytes, is_one))
 }
 
 /// The number in `count` bytes there, the highest first.

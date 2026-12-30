@@ -71,7 +71,7 @@ use apiclient_net::NetProcess;
 use apiclient_net::stream::FromStream;
 use apiclient_net::web_socket::FromSocket;
 use apiclient_net_stack::json_object;
-use apiclient_renderer::{Answer, Asked, Event, Renderer};
+use apiclient_renderer::{Answer, Asked, Event, Renderer, Reply};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_sandbox::{Exit, Refused, platform};
 use apiclient_view::identity::Identity;
@@ -95,6 +95,7 @@ use crate::file_chooser;
 use crate::find_bar::ToNext;
 use crate::font_service;
 use crate::isolation::{self, Wall};
+use crate::opener_policy;
 use crate::page_leave;
 use crate::page_view::{self, Picture, Sees};
 use crate::site::Site;
@@ -252,6 +253,7 @@ pub struct Page {
     pub is_for_own_site: bool,
     /// See `visit::Document::is_unstored`.
     pub is_unstored: bool,
+    pub opener_policy: opener_policy::Policy,
     pub reached: Reached,
     /// Whether the person has it solved, which the documents of its frames and the shared workers that it makes take from it.
     pub is_solved: bool,
@@ -299,7 +301,8 @@ pub enum Standing {
 /// What a page said, as the rows of who keeps the records.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Said {
-    Found(Box<FindingRow>),
+    /// With how much work the solver was at, but for the slice that it is in.
+    Found(Box<FindingRow>, u64),
     Record(Box<ApiRow>),
     /// The page asks for that of a record with nothing of an attacker's: as it is opened, or, where that is said, as the person does something there.
     Unled(Identity, bool),
@@ -413,6 +416,8 @@ struct Worker {
     beside: HashMap<Document, Document>,
     /// How much work it did until it rested last, and how many inputs of the person it had.
     done: u64,
+    /// See `ToHost::Resting`: how much of it was behind what other renderers said to paths at their end, and how often one heard that.
+    heard: [u64; 2],
     inputs: u32,
     /// How many of these it had when it rested last.
     taken: u32,
@@ -599,6 +604,7 @@ struct Visited {
     is_anew: bool,
     /// See `Page::is_for_own_site`.
     is_for_own_site: bool,
+    opener_policy: opener_policy::Policy,
     reached: Reached,
     /// See `Page::is_solved`.
     is_solved: bool,
@@ -783,6 +789,8 @@ pub struct Solving {
     paused: Option<PageId>,
     /// `--disable-popup-blocking`: a window needs no act of the person.
     pub opens_freely: bool,
+    /// `--solver-work`: how much work the solver of a page does at most, for who measures it.
+    pub most: Option<u64>,
     /// Whether a page may open a tab.
     pub has_tabs: bool,
     windows: Windows,
@@ -1016,6 +1024,7 @@ impl Worker {
             frames: BTreeMap::new(),
             beside: HashMap::new(),
             done: 0,
+            heard: [0; 2],
             room: Room::default(),
             holds: 0,
             at: 0,
@@ -1847,6 +1856,7 @@ impl Solving {
             is_told: false,
             is_anew: page.is_anew,
             is_for_own_site: page.is_for_own_site,
+            opener_policy: page.opener_policy,
             reached: page.reached,
             is_solved: page.is_solved,
             told: 0,
@@ -2691,7 +2701,8 @@ impl Solving {
         }
         let page = self.pages.get_mut(&who.page).expect("just seen");
         let solver = page.solver.as_ref();
-        let is_done = solver.is_some_and(Worker::is_done);
+        let is_all = |solver: &Worker| self.most.is_some_and(|most| solver.done >= most);
+        let is_done = solver.is_some_and(|solver| solver.is_done() || is_all(solver));
         let done = solver.map(|solver| solver.done);
         heard.done = done.filter(|_| is_done && !page.is_told);
         let is_ended = solver.is_none_or(|solver| solver.state == State::Ends);
@@ -2956,6 +2967,7 @@ impl Solving {
             is_anew: self.pages.get(&around.page).is_some_and(|of| of.is_anew),
             is_for_own_site: document.is_for_own_site,
             is_unstored: document.is_unstored,
+            opener_policy: document.opener_policy,
             reached: document.reached,
             is_solved: self.is_solved(of),
         };
@@ -3622,6 +3634,10 @@ impl Solving {
             page.begins(owed, outcome, zone);
             return None;
         }
+        if !owed.who.is_visits && owed.asked.frame.is_some() {
+            page.solver_shows(&owed, outcome, zone.opaque());
+            return None;
+        }
         let mut outcome = outcome;
         if let Some(place) = owed.place.filter(|_| owed.asked.frame.is_some()) {
             let opaque = zone.opaque();
@@ -3836,7 +3852,8 @@ impl Solving {
         };
         self.pages.iter().filter_map(move |(id, page)| {
             let solver = page.solver.as_ref()?;
-            let is_there = matches!(solver.state, State::Rests(_));
+            let is_there = matches!(solver.state, State::Rests(_))
+                && self.most.is_none_or(|most| solver.done < most);
             (is_there && is_due(*id, page, solver)).then_some((*id, solver.done))
         })
     }
@@ -4013,6 +4030,11 @@ impl Solving {
             self.paused = shown;
         }
         let page = self.pages.get_mut(&id).expect("it is one of them");
+        let units = page.solver.as_ref().map_or(0, |solver| solver.done);
+        eprintln!(
+            "[host] @SOLVERROOM {}",
+            json_object!("url": page.document.url(), "units": units)
+        );
         page.solver.iter_mut().for_each(Worker::end);
         says_paused(page.document.url(), Some(id) == shown);
         true
@@ -4043,7 +4065,8 @@ impl Solving {
                 eprintln!(
                     "[host] @SOLVERWORK {}",
                     json_object!("url": page.document.url(), "units": solver.done, "memory": solver.holds,
-                        "at": solver.at, "state": format!("{:?}", solver.state), "waits_for": open.join(" "))
+                        "at": solver.at, "heard": solver.heard[0], "woken": solver.heard[1],
+                        "state": format!("{:?}", solver.state), "waits_for": open.join(" "))
                 );
             }
             let workers = page.visit.iter_mut().chain(&mut page.solver);
@@ -4117,7 +4140,7 @@ impl Visited {
     fn container(&self, who: Who, asked: &Asked, among: Option<&Among>) -> Option<Container<'_>> {
         let (visit, among) = (self.visit.as_ref()?, among?);
         Some(Container {
-            place: among.place,
+            place: Some(among.place),
             page: who.page,
             record: visit.record(asked.document, &self.document),
             sandbox: visit.record(among.root, &self.document).sandbox,
@@ -4154,11 +4177,75 @@ impl Visited {
             frames::Came::Far(framed) => (Answer::Elsewhere, Some(Far::Comes(framed))),
             frames::Came::Nothing => (Answer::Failed, None),
             frames::Came::Stays(load) => (requests::stays(asked, load), None),
-            frames::Came::Near(_) | frames::Came::File(_) => unreachable!("it was taken before"),
+            frames::Came::Near(_) | frames::Came::File(_) | frames::Came::Elsewhere => {
+                unreachable!("it was taken before, or is none of the visit's")
+            }
         };
         self.far.extend(far.map(|far| (asked.request, far)));
         self.replay.answered(place, answer.clone(), took, None);
         self.answers(who.is_visits, asked, answer, took);
+    }
+
+    /// Tells the solver what came for a frame or a window that one of its paths made: the document, if it is one for the renderer of its container or its
+    /// opener. It is judged as the visit's are, and of one that is for another renderer the frame hears that it is loaded.
+    ///
+    /// Residual. Not covered: a file that comes there, and the document of another origin. The next diff builds: the solver of that document, which has no
+    /// visit (docs/renderer-design.md section 12). Absence shows as: a checkout in a frame that only a click makes, with no request of its own.
+    fn solver_shows(&mut self, owed: &Owed, outcome: Outcome, opaque: u64) {
+        let asked = &*owed.asked;
+        let solver = self.solver.as_ref().expect("it asks");
+        let record = solver.record(asked.document, &self.document);
+        let around = self.roots.get(&DOCUMENT);
+        let around = around.and_then(|of| of.around.as_ref());
+        let beyond = around.iter().flat_map(|of| of.origins.iter().cloned());
+        let container = Container {
+            page: owed.who.page,
+            place: None,
+            record,
+            sandbox: record.sandbox,
+            around,
+            origins: std::iter::once(record.origin().clone())
+                .chain(beyond)
+                .collect(),
+            is_cross_site: record.is_cross_site,
+            top_level_site: self.site(DOCUMENT),
+            by: None,
+        };
+        let came = match asked.destination {
+            Destination::Document => container.opened(asked, outcome),
+            _ => container.answered(asked, outcome, opaque),
+        };
+        let parts = |response: &Response| {
+            let origin = record.origin();
+            let from = opener_policy::Stands {
+                policy: self.opener_policy,
+                origin: origin.clone(),
+                // What came there before states the policy of the page, or none where that lets it.
+                is_initial: true,
+            };
+            let to = opener_policy::stated(&response.headers, origin);
+            opener_policy::parts(&from, &response.sent_on, (to, origin), false)
+        };
+        let is_apart = matches!(&came, frames::Came::Near(Outcome::Response(response))
+            if asked.destination == Destination::Document && parts(response));
+        let answer = match came {
+            frames::Came::Near(outcome) if is_apart => match requests::answer(asked, outcome) {
+                Answer::Reply(reply) => Answer::Reply(Reply { is_apart, ..reply }),
+                answer => answer,
+            },
+            frames::Came::Near(outcome) => requests::answer(asked, outcome),
+            frames::Came::Elsewhere => Answer::Elsewhere,
+            frames::Came::Nothing => Answer::Failed,
+            frames::Came::Stays(load) => requests::stays(asked, load),
+            frames::Came::File(_) => requests::stays(asked, None),
+            frames::Came::Far(_) => unreachable!("no window of the visit has it"),
+        };
+        let took = took(owed.since);
+        let is_elsewhere = answer == Answer::Elsewhere;
+        self.answers(false, asked, answer, took);
+        if is_elsewhere && let Some(solver) = &mut self.solver {
+            solver.frame_loads(asked.request, took);
+        }
     }
 
     /// The document beside the first that the bytes of this send are of.
@@ -4499,11 +4586,14 @@ impl Visited {
                 memory,
                 done,
                 again,
+                heard,
+                woken,
                 ..
             }) => {
                 let worker = self.worker(is_visits).as_mut().expect("just seen");
                 worker.room.did(waits == Waits::Memory, done, again);
                 worker.done = done;
+                worker.heard = [heard, woken];
                 worker.taken = inputs;
                 worker.settled.rests(&waits, (inputs, is_awaited), at);
                 let has_all = inputs == worker.inputs;
@@ -4615,6 +4705,9 @@ impl Visited {
             Event::Said(message) => unreachable!("{message:?} is a part of a request"),
             Event::Asked(asked) => {
                 worker.open += 1;
+                if is_visits {
+                    self.reels.asks(&asked);
+                }
                 return match self.asks(who, asked, zone) {
                     Ok(owed) => {
                         heard.owed.extend(owed);
@@ -4701,6 +4794,7 @@ impl Visited {
                     return done.err().and_then(|why| self.breaks(is_visits, &why));
                 }
                 Long::Finding { finding } => {
+                    let done = worker.done;
                     let Some(row) = self.solved(|of| rows::finding(of, &finding)) else {
                         eprintln!(
                             "[host] @FINDINGREFUSED {}",
@@ -4708,7 +4802,7 @@ impl Visited {
                         );
                         return None;
                     };
-                    Said::Found(Box::new(row))
+                    Said::Found(Box::new(row), done)
                 }
             },
             Event::Broke(broken) => return self.breaks(is_visits, &format!("{broken:?}")),
@@ -4835,6 +4929,9 @@ impl Visited {
     ) -> Result<Option<(FetchId, Owed)>, String> {
         if self.is_own {
             return Err("a page of the browser's own asks for nothing".to_owned());
+        }
+        if who.is_visits && asked.destination == Destination::Document {
+            return Err("a window of the zone's own by a request".to_owned());
         }
         if asked.mode == Mode::Navigate && asked.frame.is_none() && !self.may_navigate(&asked) {
             return Err(format!("a navigation of nothing to {}", asked.address));
@@ -5050,7 +5147,11 @@ impl Visited {
             request.not_before = since + delay;
             self.sockets.asked.insert(asked.request, false);
         }
-        let site = Some(self.site(asked.document).clone());
+        let site = match asked.destination {
+            Destination::Document => Site::of_origin(record.origin()),
+            _ => self.site(asked.document).clone(),
+        };
+        let site = Some(site);
         let fetch = zone.fetch.begin(zone.net, request, site);
         let owed = Owed {
             who,

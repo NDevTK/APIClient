@@ -15,7 +15,7 @@ use crate::coming;
 use crate::encoding;
 use crate::event;
 use crate::exception;
-use crate::given::{Given, GivenText};
+use crate::given::Given;
 use crate::headers::{self, Guard, Headers, Method, is_token};
 use crate::member::{Built, NEW, attribute, does, steps, web};
 use crate::platform;
@@ -242,14 +242,15 @@ pub const MEMBERS: &[Built] = &[
         let reply = call.mem.get(this(call)).reply();
         Ok(reply.map_or(empty(), |reply| call.mem.get(reply).status_text))
     }),
-    does("getResponseHeader", |call| {
-        let Some(reply) = call.mem.get(this(call)).reply() else {
-            return Ok(Value::NULL);
+    steps("getResponseHeader", 1, |s| {
+        let r = of(s.mem, s.this_node());
+        let Some(reply) = s.mem.get(r).reply() else {
+            return Next::Return(Value::NULL);
         };
-        let name = call.text_of(0).expect("a ByteString").to_string();
-        let (store, headers) = (call.interpreter.store, body::headers(call.mem, reply));
-        let found = Headers::get(store, call.mem, headers, &name.to_ascii_lowercase());
-        Ok(found.unwrap_or(Value::NULL))
+        let name = text::whole(s.interpreter.store, s.mem, s.given(0)).to_string();
+        let headers = body::headers(s.mem, reply);
+        let found = need!(Headers::read(s, headers, &name.to_ascii_lowercase(), 1));
+        Next::Return(found.unwrap_or(Value::NULL))
     }),
     does("getAllResponseHeaders", |call| {
         let Some(reply) = call.mem.get(this(call)).reply() else {

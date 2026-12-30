@@ -1,4 +1,4 @@
-//! The inverse of the modified discrete cosine transform, of a power of two of lines, by a Fourier transform of half as many.
+//! The inverse of the modified discrete cosine transform, of some lines or a few times a power of two of them, by a Fourier transform of half as many.
 
 /// A complex number.
 pub type Pair = [f32; 2];
@@ -15,11 +15,14 @@ pub struct Mdct {
     turns: Vec<Pair>,
     /// exp(-2 i pi n / (lines / 2)), for half of them.
     roots: Vec<Pair>,
+    /// exp(-2 i pi n / odd), for the odd factor that half of the lines have.
+    turn: Vec<Pair>,
 }
 
 impl Mdct {
     pub fn new(lines: usize) -> Mdct {
-        assert!(lines.is_power_of_two() && lines >= 8, "{lines} lines");
+        let odd = lines >> lines.trailing_zeros();
+        assert!(lines.is_multiple_of(8) && odd <= 15, "{lines} lines");
         let turn = |of: f64| {
             let angle = -std::f64::consts::PI * of / lines as f64;
             [math::cos(angle) as f32, math::sin(angle) as f32]
@@ -28,6 +31,9 @@ impl Mdct {
             lines,
             turns: (0..lines / 2).map(|n| turn(n as f64 + 0.125)).collect(),
             roots: (0..lines / 4).map(|n| turn(4.0 * n as f64)).collect(),
+            turn: (0..odd)
+                .map(|n| turn(2.0 * (n * lines / odd) as f64))
+                .collect(),
         }
     }
 
@@ -67,13 +73,28 @@ impl Mdct {
     fn fourier(&self, all: &mut [Pair]) {
         let count = all.len();
         let shift = usize::BITS - count.trailing_zeros();
-        for at in 0..count {
-            let other = at.reverse_bits() >> shift;
-            if at < other {
-                all.swap(at, other);
+        let odd = self.turn.len();
+        if odd == 1 {
+            for at in 0..count {
+                let other = at.reverse_bits() >> shift;
+                if at < other {
+                    all.swap(at, other);
+                }
+            }
+        } else {
+            let from = all.to_vec();
+            let groups = count / odd;
+            for (at, part) in all.chunks_exact_mut(odd).enumerate() {
+                let first = at.reverse_bits() >> shift;
+                for (k, to) in part.iter_mut().enumerate() {
+                    *to = (0..odd).fold([0.0; 2], |sum, n| {
+                        let own = times(from[first + n * groups], self.turn[n * k % odd]);
+                        [sum[0] + own[0], sum[1] + own[1]]
+                    });
+                }
             }
         }
-        let mut half = 1;
+        let mut half = odd;
         while half < count {
             let step = count / 2 / half;
             for part in all.chunks_exact_mut(2 * half) {
@@ -100,7 +121,7 @@ mod tests {
 
     #[test]
     fn it_is_what_the_sum_says() {
-        for lines in [8, 32, 128] {
+        for lines in [8, 32, 128, 120, 240] {
             let from: Vec<f32> = (0..lines)
                 .map(|k| ((k * k + 3) % 17) as f32 - 8.0)
                 .collect();

@@ -472,6 +472,12 @@ pub fn open(s: &mut Step<'_, '_>) -> Next {
         let of = (name, goes);
         auxiliary::opens(s.interpreter, s.mem, of, popup)
     });
+    let is_paths = is_alone && goes && thread(s.interpreter).has_tabs;
+    let is_paths = is_paths && frames::flags(s.interpreter, s.mem).may_open_free();
+    let apart = (is_paths && window::may_open(s.interpreter, s.mem)).then(|| {
+        window::spends(s.interpreter, s.mem);
+        auxiliary::alone(s.interpreter, s.mem, popup)
+    });
     let aim = Aim {
         window: if name.is_empty() { "_blank" } else { name }.to_owned(),
         is_alone,
@@ -480,6 +486,10 @@ pub fn open(s: &mut Step<'_, '_>) -> Next {
         ..Aim::default()
     };
     let r = request(s.interpreter, s.mem, to, &aim);
+    if let Some(frame) = apart {
+        frames::navigate(s.interpreter, s.mem, frame, r);
+        return Next::Return(Value::NULL);
+    }
     let Some(frame) = opened.flatten() else {
         // Nothing comes of one without an act of the person, but for what the page would ask for there.
         request::ask(s.interpreter, s.mem, r);
@@ -996,8 +1006,12 @@ pub fn send(s: &mut Step<'_, '_>, r: Ref<Request>) {
             true => "",
             false => &aim.window,
         };
-        let opens = || auxiliary::opens(s.interpreter, s.mem, (name, true), None);
-        (!is_apart).then(opens).flatten()
+        if !is_apart {
+            return auxiliary::opens(s.interpreter, s.mem, (name, true), None);
+        }
+        let is_paths = aim.is_alone && aim.download.is_none() && thread(s.interpreter).has_tabs;
+        let may = is_paths && frames::flags(s.interpreter, s.mem).may_open_free();
+        may.then(|| auxiliary::alone(s.interpreter, s.mem, None))
     }) else {
         let flags = frames::flags(s.interpreter, s.mem);
         let may = match aim.download {

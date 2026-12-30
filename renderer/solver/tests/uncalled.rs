@@ -5,6 +5,7 @@ mod ahem;
 
 use renderer_solver::record::{Record, Run, Runs};
 use renderer_solver::{Answer, Came, Explorer, Reply, Visit, Waits};
+use std::collections::HashSet;
 
 const ADDRESS: &str = "https://a.test/p/";
 
@@ -52,6 +53,10 @@ fn run(ceiling: usize, script: &str) -> Vec<Record> {
         }
     }
     assert!(explorer.findings.is_empty(), "{:?}", explorer.findings);
+    let told: HashSet<u32> = explorer.records.iter().map(|of| of.number).collect();
+    let better = explorer.better.iter().map(|of| of.record);
+    let untold: Vec<u32> = better.filter(|of| !told.contains(of)).collect();
+    assert!(untold.is_empty(), "nobody was told of {untold:?}");
     explorer.records
 }
 
@@ -478,9 +483,12 @@ fn a_body_that_the_caller_makes_is_open() {
         "const save = of => {{ const sent = {{}}; for (const [k, v] of Object.entries(of)) sent[k] = v; return {sends}; }};"
     );
     let none = format!("const save = () => {{ const sent = {{}}; return {sends}; }};");
+    let options =
+        "const save = (sent, more) => fetch('save', { method: 'POST', body: JSON.stringify({ own: sent }), ...more });"
+            .to_owned();
     assert_eq!(
-        [own, kept, none].map(|script| of(&script)),
-        [(1, true), (0, true), (0, false)]
+        [own, kept, none, options].map(|script| of(&script)),
+        [(1, true), (0, true), (0, false), (1, false)]
     );
 }
 

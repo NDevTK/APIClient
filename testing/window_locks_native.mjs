@@ -116,9 +116,12 @@ function read() {
 const WORDS = ['secret-1', 'secret-2', 'secret-3', 'secret-4', 'account 4711', '/account'];
 const kept = (all) => WORDS.map((word) => `${word}: ${all.filter(({ text }) => text?.includes(word)).map(({ name }) => name).join(', ') || 'none'}`).join('; ');
 const named = (all) => all.filter(({ text }) => text?.includes('bank.localhost')).map(({ name }) => name).sort().join(', ');
-/** The processes that the pages of a site have had, for the person and for the solver. */
-const renderers = (text, site) => [...text.matchAll(/@RENDERER \{"isVisit":\w+,"pids":\[([\d,]+)\],"url":"([^"]*)"/g)].filter(([, , url]) => url.startsWith(at(site, ''))).flatMap(([, pids]) => pids.split(',').map(Number));
+/** The processes that the pages of a site have had, for the person and for the solver, each with where the log says so. */
+const renderers = (text, site) => [...text.matchAll(/@RENDERER \{"isVisit":\w+,"pids":\[([\d,]+)\],"url":"([^"]*)"/g)].filter(([, , url]) => url.startsWith(at(site, ''))).flatMap((own) => own[1].split(',').map((pid) => ({ pid: Number(pid), since: own.index, url: own[2] })));
 const isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+/** Those that run yet. The system gives the number of one that the host has seen end to any other program, so such a number says nothing. */
+const running = (all, text) => all.filter(({ pid, since }) => isAlive(pid) && ![...text.slice(since).matchAll(/@ENDED \{[^\n]*?"pids":\[([\d,]+)\]/g)].some(([, pids]) => pids.split(',').includes(String(pid))));
+const which = (all) => all.map(({ pid, url }) => `${pid} of ${url}`).join(', ') || 'none';
 const ALL = 'bank secret-1 kept=secret-2 secret-3 had', NONE = WORDS.map((word) => `${word}: none`).join('; ');
 
 const first = starts(at('other', '/other'));
@@ -166,10 +169,10 @@ first.acts(command('key 1 Digit1 49'), STANDS, command('key w KeyW 87'));
 holds('it locks as its last tab closes', true, await first.says('@LOCKS'));
 const since = asked.splice(0).join('; ');
 holds('behind the answer to what its page sent as it went', '/leaves kept=secret-2', since);
-for (const end = Date.now() + 10000; before.some(isAlive) && Date.now() < end;) await nap(100);
+for (const end = Date.now() + 10000; running(before, first.text()).length && Date.now() < end;) await nap(100);
 await nap(1000);
 holds('it is asked for nothing any more', '', asked.join('; '));
-holds('the processes of its pages are gone', 'some, and 0 now', `${before.length ? 'some' : 'none'}, and ${before.filter(isAlive).length} now`);
+holds('the processes of its pages are gone', 'some, and none now', `${before.length ? 'some' : 'none'}, and ${which(running(before, first.text()))} now`);
 
 const shut = await reads(NAMED);
 keeps("then the system's key opens nothing of what it kept", NONE, () => kept(shut));
@@ -233,8 +236,8 @@ const lost = renderers(first.text(), 'bank');
 const away = first.text().split('@LOCKED').length;
 first.acts('away');
 holds('it locks as the person leaves the machine', true, await first.says('@LOCKED', away));
-for (const end = Date.now() + 10000; lost.some(isAlive) && Date.now() < end;) await nap(100);
-holds('with the processes of its pages', 0, lost.filter(isAlive).length);
+for (const end = Date.now() + 10000; running(lost, first.text()).length && Date.now() < end;) await nap(100);
+holds('with the processes of its pages', 'none', which(running(lost, first.text())));
 await nap(1200);
 holds('and asks for nothing', '', asked.join('; '));
 first.acts(type('open'), ENTER);

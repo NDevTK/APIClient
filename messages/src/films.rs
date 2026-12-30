@@ -99,6 +99,9 @@ choice! {
         Aac = 1,
         Mp3 = 2,
         Pcm = 4,
+        Opus = 5,
+        Vorbis = 6,
+        Vp9 = 7,
         /// One that nothing here decodes.
         Other = 3,
     }
@@ -145,8 +148,8 @@ choice! {
         File { film: Film, file: Shared, } = 1,
         /// Its page does this with it, which is neither `Does::File` nor `Does::Goes`.
         Does { film: Film, does: Does, } = 4,
-        /// Its clock is this one from now on. `now`: the time of that.
-        Goes { film: Film, now: u32, clock: Clock, } = 2,
+        /// Its clock is this one from now on.
+        Goes { film: Film, clock: Clock, } = 2,
         /// The window shows this frame, and wants this of a picture of this size, as `ToRenderer::Shown` has it.
         Shown { film: Film, frame: u32, size: Size, wants: Wanted, } = 3,
         /// The first picture of `FromFilms::Shows` that is not taken yet is, and its places are free again.

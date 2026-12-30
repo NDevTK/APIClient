@@ -141,6 +141,14 @@ pub fn read(store: &Store, mem: &mut Mem, name: Name, given: &[Value]) -> Option
             };
             Some(Read::Now(is_cut(store, mem, this, [from, whole], sought)))
         }
+        // §22.1.3.19 String.prototype.replace ( searchValue, replaceValue ), where the second is a text that names nothing of the first.
+        Name::REPLACE_TEXT => {
+            let (sought, with) = (sought(mem)?, argument(2)?);
+            let units = example(mem, with).filter(|v| text::is_text(*v))?;
+            let is_plain = !text::units(store, mem, units).contains(&u16::from(b'$'));
+            let is_plain = is_plain && text::len(store, mem, sought) > 0;
+            is_plain.then(|| Read::Run(Machine::Replaced, operands([this, sought, with])))
+        }
         // §22.1.3.23 String.prototype.split ( separator, limit ).
         Name::SPLIT => {
             let separator = sought(mem)?;
@@ -194,6 +202,55 @@ fn is_cut(store: &Store, mem: &mut Mem, of: Value, places: [Value; 2], sought: V
     let cut = measure::cut(store, mem, of, places, Negative::FromEnd);
     let same = Question::Compare(Compare::StrictEqual, cut, sought);
     unknown::answer(store, mem, same, false)
+}
+
+/// `replace` of a known text in an unknown's by another: the path is asked whether it stands there, and then what is before and behind the first
+/// place where it does is cut as `slice` does it.
+pub(crate) fn replaced(step: &mut Step<'_, '_>) -> Next {
+    const PLACE: usize = OWN;
+    const BEFORE: usize = OWN + 1;
+    const BEHIND: usize = OWN + 2;
+    let store = step.interpreter.store;
+    let [of, sought, with] = [step.at(A), step.at(B), step.at(C)];
+    let zero = Value::int(0);
+    match step.stage() {
+        0 => {
+            let place = first(store, step.mem, of, sought);
+            step.give(PLACE, place, 1)
+        }
+        1 => {
+            let place = step.at(PLACE);
+            let is_there = Question::Compare(Compare::GreaterEqual, place, zero);
+            if !need!(step.ask_whether(is_there)) {
+                return Next::Return(of);
+            }
+            match example_number(step.mem, place) {
+                // Where nothing lies before it, no text has a place there: what stands there is what was sought.
+                Some(0.0) => step.give(BEFORE, Value::name(Name::EMPTY.0), 2),
+                Some(at) if at > 0.0 => {
+                    let given = [of, zero, place, Value::TRUE];
+                    step.run(Machine::Slice, given, BEFORE, 2)
+                }
+                _ => {
+                    let all = [of, with];
+                    Next::Return(unknown::without_example(store, step.mem, &all, Sort::Text))
+                }
+            }
+        }
+        2 => {
+            let place = step.at(PLACE);
+            let at = example_number(step.mem, place).expect("just seen");
+            let count = text::len(store, step.mem, sought);
+            let to = unknown::derived(step.mem, &[place], Value::number(at + f64::from(count)));
+            measure::added(step.mem, to, place, count as i32);
+            let whole = Value::double(f64::INFINITY);
+            step.run(Machine::Slice, [of, to, whole, Value::TRUE], BEHIND, 3)
+        }
+        _ => {
+            let before = need!(step.join(step.frame[BEFORE], with));
+            Next::Return(need!(step.join(before, step.frame[BEHIND])))
+        }
+    }
 }
 
 /// `slice` or `substring` of an unknown's text: the path is asked on which side of the start each place is, then it is cut.

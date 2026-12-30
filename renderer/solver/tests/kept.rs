@@ -303,3 +303,39 @@ fn what_has_an_identifier_is_found_by_it() {
     let of = |of: &str| all.iter().position(|(to, _)| to == of);
     assert!(of("some").is_some_and(|at| at <= 1), "{all:?}");
 }
+
+/// A library that asks any value whether it is one of its own finds no reply to be one, first, nor learns the page that its members are objects.
+#[test]
+fn a_mark_that_a_library_looks_for_is_in_no_reply() {
+    let script = "const own = v => v && v.isOwn ? v.held : v;
+        [{ a: 1 }, { b: 1 }, { c: 1 }, { d: 1 }, 'text', 5].forEach(own);
+        if (localStorage.getItem('seen')) fetch('me').then(r => r.json()).then(me => {
+            const [name, all] = [own(me.name), own(me.all)];
+            if (name === undefined || all === undefined) return fetch('marked');
+            all.map(one => fetch('of-one'));
+        })";
+    let all = asked(script, 60);
+    let of = |of: &str| all.iter().position(|(to, _)| to == of);
+    assert!(of("of-one").is_some(), "{all:?}");
+    assert!(
+        of("marked").is_none_or(|at| at > of("of-one").unwrap()),
+        "{all:?}"
+    );
+}
+
+/// A router takes what a loader gave it for a response where it has the members of one, and draws an error where that has no methods: no reply that a
+/// server sends does that, so the path on which it is none leads.
+#[test]
+fn what_no_reply_lets_the_page_do_is_no_view_of_the_visitor() {
+    let script = "const slow = (count, then) => { for (let i = 0; i < 3000; i++) {} setTimeout(() => count ? slow(count - 1, then) : then(), 5); };
+        if (localStorage.getItem('seen')) fetch('settings').then(r => r.json()).then(found => {
+            const is_response = typeof found.status === 'number' && typeof found.headers === 'object' && found.headers;
+            return is_response ? found.headers.get('type') : found;
+        }).then(() => slow(20, () => fetch('shown')), () => slow(10, () => fetch('error')));";
+    let all = asked(script, 400);
+    let of = |of: &str| all.iter().position(|(to, _)| to == of);
+    assert!(
+        of("shown") < of("error") && of("shown").is_some() || of("error").is_none(),
+        "{all:?}"
+    );
+}

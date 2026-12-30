@@ -5,6 +5,7 @@ use crate::callers::Callers;
 use crate::explorer::{Explorer, Here};
 use crate::fact::{self, Asks, Fact, Held, Wanted};
 use crate::filled::Lacking;
+use crate::groups::Pattern;
 use crate::network::Marks;
 use crate::nowhere;
 use crate::protobuf;
@@ -546,8 +547,8 @@ impl<'w> Named<'w> {
                 let held = |name| self.way.source(name).map(|of| of.held.clone());
                 let parts = units::of_steps(&fact.steps, &held);
                 let runs = self.runs(parts);
-                let of = fact.pattern.map(|of| self.store.pattern(of).source);
-                let named = of.and_then(|of| name_in(&self.store.text(of).to_string()));
+                let named = fact.pattern.as_ref();
+                let named = named.and_then(|of| name_in(&of.source.to_string()));
                 return (self.at_parameters(runs, named), what(self.store, fact));
             }
             Kind::Value(of) => of,
@@ -681,11 +682,11 @@ impl Hash for What {
 }
 
 fn what(store: &Store, fact: &Fact) -> What {
-    if let Some(pattern) = fact.pattern {
-        if pattern == reads::spells(store) {
+    if let Some(Pattern { number, .. }) = fact.pattern.as_deref() {
+        if *number == reads::spells(store) {
             return What::Other("it has a decoding, as decodeURIComponent reads it".to_owned());
         }
-        let of = store.pattern(pattern);
+        let of = store.pattern(*number);
         if name_in(&store.text(of.source).to_string()).is_some() {
             let said = if of.group == 0 { IS_THERE } else { HAS_VALUE };
             return What::Other(said.to_owned());

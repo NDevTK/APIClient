@@ -901,7 +901,7 @@ impl Explorer<'_> {
                     || matches!(Key::from_kept(key), Key::Index(1..))
                     || is_inside.into_iter().any(|is| is)
             };
-            let spot = spot.filter(|spot| !is_more(spot));
+            let spot = spot.filter(|spot| !is_more(spot) && !self.is_probed(*spot));
             let Some((whole, pointer)) = spot.map(|spot| Spot::place(store, mem, spot)) else {
                 return false;
             };
@@ -948,6 +948,17 @@ impl Explorer<'_> {
             _ => return None,
         };
         Some(answer != negated)
+    }
+
+    /// Whether the page asks any value for this member: what it reads there says nothing of what a reply holds.
+    fn is_probed(&self, spot: Ref<Spot>) -> bool {
+        let Key::Name(name) = Key::from_kept(self.world.mem.get(spot).key) else {
+            return false;
+        };
+        let interpreter = &self.pages.interpreter;
+        let at = interpret::asks_at(&self.world.mem, &self.world.stack);
+        let site = at.and_then(|(code, at)| interpreter.site_before(code, at as usize, name));
+        site.is_some_and(|site| interpreter.probes(site))
     }
 
     /// Whether the question is if a text is one of the names that every object has, as a key is asked that names something on an object: the first
