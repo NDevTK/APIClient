@@ -1,0 +1,50 @@
+# Google Chrome for Testing 159.0.8154.112
+child 0.51 -7.14 87.98 114.29
+grandchild 6.7 0 86.6 100
+contents 0.51 -7.14 87.98 114.29
+passed 0.51 -7.14 87.98 114.29
+sum 18.09 -13.82 52.46 127.63
+middle 7.95 -6.07 75.89 112.14
+fixed 0.51 -7.14 87.98 114.29
+origin 6.23 -12.86 77.82 114.29
+near -342.53 23.3 785.05 419.16
+both 0.57 -48.87 66.17 197.74
+placed 39.04 10.29 46.35 122.93
+scrolled 0 -20 100 100
+slotted 0.51 -7.14 87.98 114.29
+overflow:hidden 7.95 -6.07 75.89 112.14
+overflow:clip 7.95 -6.07 75.89 112.14
+overflow-x:clip 7.95 -6.07 75.89 112.14
+opacity:.5 7.95 -6.07 75.89 112.14
+filter:blur(0px) 7.95 -6.07 75.89 112.14
+backdrop-filter:blur(1px) 7.95 -6.07 75.89 112.14
+clip-path:inset(0) 7.95 -6.07 75.89 112.14
+isolation:isolate 7.95 -6.07 75.89 112.14
+mix-blend-mode:multiply 7.95 -6.07 75.89 112.14
+mask-image:linear-gradient(red,red) 7.95 -6.07 75.89 112.14
+contain:paint 18.09 -13.82 52.46 127.63
+contain:strict 18.09 -13.82 52.46 127.63
+will-change:opacity 7.95 -6.07 75.89 112.14
+will-change:filter 7.95 -6.07 75.89 112.14
+will-change:clip-path 18.09 -13.82 52.46 127.63
+clip:rect(0,100px,100px,0) 18.09 -13.82 52.46 127.63
+clip:rect(0,100px,100px,0);position:absolute 7.95 -6.07 75.89 112.14
+position:fixed 18.09 -13.82 52.46 127.63
+view-transition-name:a 7.95 -6.07 75.89 112.14
+z-index:1;position:relative 18.09 -13.82 52.46 127.63
+transform:none 0.51 -7.14 87.98 114.29
+transform:none;scale:1 0.51 -7.14 87.98 114.29
+crossing ....scccccdddddss......
+nearer ...ccccccccccccccdd....
+sides 0 ....ccccccccccccc...... 50 0 100 100 50 0 10 10 50 0 60 100
+sides 80 ....sssssccssssss...... 88.48 -16.33 18.49 132.66 88.48 -16.33 2.87 16.52 88.48 -16.33 13.17 132.66
+sides 100 ....ssssssddsssss...... 93.03 -16.33 18.49 132.66 108.65 -16.33 2.87 16.52 98.35 -16.33 13.17 132.66
+sides 170 ....sssssdddddddd...... 52.81 -2.27 98.67 104.54 140.81 -2.27 10.67 10.83 90.24 -2.27 61.24 104.54
+sides 179 ....sssssdddddddd...... 50.22 -0.22 99.99 100.44 140.13 -0.22 10.08 10.08 90.01 -0.22 60.2 100.44
+sides 180 ....sssssdddddddd...... 50 0 100 100 140 0 10 10 90 0 60 100
+back .........................
+before ccccccc..................
+transform-style:preserve-3d 31 1 5 5
+will-change:transform-style 31 1 5 5
+backface-visibility:hidden 1 1 5 5
+transform-style:preserve-3d;overflow:hidden 31 1 5 5
