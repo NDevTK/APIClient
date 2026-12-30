@@ -899,9 +899,9 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
             let v = s.at(VALUE);
             // JSON has a text for what nobody gave, of which nothing is known, whatever a replacer would take that for: one that writes "$WINDOW" for a window
             // looks for members, and each would be one of the value from then on. It has the text to look at.
-            let is_nobodys = spot::of(s.mem, v).is_some()
-                && unknown::known(s.mem, v).is_none()
-                && spot::may_be_function(store, s.mem, v);
+            let is_open = spot::of(s.mem, v).is_some() && unknown::known(s.mem, v).is_none();
+            let is_nobodys = is_open && spot::may_be_function(store, s.mem, v)
+                || spot::is_given_object(store, s.mem, v);
             if !is_nobodys {
                 return s.call(s.at(REPLACER), s.at(HOLDER), &[key, v], VALUE, 13);
             }

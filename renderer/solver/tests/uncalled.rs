@@ -732,6 +732,22 @@ fn an_argument_is_no_window_in_a_message() {
     }
 }
 
+/// Neither is it of one that the page took for an object first, as the parameters of a client of AngularJS.
+#[test]
+fn an_object_that_nobody_gave_is_no_window_in_a_parameter() {
+    let script = "const isWindow = b => b && b.document && b.location && b.alert && b.setInterval, isDate = b => '[object Date]' === ({}).toString.call(b);
+        const write = (key, a) => isWindow(a) ? '$WINDOW' : a && a.$evalAsync && a.$watch ? '$SCOPE' : a;
+        const spell = a => { const all = []; Array.isArray(a) || (a = [a]);
+            a.forEach(a => { if (null != a && 'object' === typeof a) a = isDate(a) ? a.toISOString() : JSON.stringify(a, write);
+                all.push('aid=' + encodeURIComponent(a)); });
+            return all.join('&'); };
+        window.api = { offers(aid) { fetch('offers?' + spell(aid)); } };";
+    let all: Vec<String> = all_parts(script).into_iter().map(|[_, to, _]| to).collect();
+    assert!(!all.is_empty());
+    let has = |to: &String| ["$", "%24", "WINDOW"].iter().any(|of| to.contains(of));
+    assert!(!all.iter().any(has), "{all:?}");
+}
+
 /// What a function that nobody called makes a text of is one, or what has a text of its own, and no object whose text says nothing.
 #[test]
 fn an_argument_that_is_joined_is_a_text() {
