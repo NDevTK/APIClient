@@ -360,6 +360,7 @@ fn family(codec: &Codec) -> (Family, &'static str) {
         Codec::Aac(_) => (Family::Aac, "aac"),
         Codec::Mp3 => (Family::Mp3, "mp3"),
         Codec::Opus(_) => (Family::Opus, "opus"),
+        Codec::Vorbis(_) => (Family::Vorbis, "vorbis"),
         Codec::Flac(_) => (Family::Flac, "flac"),
         Codec::Pcm(_) => (Family::Pcm, "pcm"),
     }
