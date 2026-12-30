@@ -170,6 +170,12 @@
       "why": "the page compares each letter with many names, and shows the text whatever comes of that" },
     { "id": "hash-compared-kept", "verdict": "none",
       "steps": [{ "open": "http://page.test/hash-compared-kept.html#%3Cimg%20src=x%20onerror=%22W%22%3E" }],
-      "why": "it shows only what has its letters in one of the names, and no name has a <" }
+      "why": "it shows only what has its letters in one of the names, and no name has a <" },
+    { "id": "path-decoded", "verdict": "finding", "sink": "innerHTML",
+      "steps": [{ "open": "http://page.test/path-decoded.html/%3Cimg%20src=x%20onerror=%22W%22%3E" }],
+      "why": "the server has this page for every path below it, and the page shows a part of the path decoded" },
+    { "id": "path-shown", "verdict": "none",
+      "steps": [{ "open": "http://page.test/path-shown.html/%3Cimg%20src=x%20onerror=%22W%22%3E" }],
+      "why": "it shows it as the address spells it" }
   ]
 }
