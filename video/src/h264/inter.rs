@@ -1,11 +1,12 @@
 //! §8.4.2.2 Fractional sample interpolation process, and §8.4.2.3 Weighted sample prediction process.
 
+use super::frame::Frame;
+
 /// A plane of a picture that another is made from. Beyond its edges are the samples at them.
 #[derive(Clone, Copy)]
 pub struct Plane<'a> {
-    pub samples: &'a [u8],
-    pub width: usize,
-    pub height: usize,
+    pub of: &'a Frame,
+    pub plane: usize,
 }
 
 /// A block of 16 rows of 16 samples at most, of which the first are used.
@@ -24,7 +25,7 @@ const BEHIND: usize = 3;
 const WIDE: usize = 16 + BEFORE + BEHIND;
 
 impl<'a> Around<'a> {
-    /// What is around the block at these samples, which are copied where it goes over an edge.
+    /// What is around the block at these samples, which are copied where it goes over an edge or into another band.
     #[inline]
     fn of(
         plane: Plane<'a>,
@@ -33,24 +34,30 @@ impl<'a> Around<'a> {
         kept: &'a mut [u8; WIDE * WIDE],
     ) -> Around<'a> {
         let (left, top) = (x - BEFORE as i32, y - BEFORE as i32);
-        let is_in = left >= 0
-            && top >= 0
-            && x as usize + width + BEHIND <= plane.width
-            && y as usize + height + BEHIND <= plane.height;
-        if is_in {
-            return Around {
-                samples: plane.samples,
-                stride: plane.width,
-                at: y as usize * plane.width + x as usize,
-            };
+        let Plane { of, plane } = plane;
+        let stride = of.stride(plane);
+        let most = [stride, of.height >> usize::from(plane > 0)].map(|of| of as i32 - 1);
+        let is_beside = left >= 0 && x as usize + width + BEHIND <= stride;
+        let rows = height + BEFORE + BEHIND;
+        if is_beside && top >= 0 && top <= most[1] {
+            let (samples, from) = of.rows(plane, top as usize);
+            if (from + rows) * stride <= samples.len() {
+                return Around {
+                    samples,
+                    stride,
+                    at: (from + BEFORE) * stride + x as usize,
+                };
+            }
         }
-        let most = |of: usize| of as i32 - 1;
-        let rows = kept.as_chunks_mut::<WIDE>().0.iter_mut();
-        for (row, y) in rows.take(height + BEFORE + BEHIND).zip(top..) {
-            let from = y.clamp(0, most(plane.height)) as usize * plane.width;
-            let of = &plane.samples[from..from + plane.width];
-            for (to, x) in row.iter_mut().take(width + BEFORE + BEHIND).zip(left..) {
-                *to = of[x.clamp(0, most(plane.width)) as usize];
+        let to = kept.as_chunks_mut::<WIDE>().0.iter_mut();
+        for (to, y) in to.take(rows).zip(top..) {
+            let row = of.row(plane, y.clamp(0, most[1]) as usize);
+            if is_beside && let Some(row) = row[left as usize..].first_chunk() {
+                *to = *row;
+                continue;
+            }
+            for (to, x) in to.iter_mut().take(width + BEFORE + BEHIND).zip(left..) {
+                *to = row[x.clamp(0, most[0]) as usize];
             }
         }
         Around {
