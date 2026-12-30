@@ -69,3 +69,15 @@ Object.defineProperty(Object.getPrototypeOf(deep), 'k4_1', { get() { return 'ask
 says(reads(deep));
 says(Object.keys(Object.assign([1, 2], { a: 1, b: 2 })), Object.keys(function () {}), Object.keys('ab'), Reflect.ownKeys([1]), Reflect.ownKeys(Object.assign(() => 1, { z: 1 })));
 says([NaN, 1, 'a', , null].includes(NaN), [NaN].indexOf(NaN), [, 1].includes(undefined), [, 1].indexOf(undefined), [1, 2, 1].lastIndexOf(1), [1, 2, 1].indexOf(1, 1), Array(100).fill('ab').concat('ab' + 1).indexOf('ab1'), [1n, 2n].indexOf(2n));
+const frozen = Object.freeze([1, 2, 3]);
+says(Object.freeze([]).concat(frozen, [[4]], 5), frozen.concat(frozen).length, Object.isFrozen(frozen.concat()), frozen.slice(1), frozen.map((v) => v * 2), Object.isFrozen(frozen.map(String)));
+const walks = (how, does) => { const list = [1, 2, , 4, 5], seen = []; let made; try { made = list[how]((v, i, all) => { seen.push(i + ':' + v); return does(v, i, all, list); }); } catch (e) { made = e; } return seen.join() + ' ' + made + ' ' + (Array.isArray(made) ? made.length + '' + (2 in made) : ''); };
+for (const how of ['forEach', 'map', 'filter', 'some', 'every']) {
+  says(how, walks(how, (v) => v % 2), walks(how, (v, i, all) => { if (i === 0) all.push(6), all[1] = 'two'; return v; }));
+  says(how, walks(how, (v, i, all) => { if (i === 1) all.length = 4; return 1; }), walks(how, (v, i, all) => { if (i === 0) delete all[3]; return true; }), walks(how, (v, i) => { if (i === 3) throw 'thrown'; return i; }));
+}
+class Own extends Array {}
+says(new Own(1, 2, 3).map((v) => v) instanceof Own, [1].map((v) => v) instanceof Own, Own.from([1, 2]).concat([3]) instanceof Own);
+const other = [1, 2]; other.constructor = { [Symbol.species]: function (n) { this.made = n; } };
+says(JSON.stringify(other.map((v) => v + 1)), JSON.stringify(other.concat([3])), Array(3).map((v) => 1).length, 0 in Array(3).map((v) => 1));
+says([typeof null, typeof undefined, typeof says, typeof 1n, typeof Symbol(), typeof {}, typeof 'a', typeof 1, typeof true, typeof frozen, typeof nowhere]);

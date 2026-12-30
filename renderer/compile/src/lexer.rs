@@ -210,6 +210,8 @@ const WORD_START: u8 = 1;
 const WORD: u8 = 2;
 const SPACE: u8 = 4;
 const LINE_END: u8 = 8;
+/// A punctuator that is of no longer one.
+const SINGLE: u8 = 16;
 
 /// What an ASCII unit may be.
 const ASCII: [u8; 128] = {
@@ -221,12 +223,19 @@ const ASCII: [u8; 128] = {
             b'0'..=b'9' => WORD,
             b'\t' | 0x0B | 0x0C | b' ' => SPACE,
             b'\n' | b'\r' => LINE_END,
+            b'{' | b'}' | b'(' | b')' | b'[' | b']' | b';' | b',' | b'~' | b':' => SINGLE,
             _ => 0,
         };
         c += 1;
     }
     kinds
 };
+
+/// What a unit is by `ASCII`, and nothing where it is none.
+#[inline(always)]
+fn kind_of(c: u32) -> u8 {
+    ASCII.get(c as usize).copied().unwrap_or(0)
+}
 
 fn is_line_end(c: u32) -> bool {
     matches!(c, 0x0A | 0x0D | 0x2028 | 0x2029)
@@ -385,7 +394,7 @@ impl<U: Unit> Lexer<U> {
             let from = self.at;
             let ready = match self.scan {
                 Scan::Between => unreachable!("the loop ends between two tokens"),
-                Scan::Space => self.space(units)?,
+                Scan::Space => self.space(units, store)?,
                 Scan::LineComment => self.line_comment(units, store),
                 Scan::BlockComment => self.block_comment(units)?,
                 Scan::Word { private } => self.word(units, store, private)?,
@@ -407,14 +416,14 @@ impl<U: Unit> Lexer<U> {
         Ok(true)
     }
 
-    fn space(&mut self, units: &[U]) -> Result<bool, SyntaxError> {
+    fn space(&mut self, units: &[U], store: &Store) -> Result<bool, SyntaxError> {
         let end = units.len().min(self.at + PIECE);
         while self.at < end {
             let c = units[self.at].code();
             if is_line_end(c) {
                 self.after_line = true;
             } else if !is_space(c) {
-                return self.first(units, c);
+                return self.first(units, store, c);
             }
             self.at += 1;
         }
@@ -426,12 +435,29 @@ impl<U: Unit> Lexer<U> {
     }
 
     /// A token or a comment from its first unit, `c`.
-    fn first(&mut self, units: &[U], c: u32) -> Result<bool, SyntaxError> {
-        let rest = &units[self.at..];
-        let is = |i: usize, c: char| rest.get(i).is_some_and(|u| u.code() == c as u32);
+    fn first(&mut self, units: &[U], store: &Store, c: u32) -> Result<bool, SyntaxError> {
         self.start = self.at;
         self.escaped = false;
         self.legacy = None;
+        // Most tokens are a word of ASCII or one of these marks.
+        let kind = kind_of(c);
+        if kind & SINGLE != 0 {
+            self.at += 1;
+            return self.done(Token::Mark(c));
+        }
+        if kind & WORD_START != 0 {
+            let rest = &units[self.at..units.len().min(self.at + PIECE)];
+            let length = rest.iter().position(|u| kind_of(u.code()) & WORD == 0);
+            self.at += length.unwrap_or(rest.len());
+            let ends = |u: &U| u.code() < 128 && u.code() != '\\' as u32;
+            if length.is_some_and(|length| ends(&rest[length])) {
+                return self.word_ends(store, false);
+            }
+            self.scan = Scan::Word { private: false };
+            return Ok(false);
+        }
+        let rest = &units[self.at..];
+        let is = |i: usize, c: char| rest.get(i).is_some_and(|u| u.code() == c as u32);
         match char::from_u32(c) {
             Some('/') if is(1, '/') => {
                 self.at += 2;
@@ -498,7 +524,6 @@ impl<U: Unit> Lexer<U> {
             return self.error(self.at, UNEXPECTED);
         };
         let length = match c {
-            '{' | '}' | '(' | ')' | '[' | ']' | ';' | ',' | '~' | ':' => 1,
             '.' => {
                 if is(1, '.') && is(2, '.') {
                     3
@@ -794,6 +819,14 @@ impl<U: Unit> Lexer<U> {
     /// §12.9.4 String Literals.
     fn text(&mut self, units: &[U], store: &Store, quote: u32) -> Result<bool, SyntaxError> {
         let end = units.len().min(self.at + PIECE);
+        if !self.escaped {
+            let is_plain = |u: &U| {
+                let c = u.code();
+                c != quote && c != '\\' as u32 && c != '\n' as u32 && c != '\r' as u32
+            };
+            let rest = &units[self.at..end];
+            self.at += rest.iter().take_while(|u| is_plain(u)).count();
+        }
         while self.at < end {
             let c = units[self.at].code();
             if c == quote {
