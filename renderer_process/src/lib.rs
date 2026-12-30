@@ -24,7 +24,7 @@ mod visit;
 
 use ::raster::Pixel;
 use ::raster::spare as raster_memory;
-use apiclient_messages::films::Times;
+use apiclient_messages::films::{Does, Times};
 use apiclient_messages::fonts::{File, Shared as SharedFont};
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::{Did, Input as Given};
@@ -107,6 +107,7 @@ fn listen(to: &Sender<Hears>, draw: Option<&Sender<Draws>>) {
     let (channel, _) = CHANNEL.get().expect("it is set before anything runs");
     let mut inbox = Inbox::default();
     let mut reader = Reader::default();
+    let mut films = None;
     let mut bytes = vec![0; 64 * 1024];
     loop {
         let count = channel
@@ -133,24 +134,35 @@ fn listen(to: &Sender<Hears>, draw: Option<&Sender<Draws>>) {
                     };
                     to.send(Hears::Font(file, bytes.map(map))).is_ok()
                 }
+                ToRenderer::FilmSheet { sheet } => {
+                    films = Some(inbox.take_region(&sheet.handle, sheet.length as usize));
+                    true
+                }
                 ToRenderer::FilmPicture {
-                    document: _,
+                    document,
                     film,
                     at,
                     size,
                     times,
-                    pixels,
+                    places,
                 } => {
-                    let map = |of: SharedFont| {
-                        let memory = inbox.take_memory(&of.handle, of.length as usize);
-                        (times, memory.as_chunks::<4>().0.to_vec())
-                    };
+                    let pixels = (!places.is_empty()).then(|| {
+                        let sheet = films.as_ref().expect("the zone hands it before a picture");
+                        let pixels = film_pictures::pixels(sheet, &size, &places);
+                        let does = Does::Took;
+                        say(&ToHost::Film {
+                            document,
+                            film,
+                            does,
+                        });
+                        (times, pixels)
+                    });
                     let of = FilmPicture {
                         film: film.0,
                         at,
                         size: [size.width, size.height].map(|side| side as i32),
                     };
-                    to.send(Hears::FilmPicture(of, pixels.map(map))).is_ok()
+                    to.send(Hears::FilmPicture(of, pixels)).is_ok()
                 }
                 message => to.send(Hears::Zone(message)).is_ok(),
             };

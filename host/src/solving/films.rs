@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use apiclient_films::{Films, Gone, Heard as Said};
 use apiclient_loudspeaker::{Heard, Loudspeaker};
-use apiclient_messages::films::{Break, Clock, Does, Film, Kind, Times, tiles_of};
+use apiclient_messages::films::{Break, Clock, Does, Film, Kind, SHEET, Times, tiles_of};
 use apiclient_messages::picture::{Frame, Number, Whose};
 use apiclient_messages::visit::{Input, Size};
 use apiclient_messages::{Destination, Document, Request};
@@ -58,9 +58,8 @@ pub struct Reels {
     waiting: Vec<(Document, Film, Does)>,
     /// The pictures that the window did not get yet.
     frames: VecDeque<(Film, Frame)>,
-    /// Those that canvases are to have, each with where its tiles are, and when the next of them is copied at the earliest.
-    shows: VecDeque<(Film, u64, Size, Vec<u32>, Times)>,
-    rests: Option<Instant>,
+    /// The process and the visit have the memory for the pictures of canvases.
+    has_sheet: bool,
 }
 
 /// A film of a page.
@@ -75,19 +74,13 @@ struct Own {
     named: BTreeSet<(Kind, u32)>,
     /// What its line of pictures weighs and that of its sound, and the parts of the next one of each.
     lines: [[u64; 2]; 2],
-    /// The pictures that canvases wait for, by a time of it and a size, and whether it ends once they are there.
+    /// The pictures that canvases wait for, by a time of it and a size, how many of those that were given the visit has not taken yet, and whether it ends once it has
+    /// taken all.
     asked: VecDeque<(u64, Size)>,
+    given: usize,
     is_over: bool,
     weight: u64,
 }
-
-/// What a picture for a canvas weighs from when it is asked for until it is given.
-fn weight_of(size: &Size) -> u64 {
-    ENTRY + 4 * u64::from(size.width) * u64::from(size.height)
-}
-
-/// Of the zone's time no more than one part in so many goes into copying the pictures of a page for its canvases.
-const PART: u32 = 4;
 
 impl Own {
     fn new(document: Document, request: Option<Request>) -> Own {
@@ -99,9 +92,15 @@ impl Own {
             named: BTreeSet::new(),
             lines: [[0; 2]; 2],
             asked: VecDeque::new(),
+            given: 0,
             is_over: false,
             weight: ENTRY,
         }
+    }
+
+    /// Whether nothing of it is on the way to a canvas.
+    fn is_done(&self) -> bool {
+        self.asked.is_empty() && self.given == 0
     }
 
     /// What canvases wait for of it in vain.
@@ -159,8 +158,12 @@ impl Own {
             }
             Does::Shows { at, size } => {
                 self.asked.push_back((*at, size.clone()));
-                self.weight += weight_of(size);
+                self.weight += ENTRY;
             }
+            Does::Took => match self.given.checked_sub(1) {
+                None => return false,
+                Some(given) => self.given = given,
+            },
             Does::File { .. } | Does::Goes { .. } | Does::Ends | Does::Opens => {}
         }
         true
@@ -239,7 +242,6 @@ impl Reels {
             self.lets_go(request);
         }
         self.frames.retain(|(of, _)| *of != film);
-        self.shows.retain(|(of, ..)| *of != film);
         self.process
             .iter_mut()
             .for_each(|of| of.does(film, Does::Ends));
@@ -357,7 +359,7 @@ impl Solving {
             // What canvases are to have of it comes yet.
             if does == Does::Ends
                 && let Some(own) = reels.films.get_mut(&film)
-                && !own.asked.is_empty()
+                && !own.is_done()
             {
                 own.is_over = true;
                 continue;
@@ -406,17 +408,26 @@ impl Solving {
                 continue;
             }
             let before = own.weight;
-            // A size that nobody makes would weigh what it likes. For one more than there is room for its film does not end.
-            if let Does::Shows { at, size } = &does
-                && (tiles_of(size).is_none() || reels.weight + weight_of(size) > may)
-            {
-                unseen.push((document, film, *at, size.clone()));
-                continue;
+            if let Does::Shows { at, size } = &does {
+                // For one that nobody makes, or that there is no room for, its film does not end.
+                let sheet = if reels.has_sheet { 0 } else { SHEET as u64 };
+                if tiles_of(size).is_none() || reels.weight + sheet + ENTRY > may {
+                    unseen.push((document, film, *at, size.clone()));
+                    continue;
+                }
+                if let (false, Some(visit)) = (reels.has_sheet, &mut page.visit) {
+                    visit.renderer.film_sheet(&process.shares());
+                    (reels.has_sheet, reels.weight) = (true, reels.weight + sheet);
+                }
             }
             if own.hears(&does) {
                 process.does(film, does);
             }
             reels.weight = reels.weight - before + own.weight;
+            if own.is_over && own.is_done() && reels.ends(film).is_some() {
+                self.lost.extend(reels.name.map(|name| root(name, film)));
+                continue;
+            }
             if reels.weight > may {
                 eprintln!("[host] @FILMS {}", json_object!("full": reels.weight));
                 let old = reels.ends(film);
@@ -514,41 +525,13 @@ impl Solving {
         &mut self,
         id: PageId,
         (document, film, at, size): (Document, Film, u64, Size),
-        shown: Option<(Times, &[u8])>,
+        shown: Option<(Times, Vec<u32>)>,
     ) {
         let page = self.pages.get_mut(&id).expect("just seen");
         if let Some(visit) = page.visit.as_mut().filter(|of| of.state != State::Ends) {
             let renderer = &mut visit.renderer;
             renderer.film_picture((document, film), (at, size), shown);
             visit.goes_on();
-        }
-    }
-
-    /// Gives a page the pictures of its films that its canvases wait for, as far as there is time for them. When there is for the next.
-    fn gives_pictures(&mut self, id: PageId, now: Instant) -> Option<Instant> {
-        loop {
-            let reels = &mut self.pages.get_mut(&id).expect("just seen").reels;
-            if let (Some(rests), false) = (reels.rests, reels.shows.is_empty())
-                && rests > now
-            {
-                return Some(rests);
-            }
-            let (film, at, size, places, times) = reels.shows.pop_front()?;
-            let (own, process) = reels.films.get_mut(&film).zip(reels.process.as_mut())?;
-            let weight = weight_of(&size);
-            own.asked.pop_front();
-            own.weight -= weight;
-            let is_over = own.is_over && own.asked.is_empty();
-            let document = own.document;
-            let began = Instant::now();
-            let pixels = process.takes(film, &size, &places);
-            reels.rests = Some(Instant::now() + (PART - 1) * began.elapsed());
-            reels.weight -= weight;
-            if is_over && reels.ends(film).is_some() {
-                self.lost.extend(reels.name.map(|name| root(name, film)));
-            }
-            let shown = (!places.is_empty()).then_some((times, &pixels[..]));
-            self.gives_picture(id, (document, film, at, size), shown);
         }
     }
 
@@ -569,14 +552,25 @@ impl Solving {
         let id = *id;
         let reels = &mut page.reels;
         let process = reels.process.as_mut().expect("just seen");
-        let mut broken = Vec::new();
+        let (mut broken, mut shows) = (Vec::new(), Vec::new());
         match process.hear(event) {
             Ok(all) => {
                 for heard in all {
                     match heard {
                         Said::Drawn(film, frame) => reels.frames.push_back((film, frame)),
                         Said::Shows(film, at, size, places, times) => {
-                            reels.shows.push_back((film, at, size, places, times));
+                            let Some(own) = reels.films.get_mut(&film) else {
+                                continue;
+                            };
+                            own.asked.pop_front();
+                            own.weight -= ENTRY;
+                            reels.weight -= ENTRY;
+                            own.given += usize::from(!places.is_empty());
+                            let shown = (!places.is_empty()).then_some((times, places));
+                            shows.push(((own.document, film, at, size), shown));
+                            if own.is_over && own.is_done() && reels.ends(film).is_some() {
+                                self.lost.extend(reels.name.map(|name| root(name, film)));
+                            }
                         }
                         Said::Breaks(film, at) => {
                             let of = reels.films.get(&film);
@@ -595,6 +589,9 @@ impl Solving {
                     self.loses_films(id);
                 }
             }
+        }
+        for (of, shown) in shows {
+            self.gives_picture(id, of, shown);
         }
         for (document, film, at) in broken {
             self.film_breaks((id, document), film, at);
@@ -622,8 +619,6 @@ impl Solving {
         let mut next: Option<Instant> = None;
         let pages: Vec<PageId> = self.pages.keys().copied().collect();
         for id in pages {
-            let rests = self.gives_pictures(id, Instant::now());
-            next = next.into_iter().chain(rests).min();
             let page = self.pages.get_mut(&id).expect("just seen");
             let began = page.began;
             let moment = |at: u32| began + Duration::from_millis(at.into());

@@ -274,8 +274,8 @@ impl Images for Asked {
         media::facts(file)
     }
 
-    fn film(&self, of: FilmPicture) -> Option<Poll<Option<u64>>> {
-        self.0.is_drawn.then(|| self.0.films.shown(of))
+    fn film(&self, of: FilmPicture, goes_on: bool) -> Option<Poll<Option<u64>>> {
+        self.0.is_drawn.then(|| self.0.films.shown(of, goes_on))
     }
 
     fn film_pixels(&self, of: FilmPicture) -> Poll<Option<Pixels>> {

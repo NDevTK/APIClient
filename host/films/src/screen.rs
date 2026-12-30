@@ -18,7 +18,7 @@ use crate::reel::Reel;
 use crate::strip::{Held, Name};
 use video::Budget;
 
-/// The shared memory, of which all films of the page have tiles.
+/// Shared memory, of which all films of the page have tiles.
 pub struct Wall {
     pub memory: Arc<Region>,
     free: Mutex<BTreeSet<u32>>,
@@ -88,7 +88,7 @@ pub struct Screen {
     /// The places of the frames that may be seen.
     frames: VecDeque<(u32, Vec<u32>)>,
     drawn: Option<Drawn>,
-    /// The pictures that canvases are to have, by a time of the film and a size, and the places of those that the zone has not taken yet.
+    /// The pictures that canvases are to have, by a time of the film and a size, and the places in the sheet of those that the renderer has not taken yet.
     asked: VecDeque<(u64, Size)>,
     given: VecDeque<Vec<u32>>,
 }
@@ -151,7 +151,7 @@ impl Screen {
     }
 
     /// Its page does this with it.
-    pub fn does(&mut self, does: &Does) {
+    pub fn does(&mut self, does: &Does, sheet: Option<&Wall>) {
         match does {
             Does::Part { bytes, is_last } => {
                 self.file.extend_from_slice(bytes);
@@ -171,6 +171,10 @@ impl Screen {
                 self.clocks += 1;
             }
             Does::Shows { at, size } => self.asked.push_back((*at, size.clone())),
+            Does::Took => {
+                let sheet = sheet.expect("a picture was given in it");
+                sheet.gives(self.given.pop_front().unwrap_or_default());
+            }
             Does::File { .. } | Does::Goes { .. } | Does::Opens | Does::Ends => {
                 unreachable!("the zone says them by itself")
             }
@@ -217,38 +221,31 @@ impl Screen {
         self.frees(u32::MAX, wall);
     }
 
-    /// The first picture that was given for a canvas is taken.
-    pub fn is_taken(&mut self, wall: &Wall) {
-        wall.gives(self.given.pop_front().unwrap_or_default());
-    }
-
     /// Whether a canvas waits for a picture.
     pub fn has_asks(&self) -> bool {
         !self.asked.is_empty()
     }
 
     /// The places of the next picture that a canvas is to have and its times, or none where there is none, or no room for it now. One that is not has no places.
-    pub fn shows(&mut self, wall: &Wall) -> Option<(Vec<u32>, Times)> {
+    pub fn shows(&mut self, sheet: &Wall) -> Option<(Vec<u32>, Times)> {
         const NEVER: Times = Times { begins: 0, ends: 0 };
         let (at, size) = self.asked.front()?;
         let tiles = films::tiles_of(size).filter(|_| !self.reel.is_empty());
         let Some([across, down]) = tiles else {
             self.asked.pop_front();
-            self.given.push_back(Vec::new());
             return Some((Vec::new(), NEVER));
         };
-        let places = wall.takes((across * down) as usize)?;
+        let places = sheet.takes((across * down) as usize)?;
         let (at, size) = (*at, [size.width, size.height]);
         self.asked.pop_front();
         self.reel.lingers();
         let number = self.reel.at(at);
         let Some(picture) = self.reel.picture(number) else {
-            wall.gives(places);
-            self.given.push_back(Vec::new());
+            sheet.gives(places);
             return Some((Vec::new(), NEVER));
         };
         let look = Look::new(picture, size, self.reel.is_file());
-        let (memory, own) = (wall.memory.clone(), places.clone());
+        let (memory, own) = (sheet.memory.clone(), places.clone());
         self.crew.all(places.len(), move |i| {
             let corner = [i as u32 % across, i as u32 / across].map(|at| at * TILE);
             let mut pixels: Box<Pixels> = Box::new([[0; 4]; _]);

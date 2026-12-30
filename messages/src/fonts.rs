@@ -76,8 +76,8 @@ record! {
 }
 
 record! {
-    /// Memory that comes beside the message and that nobody can write (apiclient_sandbox::read_only): so many bytes, and what stands for its handle
-    /// where the system moves none beside the bytes.
+    /// Memory that comes beside the message, which nobody can write (apiclient_sandbox::read_only) where nothing else is said: so many bytes, and what stands for its
+    /// handle where the system moves none beside the bytes.
     pub struct Shared {
         pub length: u32,
         pub handle: Bytes<8>,
