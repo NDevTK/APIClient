@@ -1235,6 +1235,30 @@ fn compare_texts(step: &mut Step<'_, '_>) -> Next {
     let (store, done) = (step.interpreter.store, at as u32 - 2);
     let (a, b) = (step.frame[A], step.frame[B]);
     let (x, y) = (text::len(store, step.mem, a), text::len(store, step.mem, b));
+    let how = step.frame[C].as_int().expect("a comparison's number");
+    let asks_order = !matches!(
+        convert::compare_of(step.frame[C]),
+        Compare::Equal | Compare::NotEqual | Compare::StrictEqual | Compare::StrictNotEqual
+    );
+    if !asks_order && x != y {
+        return Next::Return(Value::boolean(holds(how, x.cmp(&y))));
+    }
+    if !asks_order {
+        const MOST: u32 = 1 << 14;
+        let end = y.min(done + MOST);
+        if let Some(is_same) = text::are_alike(store, step.mem, [a, b], done..end) {
+            step.work.charge(1 + u64::from(end - done) / 8);
+            if is_same && end < y {
+                return step.to(at + (end - done) as i32);
+            }
+            let order = if is_same {
+                Ordering::Equal
+            } else {
+                Ordering::Less
+            };
+            return Next::Return(Value::boolean(holds(how, order)));
+        }
+    }
     let count = (PIECE as u32).min(x.min(y) - done) as usize;
     let (mut left, mut right) = ([0; PIECE], [0; PIECE]);
     text::read(store, step.mem, a, done, &mut left[..count]);
@@ -1245,7 +1269,6 @@ fn compare_texts(step: &mut Step<'_, '_>) -> Next {
         Ordering::Equal => return step.to(at + count as i32),
         order => order,
     };
-    let how = step.frame[C].as_int().expect("a comparison's number");
     Next::Return(Value::boolean(holds(how, order)))
 }
 

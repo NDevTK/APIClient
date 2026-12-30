@@ -350,6 +350,11 @@ impl Interpreter<'_> {
         {
             return self.unit_at(mem, from, index);
         }
+        if let (Key::Name(name), Some(r)) = (key, from.as_object())
+            && let Some(Got::Value(value)) = self.ways.find(self.store, mem, r, name)
+        {
+            return Ok(value);
+        }
         let got = self.get_of(mem, from, key);
         self.reached(mem, got, from, key)
     }

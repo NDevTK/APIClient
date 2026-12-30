@@ -349,15 +349,25 @@ fn order(store: &Store, mem: &Mem, a: Value, b: Value) -> Result<Option<Ordering
     Ok(number(store, mem, a)?.partial_cmp(&number(store, mem, b)?))
 }
 
-/// Whether two texts are equal, where their lengths or their last units say that they are not, as they mostly do.
+/// Units of two texts that a comparison looks through at once.
+const ALIKE: u32 = 1024;
+
+/// Whether two texts are equal, where their lengths or their last units say that they are not, as they mostly do, or they lie in rows of bytes.
 fn equal_by_ends(store: &Store, mem: &Mem, a: Value, b: Value) -> Option<bool> {
     let (x, y) = (text::len(store, mem, a), text::len(store, mem, b));
     if x != y {
         return Some(false);
     }
     let last = x.checked_sub(1)?;
-    let [a, b] = [a, b].map(|v| text::unit(store, mem, v, last));
-    (a? != b?).then_some(false)
+    let both = [a, b];
+    let [a, b] = both.map(|v| text::unit(store, mem, v, last));
+    if a? != b? {
+        return Some(false);
+    }
+    let is_short = x <= ALIKE;
+    is_short
+        .then(|| text::are_alike(store, mem, both, 0..x))
+        .flatten()
 }
 
 /// What a comparison comes to where a look at the two values says it: of numbers, of what is undefined or null, and of texts of one row.
