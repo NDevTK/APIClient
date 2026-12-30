@@ -130,11 +130,12 @@ fn plays(from: &Receiver<(Film, Told)>, began: Instant, wall: &Wall, crew: &Crew
         until = None;
         for (film, of) in &mut films {
             let now = began.elapsed().as_secs_f64() * 1000.0;
-            while let Some(places) = of.shows(wall) {
+            while let Some((places, times)) = of.shows(wall) {
                 let places = List::new(places).expect("no more than there are");
                 say(&FromFilms::Shows {
                     film: *film,
                     places,
+                    times,
                 });
             }
             let (frame, next) = of.next(now, wall);

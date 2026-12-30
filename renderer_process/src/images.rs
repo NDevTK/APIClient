@@ -3,7 +3,7 @@
 //! Residual. Not covered: `image-orientation: none`, and an animation, whose first picture stands. The next diff builds: the frames of an
 //! animation as moments of the page's clock. Absence shows as: a picture that does not move where Chrome's does.
 
-use crate::{films, vectors};
+use crate::{film_pictures, vectors};
 use apiclient_images::{Decode, End, Goal, Image, Step};
 use raster::Pixel;
 use raster::image::Pixels;
@@ -57,7 +57,7 @@ pub struct Files {
     /// What reads an SVG, once there is one.
     drawings: OnceLock<Drawings>,
     /// What canvases have of films.
-    pub films: films::Pictures,
+    pub films: film_pictures::Pictures,
 }
 
 /// Work of one step of a decode, which nothing waits behind here.
@@ -154,7 +154,7 @@ impl Files {
             is_drawn,
             faces,
             drawings: OnceLock::new(),
-            films: films::Pictures::default(),
+            films: film_pictures::Pictures::default(),
         }
     }
 
@@ -274,8 +274,12 @@ impl Images for Asked {
         media::facts(file)
     }
 
-    fn film(&self, of: FilmPicture) -> Option<Poll<Option<Pixels>>> {
-        self.0.is_drawn.then(|| self.0.films.takes(of))
+    fn film(&self, of: FilmPicture) -> Option<Poll<Option<u64>>> {
+        self.0.is_drawn.then(|| self.0.films.shown(of))
+    }
+
+    fn film_pixels(&self, of: FilmPicture) -> Poll<Option<Pixels>> {
+        self.0.films.takes(of)
     }
 }
 
