@@ -1050,7 +1050,7 @@ fn leads(source: &str, expected: &[(&str, &str)]) {
     assert_eq!(free, expected);
 }
 
-/// A name that a page asks its address for is one question, whatever else stands there.
+/// A name that a page asks its address for is one question, whatever else stands there. One more goes behind those that are there.
 #[test]
 fn a_parameter_of_an_address_is_solved() {
     leads(
@@ -1058,9 +1058,9 @@ fn a_parameter_of_an_address_is_solved() {
         print(q.has('id') ? q.get('b b') === null ? 'some' : 'both' : 'none');",
         &[
             ("?a=1", "none"),
-            ("?b+b&id", "both"),
-            ("?b+b=&id", "both"),
-            ("?id", "some"),
+            ("?a=1&id", "some"),
+            ("?a=1&id&b+b", "both"),
+            ("?a=1&id&b+b=", "both"),
         ],
     );
     leads(
@@ -1068,9 +1068,9 @@ fn a_parameter_of_an_address_is_solved() {
         print(q.get('b') === '<p id=x>' ? 'found' : 'none');",
         &[
             ("?a=1", "none"),
-            ("?b", "none"),
-            ("?b=", "none"),
-            ("?b=%3Cp+id=x%3E", "found"),
+            ("?a=1&b", "none"),
+            ("?a=1&b=", "none"),
+            ("?a=1&b=%3Cp+id=x%3E", "found"),
         ],
     );
 }
