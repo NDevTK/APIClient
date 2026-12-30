@@ -97,7 +97,7 @@ use crate::quit_watch::Rests;
 use crate::record_detail::COPY_FORMS;
 use crate::record_list::Copied;
 use crate::removal::Removal;
-use crate::screen::{Act, Page, Shown, TabShown};
+use crate::screen::{Act, Page, Shown, Sound, TabShown};
 use crate::search_engine::SearchEngine;
 use crate::send_form;
 use crate::service_workers;
@@ -170,6 +170,8 @@ struct Tab {
     window: WindowId,
     /// It is a popup, whose page has none of the bars: HTML §7.2.2.5.
     is_popup: bool,
+    /// What is heard of it, as the strip shows it.
+    sound: Sound,
     /// The document that the person has there.
     solved: Option<Root>,
     /// What of that says which tabs reach this one: see `opener_policy::parts`.
@@ -283,6 +285,7 @@ impl Tab {
         Tab {
             window,
             is_popup: false,
+            sound: Sound::None,
             solved: None,
             stands: None,
             icon: TabIcon::default(),
@@ -5437,6 +5440,36 @@ impl Session {
         }
     }
 
+    /// The person has the tab be silent, or heard again.
+    fn silences(&mut self, tab: TabId) {
+        if let Some(of) = self.tabs.get_mut(tab) {
+            let is_silent = of.sound != Sound::Silent;
+            of.sound = if is_silent {
+                Sound::Silent
+            } else {
+                Sound::None
+            };
+            self.solving.has_silent(of.window, is_silent);
+            self.is_changed(tab);
+        }
+    }
+
+    /// Has the strip show which tabs are heard.
+    fn listens(&mut self) {
+        for tab in self.tabs.tabs() {
+            let of = &self.tabs[tab];
+            let sound = match self.solving.is_heard(of.window) {
+                _ if of.sound == Sound::Silent => continue,
+                true => Sound::Loud,
+                false => Sound::None,
+            };
+            if sound != of.sound {
+                self.tabs[tab].sound = sound;
+                self.is_changed(tab);
+            }
+        }
+    }
+
     /// Goes on until the person closes the browser, or with no window until no page has anything left to do.
     pub fn run(&mut self) {
         while !platform::session_ending() {
@@ -5445,6 +5478,7 @@ impl Session {
                     self.window_closes(at);
                 }
             }
+            self.listens();
             let next_kept = [
                 self.keeps_windows(),
                 self.zone.cookies.settles(),
@@ -6101,6 +6135,7 @@ impl Session {
             PersonAct::TakesTab(tab, to) => self.takes_tab(tab, to),
             PersonAct::On(Act::Tab(tab)) => self.selects(tab),
             PersonAct::On(Act::CloseTab(tab)) => self.closes(tab, true),
+            PersonAct::On(Act::Silences(tab)) => self.silences(tab),
             PersonAct::On(Act::NewTab) => _ = self.opens_empty(at),
             PersonAct::On(Act::Answers(is_ok)) => {
                 let dialog = self.tabs[tab].dialog.as_ref();
@@ -6808,6 +6843,7 @@ impl Session {
             Act::Zoom(zooms) => self.zooms(tab, zooms),
             Act::Tab(_)
             | Act::CloseTab(_)
+            | Act::Silences(_)
             | Act::NewTab
             | Act::Suggestion(_)
             | Act::Answers(_)
@@ -7173,6 +7209,7 @@ fn shown(id: TabId, tab: &Tab, is_live: impl Fn(Root) -> bool) -> TabShown {
         title: tab.title.trim().to_owned(),
         is_loading: tab.history.is_loading() || is_open,
         marker: None,
+        sound: tab.sound,
     }
 }
 

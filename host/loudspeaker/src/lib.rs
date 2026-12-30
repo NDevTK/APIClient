@@ -14,6 +14,7 @@ mod system;
 #[path = "windows.rs"]
 mod system;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -51,6 +52,26 @@ pub struct Loudspeaker {
 pub struct Heard {
     id: u64,
     sources: Sources,
+    state: Arc<State>,
+}
+
+/// What this side and the thread say each other of one.
+#[derive(Default)]
+struct State {
+    is_silent: AtomicBool,
+    is_loud: AtomicBool,
+}
+
+impl Heard {
+    /// Lets nothing of it be heard, or again what there is, whatever the process does.
+    pub fn silences(&self, is_silent: bool) {
+        self.state.is_silent.store(is_silent, Ordering::Relaxed);
+    }
+
+    /// Whether something was heard of it a moment ago.
+    pub fn is_loud(&self) -> bool {
+        self.state.is_loud.load(Ordering::Relaxed)
+    }
 }
 
 impl Drop for Heard {
@@ -59,13 +80,14 @@ impl Drop for Heard {
     }
 }
 
-impl Default for Loudspeaker {
-    fn default() -> Loudspeaker {
+impl Loudspeaker {
+    /// `tells` is called, on the loudspeaker's own thread, where `Heard::is_loud` becomes another for any.
+    pub fn new(tells: impl Fn() + Send + 'static) -> Loudspeaker {
         let sources = Sources::default();
         let (wakes, woken) = channel();
         let own = sources.clone();
         let thread = std::thread::Builder::new().name("loudspeaker".to_owned());
-        let plays = move || plays(&own, &woken, system::open);
+        let plays = move || plays(&own, &woken, system::open, &tells);
         thread.spawn(plays).expect("a thread");
         Loudspeaker {
             sources,
@@ -73,21 +95,17 @@ impl Default for Loudspeaker {
             wakes,
         }
     }
-}
 
-fn locked(sources: &Sources) -> std::sync::MutexGuard<'_, Vec<Source>> {
-    sources.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-impl Loudspeaker {
     /// Has the sound of a process in it, whose page's clock began then.
     pub fn hears(&mut self, memory: Arc<Region>, began: Instant) -> Heard {
         self.last += 1;
-        let source = Source::new(self.last, memory, began);
+        let state = Arc::<State>::default();
+        let source = Source::new(self.last, memory, began, state.clone());
         locked(&self.sources).push(source);
         Heard {
             id: self.last,
             sources: self.sources.clone(),
+            state,
         }
     }
 
@@ -98,6 +116,10 @@ impl Loudspeaker {
     }
 }
 
+fn locked(sources: &Sources) -> std::sync::MutexGuard<'_, Vec<Source>> {
+    sources.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// What follows on a device that was heard.
 enum Then {
     Nothing,
@@ -105,12 +127,25 @@ enum Then {
     Another,
 }
 
-fn plays<D: Device>(sources: &Sources, woken: &Receiver<()>, open: impl Fn() -> Result<D, String>) {
+fn plays<D: Device>(
+    sources: &Sources,
+    woken: &Receiver<()>,
+    open: impl Fn() -> Result<D, String>,
+    tells: &dyn Fn(),
+) {
     let mut told = String::new();
     while woken.recv().is_ok() {
         while woken.try_recv().is_ok() {}
         loop {
-            match open().and_then(|mut device| lets_hear(sources, &mut device)) {
+            let then = open().and_then(|mut device| lets_hear(sources, &mut device, tells));
+            // Nothing is heard with no device.
+            if locked(sources)
+                .iter_mut()
+                .fold(false, |is, of| of.is_other(None) | is)
+            {
+                tells();
+            }
+            match then {
                 Ok(Then::Nothing) => break,
                 Ok(Then::Another) => continue,
                 // Once of each reason: a machine without a device has none for each sound.
@@ -130,7 +165,11 @@ fn plays<D: Device>(sources: &Sources, woken: &Receiver<()>, open: impl Fn() -> 
 }
 
 /// Until nothing is heard for a while.
-fn lets_hear(sources: &Sources, device: &mut impl Device) -> Result<Then, String> {
+fn lets_hear(
+    sources: &Sources,
+    device: &mut impl Device,
+    tells: &dyn Fn(),
+) -> Result<Then, String> {
     let mut last = Instant::now();
     let mut samples = Vec::new();
     loop {
@@ -139,9 +178,13 @@ fn lets_hear(sources: &Sources, device: &mut impl Device) -> Result<Then, String
         };
         samples.clear();
         samples.resize(count, [0.0; 2]);
-        let mut is_heard = false;
+        let (mut is_heard, mut is_other) = (false, false);
         for source in &mut *locked(sources) {
             is_heard |= source.adds(at, device.rate(), &mut samples);
+            is_other |= source.is_other(Some(Instant::now()));
+        }
+        if is_other {
+            tells();
         }
         for sample in &mut samples {
             *sample = sample.map(|of| {

@@ -98,6 +98,17 @@ pub struct TabShown {
     pub is_loading: bool,
     /// That of the marker of its page's origin.
     pub marker: Option<Colour>,
+    pub sound: Sound,
+}
+
+/// What is heard of a tab.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sound {
+    #[default]
+    None,
+    Loud,
+    /// Nothing, by the person's word.
+    Silent,
 }
 
 impl Shown {
@@ -137,6 +148,8 @@ pub enum Act {
     Suggestion(usize),
     Tab(TabId),
     CloseTab(TabId),
+    /// Has the tab be silent, or heard again.
+    Silences(TabId),
     NewTab,
     /// Has the page larger or smaller, as the keys for that do.
     Zoom(Zooms),
@@ -600,6 +613,7 @@ mod tests {
             title: "caf\u{e9}".to_owned(),
             is_loading: false,
             marker: None,
+            sound: Sound::None,
         };
         Shown {
             tabs: tabs.tabs().into_iter().map(of).collect(),
@@ -656,6 +670,12 @@ mod tests {
         assert_eq!(strip(228.0), Some(Act::CloseTab(first)));
         assert_eq!(strip(300.0), Some(Act::Tab(second)));
         assert_eq!(strip(502.0), Some(Act::NewTab));
+        let mut shown = shown;
+        shown.tabs[1].sound = Sound::Loud;
+        let parts = Parts::of([1200, 800], 1.0, None, Above::Tabs);
+        let screen = Screen::of(&shown, parts, (0.0, 0.0), &mut OwnTexts::default());
+        assert_eq!(screen.at((446.0, 20.0)), Some(Act::Silences(second)));
+        assert_eq!(screen.at((420.0, 20.0)), Some(Act::Tab(second)));
         for nothing in [(800.0, 20.0), (40.0, 300.0), (-1.0, 58.0)] {
             assert_eq!(screen.at(nothing), None);
         }
