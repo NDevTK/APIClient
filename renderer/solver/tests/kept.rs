@@ -266,3 +266,13 @@ fn who_renews_a_session_for_ever_has_few_turns() {
         "{beside} units of work, and {alone} alone"
     );
 }
+
+/// A list that is the whole of a reply, as one that is a member of it: also where the page passes it through promises, which ask it for `then`.
+#[test]
+fn a_reply_of_who_signed_in_may_be_a_list_itself() {
+    let script = "if (localStorage.getItem('seen')) fetch('chats').then(r => r.json()).then(l => l)
+        .then(all => all ? all.map(of => ({...of, at: 1})) : []).then(all => fetch('shown-' + all.length));";
+    let all = asked(script, 40);
+    let has = |of: &str| all.iter().any(|(to, _)| to == of);
+    assert!(has("shown-1") && has("shown-0"), "{all:?}");
+}
