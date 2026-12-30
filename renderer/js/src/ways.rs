@@ -42,12 +42,15 @@ pub struct Write {
     pub becomes: ShapeId,
 }
 
-pub struct Ways(
-    Box<[Option<Way>]>,
-    Box<[Option<Write>]>,
-    /// The cell and the attributes of a name in a shape, or that it has none.
-    Box<[Cell<(Name, ShapeId, Option<(u32, u8)>)>]>,
-);
+pub struct Ways(Box<[Option<Way>]>, Box<[Option<Write>]>, Box<[Cell<Own>]>);
+
+/// The cell and the attributes of a name in a shape, or that it has none.
+#[derive(Clone, Copy)]
+struct Own {
+    name: Name,
+    shape: ShapeId,
+    found: Option<(u32, u8)>,
+}
 
 fn place(name: Name, shape: ShapeId) -> usize {
     let mixed = (name.0 ^ shape.0.rotate_left(16)).wrapping_mul(0x9E37_79B9);
@@ -101,7 +104,11 @@ impl Named {
 
 impl Ways {
     pub fn new() -> Ways {
-        let none = (Name::EMPTY, DICTIONARY, None);
+        let none = Own {
+            name: Name::EMPTY,
+            shape: DICTIONARY,
+            found: None,
+        };
         Ways(
             vec![None; COUNT].into(),
             vec![None; COUNT].into(),
@@ -113,12 +120,12 @@ impl Ways {
     #[inline]
     pub fn own(&self, store: &Store, shape: ShapeId, name: Name) -> Option<(u32, u8)> {
         let cell = &self.2[place(name, shape)];
-        let (of, at, found) = cell.get();
-        if (of, at) == (name, shape) {
-            return found;
+        let own = cell.get();
+        if (own.name, own.shape) == (name, shape) {
+            return own.found;
         }
         let found = store.find(shape, name);
-        cell.set((name, shape, found));
+        cell.set(Own { name, shape, found });
         found
     }
 
@@ -150,7 +157,8 @@ impl Ways {
         let way = self.0[place(name, shape)]?;
         debug_assert_eq!((way.name, way.shape), (name, shape), "it was gone");
         let above = &way.above[..usize::from(way.climbs)];
-        let is_said = above.len() <= 2 && above.iter().all(|(_, shape)| *shape != DICTIONARY);
+        let mut shapes = std::iter::once(shape).chain(above.iter().map(|above| above.1));
+        let is_said = above.len() <= 2 && shapes.all(|shape| shape != DICTIONARY);
         (way.cell != NOWHERE && !way.is_accessor && is_said).then_some(way)
     }
 
@@ -162,56 +170,59 @@ impl Ways {
         if way.name != name || way.shape != object.shape() || way.class != object.class() {
             return None;
         }
-        let gone = &way.above[..usize::from(way.climbs)];
-        for (i, (above, shape)) in gone.iter().enumerate() {
-            if object.prototype != *above {
-                return None;
-            }
-            object = mem.get(*above);
-            if object.shape() != *shape {
-                return None;
-            }
-            if *shape != DICTIONARY {
-                continue;
-            }
-            // No shape says what this one has: it is asked.
-            let map = names_of(mem, *above);
-            if mem.get(map).has_unknown_key() {
-                return None;
-            }
-            if i + 1 == gone.len() && way.cell != NOWHERE {
-                let entry = Map::entry(mem, map, way.cell)?;
-                let is_its = entry.key == Value::name(name.0);
-                return is_its.then(|| {
+        let mut at = from;
+        let mut gone = way.above[..usize::from(way.climbs)].iter();
+        loop {
+            let next = gone.next();
+            let is_here = next.is_none() && way.cell != NOWHERE;
+            if object.shape() == DICTIONARY {
+                // No shape says what this one has: it is asked.
+                let map = names_of(mem, at);
+                if mem.get(map).has_unknown_key() {
+                    return None;
+                }
+                if is_here {
+                    let entry = Map::entry(mem, map, way.cell)?;
+                    if entry.key != Value::name(name.0) {
+                        return None;
+                    }
                     let property = Property {
                         value: entry.value,
                         attributes: attributes_of(entry.beside),
                         place: Place::Entry(map, way.cell),
                     };
-                    got(mem, property)
-                });
+                    return Some(got(mem, property));
+                }
+                if Map::find(store, mem, map, Value::name(name.0)).is_some() {
+                    return None;
+                }
+            } else if is_here {
+                let value = Some(object.at(mem, way.cell)).filter(|v| *v != Value::HOLE)?;
+                if !way.is_accessor {
+                    return Some(Got::Value(value));
+                }
+                let property = Property {
+                    value,
+                    attributes: ACCESSOR,
+                    place: Place::Cell(way.cell),
+                };
+                return Some(got(mem, property));
             }
-            if Map::find(store, mem, map, Value::name(name.0)).is_some() {
+            let Some((above, shape)) = next else {
+                return object.prototype.is_none().then_some(Got::Absent);
+            };
+            if object.prototype != *above {
+                return None;
+            }
+            (at, object) = (*above, mem.get(*above));
+            if object.shape() != *shape {
                 return None;
             }
         }
-        if way.cell == NOWHERE {
-            return object.prototype.is_none().then_some(Got::Absent);
-        }
-        let value = Some(object.at(mem, way.cell)).filter(|v| *v != Value::HOLE)?;
-        if !way.is_accessor {
-            return Some(Got::Value(value));
-        }
-        let property = Property {
-            value,
-            attributes: ACCESSOR,
-            place: Place::Cell(way.cell),
-        };
-        Some(got(mem, property))
     }
 
     /// Notes that so many climbs from the object lead to one that has the name in this cell, an accessor or a value, or to the last of all, and
-    /// none before has it. Nothing where a class answers for names itself, or where the object's own keys lie in a map.
+    /// none before has it. Nothing where a class answers for names itself.
     pub fn note(
         &mut self,
         mem: &Mem,
@@ -220,7 +231,7 @@ impl Ways {
         found: Option<(u32, bool)>,
     ) {
         let mut above = [(Ref::NONE, DICTIONARY); CLIMBS];
-        if climbs > above.len() || mem.get(from).shape() == DICTIONARY {
+        if climbs > above.len() {
             return;
         }
         let says = |object: &Object| {
