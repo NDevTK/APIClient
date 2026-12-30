@@ -513,3 +513,55 @@ fn what_is_on_a_clipboard_is_sought() {
     printed.dedup();
     assert_eq!(printed, ["NotAllowedError", "admin", "other"]);
 }
+
+/// What a server says in a header is read again and again, one by one and with the others, copied and sent on, by whoever has the reply.
+#[test]
+fn a_header_is_read_twice() {
+    fn server(ask: &Ask) -> Came {
+        let headers = [
+            ("X-A", "v1"),
+            ("X-B", "b"),
+            ("X-B", "c"),
+            ("Content-Type", "text/plain"),
+        ];
+        let headers = headers.map(|(name, value)| (name.to_owned(), value.to_owned()));
+        let answer = Answer::Reply(Reply {
+            url: ask.sent.address.clone(),
+            status: 200,
+            headers: headers.to_vec(),
+            body: b"x"[..].into(),
+            ..Reply::default()
+        });
+        Came::Answer { answer, took: 5.0 }
+    }
+    let reads = [
+        "h.get('x-a'); h.get('x-a')",
+        "if (h.get('x-a') === 'v2') print('other'); h.get('X-A')",
+        "h.get('x-b'); h.get('x-b')",
+        "h.get('x-a'); h.has('x-a')",
+        "h.get('x-a'); h.get('x-b'); [...h]",
+        "h.get('x-b'); h.forEach((v, k) => k + v)",
+        "h.get('x-a'); [...h.entries(), ...h.keys(), ...h.values()]",
+        "h.get('x-a'); h.getSetCookie()",
+        "h.get('x-a'); const own = new Headers(h); own.append('x-a', h.get('x-a')); own.set('x-c', h.get('x-a')); own.get('x-a'); own.delete('x-b')",
+        "h.get('x-a'); r.clone().headers.get('x-a')",
+        "h.get('x-a'); new Response('b', { headers: h }).headers.get('x-a')",
+        "h.get('x-a'); fetch('b', { headers: h })",
+        "fetch('b', { headers: { 'x-a': h.get('x-a'), 'x-b': h.get('x-a') } })",
+        "x.getResponseHeader('x-a'); x.getResponseHeader('x-a')",
+        "if (x.getResponseHeader('x-a') === 'v2') print('other'); x.getAllResponseHeaders()",
+        "h.get('x-a'); structuredClone([...h]); caches.open('c').then(c => c.put('/c', r.clone()))",
+    ];
+    for read in reads {
+        let source = format!(
+            "const x = new XMLHttpRequest(); x.open('GET', 'x'); x.send(); x.onload = () => fetch('a').then(r => {{ const h = r.headers; {read}; print('end'); }});"
+        );
+        let ran = run(&source, server, false, 1 << 33);
+        let has_ended = |path: &Vec<String>| path.last().is_some_and(|of| of == "end");
+        assert!(
+            !ran.printed.is_empty() && ran.printed.iter().all(has_ended),
+            "{read}: {:?}",
+            ran.printed
+        );
+    }
+}
