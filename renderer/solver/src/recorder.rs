@@ -934,7 +934,8 @@ impl Explorer<'_> {
             let (address, headers) = (told.address.clone(), told.headers.clone());
             (entry, Lacking { address, headers })
         });
-        let record = self.states(way, told, (next, number), true);
+        let mut record = self.states(way, told, (next, number), true);
+        record.is_page |= self.is_of_link(&record);
         self.keeps_recipe(here, asked, &record);
         if let Some((held, asked)) = held {
             self.may_fill(&record, held, asked);
@@ -944,6 +945,29 @@ impl Explorer<'_> {
         }
         self.records.push(record);
         brings
+    }
+
+    /// Whether the request is for a page that a link of this one leads to, to be shown by a script: the address is the link's, and the type that it asks
+    /// for (RFC 9110 §12.5.1 Accept) is neither JSON nor any.
+    ///
+    /// A heuristic. linear.app asks so for 24 of its pages, as each page with the App Router of Next.js does for the links in view (`text/x-component`),
+    /// and a person took these for calls of an API.
+    fn is_of_link(&self, record: &Record) -> bool {
+        let text = |runs: &Runs| {
+            runs.iter()
+                .map(|run| run.text.as_deref())
+                .collect::<Option<String>>()
+        };
+        let mut headers = record.headers.iter();
+        let accept = headers.find(|(name, _)| name.eq_ignore_ascii_case("accept"));
+        let accept = accept.and_then(|(_, runs)| text(runs));
+        let is_view =
+            accept.is_some_and(|accept| !accept.contains("json") && !accept.contains("*/*"));
+        if !is_view || record.body.is_some() || text(&record.method).as_deref() != Some("GET") {
+            return false;
+        }
+        let to = text(&record.address).and_then(|to| url::Url::parse(&to, None));
+        to.is_some_and(|to| self.pages.links_to(&self.world, &to))
     }
 
     /// The number of the record that the request has.

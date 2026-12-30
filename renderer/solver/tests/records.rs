@@ -472,6 +472,23 @@ fn the_attacker_s_site_is_no_example() {
     }
 }
 
+/// A script that shows the site's pages itself asks for them in a form of its own, and an API may have the address of a page.
+#[test]
+fn what_a_link_leads_to_is_a_page() {
+    let script = "document.documentElement.innerHTML = '<a href=/about?a#b>About</a><a href=users>Users</a>';
+        const asks = (to, accept, method = 'GET') => fetch(to, { method, headers: accept ? { accept } : {} });
+        asks('/about?_rsc=1', 'text/x-component'); asks('/other', 'text/x-component'); asks('/p/users', 'application/json');
+        asks('/p/users?a=1'); asks('/about', 'text/html', 'DELETE');";
+    let (records, _) = records(script, "{}");
+    let pages: Vec<String> = records
+        .iter()
+        .filter(|of| of.is_page)
+        .map(|of| spelled(&of.sources, &of.address))
+        .collect();
+    assert_eq!(records.len(), 5, "{records:?}");
+    assert_eq!(pages, ["https://a.test/about?_rsc=1"]);
+}
+
 /// What the page's window goes to is a page. What a form asks for is a request, as what a script fetches, though it be at the same address.
 #[test]
 fn where_the_page_goes_is_told_from_what_it_asks_for() {

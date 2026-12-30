@@ -980,6 +980,11 @@ impl<'s> Pages<'s> {
         })
     }
 
+    /// Whether a link of the page's own document leads to this address: see [`links::lead_to`].
+    pub fn links_to(&self, world: &World, to: &url::Url) -> bool {
+        links::lead_to(self.store, &world.mem, Self::document(world), to)
+    }
+
     /// The texts of what the page asks for, which say where their units came from.
     pub fn parts(&self, world: &World, asked: Asked) -> Parts {
         Parts::of(&world.mem, asked.request)
