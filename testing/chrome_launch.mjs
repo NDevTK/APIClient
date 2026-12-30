@@ -10,6 +10,9 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const GUARDS = '--guards';
 
 // The managed policies a Linux Chrome binary reads: a policy file there changes the wire (EncryptedClientHelloEnabled
 // false drops ECH GREASE from every ClientHello, AuthSchemes changes the schemes a 401 can answer with), so a
@@ -60,13 +63,13 @@ export async function watchFromStart(started, wait, startWait = 120000) {
   return took;
 }
 
-// The browser process of the Chrome that `child` runs: `child` itself, or under Linux's xvfb-run its child without
+// The browser process of the Chrome that was spawned as this: that itself, or under Linux's xvfb-run its child without
 // a --type switch, which every other Chrome process has.
-function browserPid(child, profile) {
-  if (process.platform !== 'linux') return child.pid;
-  const rows = spawnSync('ps', ['-o', 'pid=,args=', '--ppid', String(child.pid)], { encoding: 'utf8' }).stdout.split('\n');
+function browserPid(spawned, profile) {
+  if (process.platform !== 'linux') return spawned;
+  const rows = spawnSync('ps', ['-o', 'pid=,args=', '--ppid', String(spawned)], { encoding: 'utf8' }).stdout.split('\n');
   const browsers = rows.filter((l) => l.includes(`--user-data-dir=${profile}`) && !l.includes(' --type='));
-  if (browsers.length !== 1) throw new Error(`xvfb-run ${child.pid} runs ${browsers.length} browser processes: ${rows}`);
+  if (browsers.length !== 1) throw new Error(`xvfb-run ${spawned} runs ${browsers.length} browser processes: ${rows}`);
   return parseInt(browsers[0], 10);
 }
 
@@ -78,35 +81,59 @@ export async function removeProfile(dir) {
   }
 }
 
-// Starts `chrome` on `url` with the caller's `flags` after the common ones, and answers `pid()`, its browser process, and `stop()`, which ends
-// Chrome and removes the profile once none of its processes is left. Only the browser process is signalled, and it
+const isWindows = process.platform === 'win32';
+
+// Ends a Chrome that `spawned` started, and takes its profile away once none of its processes is left. Only the browser process is signalled, and it
 // ends the others: a browser that outlives its network process starts another, whose StartNetLog opens the
 // --log-net-log file with FLAG_CREATE_ALWAYS and so empties it (content/browser/network_service_instance_impl.cc).
+async function ends(spawned, profile) {
+  if (isWindows) {
+    const k = spawnSync('taskkill', ['/PID', String(spawned), '/F'], { encoding: 'utf8' });
+    if (k.status !== 0) throw new Error('taskkill of Chrome ' + spawned + ' failed: ' + k.stdout + k.stderr);
+  } else process.kill(browserPid(spawned, profile), 'SIGTERM');
+  await gone(spawned);
+  // Windows releases a killed process's files shortly after it ends.
+  await removeProfile(profile);
+}
+
+// Resolves once what was spawned is no more: elsewhere than on Windows with its group, which outlives its leader while Chrome's own processes exit.
+async function gone(spawned) {
+  const alive = () => { try { process.kill(isWindows ? spawned : -spawned, 0); return true; } catch { return false; } };
+  while (alive()) await new Promise((r) => setTimeout(r, 200));
+}
+
+// This file as a program, beside each Chrome: its standard input ends with the one who started that, however it ends. Where the profile is still there by then, nobody
+// ended Chrome.
+if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === GUARDS) {
+  const [spawned, profile] = [Number(process.argv[3]), process.argv[4]];
+  for await (const _ of process.stdin);
+  if (existsSync(profile)) {
+    try { await ends(spawned, profile); } catch {
+      // It had not begun, or the browser process ended by itself.
+      if (!isWindows) try { process.kill(-spawned, 'SIGTERM'); } catch { /* none of it is left */ }
+      await gone(spawned);
+      await removeProfile(profile);
+    }
+  }
+}
+
+// Starts `chrome` on `url` with the caller's `flags` after the common ones, and answers `pid()`, its browser process, and `stop()`, which ends
+// Chrome and removes the profile. A program that ends without that, or is ended, leaves no Chrome behind.
 export function launchChrome(chrome, url, flags = []) {
   reportManagedPolicies(chrome);
   const profile = mkdtempSync(join(tmpdir(), 'chrome-launch-profile-'));
   const argv = [`--user-data-dir=${profile}`, '--no-sandbox', '--no-first-run', '--disable-field-trial-config',
                 '--no-default-browser-check', '--disable-background-networking', '--disable-component-update',
                 '--disable-sync', ...flags, url];
-  const windows = process.platform === 'win32';
   const child = process.platform === 'linux'
     ? spawn('xvfb-run', ['-a', chrome, ...argv], { detached: true, stdio: 'ignore' })
-    : spawn(chrome, argv, { detached: !windows, stdio: 'ignore' });
-  const exited = new Promise((r) => child.on('exit', r));
+    : spawn(chrome, argv, { detached: !isWindows, stdio: 'ignore' });
+  const guard = spawn(process.execPath, [fileURLToPath(import.meta.url), GUARDS, String(child.pid), profile], { detached: true, stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
+  guard.unref();
+  guard.stdin.unref();
   const stop = async () => {
-    if (windows) {
-      const k = spawnSync('taskkill', ['/PID', String(child.pid), '/F'], { encoding: 'utf8' });
-      if (k.status !== 0) throw new Error('taskkill of Chrome ' + child.pid + ' failed: ' + k.stdout + k.stderr);
-      await exited;
-    } else {
-      process.kill(browserPid(child, profile), 'SIGTERM');
-      await exited;
-      // The group outlives its leader while Chrome's own processes exit.
-      const alive = () => { try { process.kill(-child.pid, 0); return true; } catch { return false; } };
-      while (alive()) await new Promise((r) => setTimeout(r, 200));
-    }
-    // Windows releases a killed process's files shortly after it ends.
-    await removeProfile(profile);
+    await ends(child.pid, profile);
+    guard.stdin.end();
   };
-  return { stop, pid: () => browserPid(child, profile) };
+  return { stop, pid: () => browserPid(child.pid, profile) };
 }
