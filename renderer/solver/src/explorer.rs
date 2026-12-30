@@ -2702,7 +2702,7 @@ impl Put {
 
 /// Whether the path found all that it was to find, and that is what the visit finds.
 fn is_visits(way: &Way) -> bool {
-    Marks::of(way) == Marks::default() && way.later.is_over()
+    Marks::of(way) == Marks::default() && !way.has_acts() && way.later.is_over()
 }
 
 /// The JSON that the value stands in with another one there, or with none, as a text of what it is made of.
@@ -2793,7 +2793,8 @@ impl Here {
 
     /// Whether it is the path that a visit takes, as it goes the first time: the one of neither of [`Marks`].
     pub fn is_visits(&self) -> bool {
-        Marks::of(&self.way) == Marks::default() && !self.way.is_led && !self.is_made_again()
+        let is_its = Marks::of(&self.way) == Marks::default() && !self.way.has_acts();
+        is_its && !self.way.is_led && !self.is_made_again()
     }
 
     /// The last station on the way to where it was, as long as it is made again.
