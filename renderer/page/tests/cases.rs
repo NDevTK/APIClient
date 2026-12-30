@@ -1572,6 +1572,12 @@ fn a_video_that_nobody_decodes_fails_as_in_chrome() {
     check("media-none");
 }
 
+/// Nothing is loud on a page that nobody did anything with: not by play(), and not as what plays without a sound gets one.
+#[test]
+fn a_page_is_not_loud_by_itself() {
+    check("media-unmuted");
+}
+
 /// Files that the page has itself, by a `data:` and a `blob:` address.
 #[test]
 fn media_of_the_page_itself_are_read() {

@@ -1073,6 +1073,16 @@ fn may_play(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> b
     is_still || window::is_touched(interpreter, mem)
 }
 
+/// It is to be heard, or no more, and what is said of that is another. As in Chrome 159 one that plays without the person's doing stops where it becomes loud.
+fn sounds(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
+    let of = player(interpreter, mem, r);
+    fire(interpreter, mem, r, "volumechange");
+    if mem.get(of).has(flag::PLAYS) && !may_play(interpreter, mem, r) {
+        pauses(interpreter, mem, r, BY_PAUSE);
+    }
+    tells(interpreter, mem, of);
+}
+
 /// "Internal play steps".
 fn plays(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     let of = player(interpreter, mem, r);
@@ -1485,8 +1495,7 @@ pub const MEMBERS: &[Built] = &[
                 return Err(exception::throw(call, "IndexSizeError", &why));
             }
             if std::mem::replace(&mut call.mem.edit(of).volume, volume) != volume {
-                tells(call.interpreter, call.mem, of);
-                fire(call.interpreter, call.mem, r, "volumechange");
+                sounds(call.interpreter, call.mem, r);
             }
             Ok(Value::UNDEFINED)
         },
@@ -1499,8 +1508,7 @@ pub const MEMBERS: &[Built] = &[
             let is_muted = call.given(0) == Value::TRUE;
             if call.mem.get(of).has(flag::MUTED) != is_muted {
                 call.mem.edit(of).set(flag::MUTED, is_muted);
-                tells(call.interpreter, call.mem, of);
-                fire(call.interpreter, call.mem, r, "volumechange");
+                sounds(call.interpreter, call.mem, r);
                 autoplays(call.interpreter, call.mem, r);
             }
             Ok(Value::UNDEFINED)
