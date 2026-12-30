@@ -194,15 +194,20 @@ impl Spot {
     /// The member that an object or an array of the text lacks: undefined there, and the same unknown at each read.
     pub fn lacks(store: &Store, mem: &mut Mem, object: Ref<Object>, key: Key) -> Option<Value> {
         let r = Spot::with(mem, object, key)?;
+        Some(Spot::lacks_in(store, mem, r, key))
+    }
+
+    /// The same of an object at this place.
+    fn lacks_in(store: &Store, mem: &mut Mem, r: Ref<Spot>, key: Key) -> Value {
         let key = key.kept();
         let known = Spot::known(store, mem, r, key).map(|entry| entry.value);
         if let Some(v) = known.filter(|v| *v != Value::HOLE) {
-            return Some(v);
+            return v;
         }
         let member = Spot::member(mem, r, key);
         let v = held(mem, member, Value::UNDEFINED);
         Spot::knows(store, mem, r, key, (Some(v), None));
-        Some(v)
+        v
     }
 
     fn known(store: &Store, mem: &Mem, r: Ref<Spot>, key: Value) -> Option<Entry> {
@@ -481,6 +486,21 @@ pub fn root(mem: &mut Mem, text: Value) -> Value {
     );
     let whole = Spot::whole(mem, text);
     held(mem, whole, Value::HOLE)
+}
+
+/// What a site finds that looks at any value for a mark, of one in JSON of which the path does not know what it is: that is not asked, and the
+/// value has no such member as the text at hand has none. None where the path knows it, or that there may be no value at all.
+pub fn lacks_mark(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    v: Value,
+    key: Key,
+) -> Option<Value> {
+    let store = interpreter.store;
+    let at = of(mem, v)?;
+    let is_none = unknown::fixed(store, mem, Question::Nullish(v));
+    let is_open = unknown::sort(mem, v).is_none() && unknown::example(mem, v).is_none();
+    (is_open && is_none == Some(false)).then(|| Spot::lacks_in(store, mem, at, key))
 }
 
 /// Whether an object is all of a text that has nothing in it, as one has of which nobody knows anything yet, and the page may take it for a list,

@@ -16,7 +16,7 @@ use crate::property::{Descriptor, Got, Key, Property, Put, elements};
 use crate::realm::Intrinsic;
 use crate::spot::{self, Sort, Spot};
 use crate::store::{
-    ACCESSOR, CONFIGURABLE, DICTIONARY, ENUMERABLE, HIDDEN, Name, PLAIN, Store, WRITABLE,
+    ACCESSOR, CONFIGURABLE, DICTIONARY, ENUMERABLE, HIDDEN, Name, PLAIN, ShapeId, Store, WRITABLE,
 };
 use crate::text;
 use crate::unknown::{self, Question, as_unknown};
@@ -194,6 +194,11 @@ impl Interpreter<'_> {
             }
             self.get_at(mem, above, name, slot)
         } else if as_unknown(from).is_some() {
+            if self.probes(slot)
+                && let Some(v) = spot::lacks_mark(self, mem, from, Key::Name(name))
+            {
+                return Ok(v);
+            }
             return self.property_of_unknown(mem, from, Key::Name(name));
         } else if let Some(above) = self.prototype_of_primitive(mem, from) {
             self.get_at(mem, above, name, slot)
@@ -201,6 +206,14 @@ impl Interpreter<'_> {
             let error = self.nothing_read(mem, from, Key::Name(name));
             return Err(Leave::Throw(error));
         };
+        if matches!(got, Got::Absent) {
+            // Each sort of primitive values is one shape, of a number that no object's has.
+            let shape = match from.as_object() {
+                Some(r) => mem.get(r).shape(),
+                None => ShapeId(u32::MAX - 1 - from.tag() as u32),
+            };
+            self.lacks_at(slot, shape);
+        }
         self.reached(mem, got, from, Key::Name(name))
     }
 
