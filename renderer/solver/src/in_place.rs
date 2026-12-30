@@ -403,6 +403,7 @@ impl Explorer<'_> {
         let (found, looked, _) = closures(&self.world, here.way.placed, before.as_ref(), is_wanted);
         drop(before);
         self.walked += looked as u64;
+        self.looked += looked as u64;
         if found.is_empty() {
             return;
         }

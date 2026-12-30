@@ -464,6 +464,7 @@ impl Explorer<'_> {
         if here.is_visits() || from == 0 && !self.uncalled.has_visits_state {
             looked += self.sees_state(&reached.expect("all of it was looked through"));
         }
+        self.looked += looked as u64;
         // As much work of others lies between two walks as twice what this one was. What one of a call made it paid for itself.
         match from {
             0 => self.walks_at = self.worked + 2 * looked as u64 / LOOKS,
@@ -552,8 +553,9 @@ impl Explorer<'_> {
         let mine = self.world.switch(root);
         self.has_stood = true;
         let is_wanted = |code: u32| self.is_unknown(code);
-        let (found, _, reached) = closures(&self.world, 0, None, is_wanted);
-        self.sees_state(&reached.expect("all of it was looked through"));
+        let (found, looked, reached) = closures(&self.world, 0, None, is_wanted);
+        let looked = looked + self.sees_state(&reached.expect("all of it was looked through"));
+        self.looked += looked as u64;
         let has_found = !found.is_empty();
         if has_found {
             self.uncalled.moments += 1;

@@ -222,7 +222,7 @@ impl Explorer<'_> {
     }
 
     /// A function of the script that stands in this world.
-    fn beside_it(&self, script: u32) -> Option<Closure> {
+    fn beside_it(&mut self, script: u32) -> Option<Closure> {
         let (known, _) = &self.uncalled.inside.beside[&script];
         if known.is_in(&self.world.mem) {
             return Some(known.clone());
@@ -234,7 +234,8 @@ impl Explorer<'_> {
             .functions
             .len() as u32;
         let all = script..script + count;
-        let (found, ..) = closures(&self.world, 0, None, |code| all.contains(&code));
+        let (found, looked, _) = closures(&self.world, 0, None, |code| all.contains(&code));
+        self.looked += looked as u64;
         found.into_iter().next()
     }
 
