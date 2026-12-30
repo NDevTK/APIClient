@@ -33,6 +33,8 @@ ${videos.map(([name, left, top, width, height, has = '', style = '']) => `<video
 onerror = (what) => tells(what); onunhandledrejection = (e) => tells(e.reason);
 const all = [...document.querySelectorAll('video')];
 const on = (of, kind) => new Promise((r) => of.addEventListener(kind, r, { once: true }));
+// Chrome 159 may go on to show what it had before a place that it goes to at once.
+const rests = () => new Promise((r) => setTimeout(r, 500));
 const there = (of) => of.readyState > 1 || on(of, 'loadeddata');
 const at = (of, time) => { const is = on(of, 'seeked'); of.currentTime = time; return is; };
 const bytes = (name) => fetch(name).then((r) => r.arrayBuffer());
@@ -59,16 +61,15 @@ const PAGES = {
     ['played', 10, 170, 196, 140, 'src=cabac.mp4'], ['stopped', 220, 170, 196, 140, 'src=cavlc.mp4'],
   ], `await Promise.all(all.map(there)); const [between, last, back, played, stopped] = all;
     await Promise.all([at(between, 0.75), at(last, 9), at(back, 1.3)]);
-    // Chrome 159 may go on to show the first of two places that follow each other at once.
-    await new Promise((r) => setTimeout(r, 500)); await at(back, 0.45);
+    await rests(); await at(back, 0.45);
     const ends = on(played, 'ended'); await Promise.all([played.play(), stopped.play()]); await ends; stopped.pause(); await at(stopped, 0.35)`),
   own: page([
     ['blob', 10, 10, 196, 140], ['address', 220, 10, 196, 140], ['stream', 430, 10, 256, 192], ['cut', 10, 170, 256, 192],
   ], `const [blob, address, whole, cut] = all, film = await bytes('cabac.mp4'), parts = await bytes('parts.mp4');
     blob.src = URL.createObjectURL(new Blob([film], { type: 'video/mp4' })); await there(blob); await at(blob, 0.6);
     address.src = 'data:video/mp4;base64,' + btoa(String.fromCharCode(...new Uint8Array(film))); await there(address);
-    const [one, to] = await stream(whole); for (let i = 0; i < parts.byteLength; i += 1000) await put(to, parts.slice(i, i + 1000)); one.endOfStream(); await at(whole, 0.7);
-    const [other, into] = await stream(cut); await put(into, parts); into.timestampOffset = whole.duration; await put(into, parts); other.endOfStream(); await at(cut, whole.duration + 0.5)`),
+    const [one, to] = await stream(whole); for (let i = 0; i < parts.byteLength; i += 1000) await put(to, parts.slice(i, i + 1000)); one.endOfStream(); await rests(); await at(whole, 0.7);
+    const [other, into] = await stream(cut); await put(into, parts); into.timestampOffset = whole.duration; await put(into, parts); other.endOfStream(); await rests(); await at(cut, whole.duration + 0.5)`),
   canvases: page([
     ['whole', 10, 10, 98, 70], ['large', 120, 10, 300, 200], ['part', 430, 10, 100, 100], ['later', 540, 10, 196, 140],
     ['played', 540, 160, 98, 70], ['gone', 10, 90, 98, 70], ['bitmap', 10, 220, 196, 140], ['ground', 220, 220, 196, 140], ['turned', 430, 220, 196, 140],
@@ -115,30 +116,30 @@ function answer(path, res) {
 }
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
 
-let told = [];
-const server = createServer((req, res) => {
-  const { pathname, search } = new URL(req.url, 'http://a.test');
-  if (pathname !== '/told') return answer(pathname, res);
-  told.push(decodeURIComponent(search.slice(1)));
-  return res.writeHead(204).end();
-});
-await new Promise((r) => server.listen(0, '127.0.0.1', r));
-const pictures = new Map(), words = new Map();
-{
-  const { send, stop } = await chromeWindow(args.chrome, SIZE);
-  for (const name of Object.keys(PAGES)) {
+/* What Chrome says and shows of each of these pages. */
+async function inChrome(names) {
+  let told = [];
+  const server = createServer((req, res) => {
+    const { pathname, search } = new URL(req.url, 'http://a.test');
+    if (pathname !== '/told') return answer(pathname, res);
+    told.push(decodeURIComponent(search.slice(1)));
+    return res.writeHead(204).end();
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { send, stop } = await chromeWindow(args.chrome, SIZE), all = [];
+  for (const name of names) {
     told = [];
     await send('Page.navigate', { url: `http://a.test:${server.address().port}/${name}` });
     for (const end = Date.now() + 20000; !told.length && Date.now() < end;) await nap(50);
     if (!told.length || !told[0].startsWith(name === 'broken' ? '[' : 'there')) throw new Error(`Chrome's page ${name} says ${told}`);
-    words.set(name, told[0]);
     await nap(500);
-    pictures.set(name, pixels(Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')));
+    all.push([told[0], pixels(Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'))]);
   }
   await stop();
+  server.closeAllConnections();
+  server.close();
+  return all;
 }
-server.closeAllConnections();
-server.close();
 
 /* How far a video is from Chrome's, and whether that is near enough. */
 function differs(own, want, [, left, top, width, height]) {
@@ -153,19 +154,27 @@ function differs(own, want, [, left, top, width, height]) {
   const mean = sum / width / height;
   return [mean <= 5, `they differ by ${mean.toFixed(1)}, and by at most ${most}`];
 }
+const names = Object.keys(PAGES), chrome = new Map((await inChrome(names)).map((of, i) => [names[i], of])), moved = [];
 const s = await scripted(args.host, answer, ['--host-resolver-rules', 'MAP * 127.0.0.1'], { name: 'a.test', size: [SIZE[0], SIZE[1] + TOP] });
 for (const [name, { videos }] of Object.entries(PAGES)) {
   // A press has a page go to the next one.
-  const goes = name === Object.keys(PAGES)[0] ? [] : [`move 790 ${TOP + 510}`, 'press', 'release'];
-  await s.step(`${name}: the page is there`, goes, [words.get(name)]);
-  const want = pictures.get(name);
-  let own, all;
+  const goes = name === names[0] ? [] : [`move 790 ${TOP + 510}`, 'press', 'release'];
+  const [words, want] = chrome.get(name);
+  await s.step(`${name}: the page is there`, goes, [words]);
+  let own, all, first;
   for (const end = Date.now() + 5000; ;) {
     own = Buffer.from(await s.area(['drawn'], [0, TOP, SIZE[0], SIZE[1] + TOP]), 'hex');
+    first ??= own;
     all = videos.map((of) => differs(own, want, of));
     if (all.every(([is]) => is) || Date.now() > end) break;
   }
   videos.forEach(([video], i) => s.holds(`${name}: ${video}`, ...all[i]));
+  videos.forEach((of, i) => { if (!all[i][0]) moved.push([name, of, first, own, want]); });
   if (args.pictures && !all.every(([is]) => is)) for (const [who, of] of [['chrome', want], ['host', own]]) writeFileSync(join(args.pictures, `${name}-${who}.ppm`), Buffer.concat([Buffer.from(`P6\n${SIZE.join(' ')}\n255\n`), of]));
+}
+/* Whose picture it is that moved, of each video that is not as Chrome's: that of the side whose own pictures are not one. */
+for (const [name, video, first, own, want] of moved) {
+  const visits = (await inChrome([name, name, name])).map(([, picture]) => picture), like = (to) => visits.filter((of) => differs(of, to, video)[0]).length;
+  console.log(`  ${name}: ${video[0]}: of 3 more visits in Chrome ${like(want)} show what its first one did and ${like(own)} what the host shows, whose first picture ${differs(first, own, video)[0] ? 'is' : 'was not'} its last`);
 }
 await s.ends();

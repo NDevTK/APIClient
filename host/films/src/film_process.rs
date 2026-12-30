@@ -88,13 +88,21 @@ enum Told {
     Does(Does),
     Goes(Clock),
     Shown(u32, Size, Wanted),
-    /// The zone has the first picture that it was given for a canvas.
-    Took,
     Ends,
 }
 
+/// Where the pictures of all films are, for the window and for canvases: there is memory for these once the first is asked for.
+#[derive(Clone)]
+struct Walls(Arc<Wall>, Arc<OnceLock<Wall>>);
+
 /// Runs the films of one thread, of a page whose time began then.
-fn plays(from: &Receiver<(Film, Told)>, began: Instant, wall: &Wall, crew: &Crew, budget: &Budget) {
+fn plays(
+    from: &Receiver<(Film, Told)>,
+    began: Instant,
+    Walls(wall, sheet): &Walls,
+    crew: &Crew,
+    budget: &Budget,
+) {
     let mut films: HashMap<Film, Screen> = HashMap::new();
     let mut until: Option<Instant> = None;
     loop {
@@ -117,10 +125,9 @@ fn plays(from: &Receiver<(Film, Told)>, began: Instant, wall: &Wall, crew: &Crew
             let of = films.get_mut(&film).expect("the zone said that it opens");
             match told {
                 Told::Opens(_) => unreachable!("just seen"),
-                Told::Does(does) => of.does(&does),
+                Told::Does(does) => of.does(&does, sheet.get()),
                 Told::Goes(clock) => of.goes(clock),
                 Told::Shown(frame, size, wants) => of.is_shown(frame, &size, wants, wall),
-                Told::Took => of.is_taken(wall),
                 Told::Ends => {
                     of.lets_go(wall);
                     films.remove(&film);
@@ -130,7 +137,7 @@ fn plays(from: &Receiver<(Film, Told)>, began: Instant, wall: &Wall, crew: &Crew
         until = None;
         for (film, of) in &mut films {
             let now = began.elapsed().as_secs_f64() * 1000.0;
-            while let Some((places, times)) = of.shows(wall) {
+            while let Some((places, times)) = sheet.get().and_then(|sheet| of.shows(sheet)) {
                 let places = List::new(places).expect("no more than there are");
                 say(&FromFilms::Shows {
                     film: *film,
@@ -174,16 +181,20 @@ fn heard(told: &Told) -> (bool, Option<Heard>) {
                 Kind::Pictures => (false, None),
                 Kind::Sound => (true, Some(Heard::Does(does.clone()))),
             },
-            Does::Shows { .. } => (false, None),
+            Does::Shows { .. } | Does::Took => (false, None),
             does => (false, Some(Heard::Does(does.clone()))),
         },
         Told::Goes(clock) => (false, Some(Heard::Goes(*clock))),
-        Told::Shown(..) | Told::Took => (false, None),
+        Told::Shown(..) => (false, None),
         Told::Ends => (false, Some(Heard::Ends)),
     }
 }
 
-fn listen(threads: &[Sender<(Film, Told)>], sound: &Sender<(Film, Heard)>) -> ! {
+fn listen(
+    threads: &[Sender<(Film, Told)>],
+    sound: &Sender<(Film, Heard)>,
+    sheet: &OnceLock<Wall>,
+) -> ! {
     let channel = CHANNEL.get().expect("it is set before anything runs");
     let mut inbox = Inbox::default();
     let mut reader = Reader::<ToFilms>::default();
@@ -201,6 +212,12 @@ fn listen(threads: &[Sender<(Film, Told)>], sound: &Sender<(Film, Heard)>) -> ! 
         reader.push(&bytes[..count]);
         while let Some(message) = reader.take().expect("the zone sends messages") {
             let (film, told) = match message {
+                ToFilms::Sheet { sheet: shared } => {
+                    let region = inbox.take_region(&shared.handle, shared.length as usize);
+                    let is_first = sheet.set(Wall::new(Arc::new(region))).is_ok();
+                    assert!(is_first, "it is handed one");
+                    continue;
+                }
                 ToFilms::File { film, file } => {
                     let file = inbox.take_memory(&file.handle, file.length as usize);
                     (film, Told::Opens(Some(Shared(Arc::new(file)))))
@@ -220,7 +237,6 @@ fn listen(threads: &[Sender<(Film, Told)>], sound: &Sender<(Film, Heard)>) -> ! 
                     size,
                     wants,
                 } => (film, Told::Shown(frame, size, wants)),
-                ToFilms::Took { film } => (film, Told::Took),
             };
             // Its sound is one thread's, whichever has its pictures.
             let (is_sounds, heard) = heard(&told);
@@ -256,7 +272,8 @@ pub fn main(args: &[String]) -> ! {
     std::panic::set_hook(Box::new(crashed));
     let memory = locked.region();
     let memory = Arc::new(memory.expect("the zone gives it memory to draw in"));
-    let wall = Arc::new(Wall::new(memory.clone()));
+    let sheet = Arc::new(OnceLock::new());
+    let walls = Walls(Arc::new(Wall::new(memory.clone())), sheet.clone());
     let number = |of: &str| -> Option<u64> {
         let of = args.iter().find_map(|own| own.strip_prefix(of))?;
         of.parse().ok()
@@ -282,11 +299,11 @@ pub fn main(args: &[String]) -> ! {
     }
     for _ in 0..processors.saturating_sub(1).clamp(1, MOST) {
         let (tell, told) = channel();
-        let (up, wall) = (up.clone(), wall.clone());
+        let (up, walls) = (up.clone(), walls.clone());
         let (crew, budget) = (crew.clone(), budget.clone());
         std::thread::spawn(move || {
             up.send(()).expect("the main thread waits for it");
-            plays(&told, began, &wall, &crew, &budget);
+            plays(&told, began, &walls, &crew, &budget);
         });
         threads.push(tell);
         count += 1;
@@ -306,5 +323,5 @@ pub fn main(args: &[String]) -> ! {
     {
         exit(EXIT_REFUSED);
     }
-    listen(&threads, &sound)
+    listen(&threads, &sound, &sheet)
 }

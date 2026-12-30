@@ -306,13 +306,16 @@ side makes room for; a download is a request whose answer the zone keeps for the
   belongs to a time is one of the file alone. So the visit says when the one is no more what its last word comes to, a process of the zone's
   decodes and draws (`host/films`), and the frame has a layer that names the film. A solver plays the same film by the same clock and draws none.
   Where a script draws the video on a canvas, its path waits for those pixels as for an answer from outside, and the canvas names the film and when that picture begins: one that two frames draw is asked for once, and those that follow are asked for ahead.
+  While the film plays, a frame for which the picture is not there yet draws the last one that is. The zone has no part in the pixels: the film's process draws them into
+  memory that it shares with the page's renderer, and the zone passes on which tiles those are.
 - **A sound follows the page's clock, not the other way round.** The device's own is another one, so its reader (`host/loudspeaker`) takes the samples of the moment that the
   device is at, a thousandth faster or slower where the two drift apart. A path needs no word of a device, plays the same with none, and starts a sound so
   much later as a device needs (`LEAD` in `renderer/web/src/player.rs`).
 - **Shared memory and its writer.** What the zone parses it reads only once the writer can change it no more: Linux seals the memory; on
   Windows and macOS the zone copies it once and checks the copy. Tiles need neither. The zone reads them as bytes, with bounds from its own
   record, and by volatile or atomic reads, never as a `&[u8]` over memory another process writes; a writer that changes one spoils its own
-  area.
+  area. Where two sandboxed processes share memory, as a page's renderer and the process of its films do, the zone makes it and hands it to both, each of them
+  reads it so, and nothing else is in it.
 - **The person's page and the solver's work on it are two renderers.** `Commit` says which paths each runs. The one with the visit alone
   has nothing unknown on its path, draws, and is the only one whose words act for the person: what it asks for leaves as the person's, and
   its cookies, history and navigations count. The other runs all paths. On the visit's own it is given the replies that the visit had,

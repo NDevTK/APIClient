@@ -350,7 +350,9 @@ fn films() -> Vec<Act> {
         says([2, 3, 4999][i % 3], does)
     });
     let more = ends.chain([says(3, films::Does::Opens)]).chain(pieces);
-    let more = more.chain(shows);
+    let more = more
+        .chain(shows)
+        .chain([2, 3, 4999].map(|of| says(of, films::Does::Took)));
     let more = more.chain((0..200).map(|_| line_goes_on()));
     let all = vec![
         says(1, films::Does::Ends),

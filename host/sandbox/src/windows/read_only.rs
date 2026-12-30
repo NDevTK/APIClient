@@ -20,8 +20,8 @@ use super::socket::{Attached, Inbox};
 /// A handle of the section with FILE_MAP_READ.
 pub(crate) struct ReadOnly(OwnedHandle);
 
-/// A copy of `section` in the process `to` for reading alone.
-fn for_reading(section: &OwnedHandle, to: HANDLE) -> std::io::Result<HANDLE> {
+/// A copy of `section` in the process `to`, which may do this with it.
+fn copied(section: &OwnedHandle, to: HANDLE, access: u32) -> std::io::Result<HANDLE> {
     let mut copy = std::ptr::null_mut();
     // SAFETY: live handles and a writable one.
     let ok = unsafe {
@@ -30,12 +30,37 @@ fn for_reading(section: &OwnedHandle, to: HANDLE) -> std::io::Result<HANDLE> {
             section.as_raw_handle() as HANDLE,
             to,
             &mut copy,
-            FILE_MAP_READ,
+            access,
             0,
             0,
         )
     };
     if ok == 0 { Err(last_error()) } else { Ok(copy) }
+}
+
+/// The section for the process of this number, by a handle whose value goes in the frame.
+pub(super) fn given(
+    section: &OwnedHandle,
+    target: u32,
+    access: u32,
+) -> std::io::Result<(Vec<u8>, Attached)> {
+    // SAFETY: opens a process by its number, which the zone started and has not reaped.
+    let process = unsafe { OpenProcess(PROCESS_DUP_HANDLE, 0, target) };
+    if process.is_null() {
+        return Err(last_error());
+    }
+    // SAFETY: a new handle, whose one owner this is.
+    let process = unsafe { OwnedHandle::from_raw_handle(process) };
+    let copy = copied(section, process.as_raw_handle() as HANDLE, access)?;
+    Ok(((copy as u64).to_le_bytes().to_vec(), Attached))
+}
+
+/// The handle that these bytes of a frame name.
+pub(super) fn handed(bytes: &[u8]) -> OwnedHandle {
+    let value = bytes.try_into().map(u64::from_le_bytes);
+    let value = value.expect("memory handed to a Windows process carries its handle");
+    // SAFETY: the zone put the handle into this process for this one owner.
+    unsafe { OwnedHandle::from_raw_handle(value as usize as _) }
 }
 
 /// Nobody is given more of a section than its handle has: whoever has one for reading would make another of it that writes, since a section without a
@@ -98,29 +123,19 @@ impl ReadOnly {
             debug_assert_ne!(ok, 0, "a view is unmapped as it was made");
         }
         // SAFETY: a new handle of this process, whose one owner this is.
-        let own =
-            unsafe { OwnedHandle::from_raw_handle(for_reading(&section, GetCurrentProcess())?) };
+        let own = unsafe {
+            OwnedHandle::from_raw_handle(copied(&section, GetCurrentProcess(), FILE_MAP_READ)?)
+        };
         Ok(ReadOnly(own))
     }
 
     pub(crate) fn hand_off(&self, target: u32) -> std::io::Result<(Vec<u8>, Attached)> {
-        // SAFETY: opens a process by its number, which the zone started and has not reaped.
-        let process = unsafe { OpenProcess(PROCESS_DUP_HANDLE, 0, target) };
-        if process.is_null() {
-            return Err(last_error());
-        }
-        // SAFETY: a new handle, whose one owner this is.
-        let process = unsafe { OwnedHandle::from_raw_handle(process) };
-        let copy = for_reading(&self.0, process.as_raw_handle() as HANDLE)?;
-        Ok(((copy as u64).to_le_bytes().to_vec(), Attached))
+        given(&self.0, target, FILE_MAP_READ)
     }
 }
 
 pub(crate) fn map_read_only(_: &mut Inbox, bytes: &[u8], len: usize) -> *const core::ffi::c_void {
-    let value = bytes.try_into().map(u64::from_le_bytes);
-    let value = value.expect("memory handed to a Windows process carries its handle");
-    // SAFETY: the zone put the handle into this process for this one owner.
-    let section = unsafe { OwnedHandle::from_raw_handle(value as usize as _) };
+    let section = handed(bytes);
     // SAFETY: a new view of so many bytes, at an address that the system chooses.
     let view =
         unsafe { MapViewOfFile(section.as_raw_handle() as HANDLE, FILE_MAP_READ, 0, 0, len) };

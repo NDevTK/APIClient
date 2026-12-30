@@ -4,7 +4,7 @@
 
 use crate::field::{choice, record};
 use crate::fonts::Shared;
-use crate::picture::{Frame, Number, TILE, TILES, Wanted};
+use crate::picture::{Frame, MEMORY, Number, TILE, TILES, Wanted};
 use crate::visit::Size;
 use crate::{Bytes, Field, List, Piece, Request, Str, Wrong};
 
@@ -80,6 +80,8 @@ choice! {
         Line { of: Kind, stretches: List<Stretch, { Does::SHOTS }>, is_last: bool, } = 8,
         /// A canvas is to have the picture that the film shows at this time, in microseconds, so large. `ToRenderer::FilmPicture` answers it.
         Shows { at: u64, size: Size, } = 10,
+        /// The first picture of those that has tiles and was not taken yet is, and their places are free again.
+        Took = 11,
     }
 }
 
@@ -116,6 +118,10 @@ record! {
         pub ends: u64,
     }
 }
+
+/// How many bytes the memory has that the process of a page's films gives its renderer the pictures in that canvases are to have. Its tiles are as those of
+/// `picture::MEMORY`, and neither of the two trusts the other: what is there is pixels, which the renderer copies once.
+pub const SHEET: usize = MEMORY;
 
 /// How many tiles a picture of this size has across and down, or none of one that nobody makes: it has a side of none, or more tiles than half of all.
 pub fn tiles_of(size: &Size) -> Option<[u32; 2]> {
@@ -156,14 +162,14 @@ choice! {
     pub enum ToFilms {
         /// A new film, whose file comes beside this.
         File { film: Film, file: Shared, } = 1,
+        /// The memory comes beside this that the pictures of `Does::Shows` go into: `SHEET`.
+        Sheet { sheet: Shared, } = 6,
         /// Its page does this with it, which is neither `Does::File` nor `Does::Goes`.
         Does { film: Film, does: Does, } = 4,
         /// Its clock is this one from now on.
         Goes { film: Film, clock: Clock, } = 2,
         /// The window shows this frame, and wants this of a picture of this size, as `ToRenderer::Shown` has it.
         Shown { film: Film, frame: u32, size: Size, wants: Wanted, } = 3,
-        /// The first picture of `FromFilms::Shows` that is not taken yet is, and its places are free again.
-        Took { film: Film, } = 5,
     }
 }
 
@@ -195,7 +201,7 @@ choice! {
     pub enum FromFilms {
         /// As `ToHost::Drawn`.
         Drawn { film: Film, frame: Frame, } = 1,
-        /// The answer to the first `Does::Shows` of the film without one: the places of the tiles of that picture, row by row, or none of one that is not, and from when until
+        /// The answer to the first `Does::Shows` of the film without one: the places in the sheet of the tiles of that picture, row by row, or none of one that is not, and from when until
         /// before when the film shows it.
         Shows { film: Film, places: List<u32, TILES>, times: Times, } = 4,
         /// The film goes no further.

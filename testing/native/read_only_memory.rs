@@ -1,7 +1,7 @@
 //! Memory that the zone hands to a renderer and that nobody can write (host/sandbox/src/read_only.rs), before a program in the renderer's place that
 //! tries. Each act has a process of its own and is done three times: on memory that may be written, where it goes through, on what is
 //! handed outside of any sandbox, where that alone refuses it, and in the sealed role of a renderer. After each, another sealed program reads
-//! what the zone wrote.
+//! what the zone wrote. Beside those one is handed memory that it shares with the zone (host/sandbox/src/region.rs), which each finds what the other wrote in.
 //!
 //!   cargo run -p apiclient-sandbox --example read_only_memory
 
@@ -10,6 +10,7 @@ use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 
 use apiclient_sandbox::read_only::ReadOnlyMemory;
+use apiclient_sandbox::region::Region;
 use apiclient_sandbox::socket::{HandOff, Inbox};
 use apiclient_sandbox::{
     END_GRACE, Exit, Priority, Role, Sandboxed, Spec, channel, enter_reaper_if_requested, lockdown,
@@ -250,9 +251,25 @@ mod acts {
 
 /// A sealed program that is handed the memory: what it said, and how it ended. `act`: none for one that reads it.
 fn sealed(memory: &ReadOnlyMemory, act: Option<usize>) -> (String, Exit) {
-    let me = std::env::current_exe().expect("this program's path");
     let act = act.map_or("reads".to_owned(), |act| act.to_string());
-    let args = ["read_only_memory", "--sealed", &act].map(OsStr::new);
+    handed(&act, |pid| HandOff::memory(memory, pid))
+}
+
+const WORDS: [[u8; 4]; 2] = [[1, 2, 3, 4], [5, 6, 7, 8]];
+
+/// Whether a sealed program that is handed a region finds what is written in it, and what it writes there is found.
+fn is_shared() -> bool {
+    let region = Region::new(LEN);
+    region.write(LEN - 8, &WORDS);
+    let (said, end) = handed("shares", |pid| HandOff::region(&region, pid));
+    let mut read = [[0; 4]; 2];
+    region.read(0, &mut read);
+    (said.as_str(), end, read) == ("the same", Exit::Code(0), WORDS)
+}
+
+fn handed(act: &str, of: impl Fn(u32) -> std::io::Result<HandOff>) -> (String, Exit) {
+    let me = std::env::current_exe().expect("this program's path");
+    let args = ["read_only_memory", "--sealed", act].map(OsStr::new);
     let (mut zone, child) = channel();
     let program = Sandboxed::spawn(Spec {
         role: Role::Renderer,
@@ -266,7 +283,7 @@ fn sealed(memory: &ReadOnlyMemory, act: Option<usize>) -> (String, Exit) {
     })
     .unwrap_or_else(|r| panic!("{}", r.0));
     let pid = *program.pids().last().expect("it runs");
-    let beside = HandOff::memory(memory, pid).expect("it takes the memory");
+    let beside = of(pid).expect("it takes the memory");
     // A byte goes with what has none of its own.
     let frame = Some(beside.bytes.clone()).filter(|bytes| !bytes.is_empty());
     let frame = frame.unwrap_or(vec![0]);
@@ -298,10 +315,18 @@ fn is_sealed(act: &str) -> ! {
             let of = acts::of(handle);
             told(acts::ACTS[act].1(of, false))
         }
-        Err(_) => match inbox.take_memory(handle, LEN)[..] == *bytes() {
-            true => "the same".to_owned(),
-            false => "others".to_owned(),
-        },
+        Err(_) => {
+            let is_same = match act {
+                "shares" => {
+                    let (region, mut read) = (inbox.take_region(handle, LEN), [[0; 4]; 2]);
+                    region.read(LEN - 8, &mut read);
+                    region.write(0, &read);
+                    read == WORDS
+                }
+                _ => inbox.take_memory(handle, LEN)[..] == *bytes(),
+            };
+            if is_same { "the same" } else { "others" }.to_owned()
+        }
     };
     chan.write_all(said.as_bytes()).expect("the zone hears it");
     std::process::exit(0);
@@ -348,6 +373,9 @@ fn main() {
     let is_same = || sealed(&memory, None) == ("the same".to_owned(), Exit::Code(0));
     let mut good = is_same();
     println!("it is read as it was written\t{good}");
+    let is_shared = is_shared();
+    println!("a region is shared with the one that it is handed\t{is_shared}");
+    good &= is_shared;
     for (index, (name, _)) in acts::ACTS.iter().enumerate() {
         let writable = beside("--writable", index);
         let alone = beside("--alone", index);
