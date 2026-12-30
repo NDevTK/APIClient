@@ -27,6 +27,7 @@ mod questions;
 mod replay;
 mod requests;
 mod rows;
+mod seen;
 mod serving;
 mod shapes;
 mod silent;
@@ -177,6 +178,11 @@ pub fn is_a_scripts(head: &caches::Head) -> bool {
     let mut here = ["data:", "blob:"].iter();
     head.status < 1000 && (is_made || here.any(|of| head.address.starts_with(of)))
 }
+
+/// How many bytes the solver of a page is told of what its visit asked for and kept, in all: `seen.rs`. A page may ask for ever, and each is read there.
+///
+/// A placeholder.
+const SEEN: usize = 16 << 20;
 
 /// How many replies of a page the zone says something of where a script has a cache keep them.
 const HEADS: usize = 4096;
@@ -545,6 +551,8 @@ struct Visited {
     visit: Option<Worker>,
     solver: Option<Worker>,
     replay: Replay,
+    /// How many bytes more the solver is told of what the visit asked for and kept.
+    told_room: usize,
     sockets: Sockets,
     streams: Streams,
     /// What its documents ask of what the session has: their caches, their service workers and the scripts of one. It was not told of these yet.
@@ -1805,6 +1813,7 @@ impl Solving {
             visit: Some(visit),
             solver,
             replay: Replay::default(),
+            told_room: SEEN,
             sockets: Sockets::default(),
             streams: Streams::default(),
             keeps: VecDeque::new(),
@@ -3457,6 +3466,11 @@ impl Solving {
             };
             let is_live = |of: &Worker| of.state != State::Ends;
             let has_solver = page.solver.as_ref().is_some_and(is_live);
+            if has_solver {
+                for seen in page.replay.untold() {
+                    page.tells_of_visit(&seen);
+                }
+            }
             let known = page.replay.known().into_iter();
             // A solver that is gone waits for nothing.
             for (asked, has) in known.filter(|_| has_solver) {
@@ -4061,6 +4075,15 @@ impl Visited {
         all.any(|site| site.host() == Some(host))
     }
 
+    /// The solver learns this of the visit, if one is there and has room for it.
+    fn tells_of_visit(&mut self, seen: &[u8]) {
+        let solver = self.solver.as_mut().filter(|of| of.state != State::Ends);
+        if let Some((solver, left)) = solver.zip(self.told_room.checked_sub(seen.len())) {
+            self.told_room = left;
+            solver.renderer.sees(DOCUMENT, seen);
+        }
+    }
+
     /// Whether its visit goes on.
     fn is_heard(&self) -> bool {
         let visit = self.visit.as_ref();
@@ -4652,6 +4675,9 @@ impl Visited {
                     return None;
                 }
                 Long::Did { at, did } => {
+                    if let Some(seen) = seen::kept(&did).filter(|_| is_visits) {
+                        self.tells_of_visit(&seen.bytes());
+                    }
                     let done = self.did(document, at, did);
                     return done.err().and_then(|why| self.breaks(is_visits, &why));
                 }

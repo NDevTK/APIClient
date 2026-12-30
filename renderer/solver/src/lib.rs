@@ -42,6 +42,7 @@ mod tally;
 mod trail;
 mod uncalled;
 mod units;
+mod visited;
 mod warm;
 mod way;
 
@@ -67,3 +68,4 @@ pub use renderer_page::{
 };
 pub use renderer_page::{caches, databases, locks};
 pub use step::{Key, Step};
+pub use visited::{Seen, Visited};

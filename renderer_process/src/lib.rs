@@ -441,6 +441,14 @@ fn solves(
                     running.push_back(document);
                 }
             }
+            Some(ToRenderer::Visited {
+                document,
+                bytes,
+                last,
+            }) => {
+                let of = documents.get_mut(&document).expect("it was committed");
+                of.sees(&bytes, last);
+            }
             Some(ToRenderer::ComposeStops { document, number }) => {
                 let of = documents.get_mut(&document).expect("it was committed");
                 let was = of.runs;

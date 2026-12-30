@@ -665,6 +665,9 @@ impl<'s> Explorer<'s> {
         let address = address.map_or(String::new(), |of| of.1.to_owned());
         let mut examples = Examples::default();
         examples.bases = Bases::of(&address);
+        if !visit.is_plain {
+            examples.begins(visit);
+        }
         let mut network = Network::default();
         let mut way = Way::default();
         way.requests = match markup {

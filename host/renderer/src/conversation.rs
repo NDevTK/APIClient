@@ -396,6 +396,7 @@ impl Conversation {
             | ToRenderer::Pasted { .. }
             | ToRenderer::Compose { .. }
             | ToRenderer::ComposeStops { .. }
+            | ToRenderer::Visited { .. }
             | ToRenderer::File { .. }
             | ToRenderer::FileBytes { .. } => {
                 return;

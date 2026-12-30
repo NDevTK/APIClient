@@ -26,6 +26,7 @@ pub mod standing;
 pub mod streams;
 pub mod timing;
 pub mod visit;
+pub mod visited;
 pub mod windows;
 
 pub use field::{Bytes, Field, List, Piece, Str, Wrong};

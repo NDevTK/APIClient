@@ -14,6 +14,7 @@ use apiclient_messages::visit::{
     Dragged, Goes, Header, How, Input as Given, Item, Menu, Opens, Owner, PIECE, Place, Rows, Size,
     Stores, Target, Window as Sizes, Zoom, effect,
 };
+use apiclient_messages::visited::Seen;
 use apiclient_messages::windows::{Change, Entered as Stated, From, Navigable, Post, Posted, To};
 use apiclient_messages::{Bytes, List, Str, custom_data};
 use encoding::Encoding;
@@ -580,6 +581,30 @@ pub fn posted(of: Posted) -> Input {
         value: of.value.to_vec(),
         ports: of.ports.iter().map(|port| port.0).collect(),
     })
+}
+
+/// What the visit of the page did, for its solver.
+pub fn seen(of: &Seen) -> renderer_solver::Seen {
+    let text = |of: &str| of.to_owned();
+    match of {
+        Seen::Asked { visited: of } => renderer_solver::Seen::Asked(renderer_solver::Visited {
+            method: text(&of.method),
+            address: text(&of.address),
+            headers: of
+                .headers
+                .iter()
+                .map(|of| (text(&of.name), text(&of.value)))
+                .collect(),
+            body: of.body.as_deref().map(text),
+            reply: of.reply.as_deref().map(text),
+        }),
+        Seen::Cookie { cookie } => renderer_solver::Seen::Cookie(text(cookie)),
+        Seen::Stored { area, key, value } => renderer_solver::Seen::Stored {
+            is_local: *area == Area::Local,
+            key: text(key),
+            value: text(value),
+        },
+    }
 }
 
 /// What the stores of the document in this window have by another. `files` came for it.
