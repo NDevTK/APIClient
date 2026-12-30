@@ -9,7 +9,7 @@ use std::io::{Read, Write};
 
 use apiclient_films::film_process::{self, EXIT_REFUSED, OPEN_CONTROL, SWITCH};
 use apiclient_films::{Films, Gone, Heard};
-use apiclient_messages::films::{Break, Clock, Film, FromFilms};
+use apiclient_messages::films::{Break, Clock, Does, Film, FromFilms};
 use apiclient_messages::picture::{
     Area, Frame, Ground, Layer, Number, TILE, TILE_BYTES, TILES, Tile, Wanted, Writes,
 };
@@ -113,6 +113,10 @@ fn stand_in(mode: &str) -> ! {
             });
             all.flat_map(|of| say(&of)).collect()
         }
+        "shows-unasked" => say(&FromFilms::Shows {
+            film,
+            places: List::default(),
+        }),
         "breaks-another" => say(&FromFilms::Breaks {
             film: Film(2),
             at: Break::GONE,
@@ -249,6 +253,44 @@ fn a_broken_film_is_said(pump: &Pump) {
                     assert!(film == Film(1) && !at.is_cut, "{at:?}");
                     return;
                 }
+                Heard::Shows(..) => panic!("no canvas asked"),
+            }
+        }
+    }
+}
+
+/// What a canvas asks for comes in its order, in the size that it says, and none of what is not.
+fn a_canvas_has_pictures(pump: &Pump) {
+    let mut films = start(pump, &[]);
+    let film = Film(1);
+    films.opens(film, &ReadOnlyMemory::of(FILM).expect("memory"));
+    let size = |width: u32, height: u32| Size { width, height };
+    let all = [
+        (700_000, size(98, 70)),
+        (0, size(600, 300)),
+        (900_000, size(0, 5)),
+        (u64::MAX, size(98, 70)),
+    ];
+    for (at, size) in all.clone() {
+        films.does(film, Does::Shows { at, size });
+    }
+    let mut wanted = all.into_iter();
+    while wanted.len() > 0 {
+        for heard in hears(pump, &mut films).expect("its words") {
+            let Heard::Shows(of, at, size, places) = heard else {
+                assert!(matches!(heard, Heard::Drawn(..)), "{heard:?}");
+                continue;
+            };
+            let next = wanted.next().expect("no more than were asked for");
+            assert_eq!((of, at, size.clone()), (film, next.0, next.1));
+            assert_eq!(places.is_empty(), size.width == 0);
+            if !places.is_empty() {
+                let pixels = films.takes(film, &size, &places);
+                let [width, height] = [size.width, size.height].map(|side| side as usize);
+                assert_eq!(pixels.len(), 4 * width * height);
+                // The first of its columns is red, down to the last row.
+                let last = &pixels[4 * width * (height - 1)..][..4];
+                assert!(last[0] > 200 && last[1] < 60 && last[2] < 60, "{last:?}");
             }
         }
     }
@@ -284,22 +326,26 @@ fn a_sound_is_there_before_its_moment(pump: &Pump) {
         }
         (from, to, loud)
     };
-    let wait = |films: &Films, is: &dyn Fn((u32, u32, f32)) -> bool| {
+    // What is said to the process goes out as the pump turns, each message once the one before it is taken.
+    let wait = |films: &mut Films, is: &dyn Fn((u32, u32, f32)) -> bool| {
         let by = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while !is(there(films)) {
             assert!(std::time::Instant::now() < by, "{:?}", there(films));
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            let next = std::time::Instant::now() + std::time::Duration::from_millis(5);
+            if let Some(Next::Peer(_, event)) = pump.next_any(Some(next)) {
+                films.hear(event).expect("it goes on");
+            }
         }
     };
     let began = std::time::Instant::now();
     films.goes(Film(1), 1000, clock(1.0));
-    wait(&films, &|(from, to, loud)| {
+    wait(&mut films, &|(from, to, loud)| {
         from > 48_000 && to > 55_000 && loud > 1.0
     });
     let now = 1000 + began.elapsed().as_millis() as u32;
     films.goes(Film(1), now, clock(0.0));
     let most = (now + 200) * 48;
-    wait(&films, &|(_, to, _)| to < most);
+    wait(&mut films, &|(_, to, _)| to < most);
     films.stop();
 }
 
@@ -313,6 +359,7 @@ fn one_that_lies_is_ended(pump: &Pump) {
         "writes",
         "scrolls",
         "breaks-another",
+        "shows-unasked",
         "breaks-twice",
     ] {
         let mut films = start(pump, &[MODE, mode]);
@@ -343,6 +390,8 @@ fn main() {
     println!("ok: two films are drawn");
     a_broken_film_is_said(&pump);
     println!("ok: a broken film is said");
+    a_canvas_has_pictures(&pump);
+    println!("ok: a canvas has pictures");
     a_sound_is_there_before_its_moment(&pump);
     println!("ok: a sound is there before its moment");
     one_that_lies_is_ended(&pump);

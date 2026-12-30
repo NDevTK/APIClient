@@ -13,7 +13,7 @@ use crate::fact::{Fact, Held, Learned, Outside, Said, Step, Wanted, said};
 use crate::filled::{Bases, Filled};
 use crate::gone::{Gone, Laned};
 use crate::kept::{Kept, Visitor};
-use crate::network::{Ahead, Given, Left, MADE, Made, Marks, Network, Requests, Then};
+use crate::network::{Ahead, Given, Left, MADE, Made, Marks, Network, Requests, TOLD_AT, Then};
 use crate::person::Person;
 use crate::pictures::Pictures;
 use crate::plan::Plan;
@@ -26,6 +26,7 @@ use crate::sources::{Read, Source};
 use crate::stand::{Parts, Replay, Stand, drifts};
 use crate::stands::{self, Examples};
 use crate::station::{Station, Stations};
+use crate::told::Told;
 use crate::trail::{self, Trail};
 use crate::uncalled::Uncalled;
 use crate::way::{Acting, Answered, Later, Leap, Mark, Round, Way};
@@ -39,7 +40,7 @@ use renderer_js::spot::is_of_code;
 use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{Holds, Question};
 use renderer_js::{Reading, interpret, machine, pattern, text};
-use renderer_page::source::{Class, STATUS, TYPED, replied_to, source as source_of};
+use renderer_page::source::{Class, OPENER, STATUS, TYPED, replied_to, source as source_of};
 use renderer_page::{Faces, Noted, Offers, Pages, ReadsImage, Rest, Says, Visit};
 use renderer_regexp::{Match, Outcome, Program};
 use renderer_string_domain::{Alphabet, Answer, Search, Test};
@@ -560,8 +561,7 @@ pub struct Explorer<'s> {
     pub(crate) outside: Vec<Waiting>,
     /// How often something came.
     heard: u32,
-    /// What the visit heard of other renderers, each with its moment on the page's clock: see [`Explorer::is_told`].
-    told: Vec<(f64, crate::Input)>,
+    pub(crate) told: Told,
     pub ended: Vec<End>,
     /// Whether an [`End`] has the texts of its sources: a path of a long loop has as many as it went round, and many part from one such.
     pub tells_held: bool,
@@ -687,10 +687,10 @@ impl<'s> Explorer<'s> {
         if !visit.is_plain {
             examples.begins(visit);
         }
-        let mut network = Network::default();
+        let mut network = Network::new();
         let mut way = Way::default();
         way.requests = match markup {
-            Some(_) => Requests::default(),
+            Some(_) => Requests::start(None),
             None => network.page(&address, pages.interpreter.start),
         };
         let first = Waiting {
@@ -744,7 +744,7 @@ impl<'s> Explorer<'s> {
             reached: BTreeSet::new(),
             outside: Vec::new(),
             heard: 0,
-            told: Vec::new(),
+            told: Told::default(),
             ended: Vec::new(),
             tells_held: false,
             copied: 0,
@@ -878,14 +878,6 @@ impl<'s> Explorer<'s> {
     /// What the last turn cost, as units of work: what it did, and what each turn takes beside that.
     pub fn price(&self) -> u64 {
         self.spent + if self.begun.path.is_none() { BESIDE } else { 0 }
-    }
-
-    /// The visit heard this of other renderers, so many milliseconds after the page began: the windows that it reaches, and what they post.
-    ///
-    /// Residual. Not covered: a path that has it. The next diff builds: the path that nobody forced hears it at its moment, or is made again up to
-    /// that. Absence shows as: an endpoint that a page asks for once its container told it something, which no record has.
-    pub fn is_told(&mut self, at: f64, input: crate::Input) {
-        self.told.push((at, input));
     }
 
     /// It has so many bytes from now on, as with [`Explorer::within`]. Where that is less than it takes, what waits goes until it is enough, those
@@ -1696,6 +1688,7 @@ impl<'s> Explorer<'s> {
             let is_as_visits = is_visit || here.is_made_again() && here.way.is_visits_so_far();
             self.pages.notes = is_as_visits;
             self.pages.has_person = is_visit && self.person.is_some();
+            self.pages.has_tabs = self.person.is_none();
             self.pages.frame = is_visit && self.pictures.is_some();
             if is_visit {
                 self.asks_frames();
@@ -1973,10 +1966,19 @@ impl<'s> Explorer<'s> {
                             false => return self.sleeps(here),
                         }
                     }
+                    match self.acts(&mut here, false) {
+                        Next::Done => continue,
+                        Next::Lost => return self.loses(here),
+                        Next::Nothing if self.hears_told(&mut here) => continue,
+                        Next::Nothing => {}
+                    }
                     match self.acts(&mut here, true) {
                         Next::Done => {}
                         Next::Lost => return self.loses(here),
                         Next::Nothing if self.takes_up(&mut here) => {}
+                        Next::Nothing if self.hears_later(&here) => {
+                            return self.pause(here, TOLD_AT, None);
+                        }
                         Next::Nothing => {
                             self.invites(&mut here, Stands::Over);
                             break Pages::thrown(&self.world);
@@ -2039,7 +2041,8 @@ impl<'s> Explorer<'s> {
         let thrown = Pages::thrown(&self.world);
         self.pages.waits_again(&mut self.world);
         here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
-        let is_over = self.is_unsent(entry);
+        let is_unsent = self.is_unsent(entry);
+        let is_over = is_unsent || entry == TOLD_AT;
         let stands = if is_over {
             Stands::Over
         } else {
@@ -2047,7 +2050,7 @@ impl<'s> Explorer<'s> {
         };
         self.invites(&mut here, stands);
         if is_over {
-            self.end(&here, thrown, true);
+            self.end(&here, thrown, is_unsent);
             self.ends(&mut here);
         }
         let stand = Stand {
@@ -2172,7 +2175,7 @@ impl<'s> Explorer<'s> {
         let name = self.store.text(source).to_string();
         let is_name = name == "window.name";
         self.reads_name |= is_name;
-        match self.is_apart && is_name {
+        match self.is_apart && (is_name || name == OPENER) {
             true => Class::Other,
             false => source_of(&name).class,
         }
@@ -2711,8 +2714,8 @@ impl Put {
 }
 
 /// Whether the path found all that it was to find, and that is what the visit finds.
-fn is_visits(way: &Way) -> bool {
-    Marks::of(way) == Marks::default() && way.later.is_over()
+pub(crate) fn is_visits(way: &Way) -> bool {
+    Marks::of(way) == Marks::default() && !way.has_acts() && way.later.is_over()
 }
 
 /// The JSON that the value stands in with another one there, or with none, as a text of what it is made of.
@@ -2778,7 +2781,7 @@ pub(crate) struct Here {
     /// Whether it came to code or made a request in this turn that no path had.
     pub(crate) brings: bool,
     /// Whether it went on by its own clock in this turn, or had the answer to a request that it had made before.
-    ticks: bool,
+    pub(crate) ticks: bool,
     /// The work of its turn before it rested in it.
     before: u64,
     /// How many tasks have to have begun until it is looked at again whether somebody may do something.
@@ -2803,7 +2806,8 @@ impl Here {
 
     /// Whether it is the path that a visit takes, as it goes the first time: the one of neither of [`Marks`].
     pub fn is_visits(&self) -> bool {
-        Marks::of(&self.way) == Marks::default() && !self.way.is_led && !self.is_made_again()
+        let is_its = Marks::of(&self.way) == Marks::default() && !self.way.has_acts();
+        is_its && !self.way.is_led && !self.is_made_again()
     }
 
     /// The last station on the way to where it was, as long as it is made again.

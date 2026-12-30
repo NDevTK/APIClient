@@ -14,21 +14,53 @@ use apiclient_sandbox::os_crypt::{Keys, NoKey};
 use apiclient_seal::profile_files::{Standing, StoreFile, With};
 use raster::path::{Area, Rect};
 
-use crate::lettering::Sheet;
+use crate::lettering::{Color, Sheet};
 use crate::permission_store::PermittedOrigin;
-use crate::screen::{FAINT, INK, PAPER};
+use crate::screen::{FAINT, INK, PAPER, Parts};
 use crate::text_edit::TextEdit;
 
 /// The colours, by the names that the file has: the ground of the words, and what is drawn on a page's tab and around them.
-const COLOURS: [(&str, u32, u32); 8] = [
-    ("blue", 0x00d2_e3fc, 0x001a_73e8),
-    ("red", 0x00fa_d2cf, 0x00d9_3025),
-    ("yellow", 0x00fe_efc3, 0x00f2_9900),
-    ("green", 0x00ce_ead6, 0x001e_8e3e),
-    ("pink", 0x00fd_cfe8, 0x00d0_1884),
-    ("purple", 0x00e9_d2fd, 0x0093_34e6),
-    ("cyan", 0x00cb_f0f8, 0x0007_8387),
-    ("grey", 0x00da_dce0, 0x005f_6368),
+const COLOURS: [(&str, Color, Color); 8] = [
+    (
+        "blue",
+        Color(0x00d2_e3fc, 0x0028_4777),
+        Color(0x001a_73e8, 0x008a_b4f8),
+    ),
+    (
+        "red",
+        Color(0x00fa_d2cf, 0x0070_302a),
+        Color(0x00d9_3025, 0x00f2_8b82),
+    ),
+    (
+        "yellow",
+        Color(0x00fe_efc3, 0x005f_4a12),
+        Color(0x00f2_9900, 0x00fd_d663),
+    ),
+    (
+        "green",
+        Color(0x00ce_ead6, 0x0025_5232),
+        Color(0x001e_8e3e, 0x0081_c995),
+    ),
+    (
+        "pink",
+        Color(0x00fd_cfe8, 0x0070_2a55),
+        Color(0x00d0_1884, 0x00ff_8bcb),
+    ),
+    (
+        "purple",
+        Color(0x00e9_d2fd, 0x0052_357a),
+        Color(0x0093_34e6, 0x00c5_8af9),
+    ),
+    (
+        "cyan",
+        Color(0x00cb_f0f8, 0x0018_5259),
+        Color(0x0007_8387, 0x0078_d9ec),
+    ),
+    (
+        "grey",
+        Color(0x00da_dce0, 0x004a_4d51),
+        Color(0x005f_6368, 0x00da_dce0),
+    ),
 ];
 
 /// The most characters that one has.
@@ -43,11 +75,11 @@ impl Colour {
         (0..COLOURS.len()).map(Colour)
     }
 
-    pub fn ground(self) -> u32 {
+    pub fn ground(self) -> Color {
         COLOURS[self.0].1
     }
 
-    pub fn strong(self) -> u32 {
+    pub fn strong(self) -> Color {
         COLOURS[self.0].2
     }
 }
@@ -197,15 +229,15 @@ const EACH: f32 = 26.0;
 
 impl Layout {
     /// `below`: where the words are written.
-    pub fn of(colour: Colour, below: Rect, scale: f64) -> Layout {
-        let by = scale as f32;
+    pub fn of(colour: Colour, below: Rect, window: Parts) -> Layout {
+        let by = window.scale as f32;
         let frame = Rect {
             left: below.left,
             top: (below.bottom + 6.0 * by).round(),
             right: (below.left + (2.0 * PAD + COLOURS.len() as f32 * EACH) * by).round(),
             bottom: (below.bottom + (6.0 + 2.0 * PAD + EACH) * by).round(),
         };
-        let mut sheet = Sheet::default();
+        let mut sheet = Sheet::of(window.is_dark);
         sheet.fill_round(frame, [8.0 * by; 2], PAPER);
         sheet.frame_round(frame, 8.0 * by, by, FAINT);
         let mut places = Vec::new();

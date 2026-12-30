@@ -112,6 +112,10 @@ pub enum Asks {
 }
 
 impl Requests {
+    pub fn files(&self) -> &Files {
+        &self.files
+    }
+
     pub fn new(files: Arc<Files>) -> Requests {
         Requests {
             last: 0,
@@ -174,7 +178,7 @@ impl Requests {
             asker: document,
             number: ask.number,
             image,
-            is_frames: ask.sent.destination == For::Frame,
+            is_frames: matches!(ask.sent.destination, For::Frame | For::Document),
             is_media: matches!(ask.sent.destination, For::Audio | For::Video),
             done: match &ask.sent.own {
                 // The bytes of a body.
@@ -444,9 +448,11 @@ impl Requests {
                 request,
                 document,
                 referrer,
+                is_apart,
             } => {
                 let open = self.open.get_mut(&request).expect(OPEN);
                 open.referrer = Some(referrer.to_string());
+                open.reply.is_apart = is_apart;
                 let number = (open.document, open.number + 1);
                 self.frames.insert(number, document);
                 None
@@ -701,7 +707,7 @@ fn asking(
             For::ServiceWorker => Destination::ServiceWorker,
             For::Report => Destination::Report,
             For::Own => Destination::Own,
-            For::Document => unreachable!("a page leaves for a document"),
+            For::Document => Destination::Document,
         },
         by,
         policy: match *policy {

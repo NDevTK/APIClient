@@ -651,6 +651,8 @@ pub struct Reply {
     pub is_made: bool,
     /// `document.referrer` of the document of a frame that it brings, if who runs the page says that.
     pub referrer: Option<String>,
+    /// Of the document of a window that a script opened: its opener policy keeps it from the documents that the opener is among.
+    pub is_apart: bool,
     /// The registration whose active worker serves that document.
     pub served: Option<Box<service_workers::Registration>>,
 }
@@ -709,6 +711,8 @@ pub enum Comes {
     Ends(Ends),
     /// Of the text of the page's own document. No request of the page waits for it.
     Markup(TextPiece<Name>),
+    /// Of what the page hears of other renderers, as who runs it counts that. No request of the page waits for it.
+    Told(u32),
     /// It is a network error since an address behind a redirect did not match these of [`Sent::guards`].
     Forbidden(Vec<u32>),
 }
@@ -719,7 +723,7 @@ impl Comes {
         match self {
             Comes::Socket(heard) => heard.is_last(),
             Comes::Ends(_) | Comes::Forbidden(_) | Comes::Markup(TextPiece::End(_)) => true,
-            Comes::Head(_) | Comes::Bytes(_) | Comes::Markup(_) => false,
+            Comes::Head(_) | Comes::Bytes(_) | Comes::Markup(_) | Comes::Told(_) => false,
         }
     }
 }
@@ -1055,6 +1059,16 @@ pub fn is_here(mem: &Mem, r: Ref<Request>) -> bool {
     mem.get(r).is_here != 0
 }
 
+/// Whether the page may not read what it was answered with: it was asked for without CORS, and of another origin.
+pub fn is_foreign(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> bool {
+    let of = mem.get(r);
+    let mode = MODES[usize::from(of.how().mode)];
+    let address = text::whole(interpreter.store, mem, of.address);
+    let own = window::origin(interpreter, mem);
+    let own = text::whole(interpreter.store, mem, own).to_string();
+    mode != "cors" && !address::is_of_origin(&address.to_string(), &own)
+}
+
 /// Whether it was not sent, and its element still wants it.
 pub fn is_waited_for(mem: &Mem, r: Ref<Request>) -> bool {
     let of = mem.get(r);
@@ -1321,6 +1335,14 @@ pub fn numbered(
     }
 }
 
+/// The document that this request brings stands in a group of its own, by its opener policy.
+pub fn is_apart(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32) {
+    let r = by_number(interpreter, mem, id);
+    let mut aim = Aim::of(interpreter.store, mem, r);
+    aim.is_alone = true;
+    aim.give(interpreter.store, mem, r);
+}
+
 /// The request of this number was answered: with the `Row` of an image (`image`), with a reply (`body::reply`), or with
 /// null. The document of a frame that is in another renderer: with true.
 pub fn answer(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, answer: Value) {
@@ -1475,7 +1497,7 @@ pub fn hears(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, comes: &
         Comes::Head(reply) => event_source::begins(interpreter, mem, r, reply),
         Comes::Bytes(bytes) => event_source::goes_on(interpreter, mem, r, bytes),
         Comes::Ends(how) => event_source::ends(interpreter, mem, r, *how),
-        Comes::Markup(_) => unreachable!("it is for no request of the page"),
+        Comes::Markup(_) | Comes::Told(_) => unreachable!("it is for no request of the page"),
         Comes::Forbidden(_) => unreachable!("told as what it ends with"),
     }
     if comes.is_last() {
@@ -1492,7 +1514,7 @@ fn reads(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, come
     let is_exchange = mem.get(r).purpose() == Use::Exchange;
     let body = mem.get(r).coming.some();
     match comes {
-        Comes::Socket(_) | Comes::Markup(_) | Comes::Forbidden(_) => {
+        Comes::Socket(_) | Comes::Markup(_) | Comes::Told(_) | Comes::Forbidden(_) => {
             unreachable!("not what comes of a reply")
         }
         Comes::Head(head) => {
@@ -1881,11 +1903,12 @@ impl FrameOf {
     fn of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> FrameOf {
         let (store, element) = (interpreter.store, mem.get(r).element);
         let attribute = |name| {
+            let element = element.some()?;
             let v = script::attribute_of(interpreter, mem, element, name)?;
             Some(text::whole(store, mem, v).to_string())
         };
         let aim = Aim::of(store, mem, r);
-        let frame = frames::of_element(interpreter, mem, element);
+        let frame = frames::asking(interpreter, mem, r);
         FrameOf {
             window: frame.map_or(0, |frame| mem.get(frame).number),
             name: aim.window,
@@ -2042,6 +2065,7 @@ impl Sent {
                 Use::JsonModule => Destination::Json,
                 Use::TextModule => Destination::Text,
                 Use::Navigation | Use::Window => Destination::Document,
+                Use::Frame if of.element.is_none() => Destination::Document,
                 Use::Frame | Use::FrameLoads => Destination::Frame,
                 Use::Media if player::is_video(mem, of.element) => Destination::Video,
                 Use::Media => Destination::Audio,

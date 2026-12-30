@@ -41,11 +41,20 @@ pub struct Written {
     pub document: &'static str,
 }
 
+/// How such a page stands in the window: how large its area is in the window's pixels, how many of these one of its own is wide, and whether the
+/// system is dark.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Stands {
+    pub size: [u32; 2],
+    pub scale: f64,
+    pub is_dark: bool,
+}
+
 pub struct OwnPage {
     of: Written,
     page: Option<PageId>,
-    /// The size of its area that it was told of, in the window's pixels, and how many of these one of its own is wide.
-    size: ([u32; 2], f64),
+    /// As it was told last.
+    stands: Option<Stands>,
     /// What the elements of its body hold, as it was told last: see `Part`.
     given: Vec<Part>,
     ends: u32,
@@ -71,7 +80,7 @@ impl OwnPage {
         OwnPage {
             of,
             page: None,
-            size: ([0; 2], 1.0),
+            stands: None,
             given: Vec::new(),
             ends: 0,
             acted: None,
@@ -109,27 +118,24 @@ impl OwnPage {
         self.ends = 0;
     }
 
-    /// Has it stand in an area of this size. Whether there is a process that shows it.
-    pub fn stands(
-        &mut self,
-        (pump, solving): (&Pump, &mut Solving),
-        size: ([u32; 2], f64),
-    ) -> bool {
-        if size.0.contains(&0) || self.is_gone() {
+    /// Has it stand so. Whether there is a process that shows it.
+    pub fn stands(&mut self, (pump, solving): (&Pump, &mut Solving), stands: Stands) -> bool {
+        if stands.size.contains(&0) || self.is_gone() {
             return false;
         }
-        let window = window(size);
+        let window = window(stands);
         match self.page {
             None => {
-                let page = solving.open_own(pump, self.opened(window), page_view::first(size.0));
+                let page =
+                    solving.open_own(pump, self.opened(window), page_view::first(stands.size));
                 self.page = Some(page.unwrap_or_else(|why| crate::refused(&why)));
             }
-            Some(page) if self.size != size => {
+            Some(page) if self.stands != Some(stands) => {
                 solving.person((page, solving::DOCUMENT), Input::Window { window });
             }
             Some(_) => {}
         }
-        self.size = size;
+        self.stands = Some(stands);
         true
     }
 
@@ -254,6 +260,7 @@ impl OwnPage {
             is_anew: false,
             is_for_own_site: false,
             is_unstored: false,
+            opener_policy: Default::default(),
             reached: Reached::default(),
         }
     }
@@ -394,7 +401,12 @@ fn text(of: &str) -> Str<{ apiclient_messages::visit::LONGEST }> {
     Str::new(of).expect("it is shorter than a message may be")
 }
 
-fn window(([width, height], scale): ([u32; 2], f64)) -> Window {
+fn window(stands: Stands) -> Window {
+    let Stands {
+        size: [width, height],
+        scale,
+        is_dark,
+    } = stands;
     let size = Size { width, height };
     let whole = [width, height].map(|side| (f64::from(side) / scale).round() as u32);
     let whole = Size {
@@ -412,7 +424,10 @@ fn window(([width, height], scale): ([u32; 2], f64)) -> Window {
             height: whole.height,
         },
         screen: whole,
-        owner: Owner::NONE,
+        owner: Owner {
+            asks_dark: is_dark,
+            ..Owner::NONE
+        },
         is_hidden: false,
         is_popup: false,
         is_full: false,

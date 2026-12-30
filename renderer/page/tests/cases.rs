@@ -890,7 +890,11 @@ fn at_once(address: &str, query: &str) -> Reply {
         match comes {
             Comes::Head(head) => whole = head,
             Comes::Bytes(bytes) => body.extend(bytes),
-            Comes::Ends(_) | Comes::Socket(_) | Comes::Markup(_) | Comes::Forbidden(_) => {}
+            Comes::Ends(_)
+            | Comes::Socket(_)
+            | Comes::Markup(_)
+            | Comes::Told(_)
+            | Comes::Forbidden(_) => {}
         }
     }
     Reply {
@@ -1238,6 +1242,16 @@ fn what_is_transferred_goes_once_the_value_is_copied() {
 #[test]
 fn a_fragment_scrolls_no_picture_in_a_frame() {
     check("fragment-svg");
+}
+
+#[test]
+fn a_frame_whose_container_has_no_box_has_none() {
+    check("frame-unseen");
+}
+
+#[test]
+fn a_frame_hears_that_its_container_is_another() {
+    check("frame-heeds");
 }
 
 #[test]

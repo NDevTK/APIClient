@@ -1061,7 +1061,7 @@ fn a_text_that_answers_unasked_is_a_path() {
     leads(
         "var v = JSON.parse(unknown('h', '{}')).a;
         if (v === undefined) print('none'); else if (v === null) print('null'); else print('some');",
-        &[("", ""), (r#"{"a":null}"#, "null"), (r#"{"a":{}}"#, "some"), ("{}", "none")],
+        &[("", ""), (r#"{"a":1}"#, "some"), (r#"{"a":null}"#, "null"), ("{}", "none")],
     );
     leads(
         "var v = JSON.parse(unknown('h', '{}')); print(Array.isArray(v.a) ? 'list' : 'other');",
@@ -1921,4 +1921,21 @@ fn a_list_may_have_what_is_looked_for_where_both_are_unknown() {
     let has = |text: &str| ends.iter().any(|end| end.printed == [text]);
     assert!(has("has") && has("lacks"));
     assert!(ends.iter().all(|end| end.gap.is_none()));
+}
+
+/// mediaqueries-5 §11.5: a page is met by a person who prefers either scheme, and each of its queries has the answer of the same one.
+#[test]
+fn a_page_is_met_in_the_dark_and_in_the_light() {
+    let script = "const is = of => matchMedia(of).matches ? 'yes' : 'no', heard = matchMedia('(prefers-color-scheme: dark)');
+        print(is('(prefers-color-scheme: dark)'), is('(prefers-color-scheme: light)'), is('(min-width: 1px)'),
+            heard.matches, getComputedStyle(document.documentElement).colorScheme);
+        requestAnimationFrame(() => requestAnimationFrame(() => print('done')));";
+    let (ends, _) = explore_for(script, 1000, 60);
+    let mut printed: Vec<String> = ends.iter().map(|end| end.printed.join(" ")).collect();
+    printed.sort();
+    let expected = [
+        "no yes yes false normal done",
+        "yes no yes true normal done",
+    ];
+    assert_eq!(printed, expected);
 }

@@ -1,7 +1,6 @@
 //! The Linux backend. A sandboxed program holds its channel on descriptor 3 (and, for the network role, the
 //! spawner's stderr on 2) and nothing else; `policy.rs` states each role's grants and seccomp allowlist.
 
-mod dbus;
 pub mod landlock;
 mod lockdown;
 pub(crate) mod os_crypt;

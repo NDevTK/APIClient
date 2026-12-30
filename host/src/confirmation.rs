@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 
 use raster::path::Area;
 
-use crate::lettering::{self, Sheet, Type, plain};
+use crate::lettering::{self, Color, Sheet, Type, plain};
+use crate::screen::{BLUE, INK, MUTED, PAPER};
 
 /// views::GetDoubleClickInterval on aura outside Windows (ui/views/metrics_aura.cc's kDefaultDoubleClickInterval).
 /// Named residual. Not covered: the platform's own double-click time, which Chromium reads on Windows
@@ -66,11 +67,7 @@ enum Control {
     Cancel,
 }
 
-const INK: u32 = 0x0020_2124;
-const MUTED: u32 = 0x005f_6368;
-const PAPER: u32 = 0x00ff_ffff;
-const EDGE: u32 = 0x00da_dce0;
-const BLUE: u32 = 0x001a_73e8;
+const EDGE: Color = Color(0x00da_dce0, 0x005e_5e5e);
 /// The widest line, in glyphs.
 const MAX_COLUMNS: u32 = 80;
 
@@ -84,7 +81,7 @@ struct Layout {
     /// Window pixels to a logical one.
     px: u32,
     frame: Rect,
-    lines: Vec<(u32, u32, u32, String)>,
+    lines: Vec<(u32, u32, Color, String)>,
     confirm: Option<Rect>,
     cancel: Rect,
     labels: (&'static str, &'static str),
@@ -332,14 +329,19 @@ impl Shown {
 
     /// The surface drawn over `target`, `width` by `height` window pixels, at `scale` of them per logical pixel: everything
     /// beneath is dimmed, then the box, its text and its controls.
-    pub fn paint(&mut self, target: &mut [u32], width: u32, height: u32, scale: f64) {
+    pub fn paint(
+        &mut self,
+        target: &mut [u32],
+        [width, height]: [u32; 2],
+        (scale, is_dark): (f64, bool),
+    ) {
         for p in target.iter_mut() {
             *p = (*p >> 1) & 0x007f_7f7f;
         }
         let l = layout(&self.confirmation, width, height, scale);
-        let mut sheet = Sheet::default();
+        let mut sheet = Sheet::of(is_dark);
         let edge = l.px as f32;
-        let boxed = |sheet: &mut Sheet, r: Rect, radius: f32, line: u32, paper: u32| {
+        let boxed = |sheet: &mut Sheet, r: Rect, radius: f32, line: Color, paper: Color| {
             let radius = radius * scale as f32;
             sheet.fill_round(area(r), [radius; 2], paper);
             sheet.frame_round(area(r), radius, edge, line);
@@ -351,7 +353,7 @@ impl Shown {
             sheet.cells(l.own, [*x as f32, baseline], cell, text, *ink);
         }
         let own = plain((14.0 * scale) as f32);
-        let label = |sheet: &mut Sheet, r: Rect, text: &str, ink: u32| {
+        let label = |sheet: &mut Sheet, r: Rect, text: &str, ink: Color| {
             let r = area(r);
             let left = (r.left + r.right - own.width(text)) / 2.0;
             sheet.text(own, [left, own.baseline(r.top, r.bottom)], text, ink);
@@ -426,7 +428,7 @@ mod tests {
         let t0 = Instant::now();
         let mut s = Shown::new(ask(), t0);
         let mut target = vec![0u32; 1280 * 800];
-        s.paint(&mut target, 1280, 800, 1.0);
+        s.paint(&mut target, [1280, 800], (1.0, false));
         let c = s.painted.as_ref().unwrap().confirm.unwrap();
         let at = (f64::from(c.x + 2), f64::from(c.y + 2));
         let click = |s: &mut Shown, ms: u64| {

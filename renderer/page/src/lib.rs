@@ -45,7 +45,7 @@ pub use renderer_web::locks::does as locks;
 pub use renderer_web::markup::Gives;
 pub use renderer_web::media_types;
 use renderer_web::media_types::{DECODED, Family};
-pub use renderer_web::member::{Faces, Images, ReadsImage};
+pub use renderer_web::member::{Faces, FilmPicture, Images, ReadsImage};
 use renderer_web::member::{thread, web};
 pub use renderer_web::others::{self, Became, Post};
 pub use renderer_web::own_page::Edit;
@@ -353,6 +353,9 @@ pub struct Pages<'s> {
     pub notes: bool,
     /// Whether a person has the page before them: what it asks them in a dialog waits for [`Pages::answers_dialog`].
     pub has_person: bool,
+    /// Whether a document that a window goes to which a script of the page opened is asked for with [`Rest::Ask`] and comes there as that of a frame does. Else
+    /// who runs the page has the window, and is told with [`Rest::Leaves`].
+    pub has_tabs: bool,
     /// The codecs whose sound and pictures it is shown: what its elements and its questions go by.
     pub decodes: &'static [Family],
     /// Whether the page rests behind each frame of its documents, with [`Rest::Frame`].
@@ -397,6 +400,7 @@ impl<'s> Pages<'s> {
             prints_errors: false,
             notes: false,
             has_person: false,
+            has_tabs: false,
             decodes: DECODED,
             frame: false,
             between: None,
@@ -442,6 +446,21 @@ impl<'s> Pages<'s> {
     pub fn is_retiring(&self, world: &World, window: u32) -> bool {
         let frame = others::find(&self.interpreter, &world.mem, window);
         frame.is_some_and(|frame| frames::is_retiring(&world.mem, frame))
+    }
+
+    /// Whether the page had a window of this number by now, or it is one that who runs the page gave the number.
+    pub fn has_window(&self, world: &World, window: u32) -> bool {
+        others::had(&self.interpreter, &world.mem, window)
+    }
+
+    /// See [`others::has_others`].
+    pub fn has_others(&self, world: &World) -> bool {
+        others::has_others(&self.interpreter, &world.mem)
+    }
+
+    /// See [`others::posted_first`].
+    pub fn posted_first(&self, world: &World, count: u32) -> Option<u32> {
+        others::posted_first(&self.interpreter, &world.mem, count)
     }
 
     /// Another document of the page's origin comes into the window of the number `window`, whose container is in another renderer. `number`: see
@@ -745,10 +764,14 @@ impl<'s> Pages<'s> {
         self.waits_again(world);
     }
 
-    /// Whether the page listens for messages of others.
+    /// Whether the page listens for messages of others, and one of them may have its window.
     pub fn hears_messages(&mut self, world: &mut World) -> bool {
         let kind = self.store.name("message");
         self.at_top(world, |interpreter, mem| {
+            let own = frames::current(interpreter, mem);
+            if frames::is_alone(mem, own) {
+                return false;
+            }
             let global = interpreter.intrinsic(mem, Intrinsic::Global);
             target::has(interpreter, mem, global, kind)
         })
@@ -1030,6 +1053,9 @@ impl<'s> Pages<'s> {
         if let Answer::Reply(Reply { violates, .. }) | Answer::Forbidden(violates) = &answer {
             request::violated(&mut self.interpreter, mem, id, violates);
         }
+        if matches!(&answer, Answer::Reply(reply) if reply.is_apart) {
+            request::is_apart(&self.interpreter, mem, id);
+        }
         let referrer = match &answer {
             Answer::Reply(reply) => reply.referrer.clone(),
             _ => None,
@@ -1209,6 +1235,7 @@ impl<'s> Pages<'s> {
         let of = thread(&mut self.interpreter);
         (of.prints_errors, of.notes) = (self.prints_errors, self.notes);
         (of.has_person, of.decodes) = (self.has_person, self.decodes);
+        of.has_tabs = self.has_tabs;
         self.interpreter.real = self.now.unwrap_or(f64::NEG_INFINITY);
         loop {
             if let Some(missed) = thread(&mut self.interpreter).missed.pop() {

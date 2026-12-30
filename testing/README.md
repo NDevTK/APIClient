@@ -41,6 +41,7 @@ back once and confirms it once, and compares what the server was asked with that
 
 `testing/window_composes_native.mjs` changes a value of a request that the page signs. Its server refuses what was changed by hand, and takes what
 the page's own code made again by "Compose".
+`testing/window_renews_native.mjs` does the same with a token that the server takes once, out of the head and the body of its reply to another request.
 
 `testing/window_tabs_native.mjs` does the same with several pages in one window: it opens, switches, moves and closes them, and looks which one
 stands before the person, what the server was asked and what each page knows of whether it is seen.
@@ -101,7 +102,7 @@ built, and whether its renderer lived. `testing/orb_native.mjs` has a script, an
 origin, of many types and contents, and compares which of them load with Chrome. `testing/integrity_native.mjs` loads scripts, styles and modules that state an `integrity`
 and compares each answer with Chrome's. `testing/style_requests_native.mjs` compares what a page's style sheets have it ask for, the
 sheets that they import, faces and images, with what Chrome does. `testing/solving_sends_native.mjs` looks at what a server is asked beside
-what the page does on a visit, and at what comes of the answers, `testing/frame_solver_native.mjs` has a frame of another site solved under its own origin, and `testing/navigation_native.mjs` the headers of each navigation, a page's own and the person's, with those that
+what the page does on a visit, and at what comes of the answers, `testing/frame_solver_native.mjs` has a frame of another site solved under its own origin, `testing/window_paths_native.mjs` the windows and the frames that only a path makes, and `testing/navigation_native.mjs` the headers of each navigation, a page's own and the person's, with those that
 Chrome sent for the same acts, and what a page finds of the cookies, the storage and the history state that another left.
 
 These read what a server is asked by a session without a window, each run as
@@ -117,7 +118,7 @@ other origins in its frames find and ask for, `wire_frame_goes_native` where suc
 those of one origin reach each other, `wire_images_native` which of them has an image that both ask for, `wire_ports_native` what comes to the MessagePorts that they send each other, `frame_acts_native`
 where the focus and the keys go among them, and of those of the window, which `testing/window_tests.mjs` runs, `window_openers_native` what a page and the windows that it opens find of each other, by clicks in a
 window without a screen, `window_history_native` where Back and Forward lead in a page with frames and what each document finds of the one history,
-`videos_native` the pictures of videos in the window, by their sizes, their times and where their bytes come from, `sounds_native` what a page lets be heard, by a sound server of its own (`testing/sound_server.mjs`, on Linux), `frame_pictures_native` the pixels of the window that shows them and what each hears of
+`videos_native` the pictures of videos in the window, by their sizes, their times and where their bytes come from, and on canvases, `sounds_native` what a page lets be heard and the sign for it on the tab, by a sound server of its own (`testing/sound_server.mjs`, on Linux), `frame_pictures_native` the pixels of the window that shows them and what each hears of
 the pointer, `pickers_native` the lists that selects drop down, `window_keys_native` what the browser's own keys do and what a page hears of
 them, `window_typing_native` what they type and paste into fields, `window_composing_native` a letter of two keys and what an input method has under
 way, `window_lines_native` the browser's own lines with texts that a renderer draws for it, and `window_zoom_native` what a page has of the zoom that the person gives it.

@@ -40,6 +40,7 @@ pub use renderer_layout::lines::Faces;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, Weak};
+use std::task::Poll;
 
 /// The algorithm of a member, given `this` and its arguments converted.
 #[derive(Clone, Copy)]
@@ -516,6 +517,9 @@ pub struct Thread {
     pub notes: bool,
     /// Whether a person has the page before them, who answers its dialogs.
     pub has_person: bool,
+    /// Whether the windows that a script opens are the page's own to go on with, as on a path that nobody has before them: see
+    /// `frames::navigate`.
+    pub has_tabs: bool,
     /// The codecs that who runs the page decodes.
     pub decodes: &'static [Family],
     /// A frame of a document is over, and nobody has its picture yet.
@@ -602,6 +606,20 @@ pub trait Images {
     fn played(&self, _file: &[u8]) -> Option<Facts> {
         None
     }
+    /// What a film shows, for whoever asks for it first, or that it comes yet, and is asked for where it was not; or none where nobody here makes it. A film
+    /// without a picture at that time has none.
+    fn film(&self, _of: FilmPicture) -> Option<Poll<Option<Pixels>>> {
+        None
+    }
+}
+
+/// What a film shows at a time, in microseconds, in a size.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct FilmPicture {
+    /// Its number, as `visit::Happened::Film` has it.
+    pub film: u32,
+    pub at: u64,
+    pub size: [i32; 2],
 }
 
 /// One that has sizes only.
@@ -1935,6 +1953,7 @@ pub fn tables(is_asked: bool) -> Tables {
             addresses: HashMap::default(),
             notes: false,
             has_person: false,
+            has_tabs: false,
             has_frame: false,
             sized: Vec::new(),
             happened: Vec::new(),
