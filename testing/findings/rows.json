@@ -152,6 +152,12 @@
       "why": "the page answers who posted before it runs what they said" },
     { "id": "source-own", "verdict": "none",
       "steps": [{ "open": "http://page.test/source-own.html" }, { "post": "W" }],
-      "why": "it hears its own frame alone, and the attacker's window is none" }
+      "why": "it hears its own frame alone, and the attacker's window is none" },
+    { "id": "query-split", "verdict": "finding", "sink": "innerHTML",
+      "steps": [{ "open": "http://page.test/query-split.html?q=%3Cimg%20src%3Dx%20onerror%3D%22W%22%3E" }],
+      "why": "the page parts the pair at its = and decodes the value behind that, so the attack's own = is an escape" },
+    { "id": "query-split-raw", "verdict": "none",
+      "steps": [{ "open": "http://page.test/query-split-raw.html?q=%3Cimg%20src%3Dx%20onerror%3D%22W%22%3E" }],
+      "why": "nothing decodes the value" }
   ]
 }
