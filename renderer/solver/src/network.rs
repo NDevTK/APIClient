@@ -303,7 +303,9 @@ impl Requests {
 fn refused(sent: &Sent) -> Option<String> {
     // These have headers and addresses of their own kinds, which no script gives, and what the page has itself no server is asked for.
     let is_special = matches!(sent.destination, Destination::Socket | Destination::Events);
-    if is_special || sent.own.is_some() || sent.loads != 0 {
+    // Where a document of another renderer has its frame go, the zone alone knows: what is asked for has the number of that and no address.
+    let goes = sent.frame.as_ref().is_some_and(|frame| frame.goes != 0);
+    if is_special || goes || sent.own.is_some() || sent.loads != 0 {
         return None;
     }
     let bytes = |text: &str| request_headers::byte_string(text);
