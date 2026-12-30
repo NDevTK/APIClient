@@ -322,3 +322,20 @@ fn a_mark_that_a_library_looks_for_is_in_no_reply() {
         "{all:?}"
     );
 }
+
+/// A router takes what a loader gave it for a response where it has the members of one, and draws an error where that has no methods: no reply that a
+/// server sends does that, so the path on which it is none leads.
+#[test]
+fn what_no_reply_lets_the_page_do_is_no_view_of_the_visitor() {
+    let script = "const slow = (count, then) => { for (let i = 0; i < 3000; i++) {} setTimeout(() => count ? slow(count - 1, then) : then(), 5); };
+        if (localStorage.getItem('seen')) fetch('settings').then(r => r.json()).then(found => {
+            const is_response = typeof found.status === 'number' && typeof found.headers === 'object' && found.headers;
+            return is_response ? found.headers.get('type') : found;
+        }).then(() => slow(20, () => fetch('shown')), () => slow(10, () => fetch('error')));";
+    let all = asked(script, 400);
+    let of = |of: &str| all.iter().position(|(to, _)| to == of);
+    assert!(
+        of("shown") < of("error") && of("shown").is_some() || of("error").is_none(),
+        "{all:?}"
+    );
+}
