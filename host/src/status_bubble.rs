@@ -11,8 +11,10 @@ use raster::path::{Area, Rect};
 use url::Url;
 
 use crate::elide_url::elided;
-use crate::lettering::{self, Sheet, plain};
+use crate::lettering::{self, Color, Sheet, plain};
 use crate::page_view::Place;
+use crate::screen::Parts;
+use crate::toolbar::STRIP;
 
 /// `kShowDelay`, `kHideDelay` and `kExpandHoverDelayMS`.
 const COMES: Duration = Duration::from_millis(80);
@@ -31,8 +33,7 @@ const BAR: f32 = 15.0;
 
 /// kColorStatusBubbleBackgroundFrameActive, which is the ground of the strip, and kColorStatusBubbleForegroundFrameActive, each with that of a
 /// window behind another; and the alpha of kColorStatusBubbleShadow.
-const GROUND: [u32; 2] = [0x00d3_e3fd, 0x00dd_e3e9];
-const INK: u32 = 0x0047_4747;
+const INK: Color = Color(0x0047_4747, 0x00c7_c7c7);
 const SHADOW: u8 = 0x1e;
 
 /// What of a link the window shows now.
@@ -116,12 +117,12 @@ impl Layout {
     pub fn of(
         shown: Option<&Shown>,
         (page, pointer): (Place, (f64, f64)),
-        (scale, is_behind): (f64, bool),
+        window: Parts,
     ) -> Layout {
         let Some(shown) = shown else {
             return Layout::default();
         };
-        let by = scale as f32;
+        let by = window.scale as f32;
         let own = plain(LETTER * by);
         let [left, top] = [page.left, page.top].map(|v| v as f32);
         let [right, bottom] = [page.left + page.width, page.top + page.height].map(|v| v as f32);
@@ -163,7 +164,7 @@ impl Layout {
             false => left - line,
         };
         let area = Rect::new(from, bottom + line - high, from + wide, bottom + line);
-        let mut sheet = Sheet::default();
+        let mut sheet = Sheet::of(window.is_dark);
         let round = ROUND * by;
         let corners = |round: f32| match is_right {
             true => [round, 0.0, 0.0, 0.0],
@@ -176,7 +177,7 @@ impl Layout {
             area.bottom - line,
         );
         sheet.shade(area, corners(round + line / 2.0), SHADOW);
-        let ground = GROUND[usize::from(is_behind)];
+        let ground = STRIP[usize::from(window.is_behind)];
         sheet.fill_corners(inner, corners(round - line / 2.0), ground);
         let baseline = own.baseline(inner.top, inner.bottom);
         sheet.text(own, [inner.left + PAD * by, baseline], &text, INK);
@@ -261,7 +262,8 @@ mod tests {
             width: 1200,
             height: 720,
         };
-        let of = |pointer| Layout::of(Some(&shown), (page, pointer), (1.0, false));
+        let window = Parts::of([1200, 800], 1.0, None, crate::screen::Above::Tabs);
+        let of = |pointer| Layout::of(Some(&shown), (page, pointer), window);
         let far = of((600.0, 300.0));
         assert_eq!((far.area.left, far.area.top), (0.0, 777.0));
         assert!(!far.is_elsewhere((600.0, 799.0)) && far.is_elsewhere((40.0, 770.0)));

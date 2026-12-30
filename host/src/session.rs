@@ -77,7 +77,7 @@ use crate::navigation_controller::{
 };
 use crate::opener_policy::{self, Stands};
 use crate::own_list::{self, ListPage, OwnList};
-use crate::own_page::{Own, OwnPage};
+use crate::own_page::{self, Own, OwnPage};
 use crate::own_text::{self, TextPage, Writer};
 use crate::page_dialog::{self, Asker, By, Locks, PageDialog, SignIn};
 use crate::page_leave::{self, Load, PageLeave, Whose, Why};
@@ -669,9 +669,9 @@ impl View {
         speakers: &[Speaker],
     ) {
         self.is_through(solving);
-        let areas = (self.areas[1], self.scale());
+        let stands = self.stands_in(1);
         let is_due = self.is_panel_due && self.is_panel_open && !self.is_held;
-        if is_due && self.panel_page.is_ready((pump, &mut *solving), areas) {
+        if is_due && self.panel_page.is_ready((pump, &mut *solving), stands) {
             let state = self.panel.state(store, zone, speakers);
             self.panel_page.show(solving, state);
             self.is_panel_due = false;
@@ -725,7 +725,6 @@ impl View {
         }
     }
 
-    /// How many pixels of the screen one of the window's own is wide.
     /// The window has the screen from now on, or no more, where that is another than before.
     fn has_screen(&mut self, becomes: full_screen::Becomes) {
         self.changed = true;
@@ -734,6 +733,16 @@ impl View {
         }
     }
 
+    /// How a page of the browser's own stands in this one of its areas.
+    fn stands_in(&self, area: usize) -> own_page::Stands {
+        own_page::Stands {
+            size: self.areas[area],
+            scale: self.scale(),
+            is_dark: self.display.is_some_and(|display| display.is_dark),
+        }
+    }
+
+    /// How many pixels of the screen one of the window's own is wide.
     fn scale(&self) -> f64 {
         self.display.map_or(1.0, |display| display.scale_factor)
     }
@@ -7039,9 +7048,9 @@ impl Session {
                         Some(site_settings_page::body(settings, turned))
                     }
                 };
-                let size = (view.areas[0], view.scale());
+                let stands = view.stands_in(0);
                 let page = &mut view.lists[list as usize];
-                page.show((&self.pump, &mut self.solving), size, new);
+                page.show((&self.pump, &mut self.solving), stands, new);
                 Page::Runs
             }
             (page, _) => page.clone(),

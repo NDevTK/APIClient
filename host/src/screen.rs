@@ -14,7 +14,7 @@ use crate::downloads;
 use crate::edit_line::{EditLine, Field};
 use crate::find_bar;
 use crate::full_screen;
-use crate::lettering::{Sheet, plain};
+use crate::lettering::{Color, Sheet, plain};
 use crate::marker::{self, Colour};
 use crate::own_list::OwnList;
 use crate::own_text::OwnTexts;
@@ -166,13 +166,15 @@ pub enum Act {
     DialogTurn(i32),
 }
 
-pub const PAPER: u32 = 0x00ff_ffff;
-pub const CHOSEN: u32 = 0x00e8_f0fe;
-pub const INK: u32 = 0x0020_2124;
-pub const MUTED: u32 = 0x005f_6368;
-pub const FAINT: u32 = 0x00bd_c1c6;
-pub const BLUE: u32 = 0x001a_73e8;
-pub const RED: u32 = 0x00b3_261e;
+/// What a box over the page and a page of the browser's own are on, and what the toolbar is.
+pub const PAPER: Color = Color(0x00ff_ffff, 0x001f_1f1f);
+pub const BAR: Color = Color(0x00ff_ffff, 0x003c_3c3c);
+pub const CHOSEN: Color = Color(0x00e8_f0fe, 0x0000_4a77);
+pub const INK: Color = Color(0x0020_2124, 0x00e3_e3e3);
+pub const MUTED: Color = Color(0x005f_6368, 0x00c7_c7c7);
+pub const FAINT: Color = Color(0x00bd_c1c6, 0x005e_5e5e);
+pub const BLUE: Color = Color(0x001a_73e8, 0x00a8_c7fa);
+pub const RED: Color = Color(0x00b3_261e, 0x00f2_b8b5);
 
 /// The width of the panel in logical pixels where the person gave it none, and the least that it or the page's area is given.
 const PANEL_WIDTH: f64 = 640.0;
@@ -214,7 +216,7 @@ pub struct Parts {
     width: u32,
     height: u32,
     /// How many of its pixels are a logical one.
-    scale: f64,
+    pub scale: f64,
     /// Where the page and the panel begin.
     top: u32,
     /// The first pixel of the panel's edge, and how wide that is. The page ends before it, and the panel begins behind it.
@@ -226,6 +228,8 @@ pub struct Parts {
     pub pointed: Option<(window_frame::Part, bool)>,
     /// The person writes in another window.
     pub is_behind: bool,
+    /// The system is dark.
+    pub is_dark: bool,
 }
 
 impl Parts {
@@ -244,6 +248,7 @@ impl Parts {
             frame: Frame::default(),
             pointed: None,
             is_behind: false,
+            is_dark: false,
         }
     }
 
@@ -316,8 +321,8 @@ impl Screen {
 
     /// `pointer`: where that is, in the window's pixels.
     pub fn of(shown: &Shown, parts: Parts, pointer: (f64, f64), texts: &mut OwnTexts) -> Screen {
-        texts.is_behind = parts.is_behind;
-        let mut sheet = Sheet::default();
+        (texts.is_behind, texts.is_dark) = (parts.is_behind, parts.is_dark);
+        let mut sheet = Sheet::of(parts.is_dark);
         let whole = toolbar::Over {
             width: parts.width,
             frame: parts.frame,
@@ -344,7 +349,7 @@ impl Screen {
         let within = if is_panel { parts.panel() } else { page };
         let tip = shown.tip.as_deref();
         screen.tooltip = tooltip::Layout::of(tip, (within, pointer), parts.scale, texts);
-        let (link, look) = (shown.link.as_ref(), (parts.scale, parts.is_behind));
+        let (link, look) = (shown.link.as_ref(), parts);
         screen.bubble = status_bubble::Layout::of(link, (page, pointer), look);
         screen.full = full_screen::Layout::of(shown.full.as_ref(), page, parts.scale);
         let dialog = shown.dialog.as_ref();
@@ -367,7 +372,7 @@ impl Screen {
         if let Some(marker::Shown::Written(_, colour)) = shown.marker
             && let Some((below, _)) = area_of(Act::MarkerField)
         {
-            screen.marker = Some(marker::Layout::of(colour, *below, parts.scale));
+            screen.marker = Some(marker::Layout::of(colour, *below, parts));
         }
         let below = area_of(Act::Address);
         let suggestions = shown.suggestions.as_ref().zip(below);
@@ -553,7 +558,7 @@ impl Screen {
         let Parts { width, height, .. } = self.parts;
         let mut drawn = self.drawn.borrow_mut();
         let pixels = drawn.get_or_insert_with(|| {
-            let mut pixels = vec![PAPER; target.len()];
+            let mut pixels = vec![PAPER.seen(self.parts.is_dark); target.len()];
             let side = |of: u32| i32::try_from(of).expect("a window's side");
             let whole = Area {
                 left: 0,
