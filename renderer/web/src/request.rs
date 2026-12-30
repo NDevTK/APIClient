@@ -651,6 +651,8 @@ pub struct Reply {
     pub is_made: bool,
     /// `document.referrer` of the document of a frame that it brings, if who runs the page says that.
     pub referrer: Option<String>,
+    /// Of the document of a window that a script opened: its opener policy keeps it from the documents that the opener is among.
+    pub is_apart: bool,
     /// The registration whose active worker serves that document.
     pub served: Option<Box<service_workers::Registration>>,
 }
@@ -1333,6 +1335,14 @@ pub fn numbered(
     }
 }
 
+/// The document that this request brings stands in a group of its own, by its opener policy.
+pub fn is_apart(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32) {
+    let r = by_number(interpreter, mem, id);
+    let mut aim = Aim::of(interpreter.store, mem, r);
+    aim.is_alone = true;
+    aim.give(interpreter.store, mem, r);
+}
+
 /// The request of this number was answered: with the `Row` of an image (`image`), with a reply (`body::reply`), or with
 /// null. The document of a frame that is in another renderer: with true.
 pub fn answer(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, answer: Value) {
@@ -1893,11 +1903,12 @@ impl FrameOf {
     fn of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> FrameOf {
         let (store, element) = (interpreter.store, mem.get(r).element);
         let attribute = |name| {
+            let element = element.some()?;
             let v = script::attribute_of(interpreter, mem, element, name)?;
             Some(text::whole(store, mem, v).to_string())
         };
         let aim = Aim::of(store, mem, r);
-        let frame = frames::of_element(interpreter, mem, element);
+        let frame = frames::asking(interpreter, mem, r);
         FrameOf {
             window: frame.map_or(0, |frame| mem.get(frame).number),
             name: aim.window,
@@ -2054,6 +2065,7 @@ impl Sent {
                 Use::JsonModule => Destination::Json,
                 Use::TextModule => Destination::Text,
                 Use::Navigation | Use::Window => Destination::Document,
+                Use::Frame if of.element.is_none() => Destination::Document,
                 Use::Frame | Use::FrameLoads => Destination::Frame,
                 Use::Media if player::is_video(mem, of.element) => Destination::Video,
                 Use::Media => Destination::Audio,
@@ -2086,6 +2098,8 @@ impl Parts {
         let of = mem.get(r);
         let is_page = match of.purpose() {
             Use::Navigation => !Aim::is_of_form(mem, r),
+            // Of a window that a script opened, and not of a frame.
+            Use::Frame => of.element.is_none() && !Aim::is_of_form(mem, r),
             purpose => purpose == Use::Window,
         };
         Parts {

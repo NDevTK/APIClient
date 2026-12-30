@@ -77,6 +77,8 @@ pub enum Came {
     /// The renderer of the container has the document.
     Near(Outcome),
     Far(Box<Framed>),
+    /// It is for no renderer of its container, and nobody loads it: the frame is of a path that is none of the visit's.
+    Elsewhere,
     /// Nothing is shown: a frame that is refused, or that no server answered, is loaded, and in no other way to be told from one of another
     /// origin (measured, Chrome 159).
     Nothing,
@@ -130,8 +132,8 @@ pub fn hands_down(of: &Permissions, frame: &FrameOf, to: To<'_>) -> Inherited {
 /// Who asks for the document of a frame, by the zone's records.
 pub struct Container<'a> {
     pub page: PageId,
-    /// The window of the frame.
-    pub place: WindowId,
+    /// The window of the frame, where the visit has it.
+    pub place: Option<WindowId>,
     /// The document that asks, which is of the origin of the one that has the container.
     pub record: &'a DocumentRecord,
     /// What a sandbox forbids the outermost document that this one is in. What is between that and the frame is in what the renderer says.
@@ -194,18 +196,46 @@ impl Going {
 
 impl Container<'_> {
     /// What stands around the document that this request led to.
-    fn holds(&self, request: Request, frame: &FrameOf) -> Around {
-        let own = Flags::held(frame.sandbox);
+    fn holds(&self, place: WindowId, request: Request, frame: &FrameOf) -> Around {
         Around {
             page: self.page,
             request,
             window: frame.window,
-            place: self.place,
+            place,
             origins: self.origins.clone(),
-            sandbox: own.with(self.sandbox),
+            sandbox: self.sandbox_of(frame),
             name: frame.name.to_string(),
             own: String::new(),
         }
+    }
+
+    /// The same of the document of a window that a script opened on a path, which nothing is around.
+    pub fn opened(&self, asked: &Asked, outcome: Outcome) -> Came {
+        let response = match outcome {
+            Outcome::Response(response) => response,
+            Outcome::Declined(_) => return Came::Near(outcome),
+            Outcome::Mixed => return Came::Stays(None),
+            _ => return Came::Nothing,
+        };
+        if visit::is_file(&response) {
+            return Came::File(response);
+        }
+        if matches!(response.status, 204 | 205) {
+            return Came::Stays(Some(Box::new(super::requests::load(&response, true))));
+        }
+        let url = response.url_list.last().expect("it has one");
+        let url = Url::parse(url, None).expect("the zone asked for it");
+        let frame = asked.frame.as_ref().expect("it is for a window");
+        let sandbox = visit::sandbox(&visit::policies(&response.headers));
+        let sandbox = Flags::held(frame.sandbox).with(sandbox);
+        if sandbox.is_alone() || origin_of_url(&url) != *self.record.origin() {
+            return Came::Elsewhere;
+        }
+        Came::Near(Outcome::Response(response))
+    }
+
+    fn sandbox_of(&self, frame: &FrameOf) -> Flags {
+        Flags::held(frame.sandbox).with(self.sandbox)
     }
 
     /// What came of a request that a server answered. `opaque`: the number of an origin that is no one else's, if this is to have one.
@@ -217,9 +247,9 @@ impl Container<'_> {
             _ => return Came::Nothing,
         };
         let frame = asked.frame.as_ref().expect("it is for a frame");
-        let mut around = self.holds(asked.request, frame);
+        let sandbox = self.sandbox_of(frame);
         if visit::is_file(&response) {
-            let may = around.sandbox.may_download() && (200..300).contains(&response.status);
+            let may = sandbox.may_download() && (200..300).contains(&response.status);
             return if may {
                 Came::File(response)
             } else {
@@ -233,8 +263,8 @@ impl Container<'_> {
         let url = Url::parse(&url, None).expect("the zone asked for it");
         let policies = visit::policies(&response.headers);
         let permissions = visit::permissions(&response.headers);
-        around.sandbox = around.sandbox.with(visit::sandbox(&policies));
-        let is_alone = around.sandbox.is_alone();
+        let sandbox = sandbox.with(visit::sandbox(&policies));
+        let is_alone = sandbox.is_alone();
         let own = origin_of_url(&url);
         if !self.may_embed(&response, &own) {
             return Came::Nothing;
@@ -247,9 +277,16 @@ impl Container<'_> {
         } else {
             own
         };
-        if refuses(&response.headers, &url, &around.origins) {
+        if refuses(&response.headers, &url, &self.origins) {
             return Came::Nothing;
         }
+        let Some(place) = self.place else {
+            return Came::Elsewhere;
+        };
+        let around = Around {
+            sandbox,
+            ..self.holds(place, asked.request, frame)
+        };
         let permits = self.permits(frame, &origin, &permissions);
         let of = (policies, permissions, permits);
         self.framed(asked, (around, of), origin, response, String::new())
@@ -277,7 +314,8 @@ impl Container<'_> {
     /// renderer gives.
     pub fn has_itself(&self, asked: &Asked, opaque: u64) -> Came {
         let frame = asked.frame.as_ref().expect("it is for a frame");
-        let mut around = self.holds(asked.request, frame);
+        let place = self.place.expect("the visit's alone is asked for here");
+        let mut around = self.holds(place, asked.request, frame);
         around.own = self.own();
         let is_srcdoc = asked.address == "about:srcdoc";
         let by = self.by.unwrap_or(self.record);

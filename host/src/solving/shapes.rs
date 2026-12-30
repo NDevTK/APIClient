@@ -26,7 +26,11 @@ pub fn lie(asked: &Asked, sandbox: Flags) -> Option<&'static str> {
     if asked.is_prefetch && !(has_none && asked.destination == Destination::None) {
         return Some("a prefetch that is more than a GET");
     }
-    if asked.destination == Destination::Frame && posts_in_sandbox(method, sandbox) {
+    let brings = matches!(
+        asked.destination,
+        Destination::Frame | Destination::Document
+    );
+    if brings && posts_in_sandbox(method, sandbox) {
         return Some("a form that the sandbox forbids");
     }
     if asked.target.is_some() && asked.destination != Destination::None {
@@ -46,6 +50,7 @@ pub fn lie(asked: &Asked, sandbox: Flags) -> Option<&'static str> {
         Destination::None
         | Destination::Track
         | Destination::Frame
+        | Destination::Document
         | Destination::Audio
         | Destination::Video
         | Destination::Socket
@@ -59,7 +64,9 @@ pub fn lie(asked: &Asked, sandbox: Flags) -> Option<&'static str> {
     let is_one = match asked.destination {
         Destination::Socket | Destination::Events => true,
         Destination::None => asked.mode != Mode::NoCors || is_simple(method, &asked.headers),
-        Destination::Frame => is_form(method, &asked.headers, asked.body.is_some()),
+        Destination::Frame | Destination::Document => {
+            is_form(method, &asked.headers, asked.body.is_some())
+        }
         // It never leaves.
         Destination::Own => asked.own.is_some(),
         Destination::Report => {

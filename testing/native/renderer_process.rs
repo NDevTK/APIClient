@@ -218,6 +218,7 @@ fn reply(address: &str, status: u16, body: Vec<u8>) -> Reply {
         body,
         violates: Vec::new(),
         referrer: String::new(),
+        is_apart: false,
         load: Box::new(apiclient_messages::timing::Load::none()),
     }
 }
