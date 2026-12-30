@@ -457,11 +457,40 @@ pub fn show(
     ];
     let sides = around(s, r, to, 0.0);
     let to = [to.left, to.top, to.right, to.bottom];
+    if picture::is_solid(s.mem, of) && covers(s, r, to) {
+        // Nothing is seen of what was drawn before.
+        s.mem.edit(r).last = Ref::NONE;
+    }
     let print = style::print_at(s.mem, of);
     let numbers = of_pixels.into_iter().chain(to);
     let numbers = numbers.map(|v| Value::number(v.into()));
     let given: Vec<Value> = [of].into_iter().chain(numbers).collect();
     act(s, r, Kind::Image, &given, print, sides)
+}
+
+/// Whether nothing of the canvas shows through something solid that is drawn there: it lies upright over all of it, and is not cut, mixed or let through.
+fn covers(s: &Step<'_, '_>, r: Ref<Context>, [left, top, right, bottom]: [f32; 4]) -> bool {
+    let state = s.mem.get(r).state;
+    let matrix = matrix_of(s.mem, state);
+    let is_upright =
+        [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]].map(|[x, y]| matrix.map(Point::new(x, y)));
+    let [corner, across, down] = is_upright;
+    let is_upright = across.y == corner.y && down.x == corner.x;
+    let ends = [
+        matrix.map(Point::new(left, top)),
+        matrix.map(Point::new(right, bottom)),
+    ];
+    let [width, height] = super::size(s.mem, r).map(|side| side as f32);
+    let is_over = ends[0].x.min(ends[1].x) <= 0.0
+        && ends[0].y.min(ends[1].y) <= 0.0
+        && ends[0].x.max(ends[1].x) >= width
+        && ends[0].y.max(ends[1].y) >= height;
+    let mode = state::text_of(s.interpreter.store, s.mem, state, cell::MODE);
+    is_upright
+        && is_over
+        && mode == "source-over"
+        && state::number(s.mem, state, cell::ALPHA) == 1.0
+        && state::get(s.mem, state, cell::CLIP) == Value::HOLE
 }
 
 /// Has a canvas show a picture from its corner, and nothing of what was drawn before.

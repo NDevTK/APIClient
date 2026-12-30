@@ -1,9 +1,9 @@
 //! The pixels that acts come to, made when somebody asks for them and kept by the print of the acts, which is no part of a world: whoever
 //! has the same acts finds them, and where they are gone they are made again.
 //!
-//! Residual. Not covered: an image of vectors, whose file is not read for its pixels, and a frame of a video. The next diffs build: the
-//! drawing of an SVG at the size it is asked in, and a decoder of video. Absence shows as: `an image that a canvas has no pixels of` among
-//! what a page missed, and an icon that is not on its canvas.
+//! Residual. Not covered: an image of vectors, whose file is not read for its pixels, and what a film shows on a path of the solver, in whose renderer
+//! none is decoded. The next diffs build: the drawing of an SVG at the size it is asked in, and the visit's film process for the solver's asks. Absence
+//! shows as: `an image that a canvas has no pixels of` among what a page missed, and an icon that is not on its canvas.
 //!
 //! Residual. Not covered: that an address of the page's own origin leads to another one, whose image a page may not read back. The next
 //! diff builds: the answer of an image with where it came from. Absence shows as: a canvas that is read where Chrome throws.
@@ -13,9 +13,9 @@ use super::print::{Print, print_of};
 use super::state::{self, cell};
 use super::style::{gradient, pattern, print_at, printed};
 use super::{Context, bitmap, matrix_of, number_of, offscreen, track};
-use crate::member::thread;
+use crate::member::{FilmPicture, thread};
 use crate::state::States;
-use crate::{address, boxes, exception, image, platform, request, window};
+use crate::{boxes, exception, image, platform, player, request};
 use raster::gradient::{Gradient, Line as Along, Spread};
 use raster::image::Pixels;
 use raster::list::{List as Items, Node as Place, Picture as Raster, Shape};
@@ -37,6 +37,7 @@ use renderer_layout::lines::There;
 use renderer_layout::style::{PageFaces, TextStyle};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::task::Poll;
 
 /// The cells of a picture's `Row`: its print, its size, what it is of, and the number of a file, `Bytes`, the last act of a canvas, or
 /// another picture.
@@ -52,6 +53,8 @@ const BYTES: i32 = 2;
 const ACTS: i32 = 3;
 /// Another picture over black, for a canvas without alpha.
 const OPAQUE: i32 = 4;
+/// What a film shows, by a `Row` of the film's number and the time in microseconds.
+const FILM: i32 = 5;
 
 type Key = (u64, [i32; 2]);
 
@@ -206,6 +209,8 @@ pub enum Source {
     Empty(&'static str, [i32; 2]),
     /// An image that comes, or that has no pixels.
     Comes,
+    /// What a film shows, for which the path waits: it asks once more then.
+    Waits,
     Broken,
     /// It went to somewhere else, or was closed.
     Detached,
@@ -246,6 +251,9 @@ pub fn source(s: &mut Step<'_, '_>, of: Ref<Object>) -> Source {
         };
         return Source::Picture(of, is_tainted);
     }
+    if is_one(s, "video") {
+        return of_video(s, of);
+    }
     if !is_one(s, "img") {
         return Source::Unbuilt;
     }
@@ -258,6 +266,53 @@ pub fn source(s: &mut Step<'_, '_>, of: Ref<Object>) -> Source {
             Source::Picture(of_file(s.mem, size, file), is_foreign(s, of))
         }
     }
+}
+
+/// What a video shows now. The path waits until that is there, as an element may have another film before somebody looks at the canvas, and as a page that draws
+/// each picture would be ahead of them for ever.
+fn of_video(s: &mut Step<'_, '_>, element: Ref<Object>) -> Source {
+    let player::Shows::Film { film, at, size } = player::shows(s.interpreter, s.mem, element)
+    else {
+        return Source::Comes;
+    };
+    let of = of_film(s.mem, film, at, size);
+    let key = key(s.mem, of);
+    let thread = thread(s.interpreter);
+    if thread.canvases.get(key).is_none() {
+        let images = thread.images.as_ref();
+        match images.and_then(|images| images.film(FilmPicture { film, at, size })) {
+            Some(Poll::Pending) => {
+                player::waits(s.interpreter, s.mem, element, Some(at));
+                return Source::Waits;
+            }
+            Some(Poll::Ready(pixels)) => {
+                let blank = || whole(size, vec![[0; 4]; size[0] as usize * size[1] as usize]);
+                thread.canvases.keep(key, pixels.unwrap_or_else(blank));
+                thread.canvases.trim();
+            }
+            // Whoever wants its pixels says so.
+            None => {}
+        }
+    }
+    player::waits(s.interpreter, s.mem, element, None);
+    Source::Picture(of, player::is_foreign(s.interpreter, s.mem, element))
+}
+
+/// What a film shows at this time, in microseconds.
+fn of_film(mem: &mut Mem, film: u32, at: u64, size: [i32; 2]) -> Value {
+    let mut print = Print::default();
+    print.word(FILM as u64);
+    print.word(film.into());
+    print.word(at);
+    let cells = [f64::from(film), at as f64].map(Value::number);
+    let cells = renderer_heap::List::default().extend(mem, cells);
+    let source = Row::value(Row::of(mem, cells));
+    make(mem, print, size, (FILM, source))
+}
+
+/// Whether all pixels of a picture let nothing through.
+pub fn is_solid(mem: &Mem, of: Value) -> bool {
+    matches!(cell_of(mem, of, SORT).as_int(), Some(FILM | OPAQUE))
 }
 
 /// The image of this number, which has so many pixels.
@@ -280,6 +335,7 @@ pub fn given(s: &mut Step<'_, '_>, at: usize) -> Result<Given, Next> {
             return Ok(Given::Picture(of));
         }
         Source::Comes => return Ok(Given::Nothing),
+        Source::Waits => return Err(Next::Outside),
         Source::Unbuilt => {
             boxes::missed(s.interpreter, UNBUILT);
             return Ok(Given::Nothing);
@@ -295,17 +351,10 @@ pub fn given(s: &mut Step<'_, '_>, at: usize) -> Result<Given, Next> {
 
 pub const UNBUILT: &str = "an image that a canvas has no pixels of";
 
-/// Whether the image may not be read back: it was asked for without CORS, and of another origin.
+/// Whether the image may not be read back.
 fn is_foreign(s: &mut Step<'_, '_>, element: Ref<renderer_dom::Node>) -> bool {
-    let Some(request) = image::request_of(s.interpreter, s.mem, element) else {
-        return false;
-    };
-    let of = s.mem.get(request);
-    let mode = request::MODES[usize::from(of.how().mode)];
-    let address = text::whole(s.interpreter.store, s.mem, of.address);
-    let own = window::origin(s.interpreter, s.mem);
-    let own = text::whole(s.interpreter.store, s.mem, own).to_string();
-    mode != "cors" && !address::is_of_origin(&address.to_string(), &own)
+    let request = image::request_of(s.interpreter, s.mem, element);
+    request.is_some_and(|of| request::is_foreign(s.interpreter, s.mem, of))
 }
 
 /// The size that `drawImage()` takes the picture to have: an image's by the pixels of CSS.
@@ -401,6 +450,29 @@ fn begin(
         let pixels = pixels.and_then(|images| images.pixels(file as u32));
         let blank = || whole(size, vec![[0; 4]; count]);
         let pixels = pixels.filter(|pixels| pixels.size == size);
+        work.charge(count as u64 / 4);
+        let canvases = &mut thread(interpreter).canvases;
+        canvases.keep(key, pixels.unwrap_or_else(blank));
+        return Ok(());
+    }
+    if sort == FILM {
+        let cells = *mem.get(Row::at(source)).cells;
+        let [film, at] = [0, 1].map(|i| number_of(cells.get(mem, i).expect("both")));
+        let of = FilmPicture {
+            film: film as u32,
+            at: at as u64,
+            size,
+        };
+        let images = thread(interpreter).images.as_ref();
+        let pixels = match images.and_then(|images| images.film(of)) {
+            Some(Poll::Pending) => return Err(Lacks::Comes),
+            Some(Poll::Ready(pixels)) => pixels,
+            None => {
+                boxes::missed(interpreter, UNBUILT);
+                None
+            }
+        };
+        let blank = || whole(size, vec![[0; 4]; count]);
         work.charge(count as u64 / 4);
         let canvases = &mut thread(interpreter).canvases;
         canvases.keep(key, pixels.unwrap_or_else(blank));

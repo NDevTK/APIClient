@@ -9,15 +9,15 @@ mod screen;
 mod sound;
 mod strip;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use apiclient_messages::films::{Break, Clock, Does, Film, FromFilms, ToFilms};
+use apiclient_messages::films::{Break, Clock, Does, Film, FromFilms, ToFilms, tiles_of};
 use apiclient_messages::fonts::Shared;
-use apiclient_messages::picture::{Frame, Ground, Layer, UNSHOWN, Wanted};
+use apiclient_messages::picture::{Frame, Ground, Layer, TILE, TILE_BYTES, TILES, UNSHOWN, Wanted};
 use apiclient_messages::sounds;
 use apiclient_messages::visit::Size;
 use apiclient_messages::{Bytes, Reader, frame};
@@ -45,6 +45,8 @@ pub enum Heard {
     Drawn(Film, Frame),
     /// The film stops at this picture, which is broken. Once of each.
     Breaks(Film, Break),
+    /// What a canvas is to have: the time that was named, the size, and where the tiles are until `Films::took`, or none of a picture that is not.
+    Shows(Film, u64, Size, Vec<u32>),
 }
 
 /// So many messages may wait that it did not read.
@@ -76,6 +78,8 @@ struct Its {
     last: u32,
     shown: u32,
     is_broken: bool,
+    /// The pictures that it was asked for and has not given yet.
+    asked: VecDeque<(u64, Size)>,
 }
 
 impl Said {
@@ -90,6 +94,7 @@ impl Said {
             last: 0,
             shown: 0,
             is_broken: false,
+            asked: VecDeque::new(),
         };
         self.films.insert(film, new);
         Some(film)
@@ -123,6 +128,19 @@ impl Said {
                         return Err(broke(format!("{film:?} is broken twice")));
                     }
                     all.push(Heard::Breaks(own.of, at));
+                }
+                FromFilms::Shows { film, places } => {
+                    let Some(own) = self.its(film)? else { continue };
+                    let what = || broke(format!("a picture of {film:?} that nobody asked for so"));
+                    let (at, size) = own.asked.pop_front().ok_or_else(what)?;
+                    let count =
+                        tiles_of(&size).map_or(0, |[across, down]| (across * down) as usize);
+                    let is_there = |of: &u32| (*of as usize) < TILES;
+                    if !(places.is_empty() || places.len() == count && places.iter().all(is_there))
+                    {
+                        return Err(what());
+                    }
+                    all.push(Heard::Shows(own.of, at, size, places.to_vec()));
                 }
                 FromFilms::Crashed { what } => return Err(Gone::Crashed(what.to_string())),
             }
@@ -277,9 +295,35 @@ impl Films {
             Does::Ends => self.said.ends(of),
             _ => self.said.numbers.get(&of).copied(),
         };
+        if let (Does::Shows { at, size }, Some(film)) = (&does, &film) {
+            let own = self.said.films.get_mut(film);
+            let asked = &mut own.expect("each number has its film").asked;
+            asked.push_back((*at, size.clone()));
+        }
         if let Some(film) = film {
             self.say(&ToFilms::Does { film, does });
         }
+    }
+
+    /// The pixels of a picture that it gave, row by row, whose places are free with this.
+    pub fn takes(&mut self, of: Film, size: &Size, places: &[u32]) -> Vec<u8> {
+        let [across, _] = tiles_of(size).expect("it was asked for");
+        let [width, height] = [size.width, size.height].map(|side| side as usize);
+        const WIDE: usize = TILE as usize;
+        let mut all = vec![[0; 4]; width * height];
+        for (at, place) in places.iter().enumerate() {
+            let [left, top] = [at % across as usize, at / across as usize].map(|at| at * WIDE);
+            let count = WIDE.min(width - left);
+            for y in 0..WIDE.min(height - top) {
+                let from = *place as usize * TILE_BYTES + y * WIDE * 4;
+                let to = &mut all[(top + y) * width + left..][..count];
+                self.memory.read(from, to);
+            }
+        }
+        if let Some(film) = self.said.numbers.get(&of).copied() {
+            self.say(&ToFilms::Took { film });
+        }
+        all.into_flattened()
     }
 
     /// Tells it the clock of a film. `now`: the time of the page.
