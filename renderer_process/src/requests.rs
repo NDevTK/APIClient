@@ -421,6 +421,8 @@ impl Requests {
                         Filter::Opaque => Seen::Opaque,
                         Filter::OpaqueRedirect => Seen::OpaqueRedirect,
                     },
+                    // `FrameIs` came before.
+                    is_apart: open.reply.is_apart,
                     ..Reply::default()
                 };
                 None
