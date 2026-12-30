@@ -1590,7 +1590,10 @@ impl<'s> Explorer<'s> {
         let (way, rank) = (&here.way, &mut here.rank);
         rank.had_turn(here.brings, here.ticks);
         // Half a script brings nothing, as half an act does.
-        rank.is_on_way = here.aim.as_ref().is_some_and(|aim| way.questions() <= aim.question);
+        rank.is_on_way = here
+            .aim
+            .as_ref()
+            .is_some_and(|aim| way.questions() <= aim.question);
         rank.goes_on = way.acting != Acting::Over || rank.loads || rank.is_on_way;
         // One that is led to an arm is there for that until it came.
         if here.aim.is_none() {

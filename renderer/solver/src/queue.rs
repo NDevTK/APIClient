@@ -43,9 +43,6 @@ const ACT: u32 = 256;
 /// A placeholder: docs/scheduler-policy.md has how long such ways are.
 const WAY: u32 = 1 << 13;
 
-/// The first stage of those on their way: behind all of the others.
-const WAYS: u32 = u32::BITS + 2;
-
 /// How many turns an attack has before those that had none go on.
 ///
 /// A placeholder: a proof on the pages of the tests takes fewer.
@@ -244,8 +241,8 @@ struct Lane {
     fresh: BTreeSet<(u32, Place)>,
     /// Who is in what the page does at an act, by how many turns it had, as the number of its stage, and then by when it began. An act that is
     /// half done brings nothing, so of a stage the first goes on to its end; and each stage has as many turns as another, the first together
-    /// with all else that waits here, so that none that takes long waits for ever, and none that never ends holds up the others. Those on their way
-    /// have stages of their own, and of these the first is the one that was asked the least before its question.
+    /// with all else that waits here, so that none that takes long waits for ever, and none that never ends holds up the others. Of those on their
+    /// way the first of a stage is the one that was asked the least before its question.
     acting: BTreeMap<u32, BTreeSet<(u32, u64, u64)>>,
     /// How many turns each stage had, and that of the last turn.
     stages: BTreeMap<u32, u64>,
@@ -347,6 +344,8 @@ pub(crate) enum Kind {
     /// What goes on by its own clock and comes to nothing.
     Timer,
     Attack,
+    /// Those on their way to the question that a text was found for.
+    Way,
 }
 
 #[derive(Default)]
@@ -488,7 +487,7 @@ impl Lane {
             let began = rank.began.expect("it was put here");
             let doubled = |of: u32| u32::BITS - (rank.acted / of).leading_zeros();
             let (stage, asked) = match rank.is_on_way {
-                true => (WAYS + doubled(WAY), rank.asked + rank.led),
+                true => (doubled(WAY), rank.asked + rank.led),
                 // What loads a script has the share of all the rest, and does not go before that.
                 false => (doubled(ACT) + u32::from(rank.loads), 0),
             };
@@ -737,6 +736,7 @@ impl Queue {
         let (call, of) = (item.rank().call, item.lane());
         let kind = match call {
             _ if item.is_attack() => Kind::Attack,
+            _ if item.rank().is_on_way => Kind::Way,
             _ if item.rank().only_ticks() => return (0, Kind::Timer, item.rank().ticks.ilog2()),
             Some(arm) if self.calls.contains_key(&arm) => Kind::Call,
             Some(_) => Kind::Called,
@@ -928,8 +928,12 @@ impl Queue {
             self.tally.counts_work(stage, work);
             kinds.push(stage.kind());
         }
-        self.brings.counts(asked, work);
         let lane = self.lanes.entry(self.last).or_default();
+        if self.last.1 == Kind::Way {
+            lane.had += work << Self::halves(self.last);
+            return kinds;
+        }
+        self.brings.counts(asked, work);
         lane.brings.counts(asked, work);
         // A page behind a sign-in is drawn for long before it asks for anything, and nothing says how far it is until then.
         let share = match self.last {
@@ -946,11 +950,24 @@ impl Queue {
             self.last = self.lane_of(&item);
             return Some(Turn::Of(item));
         }
-        let lanes = self.lanes.iter().filter(|(of, _)| self.has_waiting(**of));
+        // The way to a question is nobody's turn: one of them goes on between two turns of the others.
+        let is_waiting = |of: &Of| self.has_waiting(*of);
+        let has = |is_way: bool| {
+            self.lanes
+                .keys()
+                .any(|of| (of.1 == Kind::Way) == is_way && is_waiting(of))
+        };
+        let is_ways = has(true) && (self.last.1 != Kind::Way || !has(false));
+        let lanes = self.lanes.iter();
+        let lanes = lanes.filter(|(of, _)| (of.1 == Kind::Way) == is_ways && is_waiting(of));
         // By when it would have had one more: each act more is a lane of its own, which would else go on at once.
         let next = |(of, lane): &(&Of, &Lane)| lane.had + (TURN << Self::halves(**of));
         let next = lanes.min_by_key(next).map(|(of, lane)| (*of, lane.had));
-        (self.last, self.now) = next?;
+        let (last, had) = next?;
+        self.last = last;
+        if !is_ways {
+            self.now = had;
+        }
         match self.last.1 {
             Kind::Call => return Some(self.next_call()),
             Kind::Visitor => return Some(Turn::Visitor),
