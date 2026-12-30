@@ -417,7 +417,11 @@ impl Explorer<'_> {
     /// The page stands on this path. What it can reach by now that no path called, and that no other world was seen to have, waits to be called
     /// from here.
     pub(crate) fn finds_uncalled(&mut self, here: &mut Here, stands: Stands) {
-        let is_loaded = stands == Stands::Over || self.pages.is_loaded(&self.world);
+        let is_loaded = stands == Stands::Over
+            || match std::env::var("LATE") {
+                Ok(_) => self.pages.is_loaded(&self.world),
+                Err(_) => self.pages.is_read(&mut self.world),
+            };
         let is_inside = here.way.called().is_some_and(|of| of.inside.is_some());
         if !self.calls_uncalled || here.way.makes.is_empty() || !is_loaded || is_inside {
             return;
@@ -678,7 +682,10 @@ impl Explorer<'_> {
     pub(crate) fn there(&mut self, base: &mut Base, closure: &Closure) -> Option<(Stand, u32)> {
         let is_in = base.stand.root.take().is_none_or(|root| {
             self.enter(root);
-            let is_in = closure.is_in(&self.world.mem);
+            let is_in = match std::env::var("ONLYIN") {
+                Ok(_) => closure.is_in(&self.world.mem),
+                Err(_) => self.walks.find(&self.world, closure).is_some(),
+            };
             base.stand.root = Some(self.leave());
             is_in
         });
