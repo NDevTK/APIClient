@@ -43,6 +43,7 @@ mod step;
 mod structure;
 mod table;
 mod tally;
+mod talk;
 mod told;
 mod trail;
 mod uncalled;
@@ -73,4 +74,5 @@ pub use renderer_page::{
 };
 pub use renderer_page::{caches, databases, locks};
 pub use step::{Key, Step};
+pub use talk::Proposal;
 pub use visited::{Seen, Visited};

@@ -580,6 +580,7 @@ pub fn posted(of: Posted) -> Input {
         origin: of.origin.to_string(),
         number: of.number,
         read: of.read,
+        place: of.place,
         is_acted: of.is_acted,
         value: of.value.to_vec(),
         ports: of.ports.iter().map(|port| port.0).collect(),

@@ -5,6 +5,7 @@ use crate::explorer::{Explorer, Here, Item, Waiting};
 use crate::queue::{Arm, Rank, To};
 use crate::stand::Stand;
 use crate::step::{ATTACKER, Key, Step};
+use crate::talk::Proposal;
 use crate::uncalled::Called;
 use crate::way::{Acting, Way};
 use renderer_js::store::{Name, Store};
@@ -25,6 +26,8 @@ pub(crate) struct Act {
 pub(crate) enum Does {
     /// The attacker's page, which opened this one, posts a message to it. It is the one of this number on its path.
     Post(u32),
+    /// The page hears what a path of another document said: see talk.rs.
+    Hears(Rc<Proposal>),
     /// The service worker that is solved hears this, of this number on its path among all of these.
     ///
     /// Residual. Not covered: whose act that is, so its path is taken for one that nobody makes, and is in no finding. The next diff builds: the
@@ -143,6 +146,7 @@ impl Act {
             self.does,
             Does::Click(_, None)
                 | Does::Fill(_, None)
+                | Does::Hears(_)
                 | Does::Serve(..)
                 | Does::Call(_)
                 | Does::TakesUp
@@ -202,7 +206,7 @@ impl Act {
                 });
                 return all;
             }
-            Does::Serve(..) | Does::Call(_) | Does::TakesUp | Does::Drops => {
+            Does::Hears(_) | Does::Serve(..) | Does::Call(_) | Does::TakesUp | Does::Drops => {
                 unreachable!("a finding is made of what somebody can do")
             }
             Does::Any(_) => unreachable!("a path has the act that was done"),
@@ -288,6 +292,17 @@ impl Explorer<'_> {
                 self.has_posted = true;
                 true
             }
+            Does::Hears(of) => {
+                let number = here.way.heard().count() + 1;
+                let name = format!("said {number} by {}", of.origin);
+                if of.is_forced {
+                    here.way.force();
+                }
+                here.way.talks = true;
+                let given = (&of.origin[..], &of.value[..], &name[..]);
+                self.pages
+                    .hears_said(&mut self.world, (of.windows, of.is), given)
+            }
             Does::Serve(of, number) => {
                 self.pages.makes(&mut self.world, *of, *number);
                 here.way.force();
@@ -322,13 +337,13 @@ impl Explorer<'_> {
         }
         let at = self.moment(here);
         here.way.acting = match does {
-            Does::Post(_) | Does::Serve(..) | Does::Click(..) | Does::Fill(..)
-                if here.way.rounds == LOADED =>
-            {
-                Acting::Stood
-            }
-            Does::Post(_) | Does::Serve(..) | Does::Click(..) | Does::Fill(..) => Acting::Task,
-            _ => Acting::Over,
+            Does::Call(_) | Does::TakesUp | Does::Any(_) | Does::Drops => Acting::Over,
+            _ if here.way.rounds == LOADED => Acting::Stood,
+            Does::Post(_)
+            | Does::Hears(_)
+            | Does::Serve(..)
+            | Does::Click(..)
+            | Does::Fill(..) => Acting::Task,
         };
         here.way.acts.push(Act { at, does });
         here.way.stood += 1;
@@ -416,6 +431,9 @@ impl Explorer<'_> {
             return;
         }
         let is_over = stands == Stands::Over;
+        if is_over {
+            self.stands_in_talk(here);
+        }
         self.finds_uncalled(here, stands);
         if is_over && here.is_visits() {
             self.sees_end(here);
@@ -439,6 +457,7 @@ impl Explorer<'_> {
                     return;
                 }
                 here.way.rounds = LOADED;
+                self.stands_in_talk(here);
             }
             // The more its scripts did since the last time, the more of what is there hears by now.
             _ => {

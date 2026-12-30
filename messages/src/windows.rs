@@ -131,6 +131,8 @@ record! {
         /// How many messages this renderer had posted, wherever those went, up to the last that had come to the sender by then: this may answer
         /// them, and is owed to no path that did not post these.
         pub read: u32,
+        /// Of one from window to window how many the sender's page had posted from that one to this with it, else 0.
+        pub place: u32,
         /// Whether the person had done something in the sender's page: it may say what they typed.
         pub is_acted: bool,
     }

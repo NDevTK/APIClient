@@ -1,6 +1,6 @@
 //! What the driver knows of a path beside its world. The two sides of a fork share all of it but the last question.
 
-use crate::act::Act;
+use crate::act::{Act, Does};
 use crate::compose::Composing;
 use crate::fact::{Fact, Held, Learned, Step, Wanted, digest};
 use crate::network::{Given, Made, Open, Requests};
@@ -9,6 +9,7 @@ use crate::sources::{Read, Source, Sources};
 use crate::station::Station;
 use crate::step;
 use crate::table::Table;
+use crate::talk::Proposal;
 use crate::trail::Trail;
 use renderer_base::{Text, decode, json};
 use renderer_heap::Root;
@@ -157,6 +158,11 @@ pub(crate) struct Way {
     pub requests: Requests,
     /// The replies to its requests that nobody sent.
     pub made: Trail<Rc<Made>>,
+    /// The messages that it posted to other renderers and the visit did not, by `Event::digest`, and whether it did or heard one: see talk.rs.
+    pub said: Table<()>,
+    pub talks: bool,
+    /// The windows of its frames whose document it asked for and the visit did not.
+    pub own_frames: Table<()>,
     /// It is the page as a visitor has it who was here before, whose storage has what the page asks it for, and whose requests are answered: see
     /// kept.rs. So is all that parts from it.
     pub is_kept: bool,
@@ -592,6 +598,14 @@ impl Way {
     /// Whether it found an item in the storage that the visit has not.
     pub fn has_items(&self) -> bool {
         self.is_kept || self.made.iter().any(|made| made.is_item())
+    }
+
+    /// What it heard of the paths of others, in this order.
+    pub fn heard(&self) -> impl Iterator<Item = &Proposal> {
+        self.acts.iter().filter_map(|act| match &act.does {
+            Does::Hears(of) => Some(&**of),
+            _ => None,
+        })
     }
 
     pub fn count_acts(&self) -> usize {

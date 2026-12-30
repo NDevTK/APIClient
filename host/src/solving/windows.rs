@@ -68,6 +68,8 @@ struct Channel {
     posts: VecDeque<Delivery>,
     /// How many of these each window posted.
     speaks: BTreeMap<Id, usize>,
+    /// How many messages the page posted from a window of its own to another, by the two.
+    posted: BTreeMap<[Id; 2], u32>,
     /// The window that has the focus, until the renderer is told of it, as `Goes::Focus` has it.
     focus: Option<(Id, bool)>,
     /// The windows that are closed for it because they are in another group now: what they show is of nobody's origin for it before that.
@@ -91,8 +93,8 @@ struct Delivery {
 }
 
 enum Whither {
-    /// From one window to another.
-    Window([Id; 2]),
+    /// From one window to another, and see `Posted::place`.
+    Window([Id; 2], u32),
     /// As the zone found it: `Solving::brings_letter`.
     Is(From),
 }
@@ -100,7 +102,7 @@ enum Whither {
 impl Channel {
     /// One of what a window posted waits no more.
     fn spoke(&mut self, to: &Whither) {
-        let Whither::Window([id, _]) = to else {
+        let Whither::Window([id, _], _) = to else {
             return;
         };
         let count = self.speaks.get_mut(id).expect("it posted one");
@@ -280,6 +282,7 @@ impl Windows {
             news: BTreeSet::new(),
             posts: VecDeque::new(),
             speaks: BTreeMap::new(),
+            posted: BTreeMap::new(),
             focus: None,
             apart: BTreeSet::new(),
         };
@@ -528,6 +531,7 @@ impl Windows {
             let is_tabs = of.is_some_and(|of| of.around.is_none());
             for channel in self.channels.values_mut() {
                 channel.told.remove(&id);
+                channel.posted.retain(|windows, _| !windows.contains(&id));
                 match channel.numbers.get(&id).copied() {
                     Some(number) if is_tabs || !number.is_given_here() => {
                         channel.news.insert(id);
@@ -904,19 +908,26 @@ impl Windows {
             .and_then(|to| self.all[&to].shown)
             .filter(|hears| *hears != page);
         let stamp = self.exchange.posts((page, hears), came, own);
+        let place = from.zip(to).map(|(from, to)| {
+            let own = self.channels.get_mut(&page).expect("a window of it is there");
+            let count = own.posted.entry([from, to]).or_default();
+            *count += 1;
+            *count
+        });
         let is_for = |of: &&mut Channel| {
             let is_one = &of.origin[..] != "null" && of.origin == target;
             &target[..] == "*" || is_one
         };
         let channel = hears.and_then(|hears| self.channels.get_mut(&hears));
-        let (Some(from), Some(to), Some(channel)) = (from, to, channel.filter(is_for)) else {
+        let windows = from.zip(to).zip(place);
+        let (Some(((from, to), place)), Some(channel)) = (windows, channel.filter(is_for)) else {
             self.ports.owed.push((page, weight));
             return self.ports.drops(ports);
         };
         *channel.speaks.entry(from).or_default() += 1;
         self.waits.adds(page, weight);
         channel.posts.push_back(Delivery {
-            to: Whither::Window([from, to]),
+            to: Whither::Window([from, to], place),
             letter: Arc::new(Letter {
                 weight,
                 by: page,
@@ -958,14 +969,14 @@ impl Windows {
             return self.next_of_port(page);
         };
         channel.spoke(&delivery.to);
-        let from = match delivery.to {
+        let (from, place) = match delivery.to {
             // One that is gone by now is no window there.
-            Whither::Window(all) => {
+            Whither::Window(all, place) => {
                 let number = |id| channel.numbers.get(&id).copied();
                 let [from, to] = all.map(|id| number(id).unwrap_or(Navigable(u32::MAX)));
-                From::Window { from, to }
+                (From::Window { from, to }, place)
             }
-            Whither::Is(from) => from,
+            Whither::Is(from) => (from, 0),
         };
         let (value, stamp, ends) = match Arc::try_unwrap(delivery.letter) {
             Ok(letter) => {
@@ -976,13 +987,13 @@ impl Windows {
             Err(letter) => (letter.value.clone(), letter.stamp.clone(), Vec::new()),
         };
         let ports = self.ports.gives(page, ends);
-        Some(self.brings(page, from, (value, ports), stamp))
+        Some(self.brings(page, (from, place), (value, ports), stamp))
     }
 
     fn brings(
         &mut self,
         page: PageId,
-        from: From,
+        (from, place): (From, u32),
         (value, ports): (Bytes<LONGEST>, Numbers),
         stamp: Stamp,
     ) -> Goes {
@@ -994,6 +1005,7 @@ impl Windows {
             origin: stamp.origin,
             number,
             read,
+            place,
             is_acted: stamp.is_acted,
         })
     }
@@ -1006,7 +1018,10 @@ impl Windows {
                 stamp,
                 value,
                 ports,
-            } => self.brings(page, From::Port { port: to }, (value, ports), stamp),
+            } => {
+                let from = (From::Port { port: to }, 0);
+                self.brings(page, from, (value, ports), stamp)
+            }
         })
     }
 

@@ -172,6 +172,7 @@ pub mod svg_geometry;
 pub mod svg_length;
 pub mod svg_load;
 pub mod tables;
+pub mod talk;
 pub mod target;
 pub mod tasks;
 mod temporal;
