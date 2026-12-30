@@ -11,6 +11,7 @@
 //!   look <x> <y> <width> <height> | changed   from now on, state each change of the picture there | until one came: `@CAME <ms>` from the `look` on
 //!   picture <file>                       the window as it is now, kept as a binary PPM
 //!   clipboard | copied <text> | unframed   from now on, the system's in place of its own | another program puts this there | no frame is the system's
+//!   dark | light                         the system is so from now on, which it is not before
 //!   permits <origin> <name> granted | denied | prompt | away   what they allow that site from now on | the screen locks, or the machine sleeps
 //!   drawn | says <word> | close   until the page is there as it is now, with images and frames | `@SAYS <word>` on stderr, behind all above | its close button
 
@@ -41,6 +42,7 @@ enum Act {
     Copied(String),
     Says(String),
     Permits([String; 3]),
+    Dark(bool),
     Close,
 }
 
@@ -121,6 +123,7 @@ fn parse(script: &str) -> Result<Vec<Act>, String> {
                 y: d(2)?.into(),
                 modifiers: Modifiers::default(),
             })),
+            ("dark" | "light", 1) => acts.push(Act::Dark(f[0] == "dark")),
             ("drawn", 1) => acts.push(Act::Drawn),
             ("press", 1 | 2) => acts.push(button(true)?),
             ("leave", 1) => acts.push(Act::Input(Input::Left)),
@@ -270,6 +273,7 @@ struct Open<S> {
     /// Its place on the screen, and its size, all of which is its inside.
     bounds: Rect,
     frame: Frame,
+    is_dark: bool,
     pixels: Pixels,
     look: Look,
     /// When the script began to look there, and how long it took from then to the first change.
@@ -337,6 +341,7 @@ impl<S: Shell> Open<S> {
             scale_factor: 1.0,
             depth: 24,
             frame: self.frame,
+            is_dark: self.is_dark,
         }
     }
 
@@ -390,6 +395,7 @@ struct Screen<S> {
     last: Number,
     /// The modifier keys that are down.
     down: Modifiers,
+    is_dark: bool,
 }
 
 impl<S: Shell> Screen<S> {
@@ -415,6 +421,7 @@ impl<S: Shell> Screen<S> {
                     number,
                     bounds,
                     frame: Frame::default(),
+                    is_dark: self.is_dark,
                     pixels: Pixels::default(),
                     look: Look::default(),
                     looks: Instant::now(),
@@ -435,6 +442,8 @@ impl<S: Shell> Screen<S> {
             Wake::Tells(number, told) => (number, told),
             #[cfg(not(target_os = "macos"))]
             Wake::Over(_) => unreachable!("no session has these windows"),
+            #[cfg(target_os = "linux")]
+            Wake::Turned => unreachable!("its system is dark by the script"),
         };
         let Some(open) = self.windows.get_mut(&number) else {
             return false;
@@ -505,6 +514,16 @@ impl<S: Shell> Screen<S> {
             }
             return;
         }
+        if let Act::Dark(is_dark) = act {
+            self.is_dark = is_dark;
+            let screen = self.size;
+            for open in self.windows.values_mut() {
+                open.is_dark = is_dark;
+                open.shell.resized(open.display(screen));
+                open.paints();
+            }
+            return;
+        }
         let act = match act {
             Act::Input(input) => Act::Input(modified(input, &mut self.down)),
             act => act,
@@ -514,6 +533,7 @@ impl<S: Shell> Screen<S> {
         };
         let repaint = match act {
             Act::Window(_)
+            | Act::Dark(_)
             | Act::Wait(_)
             | Act::Fills(_)
             | Act::Clipboard
@@ -655,6 +675,7 @@ pub fn run_scripted<S: Shell + Send + 'static>(
         filled: Filled::default(),
         last: Number(0),
         down: Modifiers::default(),
+        is_dark: false,
     };
     let mut acts = VecDeque::new();
     let mut until: Option<Instant> = None;

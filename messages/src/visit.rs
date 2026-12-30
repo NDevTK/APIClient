@@ -323,7 +323,7 @@ record! {
 }
 
 impl Owner {
-    /// That of a page, whose window is light until there is a setting.
+    /// That of a page in a light system.
     pub const NONE: Owner = Owner {
         is_dark: false,
         asks_dark: false,

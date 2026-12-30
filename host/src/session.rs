@@ -761,7 +761,10 @@ impl View {
                 width: display.monitor.width.round() as u32,
                 height: display.monitor.height.round() as u32,
             },
-            owner: Owner::NONE,
+            owner: Owner {
+                asks_dark: display.is_dark,
+                ..Owner::NONE
+            },
             is_hidden: false,
             is_popup: false,
             is_full: self.full.is_on(),
@@ -5804,6 +5807,7 @@ impl Session {
                 // It keeps its size until it comes again.
                 false => was.clone().map(|was| Window {
                     is_hidden: true,
+                    owner: window.as_ref().map_or(was.owner, |now| now.owner),
                     ..was
                 }),
             };
