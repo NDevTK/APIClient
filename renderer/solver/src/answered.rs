@@ -10,6 +10,9 @@ pub(crate) struct Answered {
     whole: Option<Came>,
     /// Each so many milliseconds behind the asking.
     pieces: Vec<(Comes, f64)>,
+    /// Whether one of these had bytes, and whether they are not there any more: see [`Answered::takes`].
+    has_body: bool,
+    is_taken: bool,
 }
 
 /// What the server says, as far as it is there.
@@ -28,6 +31,9 @@ pub(crate) struct Told<'a> {
     /// Its status and headers. Its body is in [`Told::body`].
     pub head: &'a Reply,
     pieces: &'a [(Comes, f64)],
+    has_body: bool,
+    /// Whether the visit of a person took its bytes, so that there is no [`Told::body`] any more.
+    pub is_taken: bool,
     /// Whether nothing comes behind this, and how it ended.
     pub ends: Option<Ends>,
 }
@@ -44,7 +50,7 @@ impl Answered {
     pub fn unsent() -> Answered {
         Answered {
             whole: Some(Came::Unsent),
-            pieces: Vec::new(),
+            ..Answered::default()
         }
     }
 
@@ -57,14 +63,17 @@ impl Answered {
     /// Whether it is the first piece.
     pub fn hears(&mut self, comes: Comes, took: f64) -> bool {
         assert!(self.whole.is_none(), "a request did not leave, or has all");
+        self.has_body |= matches!(&comes, Comes::Bytes(bytes) if !bytes.is_empty());
         self.pieces.push((comes, took));
         self.pieces.len() == 1
     }
 
-    pub fn said(&self) -> Said<'_> {
-        let whole = |head| Told {
+    pub fn said<'a>(&'a self) -> Said<'a> {
+        let whole = |head: &'a Reply| Told {
             head,
             pieces: &[],
+            has_body: !head.body.is_empty(),
+            is_taken: false,
             ends: Some(Ends::Whole),
         };
         match (&self.whole, &self.pieces[..]) {
@@ -78,6 +87,8 @@ impl Answered {
             (None, [(Comes::Head(head), _), pieces @ ..]) => Said::Reply(Told {
                 head,
                 pieces,
+                has_body: self.has_body || !head.body.is_empty(),
+                is_taken: self.is_taken,
                 ends: match pieces.last() {
                     Some((Comes::Ends(ends), _)) => Some(*ends),
                     Some((Comes::Forbidden(_), _)) => Some(Ends::Refused),
@@ -108,6 +119,7 @@ impl Answered {
     /// A piece for a path after which nobody hears it: of what comes between a head and the end nothing is kept.
     pub fn takes(&mut self, piece: u32) -> Option<Comes> {
         let (comes, _) = self.pieces.get_mut(piece as usize)?;
+        self.is_taken |= matches!(comes, Comes::Bytes(bytes) if !bytes.is_empty());
         let is_kept = matches!(comes, Comes::Head(_)) || comes.is_last();
         Some(match is_kept {
             true => comes.clone(),
@@ -119,6 +131,7 @@ impl Answered {
 impl Told<'_> {
     /// The body as far as it is there.
     pub fn body(&self) -> Vec<u8> {
+        debug_assert!(!self.is_taken, "a visit took the bytes of this body");
         let pieces = self.pieces.iter().filter_map(|(comes, _)| match comes {
             Comes::Bytes(bytes) => Some(&bytes[..]),
             _ => None,
@@ -134,9 +147,7 @@ impl Told<'_> {
 
     /// Whether the reply is over and had no body.
     pub fn is_empty(&self) -> bool {
-        let has_bytes = |comes: &Comes| matches!(comes, Comes::Bytes(bytes) if !bytes.is_empty());
-        let has_body = self.pieces.iter().any(|(comes, _)| has_bytes(comes));
-        self.ends.is_some() && self.head.body.is_empty() && !has_body
+        self.ends.is_some() && !self.has_body
     }
 }
 
@@ -187,6 +198,19 @@ mod tests {
             assert_eq!(told(&pieces), told(&whole));
             assert!(pieces.is_over() && whole.is_over());
         }
+        let mut taken = Answered::default();
+        for comes in [
+            Comes::Head(reply(200, b"")),
+            Comes::Bytes(vec![1]),
+            Comes::Ends(Ends::Whole),
+        ] {
+            taken.hears(comes, 1.0);
+        }
+        (0..3).for_each(|piece| _ = taken.takes(piece));
+        let Said::Reply(told) = taken.said() else {
+            panic!("its head is kept");
+        };
+        assert!(told.is_taken && !told.is_empty() && taken.is_over());
         let mut lost = Answered::default();
         lost.hears(Comes::Ends(Ends::Failed), 1.0);
         assert!(matches!(lost.said(), Said::Failed) && lost.is_over());
