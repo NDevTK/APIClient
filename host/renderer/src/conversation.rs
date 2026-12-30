@@ -1710,6 +1710,7 @@ mod tests {
                 body: vec![b'b'; body],
                 violates: vec![2],
                 referrer: String::new(),
+                is_apart: false,
                 load: Box::new(apiclient_messages::timing::Load::none()),
                 served: None,
             })
