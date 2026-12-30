@@ -283,22 +283,26 @@ fn a_sound_is_there_before_its_moment(pump: &Pump) {
         }
         (from, to, loud)
     };
-    let wait = |films: &Films, is: &dyn Fn((u32, u32, f32)) -> bool| {
+    // What is said to the process goes out as the pump turns, each message once the one before it is taken.
+    let wait = |films: &mut Films, is: &dyn Fn((u32, u32, f32)) -> bool| {
         let by = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while !is(there(films)) {
             assert!(std::time::Instant::now() < by, "{:?}", there(films));
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            let next = std::time::Instant::now() + std::time::Duration::from_millis(5);
+            if let Some(Next::Peer(_, event)) = pump.next_any(Some(next)) {
+                films.hear(event).expect("it goes on");
+            }
         }
     };
     let began = std::time::Instant::now();
     films.goes(Film(1), 1000, clock(1.0));
-    wait(&films, &|(from, to, loud)| {
+    wait(&mut films, &|(from, to, loud)| {
         from > 48_000 && to > 55_000 && loud > 1.0
     });
     let now = 1000 + began.elapsed().as_millis() as u32;
     films.goes(Film(1), now, clock(0.0));
     let most = (now + 200) * 48;
-    wait(&films, &|(_, to, _)| to < most);
+    wait(&mut films, &|(_, to, _)| to < most);
     films.stop();
 }
 
