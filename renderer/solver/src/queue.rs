@@ -38,6 +38,14 @@ pub(crate) const BESIDE: u64 = 400;
 /// A placeholder: on the apps of testing/apps.mjs a click takes up to thirty, and one that fills a form some hundreds.
 const ACT: u32 = 256;
 
+/// The same for a path on its way to the question that a text was found for: its first stage ends behind so many.
+///
+/// A placeholder: docs/scheduler-policy.md has how long such ways are.
+const WAY: u32 = 1 << 13;
+
+/// The first stage of those on their way: behind all of the others.
+const WAYS: u32 = u32::BITS + 2;
+
 /// How many turns an attack has before those that had none go on.
 ///
 /// A placeholder: a proof on the pages of the tests takes fewer.
@@ -112,8 +120,10 @@ pub(crate) struct Rank {
     pub turns: u32,
     /// When it was put here first.
     came: Option<u64>,
-    /// It is in what the page does at an act of others, or in what loads a new script: when that began, and how many turns it had.
+    /// It is in what the page does at an act of others, or in what loads a new script, or on its way: when that began, and how many turns it had.
     pub goes_on: bool,
+    /// A text was found for it, and it has not come to the question which that is for. The page does there what it did for the path that was asked.
+    pub is_on_way: bool,
     began: Option<u64>,
     acted: u32,
     /// It is one of [`Kept`](crate::kept::Kept).
@@ -234,8 +244,9 @@ struct Lane {
     fresh: BTreeSet<(u32, Place)>,
     /// Who is in what the page does at an act, by how many turns it had, as the number of its stage, and then by when it began. An act that is
     /// half done brings nothing, so of a stage the first goes on to its end; and each stage has as many turns as another, the first together
-    /// with all else that waits here, so that none that takes long waits for ever, and none that never ends holds up the others.
-    acting: BTreeMap<u32, BTreeSet<(u64, u64)>>,
+    /// with all else that waits here, so that none that takes long waits for ever, and none that never ends holds up the others. Those on their way
+    /// have stages of their own, and of these the first is the one that was asked the least before its question.
+    acting: BTreeMap<u32, BTreeSet<(u32, u64, u64)>>,
     /// How many turns each stage had, and that of the last turn.
     stages: BTreeMap<u32, u64>,
     stage: u32,
@@ -475,8 +486,12 @@ impl Lane {
         };
         if rank.goes_on && !item.is_attack() {
             let began = rank.began.expect("it was put here");
-            // What loads a script has the share of all the rest, and does not go before that.
-            let stage = u32::BITS - (rank.acted / ACT).leading_zeros() + u32::from(rank.loads);
+            let doubled = |of: u32| u32::BITS - (rank.acted / of).leading_zeros();
+            let (stage, asked) = match rank.is_on_way {
+                true => (WAYS + doubled(WAY), rank.asked + rank.led),
+                // What loads a script has the share of all the rest, and does not go before that.
+                false => (doubled(ACT) + u32::from(rank.loads), 0),
+            };
             if stage > 0 && !self.acting.contains_key(&stage) {
                 // It saved nothing up.
                 let now = self.stages.get(&self.stage).copied().unwrap_or(0);
@@ -484,7 +499,7 @@ impl Lane {
                 *had = now.max(*had);
             }
             let all = self.acting.entry(stage).or_default();
-            all.insert((began, number));
+            all.insert((asked, began, number));
             self.waits(number, item, (stage, began, number));
             return;
         }
@@ -536,7 +551,7 @@ impl Lane {
         self.stage = stages.min_by_key(had)?;
         *self.stages.entry(self.stage).or_default() += 1;
         if let Some(mut all) = self.acting.remove(&self.stage) {
-            let (_, number) = all.pop_first().expect("a stage without one is not here");
+            let (.., number) = all.pop_first().expect("a stage without one is not here");
             if !all.is_empty() {
                 self.acting.insert(self.stage, all);
             }

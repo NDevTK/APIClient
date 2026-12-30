@@ -1263,11 +1263,13 @@ impl<'s> Explorer<'s> {
         }
         let from = aim.question.saturating_add(1);
         let others = of.asked();
+        let mut rank = aim.rank.clone();
+        (rank.is_on_way, rank.goes_on) = (true, true);
         self.queue.put(Item::World(Box::new(Waiting {
             stand,
             from,
             others,
-            rank: aim.rank.clone(),
+            rank,
             aim: Some(aim),
         })));
     }
@@ -1588,7 +1590,8 @@ impl<'s> Explorer<'s> {
         let (way, rank) = (&here.way, &mut here.rank);
         rank.had_turn(here.brings, here.ticks);
         // Half a script brings nothing, as half an act does.
-        rank.goes_on = way.acting != Acting::Over || rank.loads;
+        rank.is_on_way = here.aim.as_ref().is_some_and(|aim| way.questions() <= aim.question);
+        rank.goes_on = way.acting != Acting::Over || rank.loads || rank.is_on_way;
         // One that is led to an arm is there for that until it came.
         if here.aim.is_none() {
             rank.asked = way.questions();
