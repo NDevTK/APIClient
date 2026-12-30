@@ -2,12 +2,12 @@
 
 use raster::path::Rect;
 
-use crate::lettering::{Sheet, Type, draws};
+use crate::lettering::{Color, Sheet, Type, draws};
 use crate::own_text::{Fits, Line, OwnTexts, Text, Writer};
 use crate::screen::{BLUE, INK};
 use crate::text_edit::TextEdit;
 
-const SELECTED: u32 = 0x00b9_d6fb;
+const SELECTED: Color = Color(0x00b9_d6fb, 0x0000_4a77);
 
 /// Which of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -117,7 +117,7 @@ impl EditLine {
         (sheet, texts): (&mut Sheet, &mut OwnTexts),
         (own, scale): (Type, f32),
         within: Rect,
-        edit: Result<&TextEdit, &[(&str, u32)]>,
+        edit: Result<&TextEdit, &[(&str, Color)]>,
     ) -> EditLine {
         let mut line = EditLine {
             field,
@@ -132,7 +132,7 @@ impl EditLine {
                 let text: String = parts.iter().map(|(part, _)| *part).collect();
                 if draws(&text) {
                     let baseline = own.baseline(within.top, within.bottom);
-                    let draw = |left: f32, (part, ink): &(&str, u32)| {
+                    let draw = |left: f32, (part, ink): &(&str, Color)| {
                         sheet.text(own, [left, baseline], part, *ink)
                     };
                     parts.iter().fold(within.left, draw);
@@ -174,6 +174,7 @@ impl EditLine {
             high: (within.bottom - within.top).round() as u32,
             room: (within.right - within.left).max(1.0) as u32,
             ink: INK,
+            is_dark: texts.is_dark,
             fits: Fits::Written,
             is_address: self.field == Field::Address,
         };

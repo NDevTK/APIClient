@@ -148,6 +148,7 @@ fn display_of(
             is_large: window.is_maximized(),
             buttons,
         }),
+        is_dark: crate::scheme::is_dark(window),
     }
 }
 
@@ -810,7 +811,8 @@ impl<S: Shell> Open<S> {
             }
             WindowEvent::Resized(_)
             | WindowEvent::Moved(_)
-            | WindowEvent::ScaleFactorChanged { .. } => {
+            | WindowEvent::ScaleFactorChanged { .. }
+            | WindowEvent::ThemeChanged(_) => {
                 self.is_resized(el);
                 return;
             }
@@ -1044,6 +1046,8 @@ impl<S: Shell + 'static> ApplicationHandler<Wake<S>> for App<S> {
                     open.told(el, told);
                 }
             }
+            #[cfg(target_os = "linux")]
+            Wake::Turned => self.windows.values_mut().for_each(|of| of.is_resized(el)),
             #[cfg(not(target_os = "macos"))]
             Wake::Over(said) => {
                 let is_its = |of: &Open<S>| window_number(&of.window) == said.window;
@@ -1127,6 +1131,15 @@ pub fn run<S: Shell + Send + 'static>(begin: impl FnOnce(Windows<S>)) {
         crate::x11_drops::follow(over);
     } else {
         crate::wayland::follow(el.owned_display_handle(), over);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let proxy = Mutex::new(el.create_proxy());
+        crate::scheme::follow(move || {
+            let proxy = proxy.lock().unwrap_or_else(PoisonError::into_inner);
+            // Where the loop is over there is no window to be dark.
+            let _ = proxy.send_event(Wake::Turned);
+        });
     }
     // Not each system's may be asked by two threads at once.
     let proxy: Mutex<EventLoopProxy<Wake<S>>> = Mutex::new(el.create_proxy());

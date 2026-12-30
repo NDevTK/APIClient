@@ -63,6 +63,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "apiclient-dbus"
+version = "0.0.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "apiclient-films"
 version = "0.0.0"
 dependencies = [
@@ -204,6 +211,7 @@ name = "apiclient-sandbox"
 version = "0.0.0"
 dependencies = [
  "apiclient-check",
+ "apiclient-dbus",
  "crypto",
  "libc",
  "windows-sys 0.61.2",
@@ -227,6 +235,7 @@ version = "0.0.0"
 name = "apiclient-window"
 version = "0.0.0"
 dependencies = [
+ "apiclient-dbus",
  "objc2 0.5.3",
  "objc2-app-kit",
  "objc2-foundation 0.2.2",
