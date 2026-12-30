@@ -207,7 +207,7 @@ impl Explorer<'_> {
             .functions
             .len() as u32;
         let all = script..script + count;
-        let (found, _) = closures(&self.world, 0, None, |code| all.contains(&code));
+        let (found, ..) = closures(&self.world, 0, None, |code| all.contains(&code));
         found.into_iter().next()
     }
 

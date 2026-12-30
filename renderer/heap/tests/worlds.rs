@@ -923,7 +923,8 @@ fn each_record_made_since_is_shown() {
     }
     let shown = |world: &World, from, before: Option<&Root>| {
         let mut shown = Vec::new();
-        world.each_since::<Node>(from, before, &mut |_, node| shown.push(node.count));
+        let reached = world.reached(from, before);
+        world.each_of::<Node>(&reached, &mut |_, node| shown.push(node.count));
         shown
     };
     for before in [None, Some(&beside)] {

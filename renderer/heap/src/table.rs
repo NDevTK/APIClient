@@ -25,6 +25,13 @@ pub struct Entry {
     pub index: usize,
 }
 
+/// The node of a table that has the entry of a block, and the first number of those blocks over `ENTRIES`. It stands as long as nobody writes the table.
+#[derive(Default)]
+pub struct Near {
+    first: u64,
+    node: u32,
+}
+
 fn index(block: u64, level: u32) -> usize {
     (block >> (BITS * level)) as usize % ENTRIES
 }
@@ -121,6 +128,26 @@ impl Table {
             at = entry(arena, at, index(block, level));
         }
         at
+    }
+
+    /// The same for who asks for blocks that lie together: `near` keeps the node that has the entry of the last one.
+    #[inline]
+    pub fn find_near(&self, arena: &Arena, block: u64, near: &mut Near) -> u32 {
+        let first = block >> BITS;
+        if near.first != first || near.node == ZERO {
+            near.first = first;
+            near.node = match self.covers(block) && self.height > 0 {
+                true => (1..self.height).rev().fold(self.top, |at, level| match at {
+                    ZERO => ZERO,
+                    at => entry(arena, at, index(block, level)),
+                }),
+                false => ZERO,
+            };
+        }
+        match near.node {
+            ZERO => ZERO,
+            node => entry(arena, node, index(block, 0)),
+        }
     }
 
     /// Makes it so many levels high, if it is lower.
