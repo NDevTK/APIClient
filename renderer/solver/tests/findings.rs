@@ -23,6 +23,31 @@ fn findings(markup: &str) -> Vec<Finding> {
     explore(markup).0
 }
 
+/// Each as it was stated last: one that fired with escapes is stated once more with its signs as they are, where it fires so.
+fn stated(all: Vec<Finding>) -> Vec<Finding> {
+    let plain = |of: &Finding| {
+        let signs = [
+            ("%28", "("),
+            ("%29", ")"),
+            ("%2F", "/"),
+            ("%3D", "="),
+            ("%3A", ":"),
+        ];
+        let text = format!("{:?} {:?}", of.sink, of.steps);
+        signs
+            .iter()
+            .fold(text, |text, (from, to)| text.replace(from, to))
+    };
+    let mut last: Vec<Finding> = Vec::new();
+    for of in all {
+        match last.iter_mut().find(|before| plain(before) == plain(&of)) {
+            Some(before) => *before = of,
+            None => last.push(of),
+        }
+    }
+    last
+}
+
 /// The findings, and how many attacks were made.
 fn explore(markup: &str) -> (Vec<Finding>, i32) {
     let store = renderer_page::asked_store();
@@ -31,7 +56,7 @@ fn explore(markup: &str) -> (Vec<Finding>, i32) {
     while turns < 1000 && !matches!(explorer.turn(1000), Waits::Nothing | Waits::Again(4..)) {
         turns += 1;
     }
-    (explorer.findings, explorer.attacks)
+    (stated(explorer.findings), explorer.attacks)
 }
 
 /// Whether a page whose sources hold these texts calls `alert`.
@@ -162,7 +187,7 @@ fn a_page_that_refuses_markup_is_no_finding() {
 fn a_decoded_fragment_is_markup() {
     check(
         include_str!("../../../testing/findings/pages/hash-decoded.html"),
-        &[("location.hash", "#%3Cscript%3Ealert%281%29%3C%2Fscript%3E")],
+        &[("location.hash", "#%3Cscript%3Ealert(1)%3C/script%3E")],
     );
 }
 
@@ -173,10 +198,7 @@ fn a_parameter_is_written_decoded() {
     let page = include_str!("../../../testing/findings/pages/query-decoded.html");
     check(
         page,
-        &[(
-            "location.search",
-            "?q=%3Cscript%3Ealert%281%29%3C%2Fscript%3E",
-        )],
+        &[("location.search", "?q=%3Cscript%3Ealert(1)%3C/script%3E")],
     );
     assert!(findings(page)[0].not_asked);
 }
@@ -185,7 +207,7 @@ fn a_parameter_is_written_decoded() {
 #[test]
 fn callers_of_one_function_are_told_apart() {
     let program = |n| format!("<script>alert({n})</script>");
-    let (name, hash) = (program(1), "#%3Cscript%3Ealert%282%29%3C%2Fscript%3E");
+    let (name, hash) = (program(1), "#%3Cscript%3Ealert(2)%3C/script%3E");
     check(
         include_str!("../../../testing/findings/pages/helper-sources.html"),
         &[("window.name", &name), ("location.hash", hash)],
@@ -245,7 +267,7 @@ fn an_address_that_becomes_inner_html_is_a_finding() {
             "<div id=d></div><script>var d = document.getElementById('d'),
              text = decodeURIComponent(location.hash.slice(1)); {member}</script>"
         );
-        let hash = "#%3Cimg%20src%3Dx%3A%20onerror%3Dalert%281%29%3E";
+        let hash = "#%3Cimg%20src=x:%20onerror=alert(1)%3E";
         check_at(sink, &page, &[("location.hash", hash)]);
     }
     // Where the text stands in the markup, an attribute or a comment, it is left first.
@@ -279,7 +301,7 @@ fn an_address_that_becomes_a_frames_document_is_a_finding() {
         let page = format!(
             "<iframe id=f></iframe><script>var text = decodeURIComponent(location.hash.slice(1)), g; {member}</script>"
         );
-        let hash = "#%3Cscript%3Ealert%281%29%3C%2Fscript%3E";
+        let hash = "#%3Cscript%3Ealert(1)%3C/script%3E";
         check_at(Sink::Srcdoc, &page, &[("location.hash", hash)]);
     }
     // One of an origin of its own is nobody's.
@@ -432,6 +454,7 @@ fn solved<'s>(store: &'s Store, script: &str, visit: &[(&'static str, &str)]) ->
             break;
         }
     }
+    explorer.findings = stated(std::mem::take(&mut explorer.findings));
     explorer
 }
 
@@ -628,7 +651,7 @@ fn a_text_that_is_compiled_runs() {
         (
             "location = 'javascript:f(' + text + ')'",
             Sink::Location,
-            "alert%282%29",
+            "alert(2)",
         ),
         (
             "var s = document.createElement('script'); s.text = 'var x = ' + text; p.append(s)",
@@ -907,7 +930,7 @@ fn an_address_that_a_page_came_from_runs() {
     let [[Step::Open { referrer, .. }]] = steps[..] else {
         panic!("one finding: {steps:?} {:?}", explorer.unsought());
     };
-    let opened_from = "https://attacker.test/%3Cimg%20src%3Dx%3A%20onerror%3Dalert%282%29%3E";
+    let opened_from = "https://attacker.test/%3Cimg%20src=x:%20onerror=alert(2)%3E";
     assert_eq!(referrer.as_deref(), Some(opened_from));
 }
 
@@ -991,7 +1014,7 @@ fn a_program_stands_behind_what_the_text_begins_with() {
     let [[Step::Open { referrer, .. }]] = steps[..] else {
         panic!("one finding: {steps:?} {:?}", explorer.unsought());
     };
-    let opened_from = "https://attacker.test/%0Aalert%282%29%2F%2F";
+    let opened_from = "https://attacker.test/%0Aalert(2)//";
     assert_eq!(referrer.as_deref(), Some(opened_from));
 }
 

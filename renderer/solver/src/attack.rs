@@ -43,6 +43,9 @@ pub(crate) struct Attack {
     is_open: bool,
     /// It fired already with so many steps, and is to with fewer: see `shorter`.
     pub shorter: Option<usize>,
+    /// Its signs stand as they are where they were escapes, and whether this run is to see that it fires so, with as many steps.
+    pub is_plain: bool,
+    pub is_respelled: bool,
     pub rank: Rank,
 }
 
@@ -56,6 +59,8 @@ impl Attack {
             turn: self.turn,
             is_open: self.is_open,
             shorter: Some(shorter),
+            is_plain: self.is_plain,
+            is_respelled: false,
             rank: self.rank.clone(),
         }
     }
@@ -476,6 +481,8 @@ impl Explorer<'_> {
             turn: 0,
             is_open: false,
             shorter: None,
+            is_plain: false,
+            is_respelled: false,
             rank,
         });
     }
@@ -655,7 +662,8 @@ impl Explorer<'_> {
         }
         if let Some(finding) = finding {
             let count = finding.steps.len();
-            if attack.shorter.is_some_and(|than| count >= than) {
+            let is_no_better = |than| count > than || count == than && !attack.is_respelled;
+            if attack.shorter.is_some_and(is_no_better) {
                 return true;
             }
             self.sites.fired.insert(attack.of.site.clone(), count);
@@ -666,6 +674,7 @@ impl Explorer<'_> {
                     ..attack.again(count)
                 })
             });
+            self.tries_plain(here, attack, count);
             return true;
         }
         false
@@ -678,6 +687,11 @@ fn spelled(payload: &Text, steps: &[Step]) -> Text {
     if !steps.iter().any(|step| matches!(step, Step::Decode { .. })) {
         return payload.clone();
     }
+    with_plain(payload.units(), steps, "")
+}
+
+/// The same with these signs as they are, but for those that the page parts the text at.
+fn with_plain(payload: impl Iterator<Item = u16>, steps: &[Step], signs: &str) -> Text {
     let parts_at = |c: char| {
         let mut splits = steps.iter().filter_map(|step| match step {
             Step::Cut(Cutting::Split(split)) => Some(split.unit),
@@ -685,12 +699,32 @@ fn spelled(payload: &Text, steps: &[Step]) -> Text {
         });
         splits.any(|unit| u32::from(unit) == u32::from(c))
     };
-    let characters = char::decode_utf16(payload.units()).map(|c| c.expect("a program's markup"));
+    let characters = char::decode_utf16(payload).map(|c| c.expect("a program's markup"));
     let spelled = characters.map(|c| match c {
-        c if c.is_ascii_alphanumeric() && !parts_at(c) => c.to_string(),
+        c if (c.is_ascii_alphanumeric() || signs.contains(c)) && !parts_at(c) => c.to_string(),
         c => decode::escapes(c).to_string(),
     });
     Text::from(&spelled.collect::<String>()[..])
+}
+
+impl Attack {
+    /// The same as a person reads it, which fired with so many steps: the signs that every part of an address may have stand as they are. `None` where they
+    /// do already.
+    pub fn plain(&self, count: usize) -> Option<Attack> {
+        const SIGNS: &str = "()/.=:,;!*-_";
+        let steps = &self.of.steps;
+        let is_escaped = steps.iter().any(|step| matches!(step, Step::Decode { .. }));
+        let own = is_escaped
+            .then(|| decode::decoded(self.payload.units(), false))
+            .flatten()?;
+        let plain = with_plain(own.into_iter(), steps, SIGNS);
+        (!self.is_plain && plain != self.payload).then(|| Attack {
+            payload: plain,
+            is_plain: true,
+            is_respelled: true,
+            ..self.again(count)
+        })
+    }
 }
 
 /// Whether the request holds something that only the page has.
