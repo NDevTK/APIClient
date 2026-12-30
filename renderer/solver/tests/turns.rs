@@ -238,6 +238,24 @@ fn a_loop_is_gone_round_as_often_as_it_takes() {
     }
 }
 
+/// A function that calls itself without end throws as deep in as another run of it does, however short the turns are.
+#[test]
+fn calls_without_end_throw() {
+    let depth = |quantum: u32| {
+        let store = renderer_page::store();
+        let page = "<script>let n = 0; function f() { n++; f(); } try { f(); } catch (e) { print(e.name, n); }</script>";
+        let mut explorer = Explorer::new(&store, page, &Visit::of(&[]));
+        explorer.calls_uncalled = false;
+        while explorer.ended.is_empty() {
+            explorer.turn(quantum);
+        }
+        explorer.ended[0].printed.join(" ")
+    };
+    let [short, long] = [1000, 1 << 20].map(depth);
+    assert!(short.starts_with("RangeError "), "{short}");
+    assert_eq!(short, long);
+}
+
 /// What else there is to do comes in between two pieces of a text that is read.
 #[test]
 fn a_long_script_is_read_in_pieces() {

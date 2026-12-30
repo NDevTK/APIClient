@@ -8,9 +8,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use apiclient_films::{Films, Gone, Heard as Said};
-use apiclient_loudspeaker::Heard;
-use apiclient_messages::films::{Break, Does, Film, Kind};
-use apiclient_messages::picture::{Frame, Whose};
+use apiclient_loudspeaker::{Heard, Loudspeaker};
+use apiclient_messages::films::{Break, Clock, Does, Film, Kind};
+use apiclient_messages::picture::{Frame, Number, Whose};
 use apiclient_messages::visit::Input;
 use apiclient_messages::{Destination, Document, Request};
 use apiclient_net_stack::json_object;
@@ -19,7 +19,7 @@ use apiclient_sandbox::platform;
 use apiclient_sandbox::pump::{PeerEvent, Pump};
 use apiclient_sandbox::read_only::ReadOnlyMemory;
 
-use super::{PageId, Root, Solving, Visited};
+use super::{PageId, Root, Solving, Visited, WindowId};
 use crate::page_view::{Picture, Sees};
 
 /// What the films of all pages in a tab weigh together at the most, beside that they count against the memory that its visits have. What a page plays beyond
@@ -63,6 +63,8 @@ struct Own {
     document: Document,
     /// The request that its file came by, where it is one.
     request: Option<Request>,
+    /// How it goes by what the page said last.
+    clock: Option<Clock>,
     /// What each of its pieces weighs, and those that are named by the part of a line that came.
     pieces: BTreeMap<(Kind, u32), u64>,
     named: BTreeSet<(Kind, u32)>,
@@ -76,6 +78,7 @@ impl Own {
         Own {
             document,
             request,
+            clock: None,
             pieces: BTreeMap::new(),
             named: BTreeSet::new(),
             lines: [[0; 2]; 2],
@@ -209,6 +212,18 @@ impl Reels {
         true
     }
 
+    /// The film goes so, but for its sound where its tab `is_silent`.
+    fn goes(&mut self, film: Film, now: u32, is_silent: bool) {
+        let own = self.films.get(&film).and_then(|of| of.clock);
+        let Some((mut clock, process)) = own.zip(self.process.as_mut()) else {
+            return;
+        };
+        if is_silent {
+            clock.loud = Number(0.0);
+        }
+        process.goes(film, now, clock);
+    }
+
     /// Lets go of files that no film is of, the last first, until it weighs no more than this.
     fn fits(&mut self, may: u64) {
         let used: BTreeSet<_> = self.films.values().filter_map(|of| of.request).collect();
@@ -273,6 +288,8 @@ impl Solving {
 
     /// The same for a page whose films may weigh so much more than they do.
     fn run_page(&mut self, pump: &Pump, id: PageId, left: u64) {
+        let waiting = &self.pages.get(&id).expect("just seen").reels.waiting;
+        let silent = self.silent_of(id, waiting.iter().map(|of| of.0).collect());
         let page = self.pages.get_mut(&id).expect("just seen");
         let now = page.at(Instant::now());
         let reels = &mut page.reels;
@@ -297,7 +314,9 @@ impl Solving {
                     self.last += 1;
                     reels.name = Some(PageId(self.last));
                     let process = process.unwrap_or_else(|why| crate::refused(&why));
-                    let loudspeaker = self.loudspeaker.get_or_insert_default();
+                    let waker = pump.waker();
+                    let new = || Loudspeaker::new(move || waker.wake());
+                    let loudspeaker = self.loudspeaker.get_or_insert_with(new);
                     let memory = process.memory().clone();
                     reels.heard = Some(loudspeaker.hears(memory, page.began));
                     reels.process = Some(process);
@@ -324,11 +343,13 @@ impl Solving {
             // It may say more of one that was ended here.
             let Some((own, process)) = own else { continue };
             if let Does::Goes { clock } = does {
-                if clock.rate.0 > 0.0 && clock.loud.0 > 0.0 {
+                own.clock = Some(clock);
+                let is_silent = silent.contains(&document);
+                if clock.rate.0 > 0.0 && clock.loud.0 > 0.0 && !is_silent {
                     let loudspeaker = self.loudspeaker.as_ref();
                     loudspeaker.expect("each process is heard").wakes();
                 }
-                process.goes(film, now, clock);
+                reels.goes(film, now, is_silent);
                 continue;
             }
             let before = own.weight;
@@ -347,6 +368,82 @@ impl Solving {
         for (document, film) in broken {
             self.film_breaks((id, document), film, Break::GONE);
         }
+        self.silences(id);
+    }
+
+    /// Which of these documents of a page are in a tab that the person has be silent.
+    fn silent_of(&self, page: PageId, all: BTreeSet<Document>) -> BTreeSet<Document> {
+        let is_silent = |of: &Document| {
+            let tab = self.tab_of((page, *of));
+            tab.is_some_and(|tab| self.silent.contains(&tab))
+        };
+        match self.silent.is_empty() {
+            true => BTreeSet::new(),
+            false => all.into_iter().filter(is_silent).collect(),
+        }
+    }
+
+    /// A page whose films are all in silent tabs is not heard at all, whatever their process does.
+    fn silences(&self, id: PageId) {
+        let Some(heard) = self
+            .pages
+            .get(&id)
+            .and_then(|page| page.reels.heard.as_ref())
+        else {
+            return;
+        };
+        let all = &self.pages[&id].reels.films;
+        let mut all: BTreeSet<Document> = all.values().map(|of| of.document).collect();
+        // One without a film has its own document, for a process that says something all the same.
+        if all.is_empty() {
+            all.insert(super::DOCUMENT);
+        }
+        let silent = self.silent_of(id, all.clone());
+        heard.silences(silent == all);
+    }
+
+    /// Has a tab be silent, or heard again. The page hears nothing of that: Chrome's `WebContents::SetAudioMuted`.
+    pub fn has_silent(&mut self, tab: WindowId, is_silent: bool) {
+        let is_other = match is_silent {
+            true => self.silent.insert(tab),
+            false => self.silent.remove(&tab),
+        };
+        if !is_other {
+            return;
+        }
+        for id in self.windows.pages(tab) {
+            let Some(page) = self.pages.get(&id) else {
+                continue;
+            };
+            let films = page.reels.films.iter();
+            let films: Vec<(Film, Document)> =
+                films.map(|(film, of)| (*film, of.document)).collect();
+            let now = page.at(Instant::now());
+            for (film, document) in films {
+                if self.tab_of((id, document)) == Some(tab) {
+                    let page = self.pages.get_mut(&id).expect("just seen");
+                    page.reels.goes(film, now, is_silent);
+                }
+            }
+            self.silences(id);
+        }
+        if let Some(loudspeaker) = &self.loudspeaker {
+            loudspeaker.wakes();
+        }
+    }
+
+    /// Whether something was heard of a tab a moment ago.
+    pub fn is_heard(&self, tab: WindowId) -> bool {
+        if self.loudspeaker.is_none() {
+            return false;
+        }
+        let is_loud = |of: &Own| of.clock.is_some_and(|clock| clock.loud.0 > 0.0);
+        self.windows.pages(tab).into_iter().any(|id| {
+            let reels = self.pages.get(&id).map(|page| &page.reels);
+            let reels = reels.filter(|of| of.heard.as_ref().is_some_and(Heard::is_loud));
+            let mut films = reels.into_iter().flat_map(|of| of.films.values());
+            films.any(|of| is_loud(of) && self.tab_of((id, of.document)) == Some(tab))
+        })
     }
 
     fn film_breaks(&mut self, (page, document): Root, film: Film, at: Break) {

@@ -131,3 +131,23 @@ fn a_refusal_ends_no_path_that_was_forced() {
     let script = "window.me = () => fetch('me').then(r => r.ok ? r.json() : Promise.reject()).then(o => { if (o.admin) fetch('admin'); });";
     assert_eq!(asked(script, &[]), ["admin", "me"]);
 }
+
+/// A script that stands still for its reply takes it whole, and one that does not takes it in pieces: each has one that comes so, though both ask for the
+/// same and are one record.
+#[test]
+fn a_script_that_stands_still_has_a_reply_of_its_own() {
+    let script = "window.api = {
+        one: (id, now) => fetch('folders').then(() => {
+            const x = new XMLHttpRequest();
+            x.open('GET', 'folders/' + id, !now);
+            x.onload = () => fetch('beside');
+            x.send();
+            if (now && x.responseText === '7') fetch('behind');
+        }),
+    };";
+    let says = [("folders", r#"[{"id":"f-1"}]"#), ("folders/f-1", "7")];
+    assert_eq!(
+        asked(script, &says),
+        ["behind", "beside", "folders", "folders/f-1"]
+    );
+}

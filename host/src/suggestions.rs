@@ -461,7 +461,7 @@ impl Layout {
             right: below.right,
             bottom: (below.bottom + (4.0 + 2.0 * PAD + shown.rows.len() as f32 * ROW) * by).round(),
         };
-        let mut sheet = Sheet::default();
+        let mut sheet = Sheet::of(texts.is_dark);
         sheet.fill_round(frame, [12.0 * by; 2], PAPER);
         sheet.frame_round(frame, 12.0 * by, by, FAINT);
         let own = plain(14.0 * by);

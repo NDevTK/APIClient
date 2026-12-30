@@ -14,7 +14,7 @@ use apiclient_messages::visit::{Choice, Menu};
 
 use crate::accelerators::Command;
 use crate::embeds::TabView;
-use crate::lettering::{Sheet, plain};
+use crate::lettering::{Color, Sheet, plain};
 use crate::screen::{FAINT, INK, MUTED, PAPER};
 use crate::solving::Root;
 
@@ -146,9 +146,9 @@ const SIDE: f32 = 20.0;
 const APART: f32 = 24.0;
 const LETTERS: f32 = 13.5;
 /// Chrome's: below the row that is chosen, the line between two, and a row's keys.
-const UNDER: u32 = 0x00ee_eeee;
-const RULE: u32 = 0x00d3_e3fd;
-const KEYS: u32 = 0x0047_4747;
+const UNDER: Color = Color(0x00ee_eeee, 0x0036_3635);
+const RULE: Color = Color(0x00d3_e3fd, 0x005e_5e5e);
+const KEYS: Color = Color(0x0047_4747, 0x00c7_c7c7);
 
 impl Open {
     /// Gives it a place in this tab, in a window that is so large, whose pointer is there.
@@ -311,9 +311,9 @@ impl Open {
         Came::Stays
     }
 
-    pub fn paint(&self, target: &mut [u32], width: u32) {
+    pub fn paint(&self, target: &mut [u32], width: u32, is_dark: bool) {
         let by = self.scale;
-        let mut sheet = Sheet::default();
+        let mut sheet = Sheet::of(is_dark);
         sheet.fill(self.frame, PAPER);
         let edge = by.round().max(1.0);
         for (at, (row, place)) in self.rows.iter().zip(&self.places).enumerate() {
@@ -424,7 +424,7 @@ mod tests {
             [40.0, 30.0],
             1.0,
         )
-        .paint(&mut small, 40);
+        .paint(&mut small, 40, false);
     }
 
     #[test]

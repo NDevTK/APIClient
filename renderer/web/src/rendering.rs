@@ -22,6 +22,7 @@ use crate::request::{self, Request};
 use crate::scroll_anchor::{self, Anchors};
 use crate::shown;
 use crate::smil;
+use crate::target;
 use crate::tasks::{self, FRAME};
 use crate::visibility;
 use crate::watched;
@@ -50,7 +51,9 @@ record! {
         /// `intersection` waits.
         pub is_framed: u16,
         pub moves: u32,
-        pub is_told: u32,
+        pub is_told: u16,
+        /// See `is_laid_with`.
+        is_late: u16,
         /// How many changes the document had at the last frame.
         seen: u32,
         /// The same where the targets of the IntersectionObservers were looked at last, and one more. 0 where something else has them
@@ -151,6 +154,13 @@ pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem) {
     pace::ask_at(interpreter, mem, 0.0);
 }
 
+/// The document around it was laid out in a frame, by which its own window became another: the one that was asked for by that is the rest of the same
+/// frame, and what comes before the layout waits for the one behind it.
+pub fn is_laid_with(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    let r = of(interpreter, mem);
+    mem.edit(r).is_late = 1;
+}
+
 /// Whether one was asked for, or waits until the document is no longer render-blocked.
 pub fn is_due(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     let of = mem.get(of(interpreter, mem));
@@ -181,20 +191,24 @@ pub fn wake(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
         tasks::of(interpreter, mem),
         window::document(interpreter, mem),
     );
-    let of = mem.get(of(interpreter, mem));
+    let r = of(interpreter, mem);
+    let of = mem.get(r);
     let next = (tasks::now(interpreter, mem) / FRAME + 1.02).floor() * FRAME;
     if of.is_framed != 0 && mem.get(of.pace).from <= next {
         return;
     }
-    let is_watched = watched::has_any(mem, of.sizes)
-        || watched::has_any(mem, of.crossings)
-        || !of.lazy.is_empty()
-        || frames::has_far(interpreter, mem);
+    let has_news = Changes::count(mem, document) != of.seen;
+    let is_watched = has_news
+        && (watched::has_any(mem, of.sizes)
+            || watched::has_any(mem, of.crossings)
+            || !of.lazy.is_empty()
+            || frames::has_told(interpreter, mem));
+    let of = mem.get(r);
     let is_open = !waits(interpreter, mem);
     if of.is_held != 0 && is_open {
         return ask(interpreter, mem);
     }
-    let is_changed = Changes::count(mem, document) != of.seen
+    let is_changed = has_news
         && (is_watched
             || is_open
                 && (of.anchored != 0
@@ -238,6 +252,21 @@ pub fn moved_since(interpreter: &Interpreter<'_>, mem: &Mem, seen: u32) -> Optio
     let of = mem.get(of(interpreter, mem));
     let is_alone = of.moved == count && count.wrapping_sub(seen) <= count.wrapping_sub(of.still);
     is_alone.then(|| Changes::since(mem, document, seen))
+}
+
+/// Whether something of the document is to hear that its window has another size or another scheme.
+pub fn heeds_size(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> bool {
+    let of = mem.get(of(interpreter, mem));
+    if !of.queries.is_none()
+        || [of.sizes, of.crossings]
+            .iter()
+            .any(|of| watched::has_any(mem, *of))
+    {
+        return true;
+    }
+    let global = interpreter.intrinsic(mem, Intrinsic::Global);
+    let resize = interpreter.store.name("resize");
+    target::has(interpreter, mem, global, resize)
 }
 
 /// Brings the animations of a document to its time for who looks at it. The page has no frame for that, unless something of it watches what
@@ -353,7 +382,7 @@ fn row(mem: &mut Mem, list: List<Value>) -> Value {
 /// Tells an object of the window's new size, and goes on at the stage `then`.
 fn resize(s: &mut Step<'_, '_>, target: Ref<Object>, got: usize, then: i32) -> Next {
     let new = event::create(s.interpreter, s.mem, Home::Event, "resize", 0, &[]);
-    let outside = Value::int(crate::target::OUTSIDE);
+    let outside = Value::int(target::OUTSIDE);
     let given = [Value::object(new), Value::object(target), outside];
     s.run(web(s.interpreter.store).dispatch, given, got, then)
 }
@@ -404,6 +433,13 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
                 return Next::Return(Value::UNDEFINED);
             }
             pace::begins(s.interpreter, s.mem);
+            if std::mem::take(&mut s.mem.edit(all).is_late) != 0 {
+                ask(s.interpreter, s.mem);
+                let none = row(s.mem, List::default());
+                s.set(SCROLLS, none);
+                s.set_number(DONE, 0.0);
+                return s.to(RESTS);
+            }
             // What was laid out since, or what a scroll that is over brought, may be under a pointer that stands still.
             let document = window::document(s.interpreter, s.mem);
             let of = s.mem.get(all);
@@ -533,7 +569,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             let is_document = s.mem.get(node::of_value(target)).is_a(Kind::Document);
             let flags = if is_document { event::flag::BUBBLES } else { 0 };
             let new = event::create(s.interpreter, s.mem, Home::Event, kind, flags, &[]);
-            let outside = Value::int(crate::target::OUTSIDE);
+            let outside = Value::int(target::OUTSIDE);
             let given = [Value::object(new), target, outside];
             s.run(web(s.interpreter.store).dispatch, given, GOT, stage)
         }
@@ -544,7 +580,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
                 return s.to(MOVES);
             };
             s.set_number(DONE, f64::from(next));
-            let outside = Value::int(crate::target::OUTSIDE);
+            let outside = Value::int(target::OUTSIDE);
             let given = [Value::object(event), Value::object(list), outside];
             s.run(web(s.interpreter.store).dispatch, given, GOT, QUERIES)
         }
@@ -573,7 +609,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
                 return s.to(SCREENS);
             };
             s.set_number(DONE, f64::from(done + 1));
-            let outside = Value::int(crate::target::OUTSIDE);
+            let outside = Value::int(target::OUTSIDE);
             let [event, target] = [0, 1].map(|i| cell(s.mem, event, i));
             let given = [event, target, outside];
             s.run(web(s.interpreter.store).dispatch, given, GOT, MOVED)
@@ -585,7 +621,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             };
             let flags = event::flag::BUBBLES | event::flag::COMPOSED;
             let new = event::create(s.interpreter, s.mem, Home::Event, kind, flags, &[]);
-            let outside = Value::int(crate::target::OUTSIDE);
+            let outside = Value::int(target::OUTSIDE);
             let given = [Value::object(new), Value::object(target), outside];
             s.run(web(s.interpreter.store).dispatch, given, GOT, SCREENS)
         }
