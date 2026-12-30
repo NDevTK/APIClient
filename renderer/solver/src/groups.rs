@@ -25,16 +25,21 @@ pub(crate) struct Pattern {
     pub number: u32,
     pub source: Text,
     flags: Text,
+    /// The texts that it has, where it is a question for one of a table's names.
+    pub names: Option<Rc<[Text]>>,
 }
 
 impl Pattern {
     pub fn of(store: &Store, number: u32) -> Pattern {
         let of = store.pattern(number);
         let [source, flags] = [of.source, of.flags].map(|name| store.text(name).clone());
+        let names = pattern::names_of(store, number);
+        let names = names.map(|all| all.iter().map(|name| store.text(*name).clone()).collect());
         Pattern {
             number,
             source,
             flags,
+            names,
         }
     }
 
@@ -263,7 +268,7 @@ impl std::fmt::Debug for Group {
     }
 }
 
-fn program(source: &str, flags: &Text, taken: Option<u32>) -> Option<Program> {
+pub(crate) fn program(source: &str, flags: &Text, taken: Option<u32>) -> Option<Program> {
     let mut compiler = Compiler::taking(Text::from(source), flags.clone(), taken);
     loop {
         match compiler.step(&mut Work::new(u32::MAX)) {
@@ -274,7 +279,7 @@ fn program(source: &str, flags: &Text, taken: Option<u32>) -> Option<Program> {
     }
 }
 
-fn find(program: &Program, text: &Text, at: u32) -> Option<Match> {
+pub(crate) fn find(program: &Program, text: &Text, at: u32) -> Option<Match> {
     let mut found = Match::new(at);
     loop {
         match found.step(program, text, &mut Work::new(u32::MAX)) {
