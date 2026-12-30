@@ -619,8 +619,7 @@ impl RecordList {
             };
             let shown = fields(&members[at]);
             let mut all: Vec<(&str, String, BTreeSet<&Way>, usize, u64)> = Vec::new();
-            let others = members.iter().enumerate();
-            for (k, m) in others.filter(|(k, _)| *k != at && alike.contains(k)) {
+            let says = |m: &RowKey| {
                 let (by, row) = match feed.get(m) {
                     Some(Row::Api(a)) => ("the solver's", record_row::api(a)),
                     Some(Row::Observed(o)) => ("the page's", record_row::observed(o)),
@@ -634,6 +633,20 @@ impl RecordList {
                 what.extend(row.view.mark.as_ref().map(record_row::marked));
                 what.extend(row.view.reach);
                 what.extend(row.said);
+                (by, what)
+            };
+            let own = says(&members[at]).1;
+            let others = members.iter().enumerate();
+            let others = others.filter(|(k, _)| *k != at && alike.contains(k));
+            let others: Vec<_> = others.map(|(k, m)| (k, m, says(m))).collect();
+            // What is so of each tells none from another.
+            let is_of_all = |line: &String| {
+                own.contains(line) && others.iter().all(|(_, _, (_, all))| all.contains(line))
+            };
+            for (k, m, (by, what)) in &others {
+                let (k, by) = (*k, *by);
+                let what = what.iter().filter(|line| !is_of_all(line));
+                let what: Vec<&str> = what.map(String::as_str).collect();
                 let what = what.join(" \u{B7} ");
                 let own = fields(m);
                 let is_it = |of: &&mut (_, _, _, _, _)| (of.0, &of.1, &of.2) == (by, &what, &own);
@@ -654,14 +667,18 @@ impl RecordList {
                     }
                     names.join(", ")
                 };
+                let mut adds = |of: &str| {
+                    let between = if what.is_empty() { "" } else { " \u{B7} " };
+                    what += &format!("{between}{of}");
+                };
                 if own == shown {
-                    what += " \u{B7} the same fields with other values";
+                    adds("the same fields with other values");
                 }
                 let sides = [("with", &own, &shown, k), ("without", &shown, &own, at)];
                 for (word, one, other, of) in sides {
                     let only: BTreeSet<&Way> = one.difference(other).copied().collect();
                     if !only.is_empty() {
-                        what += &format!(" \u{B7} {word} {}", names(&only, of));
+                        adds(&format!("{word} {}", names(&only, of)));
                     }
                 }
                 let said = match count {

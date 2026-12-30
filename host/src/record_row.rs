@@ -456,7 +456,8 @@ pub fn endpoint(
         let is_plain = !a.is_reachable;
         let chosen = Reverse(row_parts::count_chosen(a));
         let (fields, unknown) = leaves[key][0].counts();
-        let says = (Reverse(fields), unknown);
+        // What can be sent as it stands comes before what has another field that nobody knows.
+        let says = (Reverse(fields - unknown), Reverse(fields));
         (
             rests_on_nobody(a),
             is_plain,
