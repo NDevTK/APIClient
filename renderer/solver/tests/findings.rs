@@ -881,14 +881,15 @@ fn what_nobody_can_click_is_said() {
     ] {
         let script = format!("var text = name; {script}; p.firstChild.onclick = () => eval(text)");
         let explorer = solved(&store, &script, VISIT);
-        let said = format!(
-            "a click does something at #p > {on}:nth-of-type(1), and neither a pointer nor the keys come to it"
+        let said = (
+            "a click does something at an element that neither a pointer nor the keys come to"
+                .to_owned(),
+            format!("#p > {on}:nth-of-type(1)"),
         );
         let found = &explorer.findings;
         assert!(found.is_empty(), "{script}: {found:?}");
         let unsought = explorer.unsought();
-        let unsought: Vec<&String> = unsought.iter().map(|of| &of.0).collect();
-        assert!(unsought.contains(&&said), "{script}: {unsought:?}");
+        assert!(unsought.contains(&said), "{script}: {unsought:?}");
     }
 }
 
