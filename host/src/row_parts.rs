@@ -62,6 +62,68 @@ pub fn with_values(mut fields: Vec<Field>, values: &[FieldValues]) -> Vec<Field>
     fields
 }
 
+/// Whether a part has no name but its place: what plain_words.rs calls one that nothing names.
+fn is_nameless(name: &str) -> bool {
+    let first = name.split(' ').next().unwrap_or_default();
+    let rest = &name[first.len()..];
+    let is_numbered = rest.is_empty() || rest[1..].bytes().all(|byte| byte.is_ascii_digit());
+    matches!(first, "path" | "value" | "argument") && is_numbered
+}
+
+/// An address with the values of its path that tell more there than beside it, and the fields without them: the one value of a part that has no name of
+/// its own, or that the address begins with, stands in its place, and one that stands there already is not said again. `computed`: the names of the parts that
+/// stand there as `<name>`, in their order, which their fields have from there.
+pub fn in_address(
+    address: String,
+    mut fields: Vec<Field>,
+    computed: &[&str],
+) -> (String, Vec<Field>) {
+    let (path, query) = match address.split_once('?') {
+        Some((path, query)) => (path, Some(query)),
+        None => (&address[..], None),
+    };
+    // Between two of these are a name and what stands behind it.
+    let mut pieces = path.split('<');
+    let first = pieces.next().unwrap_or_default();
+    let named: Vec<(&str, &str)> = pieces.filter_map(|of| of.split_once('>')).collect();
+    if named.len() != computed.len() {
+        return (address, fields);
+    }
+    let known = |field: &Field| {
+        let is_one = field.values.is_empty() && !field.is_made && !field.is_left_out;
+        let of = field.example.as_ref().filter(|of| !of.is_empty())?;
+        (is_one && field.attacker.is_none()).then(|| of.clone())
+    };
+    let mut own = first.to_owned();
+    for ((name, behind), computed) in named.iter().zip(computed) {
+        let is_its = |field: &Field| field.part == "path" && field.name == *computed;
+        let at = fields.iter().position(is_its);
+        let is_first = matches!(&own[..], "" | "https://" | "http://");
+        let value = at.and_then(|at| known(&fields[at]));
+        match (at, value) {
+            (Some(at), Some(value)) if is_first || is_nameless(name) => {
+                own += &value;
+                fields.remove(at);
+            }
+            (at, _) => {
+                own += &format!("<{name}>");
+                if let Some(at) = at {
+                    fields[at].name = (*name).to_owned();
+                }
+            }
+        }
+        own += behind;
+    }
+    fields.retain(|field| {
+        let is_there = |value: String| own.split('/').any(|part| part == value);
+        field.part != "path" || !known(field).is_some_and(is_there)
+    });
+    if let Some(query) = query {
+        own += &format!("?{query}");
+    }
+    (own, fields)
+}
+
 /// What a form has for the parts, and the names of what no text can say.
 fn shown((fields, fixed): (Vec<send_form::Field>, Vec<String>)) -> impl Iterator<Item = Field> {
     let filled = fields
@@ -278,4 +340,59 @@ pub fn aims(a: &ApiRow) -> Option<(String, Option<String>)> {
         None => plain_words::short_source(&read.source, &a.partition),
     };
     Some((name, first.text.clone()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn part(name: &str, example: &str, is_made: bool) -> Field {
+        Field {
+            part: "path",
+            name: name.to_owned(),
+            example: Some(example.to_owned()),
+            is_made,
+            ..Field::default()
+        }
+    }
+
+    #[test]
+    fn an_address_has_what_has_no_name_of_its_own() {
+        let of = |address: &str, fields: Vec<Field>, computed: &[&str]| {
+            let (own, fields) = in_address(address.to_owned(), fields, computed);
+            let left: Vec<String> = fields.into_iter().map(|field| field.name).collect();
+            (own, left.join(", "))
+        };
+        let is = |own: &str, left: &str| (own.to_owned(), left.to_owned());
+        let two = || {
+            vec![
+                part("path", "torvalds", false),
+                part("path 2", "linux", false),
+            ]
+        };
+        assert_eq!(
+            of("/<path>/<path>/refs", two(), &["path", "path 2"]),
+            is("/torvalds/linux/refs", "")
+        );
+        // One that has a name keeps that, which its field has from there.
+        let owner = vec![part("argument 1", "me", false)];
+        assert_eq!(
+            of("/of/<owner>?a=1", owner, &["argument 1"]),
+            is("/of/<owner>?a=1", "owner")
+        );
+        let address = vec![part("url", "https://a.test/x", false)];
+        assert_eq!(
+            of("<url>/y", address, &["url"]),
+            is("https://a.test/x/y", "")
+        );
+        // What nobody has is no part of an address that somebody reads.
+        let made = vec![part("value", "id", true)];
+        assert_eq!(
+            of("/of/<value>", made, &["value"]),
+            is("/of/<value>", "value")
+        );
+        // A part that the address has as it is.
+        let there = vec![part("release id", "2026", false)];
+        assert_eq!(of("/releases/2026", there, &[]), is("/releases/2026", ""));
+    }
 }

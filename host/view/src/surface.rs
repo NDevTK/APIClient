@@ -360,6 +360,8 @@ pub struct FindingRow {
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub struct Construct {
     pub message: String,
+    /// Which of several things of a page it is about, or nothing.
+    pub of: String,
 }
 
 /// The `GapRow::partition` of what this browser could not do, whatever the page.
@@ -516,6 +518,7 @@ mod tests {
             partition: "https://a.test".to_owned(),
             construct: Construct {
                 message: message.to_owned(),
+                of: String::new(),
             },
             reached,
             on_visit: false,

@@ -1067,6 +1067,7 @@ mod tests {
         ToHost::Gap {
             document: Document(document),
             what: Str::new("a").unwrap(),
+            of: Str::cut(""),
             on: On::Page,
         }
     }
