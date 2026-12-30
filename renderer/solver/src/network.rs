@@ -1266,6 +1266,21 @@ impl Explorer<'_> {
         }
     }
 
+    /// How many scripts and replies came to the path, of requests that it had not made before: what asked for nothing may ask for something by now.
+    pub(crate) fn news(&self, way: &Way) -> usize {
+        let is_new = |given: &&Given| {
+            let open = &given.open;
+            // Of an answer in pieces the first counts.
+            let is_none =
+                given.is_none || matches!(open.entry, TOLD_AT | PAGE_AT) || open.heard > 0;
+            !is_none && {
+                let of = &self.network.entries[open.entry as usize];
+                of.before == 0 && (of.script.is_some() || open.behind == Behind::Reply)
+            }
+        };
+        way.requests.given.iter().filter(is_new).count()
+    }
+
     fn gives(&mut self, way: &mut Way, given: Given) {
         let of = &mut way.requests;
         of.given = of.given.with(given);
