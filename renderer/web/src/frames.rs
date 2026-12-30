@@ -552,6 +552,15 @@ pub fn realm_here(mem: &Mem, frame: Ref<Frame>) -> Option<Ref<Realm>> {
     of.realm.some().filter(|_| of.is_far & FAR == 0)
 }
 
+/// Those that show a document of this renderer: that of the page's own first, and then the frames and the windows that its scripts opened.
+pub fn shown_here(interpreter: &Interpreter<'_>, mem: &Mem, own: Ref<Frame>) -> Vec<Ref<Frame>> {
+    let mut all = all(interpreter, mem);
+    all.extend(others::all(interpreter, mem));
+    all.retain(|frame| *frame != own && realm_here(mem, *frame).is_some() && is_alive(mem, *frame));
+    all.insert(0, own);
+    all
+}
+
 /// Whether what the frame shows is in another renderer.
 pub fn is_far(mem: &Mem, frame: Ref<Frame>) -> bool {
     mem.get(frame).is_far & FAR != 0

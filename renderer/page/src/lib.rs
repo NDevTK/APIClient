@@ -84,6 +84,7 @@ use renderer_web::{
     window, xml_markup,
 };
 use renderer_xml::Parser as Xml;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 record! {
@@ -822,25 +823,72 @@ impl<'s> Pages<'s> {
         world.mem.get(top).phase == Phase::Done as u32
     }
 
+    /// Each window with a document of this renderer: its number, which is the first part of the place of what stands in it, and its realm.
+    fn windows(&mut self, world: &mut World) -> Vec<(Ref<Frame>, u32, Ref<Realm>)> {
+        let all = self.at_top(world, |interpreter, mem| {
+            let own = frames::current(interpreter, mem);
+            frames::shown_here(interpreter, mem, own)
+        });
+        let mem = &world.mem;
+        let of = |frame| {
+            let realm = frames::realm_here(mem, frame)?;
+            Some((frame, mem.get(frame).number, realm))
+        };
+        all.into_iter().filter_map(of).collect()
+    }
+
+    /// The element at this place, and the realm of its document.
+    fn at_place(&mut self, world: &mut World, place: &[u32]) -> Option<(Ref<Node>, Ref<Realm>)> {
+        let (number, place) = place.split_first()?;
+        let mut all = self.windows(world).into_iter();
+        let (_, _, realm) = all.find(|of| of.1 == *number)?;
+        let document = world.mem.get(window::of_realm(&world.mem, realm)).document;
+        Some((person::at_place(&world.mem, document, place)?, realm))
+    }
+
+    /// Where an element stands: its place, and a selector for it. One in a frame has the selector of that before its own, and one in another window that word.
+    fn placed(
+        &self,
+        world: &World,
+        (frame, number): (Ref<Frame>, u32),
+        r: Ref<Node>,
+    ) -> (Vec<u32>, String) {
+        let mem = &world.mem;
+        let mut place = vec![number];
+        place.extend(person::place(mem, r));
+        let mut selectors = vec![person::selector(self.store, mem, r)];
+        let mut at = frame;
+        while let Some(element) = mem.get(at).element.some() {
+            selectors.push(person::selector(self.store, mem, element));
+            at = frames::above(mem, at).expect("a frame that is alive has a window around it");
+        }
+        if at != mem.get(world.anchor::<Page>()).top {
+            selectors.push("window".to_owned());
+        }
+        selectors.reverse();
+        (place, selectors.join(" >>> "))
+    }
+
     /// The elements that a click of the person does something at: where each stands, a selector for it, and its kind.
     pub fn takes_clicks(&mut self, world: &mut World) -> Vec<(Vec<u32>, String, Name)> {
-        let all = self.at_top(world, person::takes_clicks);
-        let of = |r| {
-            let selector = person::selector(self.store, &world.mem, r);
-            let kind = person::kind(self.store, &world.mem, r);
-            (person::place(&world.mem, r), selector, kind)
-        };
-        all.into_iter().map(of).collect()
+        let mut all = Vec::new();
+        for (frame, number, realm) in self.windows(world) {
+            let found = self.at(world, realm, person::takes_clicks);
+            all.extend(found.into_iter().map(|r| {
+                let (place, selector) = self.placed(world, (frame, number), r);
+                (place, selector, person::kind(self.store, &world.mem, r))
+            }));
+        }
+        all
     }
 
     /// The person clicks the element there, as [`Rest::Acts`] says once it is laid out. Whether one stands there.
     pub fn click(&mut self, world: &mut World, place: &[u32]) -> bool {
-        let document = Self::document(world);
-        let Some(r) = person::at_place(&world.mem, document, place) else {
+        let Some((r, realm)) = self.at_place(world, place) else {
             return false;
         };
         let machine = web(self.store).clicked;
-        self.at_top(world, |interpreter, mem| {
+        self.at(world, realm, |interpreter, mem| {
             tasks::queue_of_person(interpreter, mem, machine, [Value::object(r)])
         });
         self.waits_again(world);
@@ -850,17 +898,20 @@ impl<'s> Pages<'s> {
     /// The fields that stand together and lack something a person gives, each with the name of the source that is, and the buttons that send
     /// them.
     pub fn takes_entries(&mut self, world: &mut World) -> Vec<Entries> {
-        let groups = self.at_top(world, |interpreter, mem| filling::groups(interpreter, mem));
-        let placed = |r| {
-            let selector = person::selector(self.store, &world.mem, r);
-            (person::place(&world.mem, r), selector)
-        };
-        let of = |group: filling::Group| Entries {
+        let mut numbers = HashMap::new();
+        let mut groups = Vec::new();
+        for (frame, number, realm) in self.windows(world) {
+            let found = self.at(world, realm, |interpreter, mem| {
+                filling::groups(interpreter, mem, &mut numbers)
+            });
+            groups.extend(found.into_iter().map(|group| ((frame, number), group)));
+        }
+        let of = |(at, group): (_, filling::Group)| Entries {
             kind: person::kind(self.store, &world.mem, group.fields[0].at),
             fields: { group.fields }
                 .into_iter()
                 .map(|field| {
-                    let (place, selector) = placed(field.at);
+                    let (place, selector) = self.placed(world, at, field.at);
                     FilledField {
                         place,
                         selector,
@@ -873,7 +924,7 @@ impl<'s> Pages<'s> {
             buttons: { group.buttons }
                 .into_iter()
                 .map(|r| {
-                    let (place, selector) = placed(r);
+                    let (place, selector) = self.placed(world, at, r);
                     (place, selector, person::kind(self.store, &world.mem, r))
                 })
                 .collect(),
@@ -889,8 +940,13 @@ impl<'s> Pages<'s> {
         fields: impl Iterator<Item = (&'a [u32], Name)>,
         button: Option<&[u32]>,
     ) -> bool {
-        let document = Self::document(world);
-        let at = |place: &[u32]| person::at_place(&world.mem, document, place);
+        let mut realm = Self::realm(world);
+        let mut at = |place: &[u32]| {
+            let (r, of) = self.at_place(world, place)?;
+            // They stand together, so in one document.
+            realm = of;
+            Some(r)
+        };
         let fields = fields.map(|(place, source)| Some((at(place)?, source)));
         let Some(fields) = fields.collect::<Option<Vec<_>>>() else {
             return false;
@@ -901,7 +957,7 @@ impl<'s> Pages<'s> {
             None => Value::HOLE,
         };
         let machine = web(self.store).fills;
-        self.at_top(world, |interpreter, mem| {
+        self.at(world, realm, |interpreter, mem| {
             let fields = filling::given(mem, &fields);
             tasks::queue_of_person(interpreter, mem, machine, [fields, button])
         });

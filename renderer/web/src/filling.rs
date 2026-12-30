@@ -186,8 +186,13 @@ fn name_of(states: States<'_>, r: Ref<Node>, labels: &HashMap<String, String>) -
         })
 }
 
-/// The groups of the document that lack something a person gives, in the order of the tree.
-pub fn groups(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Group> {
+/// The groups of the document that lack something a person gives, in the order of the tree. `numbers`: how many fields of each name there were in the documents
+/// before it.
+pub fn groups(
+    interpreter: &Interpreter<'_>,
+    mem: &Mem,
+    numbers: &mut HashMap<String, u32>,
+) -> Vec<Group> {
     let store: &Store = interpreter.store;
     let states = States { store, mem };
     let document = window::document(interpreter, mem);
@@ -219,7 +224,6 @@ pub fn groups(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Group> {
             }
         }
     }
-    let mut numbers: HashMap<String, u32> = HashMap::new();
     let mut groups: Vec<(Option<Ref<Node>>, bool, Group)> = Vec::new();
     for (r, sort) in fields {
         let form = states.form(r);
