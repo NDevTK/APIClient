@@ -38,7 +38,7 @@ use renderer_js::interpret::Rest as Script;
 use renderer_js::object::Row;
 use renderer_js::spot::is_of_code;
 use renderer_js::store::{Name, Store};
-use renderer_js::unknown::{Holds, Question};
+use renderer_js::unknown::{self, Holds, Question};
 use renderer_js::{Reading, interpret, machine, pattern, text};
 use renderer_page::source::{
     Class, OPENER, STATUS, TYPED, is_beside, replied_to, source as source_of,
@@ -2440,7 +2440,13 @@ impl<'s> Explorer<'s> {
         {
             let rank = Rank::of_visitor(visitor, &arm);
             let mut way = (*arm).clone();
-            if let Some(member) = member {
+            // One that is another text than this is there all the same.
+            let mem = &self.world.mem;
+            let is_other = match unknown::behind(self.store, mem, question).0 {
+                Question::Compare(_, a, b) => [a, b].iter().any(|v| text::is_text(*v)),
+                _ => false,
+            };
+            if let Some(member) = member.filter(|_| !is_other) {
                 way.lacks.set(member.0, ());
             }
             way.printed = self.pages.interpreter.printed.clone();
