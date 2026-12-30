@@ -484,34 +484,9 @@ fn a_body_that_the_caller_makes_is_open() {
     );
 }
 
-/// What stands where no path had a value, and why: what the same key has in another request of the same thing, what the page's code has there, an
-/// identifier of the server with the request that lists those, and else what is made up.
-#[test]
-fn a_hole_has_what_may_stand_there() {
+/// What stands in the holes of the records of a page with this script, the best that came: each with the address and with why.
+fn holes(script: &str) -> Vec<String> {
     use renderer_solver::record::{Hole, Why};
-    let script = "const send = (to, of) => fetch(to, { method: 'POST', body: JSON.stringify(of) });
-        window.api = {
-            list: () => fetch('folders/'),
-            save: (folderId, name, parent_id) => send(`folders/${folderId}/update`, { name, parent_id }),
-            make: () => send('folders/new', { name: 'My folder' }),
-            invite: (email, role) => { if (role === 'admin') fetch('log'); return send('users/invite', { email, role }); },
-            open: id => fetch('table/' + id),
-            tables: () => fetch('tables'),
-            find: (q, limit) => fetch('rows?q=' + q + (limit === undefined ? '' : '&limit=' + limit)),
-            sorts: (page, { order = 'desc' }) => fetch(`rows?order=${order}`),
-            rewind: (year, refresh, zone) => send('graphql', { variables: { year, refresh, zone },
-                query: 'query Rewind($year: Int!, $refresh: Boolean, $zone: String) { rewind(year: $year) { id } }' }),
-            starts: () => { fetch('log?aid=a7', { headers: { 'X-Api-Key': 'k7' } }); fetch('ping?aid=a7&n=1'); fetch('pong?n=2'); },
-            track: (aid, n, key) => fetch(`track?aid=${aid}&n=${n}`, { headers: { 'X-Api-Key': key } }),
-            touch: () => { if (window.none) client.push(7, { method: 'PATCH' }); },
-        };
-        window.page = { shown: { ownerName: 'ada', size: 7 }, all: [{ ownerName: 'ada', size: 8 }, { ownerName: null }],
-            apiBase: 'https://api.test/v1', site: { site_tag: 't9', repoName: 'tool' } };
-        window.api.topics = repo => fetch('topics/' + repo);
-        window.api.first = apiBase => fetch(`${apiBase}/hello?site_tag=${page.siteTag}&lang=`);
-        window.api.policy = policyUrl => fetch(policyUrl, { method: 'PUT', body: JSON.stringify({ kind: 'policy' }) });
-        window.api.stars = (owner, size) => fetch(`stars?owner_name=${owner}&size=${size}`);
-        window.client = { push: (id, options) => fetch('push/' + id, { method: options.method }) };";
     let store = renderer_page::store();
     let markup = format!("<!doctype html><script>{script}</script>");
     let mut explorer = Explorer::new(&store, &markup, &Visit::of(&[("location.href", ADDRESS)]));
@@ -559,6 +534,37 @@ fn a_hole_has_what_may_stand_there() {
     }
     all.sort();
     all.dedup();
+    all
+}
+
+/// What stands where no path had a value, and why: what the same key has in another request of the same thing, what the page's code has there, an
+/// identifier of the server with the request that lists those, and else what is made up.
+#[test]
+fn a_hole_has_what_may_stand_there() {
+    let script = "const send = (to, of) => fetch(to, { method: 'POST', body: JSON.stringify(of) });
+        window.api = {
+            list: () => fetch('folders/'),
+            save: (folderId, name, parent_id) => send(`folders/${folderId}/update`, { name, parent_id }),
+            make: () => send('folders/new', { name: 'My folder' }),
+            invite: (email, role) => { if (role === 'admin') fetch('log'); return send('users/invite', { email, role }); },
+            open: id => fetch('table/' + id),
+            tables: () => fetch('tables'),
+            find: (q, limit) => fetch('rows?q=' + q + (limit === undefined ? '' : '&limit=' + limit)),
+            sorts: (page, { order = 'desc' }) => fetch(`rows?order=${order}`),
+            rewind: (year, refresh, zone) => send('graphql', { variables: { year, refresh, zone },
+                query: 'query Rewind($year: Int!, $refresh: Boolean, $zone: String) { rewind(year: $year) { id } }' }),
+            starts: () => { fetch('log?aid=a7', { headers: { 'X-Api-Key': 'k7' } }); fetch('ping?aid=a7&n=1'); fetch('pong?n=2'); },
+            track: (aid, n, key) => fetch(`track?aid=${aid}&n=${n}`, { headers: { 'X-Api-Key': key } }),
+            touch: () => { if (window.none) client.push(7, { method: 'PATCH' }); },
+        };
+        window.page = { shown: { ownerName: 'ada', size: 7 }, all: [{ ownerName: 'ada', size: 8 }, { ownerName: null }],
+            apiBase: 'https://api.test/v1', site: { site_tag: 't9', repoName: 'tool' } };
+        window.api.topics = repo => fetch('topics/' + repo);
+        window.api.first = apiBase => fetch(`${apiBase}/hello?site_tag=${page.siteTag}&lang=`);
+        window.api.policy = policyUrl => fetch(policyUrl, { method: 'PUT', body: JSON.stringify({ kind: 'policy' }) });
+        window.api.stars = (owner, size) => fetch(`stars?owner_name=${owner}&size=${size}`);
+        window.client = { push: (id, options) => fetch('push/' + id, { method: options.method }) };";
+    let all = holes(script);
     let expected = [
         "folders/{}/update: My folder (as in POST folders/new)",
         "folders/{}/update: folder-id (listed by GET folders/)",
@@ -1021,4 +1027,37 @@ fn who_asks_for_the_same_again_waits() {
     let before = format!("{CLIENT} {other} client.get(0);");
     let turns = turns_until(1600, of, &before, 40);
     assert!(turns < 300, "{turns} turns");
+}
+
+/// Whose own name for an argument a tool shortened has it from who calls it, also where that comes later, and a constant that it is given there; what stands
+/// behind a path that the page asks for is one of those that this gives.
+#[test]
+fn a_part_has_what_the_callers_say() {
+    let late = "const own = 'noco'; const later = () => { const f = { value: { base_id: 1 } }; client.rows.count(own, f.value.base_id); };";
+    let script = "const org = 'noco';
+        window.client = { rows: {
+            list: (a, b, c) => fetch(`rows/${a}/${b}/${c}`),
+            count: (a, b) => fetch(`count/${a}/${b}`),
+            drop: a => fetch(`drop/${a}`, { method: 'DELETE' }) } };
+        window.page = {
+            opens: (e, folder, params) => { if (window.none) { client.rows.drop(folder.id); page.past(params.id); } },
+            shows: (e, t, n) => { if (window.none) client.rows.list(org, t.value.base_id, encodeURIComponent(n == null ? void 0 : n.table.id)); },
+            bases: () => fetch('bases/search'),
+            history: () => fetch('model/history'),
+            past: e => fetch('model/history/' + e),
+            notes: () => fetch('knowledge/list', { method: 'POST' }),
+            note: e => fetch('knowledge/' + e) };
+        setTimeout(() => { const s = document.createElement('script'); s.text = LATE; document.documentElement.append(s); }, 3000);"
+        .replace("LATE", &format!("{late:?}"));
+    let expected = [
+        "count/{}/{}: base-id (listed by GET bases/search)",
+        "count/{}/{}: noco (a call of count)",
+        "drop/{}: folder-id (of the server)",
+        "knowledge/{}: knowledge-id (listed by POST knowledge/list)",
+        "model/history/{}: history-id (listed by GET model/history)",
+        "rows/{}/{}/{}: base-id (listed by GET bases/search)",
+        "rows/{}/{}/{}: noco (a call of list)",
+        "rows/{}/{}/{}: table-id (of the server)",
+    ];
+    assert_eq!(holes(&script), expected);
 }

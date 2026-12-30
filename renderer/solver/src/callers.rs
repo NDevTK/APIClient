@@ -10,7 +10,7 @@ use renderer_content::source::Source;
 use renderer_content::tree::{At, Meaning, Node, Tree};
 use renderer_js::store::{Name, Store};
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The member that a function is, or that is called: its name, and that of the object or of the member which has it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -28,6 +28,15 @@ struct Read {
     held: HashMap<u32, Member>,
     /// Those that call what a name of the script's own scope is, by that.
     names: HashMap<u32, Vec<Site>>,
+    /// The names of that scope that the text gives a function, or a member of an object which it gives one.
+    given: HashSet<u32>,
+}
+
+/// What a script that came calls: names of members, and functions by their codes.
+#[derive(Default)]
+pub(crate) struct Calls {
+    names: HashSet<Name>,
+    codes: HashSet<u32>,
 }
 
 #[derive(Default)]
@@ -37,6 +46,8 @@ pub(crate) struct Callers {
     named: HashMap<u32, Vec<(u32, Site)>>,
     /// How many functions of all scripts are held by each name.
     held: HashMap<Name, u32>,
+    /// What the names of a script's own scope are that it gives a function and has from another script, by the script.
+    constants: HashMap<(u32, u32), (Kind, String)>,
 }
 
 /// The node without what an optional chain has around it.
@@ -45,6 +56,17 @@ fn bare(tree: &Tree, mut at: At) -> Node {
         at = of;
     }
     tree.node(tree.bare(at))
+}
+
+/// The binding of the text's own scope that stands there.
+fn of_scope(tree: &Tree, at: At) -> Option<u32> {
+    match tree.node(tree.bare(at)) {
+        Node::Identifier {
+            meaning: Meaning::Binding(binding),
+            ..
+        } if tree.bindings[binding as usize].scope == 0 => Some(binding),
+        _ => None,
+    }
 }
 
 /// The member that is called.
@@ -57,6 +79,66 @@ fn called(tree: &Tree, at: At) -> Option<Member> {
         _ => None,
     };
     Some(Member { name, of })
+}
+
+/// The name that a text has for a value, and that of its object where the first says only that it is an identifier.
+pub(crate) type Says = (String, Option<String>);
+
+/// What the text calls the value there: the last name of `folder.value.parent_id`.
+fn name_at(store: &Store, source: &Source, at: At) -> Option<Says> {
+    let (name, object) = last_name(store, source, at)?;
+    let is_bare = stands::identifies(&name).is_some_and(|of| of.is_empty());
+    let of = object.filter(|_| is_bare);
+    let of = of.and_then(|of| last_name(store, source, of));
+    Some((name, of.map(|(of, _)| of)))
+}
+
+/// The last name of what stands there that is one of the page's, and the object which has it so.
+fn last_name(store: &Store, source: &Source, at: At) -> Option<(String, Option<At>)> {
+    let tree = &source.tree;
+    let mut left = vec![at];
+    while let Some(at) = left.pop() {
+        match bare(tree, at) {
+            Node::Member { object, name } => {
+                let name = store.text(name).to_string();
+                match &name[..] {
+                    // Vue has the value of a "ref" so, and React that of one of its own.
+                    "value" | "current" => left.push(object),
+                    _ if name == "id" || name.len() > 2 => return Some((name, Some(object))),
+                    _ => {}
+                }
+            }
+            Node::Identifier { name, meaning } => {
+                let first = match meaning {
+                    Meaning::Binding(binding) => source.first(binding).map(|first| first.name),
+                    _ => None,
+                };
+                let name = store.text(first.unwrap_or(name)).to_string();
+                if name.len() > 2 && name != "undefined" {
+                    return Some((name, None));
+                }
+            }
+            // `a?.b` for an older language, and `a ?? b`: the first that says one.
+            Node::Conditional { then, other, .. } => left.extend([other, then]),
+            Node::Logical { a, b, .. } => left.extend([b, a]),
+            Node::Call { callee, arguments } => {
+                let encodes = |name| {
+                    let name = store.text(name).to_string();
+                    matches!(&name[..], "encodeURIComponent" | "encodeURI" | "String")
+                };
+                if let Node::Identifier {
+                    name,
+                    meaning: Meaning::Free,
+                } = tree.node(tree.bare(callee))
+                    && encodes(name)
+                {
+                    left.extend(tree.items(arguments).first());
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 fn read(tree: &Tree) -> Read {
@@ -89,6 +171,7 @@ fn read(tree: &Tree) -> Read {
     };
     // The calls, each by where it stands.
     let mut calls: Vec<(u32, At, Result<Member, u32>)> = Vec::new();
+    let mut given = HashSet::new();
     for (at, node) in (0..).zip(&tree.nodes) {
         match *node {
             Node::Object(_) => holds(at, None),
@@ -112,13 +195,23 @@ fn read(tree: &Tree) -> Read {
                 }
             }
             Node::Call { callee, arguments } if arguments.count > 0 => {
-                let of = match tree.node(tree.bare(callee)) {
-                    Node::Identifier {
-                        meaning: Meaning::Binding(binding),
-                        ..
-                    } if tree.bindings[binding as usize].scope == 0 => Some(Err(binding)),
-                    _ => called(tree, callee).map(Ok),
+                let of = match of_scope(tree, callee) {
+                    Some(binding) => Some(Err(binding)),
+                    None => called(tree, callee).map(Ok),
                 };
+                for of in tree.items(arguments) {
+                    given.extend(of_scope(tree, *of));
+                    if let Node::Object(all) = tree.node(tree.bare(*of)) {
+                        let values = tree
+                            .items(all)
+                            .iter()
+                            .filter_map(|of| match tree.node(*of) {
+                                Node::Property { value, .. } => of_scope(tree, value),
+                                _ => None,
+                            });
+                        given.extend(values);
+                    }
+                }
                 calls.extend(of.map(|of| (tree.places[at as usize], at, of)));
             }
             _ => {}
@@ -135,6 +228,7 @@ fn read(tree: &Tree) -> Read {
         calls: HashMap::new(),
         held,
         names: HashMap::new(),
+        given,
     };
     for (at, node, call) in calls {
         while let Some((from, Reverse(to), function)) = functions.next_if(|of| of.0 <= at) {
@@ -163,12 +257,29 @@ fn read(tree: &Tree) -> Read {
 }
 
 impl Callers {
-    /// There is one more script. `value`: the code of the function that a name of its own scope is.
-    pub fn comes(&mut self, source: &Source, value: impl Fn(u32) -> Option<u32>) {
+    /// There is one more script: what it calls. `value`: the code of the function that a name of its own scope is. `constant`: the text, the number or
+    /// the truth that it is.
+    pub fn comes(
+        &mut self,
+        source: &Source,
+        value: impl Fn(u32) -> Option<u32>,
+        constant: impl Fn(u32) -> Option<(Kind, String)>,
+    ) -> Calls {
         let read = read(&source.tree);
         let script = source.first_code;
+        let mut calls = Calls {
+            names: read.calls.keys().copied().collect(),
+            ..Calls::default()
+        };
+        // One that the text declares is read there.
+        let far = read.given.iter().filter(|of| source.first(**of).is_none());
+        for binding in far {
+            let is = constant(*binding).map(|is| ((script, *binding), is));
+            self.constants.extend(is);
+        }
         for (binding, by) in &read.names {
             if let Some(code) = value(*binding) {
+                calls.codes.insert(code);
                 let by = by.iter().map(|by| (script, *by));
                 self.named.entry(code).or_default().extend(by);
             }
@@ -177,6 +288,52 @@ impl Callers {
             *self.held.entry(of.name).or_default() += 1;
         }
         self.scripts.insert(script, read);
+        calls
+    }
+
+    /// Whether one of these calls may be one of this function.
+    pub fn has_call(&self, calls: &Calls, script: u32, code: u32) -> bool {
+        let named = |member: Member| calls.names.contains(&member.name);
+        calls.codes.contains(&code) || self.member(script, code).is_some_and(named)
+    }
+
+    /// The value that a script's text has at a place, or that the name there has which it does not write again.
+    fn value(&self, store: &Store, script: u32, at: At) -> Option<(Kind, String)> {
+        let source = store.source_of(script).0;
+        let tree = &source.tree;
+        let Node::Identifier {
+            meaning: Meaning::Binding(binding),
+            ..
+        } = tree.node(tree.bare(at))
+        else {
+            return stands::literal(store, tree, at);
+        };
+        match source.first(binding) {
+            Some(first) if first.is_written || first.value == 0 => None,
+            Some(first) => stands::literal(store, tree, first.value),
+            None => self.constants.get(&(script, binding)).cloned(),
+        }
+    }
+
+    /// What the most calls of that function call what they have at a place of its arguments, from 0 on, where a tool did not shorten the name, and
+    /// for one that is only an identifier what they call its object.
+    pub fn say(&self, store: &Store, (script, code): (u32, u32), argument: usize) -> Option<Says> {
+        let mut all: BTreeMap<Says, u32> = BTreeMap::new();
+        for (script, (_, at)) in self.calls(script, code) {
+            let source = store.source_of(script).0;
+            let Node::Call { arguments, .. } = source.tree.node(at) else {
+                unreachable!("it was read as a call");
+            };
+            let at = source.tree.items(arguments).get(argument);
+            let name = at.and_then(|at| name_at(store, source, *at));
+            if let Some(name) = name {
+                *all.entry(name).or_default() += 1;
+            }
+        }
+        let most = all
+            .into_iter()
+            .max_by_key(|(name, count)| (*count, Reverse(name.clone())));
+        most.map(|(name, _)| name)
     }
 
     pub fn has(&self, script: u32) -> bool {
@@ -245,7 +402,7 @@ impl Callers {
                     _ => None,
                 };
             }
-            if let Some((kind, text)) = at.and_then(|at| stands::literal(store, tree, at)) {
+            if let Some((kind, text)) = at.and_then(|at| self.value(store, script, at)) {
                 all.entry(text).or_insert((0, kind)).0 += 1;
             }
         }

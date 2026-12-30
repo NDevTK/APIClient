@@ -11,7 +11,7 @@ use crate::protobuf;
 use crate::record::{
     self, At, Body, Bound, Kept, Place, Question, Record, Run, Runs, Source, What, Why,
 };
-use crate::stands::{self, Knows};
+use crate::stands::{self, Argument, Knows};
 use crate::structure;
 use crate::units::{self, Part, Stretch};
 use crate::way::Way;
@@ -802,7 +802,13 @@ fn knows(named: &Named<'_>, values: &stands::Values<'_>, callers: &Callers, run:
     };
     let parameter = stands::parameter(store, callers, called.code(), pointer);
     of.called = parameter.called;
+    of.owner = parameter.owner;
     let words = || called.words(store);
+    of.argument = Some(Argument {
+        code: called.code(),
+        pointer: pointer.clone(),
+        words: words(),
+    });
     let default = parameter.default;
     let default = default.map(|(kind, text)| (kind, text, Why::Page(words())));
     let given = parameter.given;
