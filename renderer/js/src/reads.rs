@@ -524,27 +524,7 @@ fn among_said(
 /// key, and then the cells of `named`.
 pub(crate) fn member(step: &mut Step<'_, '_>) -> Next {
     let (from, key) = (step.at(A), step.at(B));
-    // The path may know by now which one it is.
-    if step.stage() == 0
-        && let Some(v) = known(step.mem, key)
-    {
-        return Next::Become(Machine::GetValue, operands([from, v]));
-    }
-    if step.stage() == 0 && spot::of(step.mem, key).is_some() {
-        let sort = need!(step.ask_sort(key));
-        let is_named = matches!(sort, Some(Sort::Text | Sort::Number));
-        if !is_named {
-            let v = known(step.mem, key).or_else(|| unknown::of_sort(step.mem, key));
-            return match v {
-                Some(v) => Next::Become(Machine::GetValue, operands([from, v])),
-                None => Next::Return(step.interpreter.item_by_example(step.mem, from, key)),
-            };
-        }
-    }
-    let is_number = unknown::sort(step.mem, key) == Some(Sort::Number);
-    if step.stage() == 0
-        && (is_number || example(step.mem, key).is_some_and(|v| v.as_number().is_some()))
-    {
+    if step.stage() == 0 && example(step.mem, key).is_some_and(|v| v.as_number().is_some()) {
         let sort = need!(step.ask_sort(key));
         let elements = from.as_object().and_then(|r| elements(step.mem, r));
         let elements = elements.filter(|of| step.mem.get(*of).sparse.is_none());

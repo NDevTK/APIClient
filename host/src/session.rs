@@ -32,10 +32,9 @@ use apiclient_sandbox::platform;
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_seal::profile_files::{ProfileFiles, Standing, StoreFile};
 use apiclient_view::attack::{Gesture, Place, Step};
-use apiclient_view::body::NodeValue;
 use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part, Sender};
 use apiclient_view::surface::{ApiRow, BROWSER, BodyContent, Construct, Param, Row, RowKey};
-use apiclient_view::unknown::{self, Unknown, spelled};
+use apiclient_view::unknown::{Unknown, spelled};
 use apiclient_window::clipboard::{self, Contents, Markup, Selection, Stamp};
 use apiclient_window::{
     Composes, Cursor, CursorIcon, Display, Key, Modifiers, Rect, Spec, Windows,
@@ -367,40 +366,6 @@ fn asks(row: &ApiRow) -> Vec<String> {
     let nodes = nodes.map(|way| way.join("."));
     let params = row.params.iter().map(param);
     params.chain(headers).chain(nodes).collect()
-}
-
-/// Each part of a request that no path had a value for, and what may stand there, behind the word for why.
-fn stands(row: &ApiRow) -> Vec<String> {
-    let said = |unknown: &Unknown, stands: Option<&unknown::Stands>| {
-        let Some(of) = stands else {
-            return unknown.spelled();
-        };
-        let why = match of.why {
-            unknown::Why::Elsewhere(_) => "elsewhere",
-            unknown::Why::Asked => "asked",
-            unknown::Why::Page(_) => "page",
-            unknown::Why::Server(_) => "server",
-            unknown::Why::Made => "made",
-        };
-        format!("{} {why}: {}", unknown.spelled(), of.text)
-    };
-    let nodes = row.body.iter().flat_map(|body| match &body.content {
-        BodyContent::Composed(of) => &of.nodes[..],
-        BodyContent::Sent(_) => &[],
-    });
-    let leaves = nodes.filter_map(|node| match &node.value {
-        NodeValue::Leaf(leaf) => Some(&leaf.spans),
-        _ => None,
-    });
-    let spans = row.address.iter();
-    let spans = spans.chain(row.headers.iter().flat_map(|of| &of.value));
-    let spans = spans.chain(leaves.flatten());
-    let spans = spans.filter(|of| of.text.is_none());
-    let spans = spans.filter_map(|of| Some(said(of.unknown.as_ref()?, of.stands.as_ref())));
-    let is_open = |of: &&Param| of.examples.iter().all(|of| of.text.is_empty());
-    let params = row.params.iter().filter(is_open);
-    let params = params.filter_map(|of| Some(said(of.unknown.as_ref()?, of.stands.as_ref())));
-    spans.chain(params).collect()
 }
 
 /// What the page has under the pointer: where a link leads, and words for it, which are shown once the pointer rests there.
@@ -2348,11 +2313,6 @@ impl Session {
     pub fn disable_solver(&mut self) {
         self.switch.is_off_for_now();
         self.is_switched();
-    }
-
-    /// The solver of each page does no more work than this, in this run.
-    pub fn limits_solver(&mut self, most: u64) {
-        self.solving.most = Some(most);
     }
 
     /// The person turns the solver on or off for the browser.
@@ -5316,12 +5276,12 @@ impl Session {
     /// Takes what the solver says of a document, which came in a tab of this site.
     fn keep(&mut self, (document, site): (DocumentRecord, Site), said: solving::Said) {
         match said {
-            solving::Said::Found(row, units) => {
+            solving::Said::Found(row) => {
                 eprintln!(
                     "[host] @FOUND {}",
                     json_object!("url": document.url(), "identity": row.identity.to_string(), "sink": &row.sink, "source": row.sources.join(" and "),
                                  "poc": &row.poc, "attack": stated(&row.attack), "notAsked": !row.not_asked.is_empty(),
-                                 "isApart": row.is_apart, "isSilent": row.is_silent, "units": units)
+                                 "isApart": row.is_apart, "isSilent": row.is_silent)
                 );
                 self.store.found(*row);
             }
@@ -5330,7 +5290,7 @@ impl Session {
                     "[host] @RECORD {}",
                     json_object!("url": document.url(), "identity": row.identity.to_string(), "kind": format!("{:?}", row.kind),
                                        "method": row.method.spelled(), "address": spelled(&row.address), "resolved": row.resolved.as_ref(),
-                                       "provenance": format!("{:?}", row.provenance), "asks": asks(&row), "stands": stands(&row),
+                                       "provenance": format!("{:?}", row.provenance), "asks": asks(&row),
                                        "endpoints": groups::endpoints(&row).iter().map(ToString::to_string).collect::<Vec<_>>())
                 );
                 let speaker = Speaker {

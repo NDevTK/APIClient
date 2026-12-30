@@ -178,58 +178,6 @@ impl Wanted {
         Some(Some(Text::from(&status.to_string()[..])))
     }
 
-    /// The answer to that of one of [`OPEN`], as JSON, or `None` where this does not say it.
-    fn answer(&self, one: &str) -> Option<bool> {
-        let sort = match one {
-            "\"\"" => Sort::Text,
-            "true" => Sort::Boolean,
-            "null" => Sort::Object,
-            "{}" => Sort::Members,
-            "[null]" => Sort::List,
-            _ => Sort::Number,
-        };
-        Some(match &self.what {
-            Asks::Truth => !matches!(one, "\"\"" | "null"),
-            Asks::Nullish => one == "null",
-            Asks::Is(of) => sort == *of || *of == Sort::Object && one.starts_with(['{', '[']),
-            Asks::Compare(Compare::Equal | Compare::StrictEqual, with) => {
-                with.as_ref().is_some_and(|with| *with == Text::from(one))
-            }
-            Asks::Compare(Compare::NotEqual | Compare::StrictNotEqual, with) => {
-                with.as_ref().is_none_or(|with| *with != Text::from(one))
-            }
-            Asks::Compare(..) => return None,
-        })
-    }
-
-    /// The same as [`Wanted::literal`] where the page asks only that the value is none of a kind: the first of [`OPEN`] that has all answers which the path
-    /// gave of it. `before`: what it was asked before.
-    pub fn open_literal<'a>(
-        &'a self,
-        before: impl Iterator<Item = &'a Wanted>,
-    ) -> Option<&'static str> {
-        let null = Text::from("null");
-        let is_open = match &self.what {
-            // JSON's own code asks whether anything stands there, and what it writes is no use of the value.
-            Asks::Is(Sort::Nothing) => false,
-            Asks::Nullish | Asks::Is(_) => !self.yes,
-            Asks::Compare(Compare::Equal | Compare::StrictEqual, with) => {
-                !self.yes && with.as_ref().is_none_or(|with| *with == null)
-            }
-            Asks::Compare(Compare::NotEqual | Compare::StrictNotEqual, with) => {
-                self.yes && with.as_ref().is_none_or(|with| *with == null)
-            }
-            Asks::Truth | Asks::Compare(..) => false,
-        };
-        let all = before.filter(|of| of.held.name == self.held.name);
-        let all: Vec<&Wanted> = all.chain([self]).filter(|_| is_open).collect();
-        let has = |one: &&str| {
-            let mut all = all.iter();
-            all.all(|of| of.answer(one).is_none_or(|answer| answer == of.yes))
-        };
-        OPEN.into_iter().find(|one| is_open && has(one))
-    }
-
     /// A value that has the answer, as JSON, `Some(None)` for none at all; or `None` where nothing of JSON has it. `is_far`: of the numbers above one
     /// that is as far from zero again.
     pub fn literal(&self, is_far: bool) -> Option<Option<Text>> {
@@ -281,10 +229,6 @@ impl Wanted {
         }
     }
 }
-
-/// What a value is taken for of which the page knows that it is none of a kind, the first before the next. A number has no member that a page may ask for
-/// and is no text, so whatever the page does with it next asks what else it may be, while an object of JSON is one for good.
-const OPEN: [&str; 6] = ["1", "\"\"", "true", "null", "{}", "[null]"];
 
 /// How many units or numbers of a row are each sought by itself where a question is asked again and again: behind them each is twice as far as the one
 /// before.

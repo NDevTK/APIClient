@@ -45,7 +45,7 @@ const verdicts = [], found = [];
 for (const [page, of] of visits) {
   const solver = solverResult();
   let done = false;
-  const session = await hostSession(args, origin + page, { solves: true, done: () => done, ms: 60000, line: (name, body) => {
+  const session = await hostSession(args, origin + page, { done: () => done, ms: 60000, line: (name, body) => {
     solver.take(name, body);
     done ||= name === '@SOLVED' || name === '@SOLVERGONE' || name === '@SOLVING' && !body.solved;
   } });

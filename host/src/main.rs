@@ -532,11 +532,6 @@ fn host_main(
     if has("--disable-solver") {
         session.disable_solver();
     }
-    // Of testing/findings/published.mjs, which says how much work a finding took.
-    if let Some(millions) = option("--solver-work") {
-        let millions: u64 = millions.parse().expect("millions of units");
-        session.limits_solver(millions * 1_000_000);
-    }
     // The same: a page opens windows without an act of the person, with a window of the host's or without (testing/wpt).
     if has("--disable-popup-blocking") {
         session.disable_popup_blocking();

@@ -943,11 +943,8 @@ impl Step<'_, '_> {
                 return next;
             }
             let is_open = unknown::known(self.mem, v).is_none();
-            // An object runs its own conversion, as `convert` has it.
-            let is_plain = |v: Value| v.as_object().is_none();
             if is_open
-                && (unknown::sort(self.mem, v).is_some()
-                    || unknown::example(self.mem, v).is_some_and(is_plain))
+                && (unknown::sort(self.mem, v).is_some() || unknown::example(self.mem, v).is_some())
             {
                 return match self.interpreter.unary(self.mem, convert::Unary::Text, v) {
                     Ok(name) => self.give(cell, name, then),

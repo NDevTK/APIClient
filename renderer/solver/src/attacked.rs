@@ -227,12 +227,16 @@ fn full(record: &Record) -> Option<(String, Text)> {
         };
         // A record leaves out what only the solver put there.
         let held: Vec<u16> = held.units().collect();
-        let value = compose::literal(hole.kind, &hole.stands.text);
         let is_nothing = |of: Range<usize>| {
-            let is = |one: &str| held[of.clone()].iter().copied().eq(one.encode_utf16());
-            ["null", "\"\"", "1"].into_iter().any(is) && held[of.clone()] != value
+            [&b"null"[..], b"\"\""].iter().any(|no| {
+                held[of.clone()]
+                    .iter()
+                    .copied()
+                    .eq(no.iter().map(|unit| u16::from(*unit)))
+            })
         };
         if json::at(&held, path).is_none_or(is_nothing) {
+            let value = compose::literal(hole.kind, &hole.stands.text);
             values.entry(place.source).or_default().push((path, value));
         }
     }

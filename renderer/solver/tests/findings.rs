@@ -679,27 +679,6 @@ fn a_message_that_a_page_trusts_runs() {
             "if (e.origin.endsWith('a.test')) p.innerHTML = e.data",
             &[(r#""I""#, "https://attackera.test")],
         ),
-        // What a table of the page's own has under a member of the message, which names one of its keys and none that it has not.
-        (
-            "var of = { edit: d => p.innerHTML = d }; if (of[e.data.do]) of[e.data.do](e.data.with)",
-            &[(r#"{"do":"edit","with":"I"}"#, PLAIN)],
-        ),
-        (
-            "var of = { edit: d => p.innerHTML = d }; if (e.data.do in of) of[e.data.do](e.data.with)",
-            &[(r#"{"do":"edit","with":"I"}"#, PLAIN)],
-        ),
-        (
-            "var of = { edit: d => p.innerHTML = d }; if (of.hasOwnProperty(e.data.do)) of[e.data.do](e.data.with)",
-            &[(r#"{"do":"edit","with":"I"}"#, PLAIN)],
-        ),
-        (
-            "var of = { 7: p }, at = of[e.data.id]; if (at) at.innerHTML = e.data.with",
-            &[(r#"{"id":7,"with":"I"}"#, PLAIN)],
-        ),
-        (
-            "var of = [p, {}]; if (of[e.data.id]) of[e.data.id].innerHTML = e.data.with",
-            &[(r#"{"id":0,"with":"I"}"#, PLAIN)],
-        ),
         // Nobody but b.test posts as that.
         (
             "if (e.origin === 'https://b.test') p.innerHTML = e.data",
