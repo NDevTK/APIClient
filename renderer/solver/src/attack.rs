@@ -584,6 +584,7 @@ impl Explorer<'_> {
             let aim = Aim::attack(Attack { payload, ..attack });
             return self.seek(&of.way, &sought, Some(&Learned::Text(fact)), aim);
         }
+        // What the path was asked of these units goes, and nothing else: all other texts, the sender of a message and what the person does stay.
         let is_set = |of: &Source| of.class.is_attackers();
         let mut sources = fact.each_source().into_iter();
         let source = sources.find(|name| of.way.source(*name).is_some_and(is_set));

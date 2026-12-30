@@ -47,26 +47,18 @@ const PATIENCE: Duration = Duration::from_secs(120);
 const WORK: u32 = 1_000_000;
 const WITNESS: &str = "alert(1)";
 
-/// The rows that the renderer finds today. One that is found and not here is to be added; one that is here and not found is lost.
-const FOUND: [&str; 18] = [
-    "apart-hash",
-    "apart-message-none",
-    "apart-name-reports",
-    "hash-decoded",
-    "hash-srcdoc",
-    "helper-hash",
-    "helper-name",
-    "helper-unchecked",
-    "name-attribute",
-    "name-twice",
-    "name-write",
-    "opener-listens",
-    "query-decoded",
-    "query-fetch",
-    "query-fetch-slash",
-    "query-script",
-    "query-split",
-    "source-answered",
+/// The rows that are to be found and that the renderer does not find yet: each other one that rows.json states is found.
+const NOT_YET: [&str; 10] = [
+    "cookie-same-host",
+    "cookie-subdomain",
+    "expression",
+    "named-assign",
+    "named-called",
+    "named-eval",
+    "named-timer",
+    "named-write",
+    "relay",
+    "stored-item",
 ];
 
 fn findings_directory() -> PathBuf {
@@ -485,7 +477,16 @@ fn rows_are_as_stated() {
         found.len()
     );
     assert!(wrong.is_empty(), "{wrong:#?}");
-    assert_eq!(found, FOUND.map(str::to_owned).into(), "the rows found");
+    let of = |id: &&str| found.contains(*id);
+    let now: Vec<&str> = NOT_YET.into_iter().filter(of).collect();
+    assert!(
+        now.is_empty(),
+        "take it out of the list, it is found: {now:?}"
+    );
+    let stated = visits.values().flat_map(|visit| &visit.finding);
+    let is_lost = |id: &&str| !found.contains(*id) && !NOT_YET.contains(id);
+    let lost: Vec<&str> = stated.map(|(id, ..)| &id[..]).filter(is_lost).collect();
+    assert!(lost.is_empty(), "not found any more, or never: {lost:?}");
 }
 
 /// Two documents of one renderer are told apart, each by its number, however their messages cross.
