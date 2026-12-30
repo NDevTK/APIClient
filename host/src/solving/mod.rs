@@ -612,8 +612,9 @@ struct Visited {
     is_solved: bool,
     /// How much of messages its solver was told, by `Post::weight`.
     told: u64,
-    /// The origins of whose paths its solver was brought a message.
+    /// The origins of whose paths its solver was brought a message, and how many messages those were.
     heard_of: BTreeSet<Str<1024>>,
+    proposed: u32,
     /// How many cookies it set, by its visit's word, whose moment has come.
     written: u32,
     /// How many bytes the solver had as it ended for want of more.
@@ -1865,6 +1866,7 @@ impl Solving {
             is_solved: page.is_solved,
             told: 0,
             heard_of: BTreeSet::new(),
+            proposed: 0,
             written: 0,
             full: None,
             is_frozen: false,
@@ -3142,6 +3144,7 @@ impl Solving {
         if let Some(page) = self.pages.get_mut(&hears) {
             page.heard_of.extend(with.iter().cloned());
             page.heard_of.insert(of.origin.clone());
+            page.proposed += 1;
         }
         self.tells_solver(hears, |renderer, _| renderer.proposes(DOCUMENT, &of));
     }
@@ -4092,6 +4095,7 @@ impl Solving {
                     "[host] @SOLVERWORK {}",
                     json_object!("url": page.document.url(), "units": solver.done, "memory": solver.holds,
                         "at": solver.at, "heard": solver.heard[0], "woken": solver.heard[1],
+                        "proposed": page.proposed,
                         "state": format!("{:?}", solver.state), "waits_for": open.join(" "))
                 );
             }

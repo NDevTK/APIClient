@@ -202,7 +202,7 @@ fn an_unknown_text_stays_one() {
 #[test]
 fn a_page_goes_on_with_the_words_of_two() {
     let page = "const said = {};
-        b.onclick = () => { for (const of of frames) of.postMessage('go', '*'); };
+        b.onclick = () => { for (const of of [0, 1]) frames[of].postMessage('go', '*'); };
         for (const of of [0, 1]) addEventListener('message', e => { if (e.source === frames[of]) said[of] = e.data; });
         addEventListener('message', () => { if (said[0] && said[1]) fetch(`/both/${said[0]}/${said[1]}`); });";
     let frame = |word: &str| {
