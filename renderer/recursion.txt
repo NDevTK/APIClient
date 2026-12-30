@@ -2,6 +2,7 @@
 # --renderer). One a page can grow is no entry here: it keeps its position in a record and becomes a loop or a machine.
 renderer_heap::table::release: a table's levels, at most eleven (heap/src/table.rs)
 <renderer_heap::collect::Tracer>::own: a table's levels, at most eleven
+<renderer_heap::collect::Tracer>::changed: a table's levels, at most eleven
 <renderer_heap::collect::Sweep>::node: a table's levels, at most eleven
 renderer_heap::park::differ: a table's levels, at most eleven (heap/src/park.rs)
 <renderer_solver::table::Table<_>>::is_same::are::<_>: a table's levels, at most eleven, by three bits of a number each (solver/src/table.rs)
