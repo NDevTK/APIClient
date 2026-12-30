@@ -1893,11 +1893,12 @@ impl FrameOf {
     fn of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> FrameOf {
         let (store, element) = (interpreter.store, mem.get(r).element);
         let attribute = |name| {
+            let element = element.some()?;
             let v = script::attribute_of(interpreter, mem, element, name)?;
             Some(text::whole(store, mem, v).to_string())
         };
         let aim = Aim::of(store, mem, r);
-        let frame = frames::of_element(interpreter, mem, element);
+        let frame = frames::asking(interpreter, mem, r);
         FrameOf {
             window: frame.map_or(0, |frame| mem.get(frame).number),
             name: aim.window,
@@ -2054,6 +2055,7 @@ impl Sent {
                 Use::JsonModule => Destination::Json,
                 Use::TextModule => Destination::Text,
                 Use::Navigation | Use::Window => Destination::Document,
+                Use::Frame if of.element.is_none() => Destination::Document,
                 Use::Frame | Use::FrameLoads => Destination::Frame,
                 Use::Media if player::is_video(mem, of.element) => Destination::Video,
                 Use::Media => Destination::Audio,

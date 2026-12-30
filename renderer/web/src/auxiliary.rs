@@ -1,6 +1,13 @@
 //! HTML §7.3.2.2 "Auxiliary browsing contexts": the windows of other tabs that a document of this renderer opened, and what a script does with them
 //! and with the one that opened its own. Each is one of `others`, without a container, and begins with an `about:blank` that is here.
 //!
+//! Those of a path that nobody has before them are the page's own (`Thread::has_tabs`): the document that such a window goes to is asked for as that of a
+//! frame, and one of the page's origin stands in the same world.
+//!
+//! Residual. Not covered: a window without an opener, as `noopener` and most links with a target have it, and one whose document has another
+//! `Cross-Origin-Opener-Policy` than its opener's: the navigation is recorded, and nobody goes on there. The next diff builds: such a window, which no other finds.
+//! Absence shows as: a link that opens the next screen in a new tab, with nothing of what that asks for.
+//!
 //! Residual. Not covered: a sandbox that a window would have from its opener, so a document in one that lacks `allow-popups-to-escape-sandbox`
 //! opens none; and an activation by the person, which here is one of all tabs that this
 //! renderer has a document in. The next diff builds: the words of a sandbox at a tab. Absence shows as: a sandboxed advertisement whose link
@@ -178,9 +185,14 @@ pub fn closes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame
     tasks::queue(interpreter, mem, web(interpreter.store).is_closing, given);
 }
 
-/// The task behind that: "definitely close" is what who runs the page does.
+/// The task behind that: "definitely close" is what who runs the page does, or the page itself where the window is its own.
 pub fn is_closing(s: &mut Step<'_, '_>) -> Next {
-    let window = s.mem.get(frames::at(s.at(A))).number;
+    let frame = frames::at(s.at(A));
+    if thread(s.interpreter).has_tabs && !s.mem.get(frame).opener.is_none() {
+        others::is_left(s.interpreter, s.mem, frame);
+        return Next::Return(Value::UNDEFINED);
+    }
+    let window = s.mem.get(frame).number;
     visit::happened(s.interpreter, s.mem, || Happened::Closes(window));
     Next::Return(Value::UNDEFINED)
 }
