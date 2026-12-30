@@ -77,7 +77,7 @@ use crate::navigation_controller::{
 };
 use crate::opener_policy::{self, Stands};
 use crate::own_list::{self, ListPage, OwnList};
-use crate::own_page::{Own, OwnPage};
+use crate::own_page::{self, Own, OwnPage};
 use crate::own_text::{self, TextPage, Writer};
 use crate::page_dialog::{self, Asker, By, Locks, PageDialog, SignIn};
 use crate::page_leave::{self, Load, PageLeave, Whose, Why};
@@ -109,11 +109,13 @@ use crate::site_settings_page::{self, SiteSettings};
 use crate::site_store::{self, Answer, Asks, Kept, Lists, SiteStore};
 use crate::solver_switch::SolverSwitch;
 use crate::solving::{self, Framed, Hearer, Root, Solving, Taken, WindowId};
+use crate::status_bubble::Bubble;
 use crate::suggestions::{Does as OfBar, Known, Omnibox};
 use crate::tab_icon::{self, TabIcon};
 use crate::tab_strip_model::{Opened, TabId};
 use crate::text_edit::{self, Points, TextEdit};
 use crate::toolbar;
+use crate::tooltip;
 use crate::ui::{self, Link, Onto, PersonAct, Ui};
 use crate::visit::{self, Form, Missing, To, essence};
 use crate::web_storage::StorageAreas;
@@ -368,26 +370,26 @@ fn asks(row: &ApiRow) -> Vec<String> {
 
 /// What the page has under the pointer: where a link leads, and words for it, which are shown once the pointer rests there.
 struct Under {
-    link: String,
+    link: Bubble,
     title: String,
     due: Instant,
 }
 
-/// How long it rests: views::TooltipController's delay.
-const RESTS: Duration = Duration::from_millis(500);
-
 impl Under {
     fn nothing() -> Under {
         Under {
-            link: String::new(),
+            link: Bubble::default(),
             title: String::new(),
             due: Instant::now(),
         }
     }
 
-    /// When the words are to be shown that are not yet.
+    /// When something is to be shown or hidden that is not yet.
     fn due(&self) -> Option<Instant> {
-        (!self.title.is_empty() && self.due > Instant::now()).then_some(self.due)
+        let now = Instant::now();
+        let title = [self.due, self.due + tooltip::STAYS].into_iter();
+        let title = title.filter(|at| !self.title.is_empty() && *at > now);
+        title.chain(self.link.due()).min()
     }
 }
 
@@ -670,9 +672,9 @@ impl View {
         speakers: &[Speaker],
     ) {
         self.is_through(solving);
-        let areas = (self.areas[1], self.scale());
+        let stands = self.stands_in(1);
         let is_due = self.is_panel_due && self.is_panel_open && !self.is_held;
-        if is_due && self.panel_page.is_ready((pump, &mut *solving), areas) {
+        if is_due && self.panel_page.is_ready((pump, &mut *solving), stands) {
             let state = self.panel.state(store, zone, speakers);
             self.panel_page.show(solving, state);
             self.is_panel_due = false;
@@ -680,12 +682,11 @@ impl View {
         }
     }
 
-    fn is_under(&mut self, link: String, title: &str) {
-        self.under = Under {
-            link,
-            title: title.trim().to_owned(),
-            due: Instant::now() + RESTS,
-        };
+    fn is_under(&mut self, link: Option<Url>, title: &str) {
+        let now = Instant::now();
+        self.under.link.points(link, now);
+        self.under.title = title.trim().to_owned();
+        self.under.due = now + tooltip::COMES;
         self.changed = true;
     }
 
@@ -727,7 +728,6 @@ impl View {
         }
     }
 
-    /// How many pixels of the screen one of the window's own is wide.
     /// The window has the screen from now on, or no more, where that is another than before.
     fn has_screen(&mut self, becomes: full_screen::Becomes) {
         self.changed = true;
@@ -736,6 +736,16 @@ impl View {
         }
     }
 
+    /// How a page of the browser's own stands in this one of its areas.
+    fn stands_in(&self, area: usize) -> own_page::Stands {
+        own_page::Stands {
+            size: self.areas[area],
+            scale: self.scale(),
+            is_dark: self.display.is_some_and(|display| display.is_dark),
+        }
+    }
+
+    /// How many pixels of the screen one of the window's own is wide.
     fn scale(&self) -> f64 {
         self.display.map_or(1.0, |display| display.scale_factor)
     }
@@ -763,7 +773,10 @@ impl View {
                 width: display.monitor.width.round() as u32,
                 height: display.monitor.height.round() as u32,
             },
-            owner: Owner::NONE,
+            owner: Owner {
+                asks_dark: display.is_dark,
+                ..Owner::NONE
+            },
             is_hidden: false,
             is_popup: false,
             is_full: self.full.is_on(),
@@ -3933,7 +3946,7 @@ impl Session {
     fn is_under(&mut self, root: Root, link: &str, title: &str) {
         let seen = self.tab_of(root).filter(|tab| self.tabs.is_active(*tab));
         if let Some(view) = seen.and_then(|tab| self.view_mut(tab)) {
-            view.is_under(kept_as(link).unwrap_or_default(), title);
+            view.is_under(seen_as(link), title);
         }
     }
 
@@ -4144,7 +4157,7 @@ impl Session {
         match (own.did(did), of) {
             (None, _) => {}
             (Some(Own::Points(cursor)), _) => (view.link.point)(area, cursor),
-            (Some(Own::Says(title)), _) => view.is_under(String::new(), &title),
+            (Some(Own::Says(title)), _) => view.is_under(None, &title),
             (Some(Own::Asks(words)), OwnOf::Panel) => self.panel_asks(at, &words),
             (Some(Own::Asks(words)), OwnOf::List(of)) => self.list_asks(at, of, &words),
             (Some(Own::Asks(_)), OwnOf::Text(_)) => unreachable!("it was left above"),
@@ -5837,6 +5850,7 @@ impl Session {
                 // It keeps its size until it comes again.
                 false => was.clone().map(|was| Window {
                     is_hidden: true,
+                    owner: window.as_ref().map_or(was.owner, |now| now.owner),
                     ..was
                 }),
             };
@@ -7070,9 +7084,9 @@ impl Session {
                         Some(site_settings_page::body(settings, turned))
                     }
                 };
-                let size = (view.areas[0], view.scale());
+                let stands = view.stands_in(0);
                 let page = &mut view.lists[list as usize];
-                page.show((&self.pump, &mut self.solving), size, new);
+                page.show((&self.pump, &mut self.solving), stands, new);
                 Page::Runs
             }
             (page, _) => page.clone(),
@@ -7082,10 +7096,12 @@ impl Session {
                 own.leaves(&mut self.solving);
             }
         }
+        let now = Instant::now();
+        let link = view.under.link.passes(now).cloned();
         view.tells_at = view.under.due();
-        let link = Some(view.under.link.clone()).filter(|link| !link.is_empty());
         let tip = Some(view.under.title.clone());
-        let tip = tip.filter(|tip| !tip.is_empty() && view.tells_at.is_none());
+        let is_due = (view.under.due..view.under.due + tooltip::STAYS).contains(&now);
+        let tip = tip.filter(|tip| !tip.is_empty() && is_due);
         let own = view.lists.iter().find_map(ListPage::page);
         let own = own.map(|page| (page, solving::DOCUMENT));
         let front = of.solved.or(own);

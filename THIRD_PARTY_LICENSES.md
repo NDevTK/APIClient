@@ -15,6 +15,7 @@ behaves as Chrome 159.0.8154.112 does. The test data those projects publish is c
 | Chromium | 159.0.8154.112 | `renderer/paint/src/filter_element.rs`, after `third_party/blink/renderer/core/svg/graphics/filters/svg_filter_builder.cc`, `third_party/blink/renderer/core/paint/filter_effect_builder.cc` and `third_party/blink/renderer/platform/graphics/filters`; `renderer/css/src/easing.rs`'s Bézier curve beyond its ends, after `ui/gfx/geometry/cubic_bezier.cc`; `renderer/canvas/src/{path,draw}.rs` and `renderer/web/src/canvas`'s calls of a context as Skia gets them, after `third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc` and `third_party/blink/renderer/platform/graphics/path.cc`; from `third_party/blink/renderer/core`: `renderer/css/src/counter_style.rs`'s systems with an algorithm of their own and `counters.css`, from `css/counter_style.cc` and `css/predefined_counter_styles.css`, `renderer/layout/src/{counters,lists}.rs`'s scopes, numbers and places of markers, from `layout/list/{list_marker,list_item_ordinal,unpositioned_list_marker}.cc` and `css/counters_attachment_context.cc`, and `renderer/paint/src/marks.rs`, from `paint/text_fragment_painter.cc`; `renderer/layout/src/tree.rs`'s place of an image that is missing, from `html/html_image_fallback_helper.cc` there, and `renderer/paint/src/broken_image.rgba`, which is `third_party/blink/public/default_100_percent/blink/broken_image.png` | BSD-3-Clause |
 | Chromium | 159.0.8154.112 | `host/images/src/color.rs`'s choice of a colour space, from `skia/ext/color_profile.cc`; `host/images/src/{jpeg,exif}.rs`'s order of a decode and density-corrected size, from `third_party/blink/renderer/platform/image-decoders/{image_decoder,jpeg/jpeg_image_decoder}.cc`; `host/window/src/x11_key_code.rs`, from `ui/events/keycodes/keyboard_code_conversion_x.cc`; `host/window/src/windows_keys.rs`, from `ui/events/keycodes/platform_key_map_win.cc`, `ui/events/keycodes/dom/dom_code_data.inc`, `ui/events/win/events_win_utils.cc` and `ui/events/blink/web_input_event_builders_win.cc`; `host/src/signs.rs`, from `components/vector_icons/{globe_old,add_old}.icon` and `chrome/app/vector_icons/close_tab_chrome_refresh_old.icon`, and `host/src/toolbar.rs`'s shape of a tab, from `chrome/browser/ui/tabs/tab_style.cc` and `chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.cc`; `host/window/src/x11_frame.rs`'s choice of who draws a frame, from `ui/base/x/x11_util.cc` and `ui/ozone/platform/x11/x11_window.cc`; `host/src/process_singleton.rs`, after `chrome/browser/{process_singleton.h,process_singleton_posix.cc}`; `engine/lexbor`'s scroll bar pseudo-classes, from `third_party/blink/renderer/core/css/selector_checker.cc`; `renderer/paint/src`, from `third_party/blink/renderer/core/paint`: `outline.rs`, from `outline_painter.cc` and `third_party/blink/renderer/platform/graphics/platform_focus_ring.cc`, with `renderer/layout/src/outline.rs`, from `../layout/{physical_box_fragment,layout_box_model_object}.cc`, `paint.rs`'s fieldset, from `{fieldset_painter,fieldset_paint_info}.cc`, with `renderer/layout/src/fieldset.rs`, from `../layout/forms/{fieldset_layout_algorithm,layout_fieldset}.cc`, `border.rs`, from `box_border_painter.cc`, `third_party/blink/renderer/platform/graphics/graphics_context.cc`, `box_decoration_data.cc`, `../style/border_edge.cc` and the shades of `third_party/blink/renderer/platform/graphics/color.cc`, `line.rs`, from `box_border_painter.cc` and `styled_stroke_data.cc` in that `graphics`, `corners.rs`, from `contoured_border_geometry.cc`, `gradient.rs`'s stops, from `../css/css_gradient_value.cc`, `control.rs`, from `theme_painter_default.cc` and `ui/native_theme/native_theme_base.cc`, `decoration.rs`, from `{text_decoration_info,text_decoration_offset,decoration_line_painter,text_painter}.cc`, `paint.rs`'s group of a mask, from `css_mask_painter.cc` and `paint_property_tree_builder.cc`, and its folding of an opacity, from `cc/paint/paint_op_buffer_iterator.cc`; `host/fonts/src/matching.rs`, from `ui/gfx/font_fallback_linux.cc` and `components/services/font/fontconfig_matching.cc`; `renderer/xml/src/{lib,tree}.rs`'s making of the tree and its page of faults, from `third_party/blink/renderer/core/xml/parser/{xml_document_parser_rs,xml_errors}.cc` | BSD-3-Clause |
 | Chromium | 159.0.8154.112 | from `third_party/blink/renderer/core/html/forms`: `renderer/web/src/picker.rs`, from `internal_popup_menu.cc` and `resources/{list_picker,picker_common}.{js,css}`, `picker/dates.{rs,css}` there, from `resources/{calendar_picker,month_picker,time_picker,datetimelocal_picker}.{js,css}`, `picker/choices.{rs,css}` there, from `resources/suggestion_picker.{js,css}`, `picker/slides.rs` there, from `resources/calendar_picker.js`, `picker/colours.{rs,css}` there, from `resources/{color_picker,color_picker_common,color_suggestion_picker}.{js,css}` and `color_input_type.cc`, and `temporal.rs` there, from `{multiple_fields_temporal_input_type_view,date_time_edit_element,date_time_field_elements}.cc` and `resources/input_multiple_fields.css` | BSD-3-Clause |
+| Chromium | 159.0.8154.112 | `host/src/elide_url.rs`, from `components/url_formatter/elide_url.cc` and `base/strings/escape.cc`, with cases of `elide_url_unittest.cc` there; `host/src/status_bubble.rs`, from `chrome/browser/ui/views/status_bubble_views.cc`; `host/src/tooltip.rs`, from `ui/views/corewm/{tooltip_aura,tooltip_view_aura,tooltip_controller}.cc` | BSD-3-Clause |
 | Chromium | 159.0.8154.112 | `host/zone/src/orb.rs`, from `services/network/public/cpp/orb/{orb_impl,orb_mimetypes,orb_sniffers}.cc` and `net/base/mime_sniffer.cc`, and its cases, from `orb_impl_unittest.cc` there | BSD-3-Clause |
 | Chromium | 159.0.8154.112 | `host/zone/src/strict_transport.rs`, from `net/http/{transport_security_state,http_security_headers}.cc`, with cases of `http_security_headers_unittest.cc` there, and `host/zone/src/strict_transport/hosts.txt`, which are the hosts of `net/http/transport_security_state_static.json` | BSD-3-Clause |
 | Chromium | 159.0.8154.112 | `renderer/web/src/smil`, from `third_party/blink/renderer/core/svg/animation/{smil_time,smil_time_container,svg_smil_element,smil_animation_sandwich}.cc` and `third_party/blink/renderer/core/svg/svg_{animation,animate,animate_motion,animate_transform}_element.cc` | BSD-3-Clause |
@@ -58,6 +59,10 @@ behaves as Chrome 159.0.8154.112 does. The test data those projects publish is c
 | JAAD (as DV8FromTheWorld/JAADec carries it) | master, fetched 2026-12-30 | the digits of the window and of the noise in `sound/src/aac/sbr/tables.rs`, and the codes of the phases in `sound/src/aac/ps/tables.rs`: the numbers of ISO/IEC 14496-3, the first two compared with those that PacketVideo's decoder rounds; no code | public domain, by its own words |
 | minimp3 (lieff) | master, fetched 2026-12-30 | `sound/src/mp3`, written after it, and the numbers of its tables | CC0-1.0 |
 | PulseAudio | master, fetched 2026-12-30 | `host/loudspeaker/src/pulse.rs`, written from what `src/pulsecore/{native-common.h,protocol-native.c,tagstruct.c}` and `src/pulse/stream.c` say of its protocol: the numbers of the commands and the order of their values; no code | LGPL-2.1-or-later |
+| The reference code of IETF RFC 6716, Definition of the Opus Audio Codec | RFC 6716, September 2012 | `sound/src/opus`, written from the RFC, whose decoder is that code, with RFC 8251's changes: the arithmetic of `silk` and `celt`, and the numbers of their `tables.rs` | BSD-3-Clause |
+| Vorbis I specification (Xiph.Org Foundation) | 4 July 2020 | `sound/src/vorbis`, written from it, with the numbers of its floor1_inverse_dB_table | Xiph.Org's terms, below |
+| libvpx | v1.15.0 | `video/src/vp9/tables.rs`: the numbers of the VP9 Bitstream & Decoding Process Specification (Google), version 0.7, from which `video/src/vp9` is written, as `vp9/common/vp9_{entropy,entropymode,entropymv,filter,mvref_common,quant_common,scan}` and `vp9/decoder/vp9_dsubexp.c` have them; no code | BSD-3-Clause, with its patent grant |
+| Chromium | 159.0.8154.112 | `media/src/matroska/stream.rs` and the durations of WebM in `renderer/web/src/media_source/buffer.rs`, from `media/formats/webm/{webm_stream_parser,webm_cluster_parser,webm_tracks_parser}.cc` | BSD-3-Clause |
 | libyuv | 1e2e3a35993609da1d89ac170b907719d555f4b3, at Chromium 159.0.8154.112 | `host/images/src/avif/rgb.rs`'s constants and arithmetic of whole numbers, from `source/{row_common,scale_common}.cc` | BSD-3-Clause |
 | libavif | as CrabbyAvif c6cd4481e0da25645fdaa5cfa8c76ebfbd7c3b66 at Chromium 159.0.8154.112 follows it | `host/images/src/avif/rgb.rs`'s arithmetic of floats and its choice between the two, after `src/{reformat,reformat_libyuv}.c` | BSD-2-Clause |
 | image (image-rs) | 0.25.10, as Chromium 159.0.8154.112 carries it | `host/images/src/bmp.rs` and `bmp/field.rs`, whose reading of headers, masks, runs and damaged files follows `src/codecs/bmp/decoder.rs` | MIT OR Apache-2.0; used under MIT |
@@ -1622,6 +1627,120 @@ LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
 ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### IETF RFC 6716
+
+```text
+Copyright 1994-2011 IETF Trust, Xiph.Org, Skype Limited, Octasic,
+                    Jean-Marc Valin, Timothy B. Terriberry,
+                    CSIRO, Gregory Maxwell, Mark Borgerding,
+                    Erik de Castro Lopo. All rights reserved.
+
+This file is extracted from RFC6716. Please see that RFC for additional
+information.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+- Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+
+- Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in the
+documentation and/or other materials provided with the distribution.
+
+- Neither the name of Internet Society, IETF or IETF Trust, nor the
+names of specific contributors, may be used to endorse or promote
+products derived from this software without specific prior written
+permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER
+OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### Vorbis I specification
+
+```text
+Ogg Vorbis is the first Ogg audio CODEC. Anyone may freely use and distribute the Ogg and
+Vorbis specification, whether in a private, public or corporate capacity. However, the Xiph.Org
+Foundation and the Ogg project (xiph.org) reserve the right to set the Ogg Vorbis specification
+and certify specification compliance.
+
+Ogg, Vorbis, Xiph.Org Foundation and their logos are trademarks (tm) of the Xiph.Org
+Foundation. These pages are copyright (C) 1994-2015 Xiph.Org Foundation. All rights
+reserved.
+```
+
+### libvpx
+
+```text
+Copyright (c) 2010, The WebM Project authors. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+
+  * Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in
+    the documentation and/or other materials provided with the
+    distribution.
+
+  * Neither the name of Google, nor the WebM Project, nor the names
+    of its contributors may be used to endorse or promote products
+    derived from this software without specific prior written
+    permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+```text
+Additional IP Rights Grant (Patents)
+------------------------------------
+
+"These implementations" means the copyrightable works that implement the WebM
+codecs distributed by Google as part of the WebM Project.
+
+Google hereby grants to you a perpetual, worldwide, non-exclusive, no-charge,
+royalty-free, irrevocable (except as stated in this section) patent license to
+make, have made, use, offer to sell, sell, import, transfer, and otherwise
+run, modify and propagate the contents of these implementations of WebM, where
+such license applies only to those patent claims, both currently owned by
+Google and acquired in the future, licensable by Google that are necessarily
+infringed by these implementations of WebM. This grant does not include claims
+that would be infringed only as a consequence of further modification of these
+implementations. If you or your agent or exclusive licensee institute or order
+or agree to the institution of patent litigation or any other patent
+enforcement activity against any entity (including a cross-claim or
+counterclaim in a lawsuit) alleging that any of these implementations of WebM
+or any code incorporated within any of these implementations of WebM
+constitute direct or contributory patent infringement, or inducement of
+patent infringement, then any patent rights granted to you under this License
+for these implementations of WebM shall terminate as of the date such
+litigation is filed.
 ```
 
 ### libyuv

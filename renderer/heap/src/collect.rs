@@ -11,7 +11,7 @@ use crate::block;
 use crate::mem::{Mem, PLACES, RUN_PLAIN, RUN_VALUES, run_blocks};
 use crate::record::{Head, Kind, Record, Ref, words_as};
 use crate::stack::Stack;
-use crate::table::{BITS, ENTRIES, Entry, Table, below, entry, set_entry};
+use crate::table::{BITS, ENTRIES, Entry, Near, Table, below, entry, set_entry};
 use crate::value::Value;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -374,19 +374,32 @@ impl Sweep<'_> {
     }
 }
 
-/// Shows every record of the type `T` that the world can reach, in the order in which they were made. `roots` are the places of the records
-/// the host holds. How many records of any type it reached.
+/// The records that a world can reach, found once for all who go through them: it stands as long as nobody writes the world.
+pub struct Reached {
+    marks: Marks,
+    /// None before this place is one of them.
+    from: u64,
+}
+
+impl Reached {
+    /// Whether no record is left out for its age.
+    #[must_use]
+    pub fn is_whole(&self) -> bool {
+        self.from == 0
+    }
+}
+
+/// Finds every record that the world can reach. `roots` are the places of the records the host holds.
 ///
 /// `from`: only those made from this place on, as far as the stack, the roots, one another or a block that is another than in `before` names them,
 /// or without that one that no other world shares.
-pub(crate) fn each<T: Record + ?Sized>(
+pub(crate) fn reached(
     mem: &Mem,
     stack: &Stack,
     roots: &[u64],
     from: u64,
     before: Option<&Table>,
-    show: &mut dyn FnMut(Ref<T>, &T),
-) -> usize {
+) -> Reached {
     let arena = &mem.heap.arena;
     let mut tracer = Tracer {
         arena,
@@ -424,27 +437,37 @@ pub(crate) fn each<T: Record + ?Sized>(
     }
     tracer.finish();
     let marks = tracer.marks;
-    let mut count = 0;
+    Reached { marks, from }
+}
+
+/// Shows those of the type `T`, in the order in which they were made. How many of any type there are.
+pub(crate) fn each<T: Record + ?Sized>(
+    mem: &Mem,
+    reached: &Reached,
+    show: &mut dyn FnMut(Ref<T>, &T),
+) -> usize {
+    let (arena, marks) = (&mem.heap.arena, &reached.marks);
+    let (mut count, mut near) = (0, Near::default());
     for block in marks.blocks() {
         let live = marks.of(block);
+        if live == 0 {
+            continue;
+        }
         count += live.count_ones() as usize;
-        let unit = mem.table.find(arena, block);
-        if live == 0 || arena.state(unit) & CONTENT != RECORDS {
+        let unit = mem.table.find_near(arena, block, &mut near);
+        if arena.state(unit) & CONTENT != RECORDS {
             continue;
         }
-        let whole = block::copy(arena, unit);
-        let heads = block::heads(&whole);
-        let found = heads.filter(|(at, kind, _)| *kind == T::KIND && live >> at & 1 != 0);
-        let found: Vec<_> = found.collect();
-        if found.is_empty() {
-            continue;
-        }
-        let words = whole.map(AtomicU64::new);
-        for (at, _, places) in found {
-            show(
-                Ref::at(block * PLACES + at as u64),
-                words_as(&words[at..at + places]),
-            );
+        let words = arena.words(unit);
+        let mut left = live;
+        while left != 0 {
+            let at = left.trailing_zeros() as usize;
+            left &= left - 1;
+            let head = Head::of(words[at].load(Relaxed));
+            if head.kind == T::KIND {
+                let of = words_as(&words[at..at + head.places as usize]);
+                show(Ref::at(block * PLACES + at as u64), of);
+            }
         }
     }
     count

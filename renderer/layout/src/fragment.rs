@@ -90,6 +90,8 @@ pub struct Fragment {
     /// The width of the scroll bar at its right, or at its left where its text goes from the right, and the height of that at its lower edge.
     pub bars: Point,
     pub is_bar_left: bool,
+    /// The first of them is only the room for one: `Bars::is_stable`.
+    pub is_gutter: bool,
     /// How far what is in it goes.
     pub reach: Extent,
     /// How far it goes with all that for the boxes around it, where it has a transform.
@@ -162,6 +164,7 @@ impl Fragment {
             parts: Parts::Blocks(kids),
             bars: zero,
             is_bar_left: false,
+            is_gutter: false,
             reach: Extent::default(),
             moved: None,
             inside: None,
@@ -186,6 +189,14 @@ impl Fragment {
             cut: None,
             broke: Broke::default(),
             clamp: None,
+        }
+    }
+
+    /// Its bars without the room for one that is not there.
+    pub fn shown_bars(&self) -> Point {
+        match self.is_gutter {
+            true => [LayoutUnit::ZERO, self.bars[1]],
+            false => self.bars,
         }
     }
 

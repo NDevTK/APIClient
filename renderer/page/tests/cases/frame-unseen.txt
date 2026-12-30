@@ -1,0 +1,14 @@
+# Google Chrome for Testing 159.0.8154.112
+there 300 150 284 284 1 rgb(255, 0, 0) 284px 10px true DIV 300 150 true
+none 300 150 0 0 0 rgb(255, 0, 0) auto 10px true undefined 300 150 false
+changed meanwhile 300 150 0 0 0 rgb(255, 0, 0) 50px 10px true undefined 300 150 false
+again 300 150 50 50 1 rgb(255, 0, 0) 50px 10px true DIV 300 150 true
+zero 0 150 50 50 1 rgb(255, 0, 0) 50px 10px false undefined 0 135 true
+never 0 0 0 0 0 rgb(255, 0, 0) auto 10px false undefined 0 0 false
+at last 300 150 284 284 1 rgb(255, 0, 0) 284px 10px true DIV 300 150 true
+no more 300 150 0 0 0 rgb(255, 0, 0) auto 10px true undefined 300 150 false
+within 300 150 284 284 1 rgb(0, 0, 0) 284px 20px true DIV 300 150 true
+within none 300 150 0 0 0 rgb(0, 0, 0) auto 20px true undefined 300 150 false
+within again 300 150 284 284 1 rgb(0, 0, 0) 284px 20px true DIV 300 150 true
+within its own none 300 150 0 0 0 rgb(0, 0, 0) auto 20px true undefined 300 150 false
+in a body without a box 300 150 0 0 0 rgb(0, 0, 0) auto 20px true undefined 300 150 false

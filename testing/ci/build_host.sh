@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # A runner's build of what its package holds: the release host, its network process and its renderer process. Each is checked as
 # belonging to this revision, the host's engine role is started under this OS's sandbox, and all three are copied to the directory
-# $2; the result file is $1 (testing/ci/report.sh).
+# $2; the result file is $1 (testing/ci/report.sh). $3 is the compiler's profile (testing/ci/profile.mjs): without one the programs are built as
+# well, and a tenth slower, which the result says.
 set -u
-out="$1" dest="$2"
+out="$1" dest="$2" profile="${3:-}"
 cd "$(dirname "$0")/../.." || exit 2
 . testing/ci/report.sh
 report_open "$out" "$(uname -s) host build"
@@ -19,7 +20,21 @@ step "toolchain" rustc -vV
 if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = "1" ]; then
   step "apparmor profile" sudo bash host/sandbox/apparmor/install.sh "$(cd "$dest" && pwd)/*"
 fi
-step "build" cargo build --locked --release -p apiclient-host -p apiclient-net-process -p apiclient-renderer-process
+programs=(cargo build --locked --release -p apiclient-host -p apiclient-net-process -p apiclient-renderer-process)
+# Whether the programs were built by the profile. One that the compiler refuses, or that it ends by, is as none.
+by_the_profile() {
+  [ -f "$profile" ] || { echo "none was made in this run"; return 1; }
+  [ -z "$exe" ] || profile="$(cygpath -w "$profile")"
+  rustc -O testing/ci/same_names.rs -o "$RUNNER_TEMP/same_names$exe" \
+    && RUSTC_WRAPPER="$RUNNER_TEMP/same_names$exe" RUSTFLAGS="-Cprofile-use=$profile" "${programs[@]}"
+}
+said="$(mktemp)"
+if by_the_profile > "$said" 2>&1; then
+  echo "Built by the profile of this run." >> "$out"
+else
+  { echo "Built without a profile:"; tail -n 20 "$said"; } >> "$out"
+  step "build" "${programs[@]}"
+fi
 # The shipped binaries' graph enables no probe control (host/sandbox/Cargo.toml's `probe` feature).
 step "no probe feature" bash -c 't="$(cargo tree --locked -e features -p apiclient-host \
   -p apiclient-net-process -p apiclient-renderer-process \

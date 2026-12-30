@@ -212,7 +212,7 @@ async function load(name, [zoom, scale] = [1, 1]) {
         response.writeHead(206, { "accept-ranges": "bytes", "content-range": `bytes ${range[1]}-${bytes.length - 1}/${bytes.length}` });
         return response.end(bytes.subarray(Number(range[1])));
       }
-      if (/\.(png|mp4)$/.test(file)) return response.end(readFileSync(file));
+      if (/\.(png|mp4|webm)$/.test(file)) return response.end(readFileSync(file));
       for (const [, name, value] of readFileSync(file, "utf8").matchAll(/^(?:<!--|\/\/) header ([\w-]+): (.*?)(?: -->)?$/gm)) response.appendHeader(name, value);
       response.end(readFileSync(file, "utf8").replace("/*print*/", () => `{${print}}`));
     }, Number(search.slice(1)));

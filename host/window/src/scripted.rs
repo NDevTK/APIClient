@@ -1,5 +1,5 @@
 //! Windows with no screen, for a test: `run` at the `Shell` boundary by what a person does, by a script that only who starts the process names. A line is an act:
-//!   window <number> | resize <width> <height>   what follows is for the one opened as that, from 1, once it is there | its inner area, in pixels
+//!   window <number> | resize <width> <height> | dark | light   what follows is for the one opened as that, from 1 | its inner area | the system is so
 //!   fills <width> <height> <ms> | wait <ms>   one that gets the whole screen is so large, and takes so long to and from that | nothing
 //!   move <x> <y> | carries [<form> <data>]... | fall   the pointer, in window pixels, be it outside with a button held | has these from outside, or none | lets go
 //!   outside [nothing | copy | link | move]   what the page has dragged is over another program that would do this, or over none any more
@@ -41,6 +41,7 @@ enum Act {
     Copied(String),
     Says(String),
     Permits([String; 3]),
+    Dark(bool),
     Close,
 }
 
@@ -121,6 +122,7 @@ fn parse(script: &str) -> Result<Vec<Act>, String> {
                 y: d(2)?.into(),
                 modifiers: Modifiers::default(),
             })),
+            ("dark" | "light", 1) => acts.push(Act::Dark(f[0] == "dark")),
             ("drawn", 1) => acts.push(Act::Drawn),
             ("press", 1 | 2) => acts.push(button(true)?),
             ("leave", 1) => acts.push(Act::Input(Input::Left)),
@@ -270,6 +272,7 @@ struct Open<S> {
     /// Its place on the screen, and its size, all of which is its inside.
     bounds: Rect,
     frame: Frame,
+    is_dark: bool,
     pixels: Pixels,
     look: Look,
     /// When the script began to look there, and how long it took from then to the first change.
@@ -337,6 +340,7 @@ impl<S: Shell> Open<S> {
             scale_factor: 1.0,
             depth: 24,
             frame: self.frame,
+            is_dark: self.is_dark,
         }
     }
 
@@ -390,6 +394,7 @@ struct Screen<S> {
     last: Number,
     /// The modifier keys that are down.
     down: Modifiers,
+    is_dark: bool,
 }
 
 impl<S: Shell> Screen<S> {
@@ -415,6 +420,7 @@ impl<S: Shell> Screen<S> {
                     number,
                     bounds,
                     frame: Frame::default(),
+                    is_dark: self.is_dark,
                     pixels: Pixels::default(),
                     look: Look::default(),
                     looks: Instant::now(),
@@ -435,6 +441,8 @@ impl<S: Shell> Screen<S> {
             Wake::Tells(number, told) => (number, told),
             #[cfg(not(target_os = "macos"))]
             Wake::Over(_) => unreachable!("no session has these windows"),
+            #[cfg(target_os = "linux")]
+            Wake::Turned => unreachable!("its system is dark by the script"),
         };
         let Some(open) = self.windows.get_mut(&number) else {
             return false;
@@ -505,6 +513,16 @@ impl<S: Shell> Screen<S> {
             }
             return;
         }
+        if let Act::Dark(is_dark) = act {
+            self.is_dark = is_dark;
+            let screen = self.size;
+            for open in self.windows.values_mut() {
+                open.is_dark = is_dark;
+                open.shell.resized(open.display(screen));
+                open.paints();
+            }
+            return;
+        }
         let act = match act {
             Act::Input(input) => Act::Input(modified(input, &mut self.down)),
             act => act,
@@ -514,6 +532,7 @@ impl<S: Shell> Screen<S> {
         };
         let repaint = match act {
             Act::Window(_)
+            | Act::Dark(_)
             | Act::Wait(_)
             | Act::Fills(_)
             | Act::Clipboard
@@ -655,6 +674,7 @@ pub fn run_scripted<S: Shell + Send + 'static>(
         filled: Filled::default(),
         last: Number(0),
         down: Modifiers::default(),
+        is_dark: false,
     };
     let mut acts = VecDeque::new();
     let mut until: Option<Instant> = None;

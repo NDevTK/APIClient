@@ -2,8 +2,8 @@
 //! else, since the host reads no font of the machine (docs/spec/host.md). The window lays the picture of it into what it draws itself.
 //!
 //! That picture is multiplied onto what the zone drew, within the place that the text has: whoever has the renderer can darken that place and
-//! cover nothing, and a sign with colours keeps them, as in Chrome's titles. So each surface with such a text on it has to be light. A window
-//! with a dark look needs the picture as the coverage of the zone's own ink instead.
+//! cover nothing, and a sign with colours keeps them, as in Chrome's titles. In a dark window it is a picture on black that is screened, by which that
+//! place can be made lighter alone. So each surface with such a text on it has to be light in a light window and dark in a dark one.
 //!
 //! What pages wrote and what the person writes are in two processes: nothing of a page is at the picture of what they write. Each is there as
 //! long as it has a text, or a line that the person writes in is open. Where the letters stand is the renderer's word, which `Line::of` checks,
@@ -18,9 +18,10 @@ use raster::path::Rect;
 use unicode::bidi::strong;
 
 use crate::edit_line::{Field, Shape, Side};
-use crate::lettering::{Sheet, Type, draws};
-use crate::own_page::{OwnPage, Plain, Written};
+use crate::lettering::{Color, Sheet, Type, draws};
+use crate::own_page::{OwnPage, Plain, Stands, Written};
 use crate::page_view::{PageView, Picture, Place, Sees};
+use crate::screen::INK;
 use crate::solving::{PageId, Solving};
 use crate::text_edit::TextEdit;
 
@@ -57,7 +58,9 @@ pub struct Text {
     pub size: f32,
     pub high: u32,
     pub room: u32,
-    pub ink: u32,
+    pub ink: Color,
+    /// It is on what is dark, and drawn on black.
+    pub is_dark: bool,
     pub fits: Fits,
     /// It goes from the left whatever its letters are: UAX #9 HL1, as Chrome has its omnibox.
     pub is_address: bool,
@@ -84,13 +87,18 @@ pub struct Line {
 
 impl Text {
     /// One line that is cut where its room ends, of which no more is asked for than may be seen.
-    fn cut(own: Type, [high, room]: [f32; 2], (text, ink): (&str, u32)) -> Text {
+    fn cut(
+        (own, is_dark): (Type, bool),
+        [high, room]: [f32; 2],
+        (text, ink): (&str, Color),
+    ) -> Text {
         Text {
             text: text.chars().take(LETTERS).collect(),
             size: own.size,
             high: high.round() as u32,
             room: room as u32,
             ink,
+            is_dark,
             fits: Fits::Cut,
             is_address: false,
         }
@@ -123,13 +131,13 @@ impl Text {
             Fits::Lines(most) => ("div", "lines", most),
             Fits::Written => ("pre", "written", 1),
         };
-        let Text {
-            size, high, ink, ..
-        } = self;
+        let Text { size, high, .. } = self;
+        let ink = self.ink.seen(self.is_dark);
+        let ground = if self.is_dark { "#000" } else { "#fff" };
         let (wide, direction) = (self.wide(), if self.is_rtl() { "rtl" } else { "ltr" });
         format!(
             "<{element} id={number} class={class} dir={direction} style='font-size:{size}px;line-height:{high}px;max-width:{wide}px;\
-             max-height:{}px;-webkit-line-clamp:{most};color:#{ink:06x}'>{}</{element}>",
+             max-height:{}px;-webkit-line-clamp:{most};color:#{ink:06x};background:{ground}'>{}</{element}>",
             self.tall(),
             Plain(&self.text)
         )
@@ -152,7 +160,8 @@ impl Line {
             side(of.at.left, of.at.right, text.wide()),
             side(of.at.top, of.at.bottom, text.tall()),
         ];
-        let mut pixels = vec![0x00FF_FFFF; size[0] as usize * size[1] as usize];
+        let ground = if text.is_dark { 0 } else { 0x00FF_FFFF };
+        let mut pixels = vec![ground; size[0] as usize * size[1] as usize];
         if !pixels.is_empty() {
             let mut view = PageView::default();
             view.show(Some(picture.clone()));
@@ -216,6 +225,8 @@ pub struct OwnTexts {
     wrote: String,
     /// The person writes in another window, and no line of this one shows a caret, what is selected or a ring.
     pub is_behind: bool,
+    /// What the window is drawn on is dark.
+    pub is_dark: bool,
 }
 
 #[derive(Default)]
@@ -337,12 +348,15 @@ impl OwnTexts {
         (sheet, own): (&mut Sheet, Type),
         whose: Writer,
         within: Rect,
-        (text, ink): (&str, u32),
+        (text, ink): (&str, Color),
     ) -> f32 {
         let room = (within.right - within.left).max(0.0);
         if !draws(text) && room >= 1.0 {
             let high = within.bottom - within.top;
-            let found = self.find(whose, Text::cut(own, [high, room], (text, ink)));
+            let found = self.find(
+                whose,
+                Text::cut((own, self.is_dark), [high, room], (text, ink)),
+            );
             match found {
                 Found::There(line) => {
                     line.draw(sheet, [within.left, within.top]);
@@ -363,12 +377,15 @@ impl OwnTexts {
         own: Type,
         whose: Writer,
         [high, room]: [f32; 2],
-        (text, ink): (&str, u32),
+        (text, ink): (&str, Color),
     ) -> Option<f32> {
         if draws(text) {
             return Some(own.width(text).min(room));
         }
-        match self.find(whose, Text::cut(own, [high, room], (text, ink))) {
+        match self.find(
+            whose,
+            Text::cut((own, self.is_dark), [high, room], (text, ink)),
+        ) {
             Found::There(line) => Some(line.size[0] as f32),
             Found::Comes => None,
             Found::Never => Some(own.width(text).min(room)),
@@ -380,7 +397,7 @@ impl OwnTexts {
         &mut self,
         own: Type,
         whose: Writer,
-        (text, ink): (&str, u32),
+        (text, ink): (&str, Color),
         [high, room]: [f32; 2],
         most: usize,
     ) -> Found {
@@ -393,6 +410,7 @@ impl OwnTexts {
                 high: high.round() as u32,
                 room: room.max(1.0) as u32,
                 ink,
+                is_dark: self.is_dark,
                 fits: Fits::Lines(most),
                 is_address: false,
             },
@@ -414,7 +432,8 @@ impl OwnTexts {
             size: 14.0,
             high: 30,
             room: 200,
-            ink: 0,
+            ink: INK,
+            is_dark: self.is_dark,
             fits: Fits::Cut,
             is_address: false,
         };
@@ -524,12 +543,13 @@ impl TextPage {
             }
             return;
         }
-        if self.is_late
-            && self
-                .own
-                .stands((pump, solving), (size_of(&self.texts), 1.0))
-            && self.own.is_ready(solving)
-        {
+        let stands = Stands {
+            size: size_of(&self.texts),
+            scale: 1.0,
+            // Each of the texts says what it is on.
+            is_dark: false,
+        };
+        if self.is_late && self.own.stands((pump, solving), stands) && self.own.is_ready(solving) {
             let all = self.texts.iter().map(|(number, of)| of.markup(*number));
             self.own.fill(solving, vec![("", all.collect())], "");
             self.is_late = false;
@@ -551,7 +571,8 @@ mod tests {
             size: 14.0,
             high: 30,
             room: 200,
-            ink: 0x20_2124,
+            ink: INK,
+            is_dark: false,
             fits,
             is_address: false,
         }
@@ -563,8 +584,13 @@ mod tests {
         assert_eq!(
             cut,
             "<div id=7 class=cut dir=rtl style='font-size:14px;line-height:30px;max-width:200px;max-height:30px;-webkit-line-clamp:1;\
-             color:#202124'>3 &lt;\u{645}&gt;</div>"
+             color:#202124;background:#fff'>3 &lt;\u{645}&gt;</div>"
         );
+        let dark = Text {
+            is_dark: true,
+            ..text("a", Fits::Cut)
+        };
+        assert!(dark.markup(7).contains(";color:#e3e3e3;background:#000'>"));
         let begins = |of: Text, with: &str| assert!(of.markup(1).starts_with(with), "{with}");
         begins(
             text("\u{4e2d} \u{645}", Fits::Lines(3)),

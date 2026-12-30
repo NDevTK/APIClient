@@ -366,7 +366,7 @@ impl Layouter {
         let node = contents.get(cell.id);
         let style: &BoxStyle = &node.style;
         let sides = edges(style, [ZERO; 2]);
-        let around = sides[LEFT] + sides[RIGHT] + bars(style.overflow, style.bar, [false; 2])[0];
+        let around = sides[LEFT] + sides[RIGHT] + bars(style.overflow, &style.bars, [false; 2])[0];
         let own = length(&style.size[0]).map(|width| bordered(style, width, around));
         let [least, most] = [&style.least[0], &style.most[0]]
             .map(|size| length(size).map(|width| bordered(style, width, around)));

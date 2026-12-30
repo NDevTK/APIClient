@@ -40,7 +40,7 @@ use std::rc::Rc;
 pub struct Marks {
     /// Its texts do not give all of its answers.
     pub forced: bool,
-    /// A source holds another text than on the visit.
+    /// A source holds another text than on the visit, or somebody did something to the page.
     pub pinned: bool,
 }
 
@@ -48,7 +48,8 @@ impl Marks {
     pub(crate) fn of(way: &Way) -> Marks {
         Marks {
             forced: way.given() > 0,
-            pinned: way.has_acts() || way.sources.count_changed() > 0,
+            // One that is due did nothing yet, and a path that is made again has it due from its start.
+            pinned: !way.acts.is_empty() || way.sources.count_changed() > 0,
         }
     }
 
@@ -172,7 +173,7 @@ const MADE_BEHIND: f64 = 1.0;
 pub(crate) const MADE: &str = "{}";
 
 /// A request that has no answer on its path yet.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct Open {
     /// Its number in the page.
     id: u32,
@@ -303,14 +304,16 @@ impl Requests {
 fn refused(sent: &Sent) -> Option<String> {
     // These have headers and addresses of their own kinds, which no script gives, and what the page has itself no server is asked for.
     let is_special = matches!(sent.destination, Destination::Socket | Destination::Events);
-    if is_special || sent.own.is_some() || sent.loads != 0 {
+    // Where a document of another renderer has its frame go, the zone alone knows: what is asked for has the number of that and no address.
+    let goes = sent.frame.as_ref().is_some_and(|frame| frame.goes != 0);
+    if is_special || goes || sent.own.is_some() || sent.loads != 0 {
         return None;
     }
     let bytes = |text: &str| request_headers::byte_string(text);
     let mut all = Vec::new();
     for (name, value) in &sent.headers {
         let Some(value) = bytes(value) else {
-            return Some(format!("the header {name:?} with {value:?}"));
+            return Some(format!("the value of the header {name:?}"));
         };
         all.push((name.as_bytes(), value));
     }
@@ -378,7 +381,11 @@ impl Network {
         let is_one = is_whole && !sent.method.is_empty();
         let why = refused(&sent).filter(|_| is_one);
         if let Some(why) = &why {
-            debug_assert!(false, "a request that no script can make: {why}");
+            let headers = &sent.headers;
+            debug_assert!(
+                false,
+                "a request that no script can make: {why} of {headers:?}"
+            );
             renderer_base::check::reached(
                 file!(),
                 line!(),
@@ -434,6 +441,24 @@ impl Network {
     }
 }
 
+/// What a path hears of a reply that is there whole, where it heard this piece of the one before: all of it with the head, since that one's pieces say
+/// nothing of how long this is.
+fn in_its_place(reply: Reply, comes: &Comes) -> Vec<Comes> {
+    match comes {
+        Comes::Head(_) => {
+            let body = reply.body.to_vec();
+            let head = Reply {
+                body: Vec::new().into(),
+                ..reply
+            };
+            vec![Comes::Head(head), Comes::Bytes(body)]
+        }
+        Comes::Bytes(_) => Vec::new(),
+        Comes::Ends(_) | Comes::Forbidden(_) => vec![Comes::Ends(Ends::Whole)],
+        Comes::Socket(_) | Comes::Markup(_) => unreachable!("neither is of a reply"),
+    }
+}
+
 impl Explorer<'_> {
     /// The requests that were made since this was asked last. Each wants [`Explorer::came`].
     pub fn asks(&mut self) -> Vec<Ask> {
@@ -452,7 +477,24 @@ impl Explorer<'_> {
 
     /// Says what came of a request, once of each, and lets the paths go on that wait for it. A long script is read first where a person has the
     /// page before them, between the page's own work, as Chrome reads it on another thread: until then the page has frames and hears them.
+    ///
+    /// Who has a reply whole gives it so, and a page that wants it in pieces hears those: one that a server sends has them too.
     pub fn came(&mut self, number: u32, came: Came) {
+        let is_whole = self.network.sent(number).wants == Wants::Whole;
+        let came = match came {
+            Came::Answer {
+                answer: Answer::Reply(mut reply),
+                took,
+            } if !is_whole => {
+                let body = std::mem::take(&mut reply.body);
+                self.heard(number, Comes::Head(reply), took);
+                if !body.is_empty() {
+                    self.heard(number, Comes::Bytes(body.to_vec()), took);
+                }
+                return self.heard(number, Comes::Ends(Ends::Whole), took);
+            }
+            came => came,
+        };
         let script = self.network.entries[number as usize].script.clone();
         if let Some(entry) = script.filter(|_| self.person.is_some())
             && let Came::Answer {
@@ -492,23 +534,43 @@ impl Explorer<'_> {
         let of = &mut self.network.entries[number as usize];
         assert!(of.came.is_none(), "request {number} was answered twice");
         let is_answered = matches!(came, Came::Answer { .. });
-        let mut better = Vec::new();
-        if let Came::Answer {
-            answer: Answer::Reply(reply),
-            ..
-        } = &came
-            && (200..300).contains(&reply.status)
-            && reply.kind_of_content().contains("json")
-        {
-            let text = String::from_utf8_lossy(&reply.body);
-            better = (self.examples).hears(&of.sent.method, &of.sent.address, &text);
-        }
         of.came = Some(came);
-        self.is_better(better);
+        self.learns_from(number);
         self.wakes_of(number);
         if is_answered {
             self.gives_equal(number);
         }
+    }
+
+    /// What a server says in JSON are examples for the parts of records that have no value. The reply to this request is there, whole or in all its pieces.
+    fn learns_from(&mut self, number: u32) {
+        let of = &self.network.entries[number as usize];
+        let whole = match &of.came {
+            Some(Came::Answer {
+                answer: Answer::Reply(reply),
+                ..
+            }) => Some(reply),
+            _ => None,
+        };
+        let head = of.heard.iter().find_map(|(comes, _)| match comes {
+            Comes::Head(head) => Some(head),
+            _ => None,
+        });
+        let is_said = |reply: &&Reply| {
+            (200..300).contains(&reply.status) && reply.kind_of_content().contains("json")
+        };
+        let Some(reply) = whole.or(head).filter(is_said) else {
+            return;
+        };
+        let pieces = of.heard.iter().filter_map(|(comes, _)| match comes {
+            Comes::Bytes(bytes) => Some(&bytes[..]),
+            _ => None,
+        });
+        let body: Vec<&[u8]> = [&reply.body[..]].into_iter().chain(pieces).collect();
+        let body = body.concat();
+        let text = String::from_utf8_lossy(&body);
+        let better = (self.examples).hears(&of.sent.method, &of.sent.address, &text);
+        self.is_better(better);
     }
 
     /// How long this took by the page's clock, which is told now of a request: see `Person::moment`.
@@ -568,8 +630,12 @@ impl Explorer<'_> {
         if let Comes::Bytes(bytes) = &comes {
             of.load.sizes.decoded += bytes.len() as u64;
         }
+        let is_whole = matches!(comes, Comes::Ends(Ends::Whole));
         of.heard.push((comes, took));
         let is_first = of.heard.len() == 1;
+        if is_whole {
+            self.learns_from(number);
+        }
         self.wakes_of(number);
         if is_first {
             self.gives_equal(number);
@@ -697,6 +763,7 @@ impl Explorer<'_> {
         let is_script = sent.destination == Destination::Script;
         let at = self.pages.time_of(&self.world, asked.id);
         let since = self.since();
+        let wants = sent.wants;
         let lacking = self.lacking(here, asked);
         // A document that a frame has by itself, as `srcdoc` and `data:` say it, is nothing of a server's, nor is what a page keeps.
         let is_served =
@@ -739,6 +806,11 @@ impl Explorer<'_> {
         if let Some(mut entry) = entry {
             let went = lacking.and_then(|of| self.went_for(entry, &of));
             entry = went.filter(|_| !names).unwrap_or(entry);
+            debug_assert!(
+                self.network.sent(entry).wants == wants,
+                "a request has the reply of one that takes it as {:?}, and wants it as {wants:?}",
+                self.network.sent(entry).wants
+            );
             if names {
                 here.way.requests.named.set(asked.id, entry);
             }
@@ -770,7 +842,9 @@ impl Explorer<'_> {
             forced: true,
             pinned: true,
         };
+        // A script that stands still for a reply has none that comes in pieces, though it was one that does not on the path of the record.
         let own = here.way.composing.entry(asked.id);
+        let own = own.filter(|own| self.network.sent(*own).wants == sent.wants);
         let equal = self
             .network
             .entry(&mut here.way, marks, (sent, true), (None, self.gone));
@@ -1153,6 +1227,13 @@ impl Explorer<'_> {
         of.count += 1;
         let (id, at) = (given.open.id, given.at);
         self.pages.passes_to(&mut self.world, id, at);
+        let renewed = way.composing.renewed(id).cloned().map(|reply| {
+            let is_own = self.is_own(&reply.url);
+            Reply {
+                kind: if is_own { Filter::Basic } else { Filter::Cors },
+                ..reply
+            }
+        });
         let of = &mut way.requests;
         let entry = &mut self.network.entries[given.open.entry as usize];
         if let Some((comes, _)) = entry.heard.get_mut(given.open.heard as usize) {
@@ -1174,8 +1255,14 @@ impl Explorer<'_> {
                 }
                 comes => {
                     let (which, load) = ((given.open.id, given.open.entry + 1), &entry.load);
-                    self.pages
-                        .hears_with(&mut self.world, which, &comes, Some(load));
+                    let all = match renewed {
+                        Some(reply) => in_its_place(reply, &comes),
+                        None => vec![comes],
+                    };
+                    for comes in all {
+                        self.pages
+                            .hears_with(&mut self.world, which, &comes, Some(load));
+                    }
                 }
             }
             return;
@@ -1187,16 +1274,8 @@ impl Explorer<'_> {
         }
         let entry = &self.network.entries[given.open.entry as usize];
         let is_unsent = matches!(entry.came, Some(Came::Unsent));
-        let renewed = way.composing.renewed(given.open.id).cloned();
         let answer = match &entry.came {
-            _ if renewed.is_some() => {
-                let reply = renewed.expect("just seen");
-                let is_own = self.is_own(&reply.url);
-                Answer::Reply(Reply {
-                    kind: if is_own { Filter::Basic } else { Filter::Cors },
-                    ..reply
-                })
-            }
+            _ if let Some(reply) = renewed => Answer::Reply(reply),
             Some(Came::Answer { answer, .. }) if !given.is_made => answer.clone(),
             Some(Came::Unsent) if given.open.behind == Behind::File => Answer::Failed,
             Some(Came::Unsent) if given.open.behind == Behind::Sheet => {

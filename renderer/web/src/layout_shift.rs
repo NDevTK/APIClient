@@ -449,12 +449,9 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
                         carrier,
                         is_fixed,
                     });
-                    let (moved, is_other) = compared(store, s.mem, &known, (node, new));
+                    let given = (node, new, of.is_alike);
+                    let (moved, is_other) = compared(store, s.mem, &known, given);
                     cost += u64::from(is_other);
-                    debug_assert!(
-                        !(is_other && of.is_alike),
-                        "`Known::stands_as` lacks something that says where a box and its texts stand"
-                    );
                     let (moved, by) = moved?;
                     let place = place.expect("it moved");
                     // What is painted with the box around it and moved as that did is in its area.
@@ -753,12 +750,12 @@ impl Carried {
 }
 
 /// §2.2: what moved of a place since the last frame that had it otherwise, and by how much, and whether it is another than that. A node without
-/// a place is not known from now on.
+/// a place is not known from now on. `is_alike`: the boxes say that it is none.
 fn compared(
     store: &Store,
     mem: &mut Mem,
     known: &Known,
-    (node, new): (Ref<Node>, Option<New<'_>>),
+    (node, new, is_alike): (Ref<Node>, Option<New<'_>>, bool),
 ) -> (Option<(Moved, [f64; 2])>, bool) {
     let (key, places) = (Value::object(node), known.places);
     let at = Map::find(store, mem, places, key);
@@ -775,6 +772,10 @@ fn compared(
     if old == cells {
         return (None, false);
     }
+    debug_assert!(
+        !is_alike,
+        "`Known::stands_as` has a node stand as it did, which was at {old:?} and is at {cells:?}"
+    );
     let kept = match &cells {
         Some(cells) => {
             let cells = List::default().extend(mem, cells.iter().copied());

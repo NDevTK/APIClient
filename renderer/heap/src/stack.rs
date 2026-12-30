@@ -39,8 +39,10 @@ fn floor(agent: u32) -> u64 {
 
 pub struct Stack {
     cells: Box<[Value; WINDOW + FRAME]>,
-    /// The depth of the window's first cell.
+    /// The depth of the window's first cell: see `begins_at`.
     low: u64,
+    /// The cell of the window past which a call is one that `is_at_end`.
+    end: usize,
     /// The running frame's first cell in the window, and the first cell past it.
     base: usize,
     top: usize,
@@ -74,6 +76,7 @@ impl Stack {
         Stack {
             cells: Box::new([Value::HOLE; WINDOW + FRAME]),
             low: 0,
+            end: WINDOW,
             base: 0,
             top: 0,
             clean: 0,
@@ -214,16 +217,22 @@ impl Stack {
         self.cells[self.base + LINK] == Value::int(0)
     }
 
-    /// Whether there are so many frames that a further call throws: see `DEEP`.
-    #[inline(always)]
-    pub fn is_deep(&self) -> bool {
-        self.low % REGION >= DEEP
+    /// The window begins at this depth from now on.
+    fn begins_at(&mut self, low: u64) {
+        self.low = low;
+        self.end = WINDOW.min(DEEP.saturating_sub(low % REGION) as usize);
     }
 
-    /// Whether the window is written to the table for the next call, after which the heap may be short of memory and the stack deep.
+    /// Whether there are so many frames that a further call throws: see `DEEP`. That goes by the frames alone, wherever the window begins.
+    #[inline(always)]
+    pub fn is_deep(&self) -> bool {
+        self.low % REGION + self.top as u64 > DEEP
+    }
+
+    /// Whether the window is written to the table for the next call, after which the heap may be short of memory, or the stack is deep.
     #[inline(always)]
     pub fn is_at_end(&self) -> bool {
-        self.top > WINDOW
+        self.top > self.end
     }
 
     /// Calls: puts a frame of `size` cells on the running one, each `fill` but for the `count` copied from the running
@@ -271,7 +280,7 @@ impl Stack {
         self.save(mem, self.top);
         // The window goes on with the running frame, which the new one then finds its arguments and its link in.
         self.cells.copy_within(self.base..self.top, 0);
-        self.low += self.base as u64;
+        self.begins_at(self.low + self.base as u64);
         let from = from - self.base;
         debug_assert!(
             from + count <= self.top - self.base,
@@ -309,7 +318,7 @@ impl Stack {
     }
 
     fn load(&mut self, mem: &Mem, base: u64, top: u64) {
-        self.low = base;
+        self.begins_at(base);
         self.base = 0;
         self.top = (top - base) as usize;
         self.clean = 0;

@@ -9,23 +9,22 @@ mod cabac;
 mod cabac_block;
 mod cavlc;
 mod deblock;
-mod frame;
 mod inter;
 mod intra;
 mod macroblock;
+mod picture;
 mod references;
 mod sets;
 mod slice;
 mod tables;
 mod transform;
 
-pub use frame::Frame;
-
-use crate::{Budget, Wrong};
+use crate::frame::BAND;
+use crate::{Budget, Frame, Wrong};
 use bits::Bits;
 use deblock::Filter;
-use frame::{BAND, Desk};
 use macroblock::{NONE, Reference, Slice};
+use picture::{Desk, Picture};
 use references::{Held, Orders};
 use sets::{Sequence, Set};
 use slice::Header;
@@ -65,7 +64,7 @@ struct Part {
 
 /// The making of a picture, on whichever thread. It waits there for the rows of others that it takes something from, all of which are of works that began before it.
 pub struct Work {
-    frame: Arc<Frame>,
+    frame: Arc<Picture>,
     /// §8.2.1 PicOrderCnt, that of the frame but where the order begins anew behind it.
     order: i32,
     parts: Vec<Part>,
@@ -168,7 +167,7 @@ impl Decoder {
     /// For how many more pictures of the last one's size there is room.
     pub fn fits(&self) -> usize {
         let size = self.held.last().map(|of| [of.frame.width, of.frame.height]);
-        let each = size.map(|size| Frame::weight(size) + Desk::weight(size));
+        let each = size.map(|size| Picture::weight(size) + Desk::weight(size));
         each.map_or(usize::MAX, |each| self.budget.left() / each)
     }
 
@@ -229,7 +228,10 @@ impl Decoder {
             return Err(Wrong::Broken);
         }
         let size = size(&sequence);
-        let taken = self.budget.takes(Frame::weight(size)).ok_or(Wrong::Full)?;
+        let taken = self
+            .budget
+            .takes(Picture::weight(size))
+            .ok_or(Wrong::Full)?;
         let desk = {
             let mut desks = self.desks.lock().unwrap_or_else(PoisonError::into_inner);
             Desk::of(&mut desks, size, &self.budget)?
@@ -240,20 +242,19 @@ impl Decoder {
         }
         self.orders.fills(&mut self.held, &header, &sequence);
         self.number = self.number.wrapping_add(1).max(1);
-        frame.number = self.number;
         (frame.crop, frame.color) = (sequence.crop, sequence.color);
         let order = self.orders.order(&header, &sequence);
         for part in &mut parts {
             part.lists = references::lists(&self.held, &part.header, order, &part.sequence)?;
         }
         let later = self.orders.marks(&mut self.held, &header, &sequence);
-        frame.order = later.unwrap_or(order);
-        let frame = Arc::new(frame);
+        let picture = Picture::new(frame, self.number, later.unwrap_or(order));
+        let (frame, picture) = (picture.frame.clone(), Arc::new(picture));
         if header.is_reference {
-            (self.orders).holds(&mut self.held, &header, frame.clone());
+            (self.orders).holds(&mut self.held, &header, picture.clone());
         }
         let work = Work {
-            frame: frame.clone(),
+            frame: picture,
             order,
             parts,
             desk: Some(desk),

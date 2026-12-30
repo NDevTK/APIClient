@@ -8,7 +8,7 @@ use apiclient_messages::windows::Navigable;
 use fetch_metadata::Origin;
 use raster::path::{Area, Rect};
 
-use crate::lettering::{Sheet, plain};
+use crate::lettering::{Color, Sheet, plain};
 use crate::page_dialog;
 use crate::page_view::Place;
 use crate::solving::{PageId, Root};
@@ -252,8 +252,8 @@ pub struct Layout(Option<(Sheet, Rect)>);
 
 impl Layout {
     pub fn of(words: Option<&[String; 2]>, page: Place, scale: f64) -> Layout {
-        const DARK: u32 = 0x0020_2124;
-        const LIGHT: u32 = 0x00ff_ffff;
+        const DARK: Color = Color::one(0x0020_2124);
+        const LIGHT: Color = Color::one(0x00ff_ffff);
         const HIGH: f32 = 48.0;
         const PAD: f32 = 24.0;
         const DOWN: f32 = 45.0;

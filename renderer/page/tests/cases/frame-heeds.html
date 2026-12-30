@@ -1,0 +1,23 @@
+<!doctype html><body><script>/*print*/
+const nap = () => new Promise(done => setTimeout(done, 200));
+const inner = `<style>div { height: 10px } @media (prefers-color-scheme: dark) { div { height: 30px } }</style><div></div><script>
+const says = (...all) => parent.says(name, ...all);
+if (name.includes("resize")) onresize = () => says("resize");
+if (name.includes("query")) { const dark = matchMedia("(prefers-color-scheme: dark)"), wide = matchMedia("(min-width: 200px)"); dark.onchange = e => says("dark", e.matches); wide.onchange = e => says("wide", e.matches) }
+if (name.includes("sizes")) new ResizeObserver(all => says("observed", all[0].contentRect.width, all[0].contentRect.height)).observe(document.querySelector("div"));
+<\/script>`;
+let heard = []; window.says = (...all) => heard.push(all.join(" "));
+const make = name => new Promise(done => { const f = document.createElement("iframe"); f.name = name; f.style.cssText = "width: 300px; height: 50px"; f.srcdoc = inner; f.onload = () => done(f); document.body.append(f) });
+(async () => {
+  const all = []; for (const name of ["resize", "query", "sizes", "resize-query-sizes"]) all.push(await make(name));
+  const then = async (what, does) => { if (does) all.forEach(does); await nap(); for (const f of all) print(what, f.name + ":", heard.filter(of => of.startsWith(f.name + " ")).map(of => of.slice(f.name.length + 1)).join(", ")); heard = [] };
+  await then("begun");
+  await then("narrow", f => f.style.width = "100px");
+  await then("dark", f => f.style.colorScheme = "dark");
+  await then("lower", f => f.style.height = "40px");
+  await then("both", f => f.style.cssText = "width: 250px; height: 40px");
+  await then("not there", f => f.style.display = "none");
+  await then("nested", f => { f.style.display = ""; f.style.width = "50%" });
+  document.body.style.width = "300px"; await then("by its page");
+})();
+</script>

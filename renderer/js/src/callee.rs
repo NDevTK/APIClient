@@ -11,6 +11,8 @@ use renderer_content::code::{Compare, Math, Op};
 use renderer_content::store::Name;
 use renderer_content::tree::{At, Logical, Node, Tree, Unary};
 use renderer_heap::{Mem, Stack, Value};
+use std::fmt::Debug;
+use std::ops::Range;
 
 /// What it has no words for.
 const VALUE: &str = "(intermediate value)";
@@ -225,9 +227,31 @@ fn parts(tree: &Tree, at: At) -> Vec<Part> {
     }
 }
 
+/// What is found among the nodes of a function's own text, with those of the functions in it: a script of a page has a million others.
+fn within<T: PartialEq + Debug>(tree: &Tree, function: u32, find: impl Fn(Range<usize>) -> T) -> T {
+    let of = &tree.functions[function as usize];
+    let last = of.body as usize;
+    let all = 0..tree.nodes.len();
+    if function == 0 || last == 0 {
+        return find(all);
+    }
+    // A node is made behind those that it has, and a body behind the parameters.
+    let before = tree.places[..last].iter().rev();
+    let count = before
+        .take_while(|place| (of.from..of.to).contains(place))
+        .count();
+    let found = find(last - count..last + 1);
+    debug_assert_eq!(
+        found,
+        find(all),
+        "what stands at a place of a function is among the nodes of its text"
+    );
+    found
+}
+
 /// The node of a call or a `new` at a place of the source, and what it calls.
-fn called(tree: &Tree, place: u32) -> Option<At> {
-    nodes_at(tree, place).find_map(|at| callee_of(tree, at).or_else(|| made_by(tree, at)))
+fn called(tree: &Tree, nodes: Range<usize>, place: u32) -> Option<At> {
+    nodes_at(tree, nodes, place).find_map(|at| callee_of(tree, at).or_else(|| made_by(tree, at)))
 }
 
 fn made_by(tree: &Tree, at: At) -> Option<At> {
@@ -245,9 +269,10 @@ fn callee_of(tree: &Tree, at: At) -> Option<At> {
     }
 }
 
-fn nodes_at(tree: &Tree, place: u32) -> impl Iterator<Item = At> {
-    let places = tree.places.iter().enumerate().rev();
-    places.filter_map(move |(at, of)| (*of == place).then_some(at as At))
+/// Those at a place, the last made first.
+fn nodes_at(tree: &Tree, nodes: Range<usize>, place: u32) -> impl Iterator<Item = At> {
+    let nodes = nodes.rev();
+    nodes.filter_map(move |at| (tree.places[at] == place).then_some(at as At))
 }
 
 /// Whether an expression stands at a place of the source.
@@ -256,8 +281,8 @@ fn stands(tree: &Tree, at: At, place: u32) -> bool {
 }
 
 /// The expression whose value a loop or a declaration iterates at a place of the source.
-fn iterated(tree: &Tree, place: u32) -> Option<At> {
-    tree.nodes.iter().find_map(|node| {
+fn iterated(tree: &Tree, nodes: Range<usize>, place: u32) -> Option<At> {
+    tree.nodes[nodes].iter().find_map(|node| {
         let of = match *node {
             Node::ForOf { parts, .. } | Node::ForAwait { parts, .. } => {
                 let of = tree.lists[parts as usize + 1];
@@ -292,6 +317,7 @@ fn is_named(node: Node) -> bool {
 }
 
 /// What a spread takes apart at a place of the source.
+#[derive(PartialEq, Debug)]
 enum Spread {
     /// The operand of one that stands in an array.
     InArray(At),
@@ -299,12 +325,12 @@ enum Spread {
     LastOfCall(At),
 }
 
-fn spread(tree: &Tree, place: u32) -> Option<Spread> {
+fn spread(tree: &Tree, nodes: Range<usize>, place: u32) -> Option<Spread> {
     let operand = |at: &At| match tree.node(*at) {
         Node::Spread(of) => Some(of),
         _ => None,
     };
-    let in_call = nodes_at(tree, place).find_map(|at| match tree.node(at) {
+    let in_call = nodes_at(tree, nodes.clone(), place).find_map(|at| match tree.node(at) {
         Node::Call { arguments, .. } | Node::New { arguments, .. } => {
             let spreads = tree.items(arguments).iter().any(|at| operand(at).is_some());
             spreads.then_some(arguments)
@@ -316,7 +342,7 @@ fn spread(tree: &Tree, place: u32) -> Option<Spread> {
         let last = items.last().and_then(operand)?;
         return (items.iter().filter_map(operand).count() == 1).then_some(Spread::LastOfCall(last));
     }
-    let mut all = tree.nodes.iter().filter_map(|node| match *node {
+    let mut all = tree.nodes[nodes].iter().filter_map(|node| match *node {
         Node::Spread(of) => Some(of),
         _ => None,
     });
@@ -325,6 +351,7 @@ fn spread(tree: &Tree, place: u32) -> Option<Spread> {
 }
 
 /// Where the value that an object pattern takes apart comes from.
+#[derive(PartialEq, Debug)]
 enum Apart {
     Value(At),
     /// The head of a loop, or a `catch`.
@@ -335,10 +362,19 @@ enum Apart {
     Inside,
 }
 
-fn apart_from(tree: &Tree, pattern: At) -> Apart {
+/// The object pattern that takes something apart at a place of the source, and where that comes from.
+fn apart(tree: &Tree, nodes: Range<usize>, place: u32) -> (At, Apart) {
+    let is_it = |at: &usize| {
+        matches!(tree.nodes[*at], Node::ObjectPattern(_)) && tree.apart_place(*at as At) == place
+    };
+    let pattern = nodes.clone().find(is_it).expect("a pattern") as At;
+    (pattern, apart_from(tree, nodes, pattern))
+}
+
+fn apart_from(tree: &Tree, nodes: Range<usize>, pattern: At) -> Apart {
     let mut at = pattern;
-    for (i, node) in tree.nodes.iter().enumerate() {
-        match *node {
+    for i in nodes.clone() {
+        match tree.nodes[i] {
             Node::Declare { target, value } if target == pattern => {
                 return match value {
                     0 => Apart::Word(".for"),
@@ -354,7 +390,7 @@ fn apart_from(tree: &Tree, pattern: At) -> Apart {
         }
     }
     let holds = |list| tree.items(list).contains(&at);
-    let is_inside = tree.nodes.iter().any(|node| match *node {
+    let is_inside = tree.nodes[nodes].iter().any(|node| match *node {
         Node::Property { value, .. } => value == at,
         Node::ArrayPattern(list) => holds(list),
         Node::Rest(target) => target == at,
@@ -403,9 +439,10 @@ impl Interpreter<'_> {
         if can || as_unknown(callee).is_some() {
             return None;
         }
-        let (source, _) = self.store.source_of(code);
-        let name = match called(&source.tree, self.store.code(code).place(op)) {
-            Some(at) => self.printed(&source.tree, at),
+        let (source, number) = self.store.source_of(code);
+        let (tree, place) = (&source.tree, self.store.code(code).place(op));
+        let name = match within(tree, number, |nodes| called(tree, nodes, place)) {
+            Some(at) => self.printed(tree, at),
             None => self.show(mem, callee),
         };
         let what = if constructs {
@@ -445,7 +482,7 @@ impl Interpreter<'_> {
     fn not_iterated(&self, mem: &Mem, (code, op): (u32, u32), v: Value) -> Option<String> {
         let is_nullish = v == Value::UNDEFINED || v == Value::NULL;
         let code_of = self.store.code(code);
-        let (source, _) = self.store.source_of(code);
+        let (source, number) = self.store.source_of(code);
         let (tree, place) = (&source.tree, code_of.place(op));
         let is_async = matches!(code_of.ops[op as usize], Op::Iterate { is_async: true, .. });
         let (of, is) = match code_of.ops[op as usize] {
@@ -454,10 +491,11 @@ impl Interpreter<'_> {
                 return Some(format!("Cannot read properties of {v} (reading '{key}')"));
             }
             Op::Iterate { .. } => {
-                let of = iterated(tree, place)?;
+                let of = within(tree, number, |nodes| iterated(tree, nodes, place))?;
                 let declares =
                     |node: &Node| matches!(node, Node::Declare { value, .. } if *value == of);
-                if tree.nodes.iter().any(declares) && !is_named(tree.node(tree.bare(of))) {
+                let is_declared = |nodes: Range<usize>| tree.nodes[nodes].iter().any(declares);
+                if within(tree, number, is_declared) && !is_named(tree.node(tree.bare(of))) {
                     return None;
                 }
                 let is = if is_async {
@@ -467,7 +505,8 @@ impl Interpreter<'_> {
                 };
                 (of, is)
             }
-            Op::AppendAll { .. } => match spread(tree, place)? {
+            Op::AppendAll { .. } => match within(tree, number, |nodes| spread(tree, nodes, place))?
+            {
                 Spread::InArray(of) => (of, "is not iterable"),
                 Spread::LastOfCall(of) if is_nullish => {
                     let (of, v) = (self.printed(tree, of), self.show(mem, v));
@@ -494,15 +533,10 @@ impl Interpreter<'_> {
 
     /// The message of the TypeError of undefined or null that an object pattern would take apart.
     pub fn not_apart(&self, mem: &Mem, (code, op): (u32, u32), v: Value) -> String {
-        let (source, _) = self.store.source_of(code);
+        let (source, number) = self.store.source_of(code);
         let (tree, place) = (&source.tree, self.store.code(code).place(op));
         let shown = self.show(mem, v);
-        let is_it = |at: &usize| {
-            matches!(tree.nodes[*at], Node::ObjectPattern(_))
-                && tree.apart_place(*at as At) == place
-        };
-        let pattern = (0..tree.nodes.len()).find(is_it).expect("a pattern") as At;
-        let from = apart_from(tree, pattern);
+        let (pattern, from) = within(tree, number, |nodes| apart(tree, nodes, place));
         let Node::ObjectPattern(list) = tree.node(pattern) else {
             unreachable!("found as one");
         };

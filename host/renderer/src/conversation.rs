@@ -786,7 +786,7 @@ impl Conversation {
 mod tests {
     use super::*;
     use apiclient_messages::picture::{
-        Area, Cut, Ground, Held, Layer, Number, Scroller, Sticky, TILES, Tile, Wanted,
+        Area, Bar, Bars, Cut, Ground, Held, Layer, Number, Scroller, Sticky, TILES, Tile, Wanted,
     };
     use apiclient_messages::sockets::{Hears, Says};
     use apiclient_messages::streams::{Ends, Wants};
@@ -1088,6 +1088,28 @@ mod tests {
         said
     }
 
+    /// A frame with a bar that has more pixels than its place.
+    fn long_bar() -> ToHost {
+        let mut said = drawn(1, 1, 0);
+        let ToHost::Drawn { frame, .. } = &mut said else {
+            unreachable!("it was just made");
+        };
+        let part = Bar {
+            is_down: true,
+            left: 0,
+            top: 0,
+            wide: u32::MAX,
+            goes: 0,
+            first: u32::MAX,
+            lines: u32::MAX,
+        };
+        frame.bars = Some(Bars {
+            place: 0,
+            parts: List::new(vec![part]).expect("one"),
+        });
+        said
+    }
+
     fn drawn(document: u32, number: u32, place: u32) -> ToHost {
         let tile = Tile {
             place,
@@ -1113,6 +1135,7 @@ mod tests {
             ground: 0,
             thumb: 0,
             track: 0,
+            bars: None,
             scrollers: List::new(Vec::new()).expect("none"),
             stickies: List::new(Vec::new()).expect("none"),
             layers: List::new(vec![layer]).expect("one"),
@@ -1456,6 +1479,7 @@ mod tests {
             (vec![drawn(1, 1, TILES as u32)], Broken::Frame(1)),
             // No two of its grounds are on each other.
             (vec![circles()], Broken::Frame(1)),
+            (vec![long_bar()], Broken::Frame(1)),
             (
                 vec![drawn(1, 1, 0), drawn(1, 2, 0), drawn(1, 3, 0)],
                 Broken::Frame(3),

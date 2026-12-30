@@ -33,6 +33,7 @@ impl From<std::io::Error> for Failed {
 pub enum Value {
     Byte(u8),
     Bool(bool),
+    Number(u32),
     Text(String),
     Path(String),
     Other,
@@ -48,6 +49,14 @@ impl Value {
         match self {
             Value::Text(text) | Value::Path(text) => Some(text),
             Value::Variant(of) => of.text(),
+            _ => None,
+        }
+    }
+
+    pub fn number(&self) -> Option<u32> {
+        match self {
+            Value::Number(number) => Some(*number),
+            Value::Variant(of) => of.number(),
             _ => None,
         }
     }
@@ -103,6 +112,7 @@ impl Value {
         match self {
             Value::Byte(_) => "y".to_owned(),
             Value::Bool(_) => "b".to_owned(),
+            Value::Number(_) => "u".to_owned(),
             Value::Text(_) => "s".to_owned(),
             Value::Path(_) => "o".to_owned(),
             Value::Other => unreachable!("one that was read past is not said again"),
@@ -117,6 +127,7 @@ impl Value {
         match self {
             Value::Byte(byte) => to.push(*byte),
             Value::Bool(is) => write_number(u32::from(*is), to),
+            Value::Number(number) => write_number(*number, to),
             Value::Text(text) | Value::Path(text) => {
                 write_number(text.len() as u32, to);
                 to.extend_from_slice(text.as_bytes());
@@ -221,7 +232,8 @@ impl<'b> Reading<'b> {
             b'y' => Value::Byte(self.take(1)?[0]),
             b'b' => Value::Bool(self.number()? != 0),
             b'n' | b'q' => self.take(2).map(|_| Value::Other)?,
-            b'i' | b'u' | b'h' => self.take(4).map(|_| Value::Other)?,
+            b'u' => Value::Number(self.number()?),
+            b'i' | b'h' => self.take(4).map(|_| Value::Other)?,
             b'x' | b't' | b'd' => self.take(8).map(|_| Value::Other)?,
             b's' | b'o' => {
                 let length = self.number()? as usize;
@@ -584,11 +596,12 @@ mod tests {
             Value::Struct(vec![Value::Path("/s".into()), Value::of_bytes(b"abc")]),
             Value::Array("{sv}".into(), Vec::new()),
             Value::Variant(Box::new(Value::Text("text".into()))),
+            Value::Variant(Box::new(Value::Number(1))),
         ];
         let mut bytes = Vec::new();
         all.iter().for_each(|of| of.write(&mut bytes));
         let of = signature(&all);
-        assert_eq!(of, "ya{ss}a{sv}(oay)a{sv}v");
+        assert_eq!(of, "ya{ss}a{sv}(oay)a{sv}vv");
         let read = |bytes: &[u8]| Reading { bytes, at: 0 }.values(of.as_bytes());
         assert_eq!(read(&bytes).as_deref(), Some(&all[..]));
         for cut in 0..bytes.len() {

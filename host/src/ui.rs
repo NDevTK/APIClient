@@ -239,6 +239,8 @@ pub struct Ui {
     pointed: Option<(window_frame::Part, bool)>,
     /// The person writes in another window.
     is_behind: bool,
+    /// The system is dark.
+    is_dark: bool,
     window: apiclient_window::Waker,
     /// Something of the window is another than the pictures in it.
     is_other: bool,
@@ -312,6 +314,7 @@ pub fn ends(
         hold: Hold::default(),
         pointed: None,
         is_behind: false,
+        is_dark: false,
         window: window.clone(),
         is_other: true,
         asks: 0,
@@ -437,7 +440,7 @@ impl Ui {
     fn sized(&mut self, display: &Display) {
         self.scale = display.scale_factor;
         self.origin = (display.inner.x, display.inner.y);
-        self.frame = display.frame;
+        (self.frame, self.is_dark) = (display.frame, display.is_dark);
         self.act(PersonAct::Display(*display));
         let px = |of: f64| (of * self.scale).round() as u32;
         self.lay_out(px(display.inner.width), px(display.inner.height));
@@ -452,6 +455,7 @@ impl Ui {
         let mut parts = Parts::of([width, height], self.scale, self.panel_width, self.above);
         parts.frame = self.frame;
         (parts.pointed, parts.is_behind) = (self.pointed, self.is_behind);
+        parts.is_dark = self.is_dark;
         (self.width, self.height) = (width, height);
         if parts != self.parts {
             self.parts = parts;
@@ -606,6 +610,11 @@ impl Ui {
         if let Input::PointerMoved { x, y, .. } = input {
             self.pointer = (x, y);
             self.goes_onto();
+            let screen = self.shown.as_ref().map(|(_, screen)| screen);
+            if screen.is_some_and(|screen| screen.is_in_the_way(self.pointer)) {
+                self.lays_again();
+                self.is_other = true;
+            }
             if let Some(held) = self.dragged {
                 self.drag(held);
                 return true;
@@ -1308,8 +1317,8 @@ impl Shell for Ui {
                 }
             }
             None => {
-                target.fill(PAPER);
-                let mut sheet = Sheet::default();
+                target.fill(PAPER.seen(self.is_dark));
+                let mut sheet = Sheet::of(self.is_dark);
                 let own = plain((15.0 * self.scale) as f32);
                 for (k, text) in self.said.lines().enumerate() {
                     let at = [1.6 * own.size, (k as f32 + 2.0) * 1.6 * own.size];
@@ -1338,10 +1347,10 @@ impl Shell for Ui {
             self.is_other = true;
         }
         if let Some(menu) = &self.menu {
-            menu.paint(target, width);
+            menu.paint(target, width, self.is_dark);
         }
         if let Some(asked) = &mut self.confirming {
-            asked.paint(target, width, height, self.scale);
+            asked.paint(target, [width, height], (self.scale, self.is_dark));
             // What it stood over is drawn again once it is gone.
             self.is_other = true;
         }

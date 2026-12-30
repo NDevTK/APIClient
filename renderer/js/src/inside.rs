@@ -69,15 +69,24 @@ fn outside(store: &Store, mem: &Mem, of: Ref<Object>) -> Ref<Environment> {
 
 /// The code of the function that a name of the text's own scope is, one that it imports among them, by any function of the text.
 pub fn function_named(store: &Store, mem: &Mem, of: Ref<Object>, binding: u32) -> Option<u32> {
-    let code = mem.get(of).own_cell(function::CODE).as_int()?;
-    let (source, _) = store.source_of(code as u32);
-    let home = source.plan.homes[binding as usize]?;
-    let value = imported(mem, Environment::get(mem, outside(store, mem, of), home));
-    let object = mem.get(value.as_object()?);
+    let object = mem.get(value_named(store, mem, of, binding)?.as_object()?);
     let code = object
         .is(Class::Function)
         .then(|| object.own_cell(function::CODE))?;
     Some(code.as_int()? as u32)
+}
+
+/// The value that a name of the text's own scope has, one that it imports among them, by any function of the text. None is one that has none yet, as that of
+/// a module in a circle of imports which did not run by now.
+///
+/// Residual. Not covered: `Callers::comes` reads each script once, so what such a name has later. The next diff builds: it is read again once the module ran.
+/// Absence shows as: an argument that is a constant of another module, with a value that is made up.
+pub fn value_named(store: &Store, mem: &Mem, of: Ref<Object>, binding: u32) -> Option<Value> {
+    let code = mem.get(of).own_cell(function::CODE).as_int()?;
+    let (source, _) = store.source_of(code as u32);
+    let home = source.plan.homes[binding as usize]?;
+    let value = imported(mem, Environment::get(mem, outside(store, mem, of), home));
+    (value != Value::HOLE).then_some(value)
 }
 
 /// What names of the scopes around the function are, by any that its text reads there: none for one of a scope that is not around it.

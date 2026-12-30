@@ -9,7 +9,7 @@ use std::sync::Arc;
 use apiclient_sandbox::pump::Pump;
 
 use crate::field_values::Known;
-use crate::own_page::{OwnPage, Part, Plain, Written};
+use crate::own_page::{OwnPage, Part, Plain, Stands, Written};
 use crate::panel_state::{
     Detail, Field, Mark, PanelIntent, PanelState, RowRef, RowTone, RowView, Solver, Sort, Switch,
     TABS, Tab,
@@ -63,11 +63,11 @@ impl PanelPage {
         self.rows.clear();
     }
 
-    /// Has it stand in an area of so many pixels of the screen, and so many of these to one of its own. Whether it takes a state, which it does
+    /// Has it stand so. Whether it takes a state, which it does
     /// not before it has drawn the one before.
-    pub fn is_ready(&mut self, own: (&Pump, &mut Solving), size: ([u32; 2], f64)) -> bool {
+    pub fn is_ready(&mut self, own: (&Pump, &mut Solving), stands: Stands) -> bool {
         let (pump, solving) = own;
-        self.own.stands((pump, solving), size) && self.own.is_ready(solving)
+        self.own.stands((pump, solving), stands) && self.own.is_ready(solving)
     }
 
     /// Has it show a state, once it is ready.
