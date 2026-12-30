@@ -420,6 +420,7 @@ impl Explorer<'_> {
         let is_loaded = stands == Stands::Over
             || match std::env::var("LATE") {
                 Ok(_) => self.pages.is_loaded(&self.world),
+                Err(_) if std::env::var("EARLY").is_ok() => self.pages.is_parsed(&self.world),
                 Err(_) => self.pages.is_read(&mut self.world),
             };
         let is_inside = here.way.called().is_some_and(|of| of.inside.is_some());

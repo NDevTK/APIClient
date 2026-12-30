@@ -824,6 +824,12 @@ impl<'s> Pages<'s> {
         })
     }
 
+    /// Whether its parser is at the end, and scripts for that may still come.
+    pub fn is_parsed(&self, world: &World) -> bool {
+        let top = world.mem.get(world.anchor::<Page>()).top;
+        world.mem.get(top).phase >= Phase::Deferred as u32
+    }
+
     /// Whether the scripts of the page's own document ran and heard that it is read, whatever pictures and styles its load event waits for.
     pub fn is_read(&mut self, world: &mut World) -> bool {
         let is_read = |interpreter: &mut Interpreter<'s>, mem: &mut Mem| {
