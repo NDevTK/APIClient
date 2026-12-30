@@ -15,6 +15,7 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::object::{ObjectValue, Row};
 use renderer_js::realm::Intrinsic;
 use renderer_js::text;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// The numbers from here on are given by who runs the page, those before by `enters`, and 0 is the window of the first document.
 const OTHERS: u32 = 1 << 31;
@@ -128,6 +129,8 @@ record! {
         said: u32,
         /// The number of the last message from outside.
         came: u32,
+        /// Of each message that the page posted to another renderer, what tells it and all before it from others: see `posted_first`.
+        posted: List<Value>,
     }
 }
 
@@ -266,6 +269,11 @@ fn next(interpreter: &Interpreter<'_>, mem: &mut Mem) -> u32 {
     of.windows += 1;
     debug_assert!(of.windows < OTHERS, "there is no room for so many windows");
     of.windows
+}
+
+/// Whether this is the number of a window that is there or was, as far as the page gives the numbers itself.
+pub fn had(interpreter: &Interpreter<'_>, mem: &Mem, number: u32) -> bool {
+    number >= OTHERS || number <= mem.get(window::site(interpreter, mem)).windows
 }
 
 /// The window of a new tab, of this opener and this name. Nothing is in it yet.
@@ -410,6 +418,7 @@ pub fn posts(
     kept: Ref<Row>,
     ports: Ref<Row>,
 ) {
+    is_posted(interpreter, mem, to, kept);
     if !thread(interpreter).notes {
         return;
     }
@@ -437,6 +446,52 @@ pub fn posts(
     for of in numbers(mem, closes) {
         port_does(interpreter, mem, Does::Closes(of));
     }
+}
+
+/// Notes that the page posts this, whoever hears of it.
+fn is_posted(interpreter: &Interpreter<'_>, mem: &mut Mem, to: Value, kept: Ref<Row>) {
+    let posting = posting(interpreter, mem);
+    let all = &mem.get(posting).posted;
+    let mut digest = DefaultHasher::new();
+    all.len()
+        .checked_sub(1)
+        .map(|last| all.get(mem, last).map(number))
+        .hash(&mut digest);
+    let to = match to.as_number() {
+        Some(_) => vec![to],
+        None => channel::goes_to(mem, Row::at(to)).to_vec(),
+    };
+    for of in to {
+        match of.as_number() {
+            Some(number) => number.to_bits().hash(&mut digest),
+            None if text::is_text(of) => text::whole(interpreter.store, mem, of)
+                .to_string()
+                .hash(&mut digest),
+            None => (),
+        }
+    }
+    kept::bytes(interpreter, mem, kept).hash(&mut digest);
+    let digest = Value::number(f64::from(digest.finish() as u32));
+    let all = std::mem::take(&mut mem.edit(posting).posted).push(mem, digest);
+    mem.edit(posting).posted = all;
+}
+
+/// What tells the first so many messages that the page posted to other renderers from any others, by where they went and what they said. `None` if it did not
+/// post so many yet.
+pub fn posted_first(interpreter: &Interpreter<'_>, mem: &Mem, count: u32) -> Option<u32> {
+    let all = &mem.get(posting(interpreter, mem)).posted;
+    match count.checked_sub(1) {
+        None => Some(0),
+        Some(last) => all.get(mem, last).map(number),
+    }
+}
+
+/// Whether the page has a window whose document is in another renderer, or a port whose other end is there.
+pub fn has_others(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    let is_far = |of: &Ref<Frame>| frames::is_far(mem, *of);
+    mem.get(posting(interpreter, mem)).numbered > 0
+        || all(interpreter, mem).iter().any(is_far)
+        || frames::all(interpreter, mem).iter().any(is_far)
 }
 
 /// Something of a port is said, behind the messages that wait.

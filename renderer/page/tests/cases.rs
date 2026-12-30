@@ -890,7 +890,11 @@ fn at_once(address: &str, query: &str) -> Reply {
         match comes {
             Comes::Head(head) => whole = head,
             Comes::Bytes(bytes) => body.extend(bytes),
-            Comes::Ends(_) | Comes::Socket(_) | Comes::Markup(_) | Comes::Forbidden(_) => {}
+            Comes::Ends(_)
+            | Comes::Socket(_)
+            | Comes::Markup(_)
+            | Comes::Told(_)
+            | Comes::Forbidden(_) => {}
         }
     }
     Reply {
