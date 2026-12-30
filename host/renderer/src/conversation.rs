@@ -2,6 +2,7 @@
 
 use crate::requests::{Asked, Asking, is_first_of_worker, stays};
 use crate::sockets::Socket;
+use apiclient_messages::films::Does;
 use apiclient_messages::fonts::File;
 use apiclient_messages::picture::{Frame, UNSHOWN};
 use apiclient_messages::records::{Composed, Content, Long, Record, Step, Words};
@@ -757,14 +758,18 @@ impl Conversation {
             .get_mut(&page)
             .ok_or(Broken::Unknown(document))?;
         match (*state, message) {
-            // A page is painted at rest as well, and its picture may lack something; and an answer may come then to what the page gave up.
+            // A page is painted at rest as well, and its picture may lack something; and an answer may come then to what the page gave up, or a picture of a film that it
+            // does not wait for.
             (
                 State::Resting,
                 ToHost::Gap { .. }
                 | ToHost::FrameGone { .. }
                 | ToHost::FrameSized { .. }
                 | ToHost::Moves { .. }
-                | ToHost::IsDrawn { .. },
+                | ToHost::IsDrawn { .. }
+                | ToHost::Film {
+                    does: Does::Took, ..
+                },
             ) => Ok(()),
             (State::Resting, _) | (State::Opening, ToHost::Resting { .. }) => {
                 Err(Broken::Order(document))
@@ -785,6 +790,7 @@ impl Conversation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use apiclient_messages::films::Film;
     use apiclient_messages::picture::{
         Area, Bar, Bars, Cut, Ground, Held, Layer, Number, Scroller, Sticky, TILES, Tile, Wanted,
     };
@@ -1172,12 +1178,17 @@ mod tests {
         ToHost::Moves { document, at: 0 }
     }
 
-    /// A visit says at work and at rest that something of it moves.
+    /// A visit says at work and at rest that something of it moves, and that it took a picture.
     #[test]
     fn a_page_at_rest_moves() {
-        let said = [moves(1), resting(1), moves(1)];
+        let took = ToHost::Film {
+            document: Document(1),
+            film: Film(1),
+            does: Does::Took,
+        };
+        let said = [moves(1), resting(1), moves(1), took];
         let (heard, result) = hear(&said);
-        assert_eq!((heard.len(), result), (3, Ok(())));
+        assert_eq!((heard.len(), result), (4, Ok(())));
     }
 
     /// What is heard of these messages, however the stream is cut.
