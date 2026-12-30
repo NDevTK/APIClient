@@ -16,8 +16,15 @@ async function sends(res, bytes, slowly) {
   res.end();
 }
 
+/* What an address of a request names on the server, or none where it spells nothing: a page asks for `//` and `/%zz` too. */
+export const named = (address) => {
+  try { return decodeURIComponent(address.split(/[?#]/)[0]); } catch { return undefined; }
+};
+
 export const serving = (site, slowly = 1) => createServer((req, res) => {
-  let file = join(site, decodeURIComponent(new URL(req.url, 'http://app.test').pathname));
+  const path = named(req.url);
+  if (path === undefined) return res.writeHead(400).end();
+  let file = join(site, path);
   if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
   if (file.startsWith(site + sep) && existsSync(file)) {
     res.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream' });
