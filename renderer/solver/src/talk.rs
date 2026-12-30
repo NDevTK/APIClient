@@ -59,8 +59,6 @@ struct Stood {
     base: Base,
     talks: Vec<Talk>,
     is_visits: bool,
-    /// What tells these talks from any others.
-    line: u64,
 }
 
 impl Stood {
@@ -85,8 +83,8 @@ pub(crate) struct Talks {
     frames: HashMap<u32, Vec<u32>>,
     /// The places of the messages that the visit heard, by the windows.
     told: HashMap<[u32; 2], Vec<u32>>,
-    /// What was said by now, each with the last that was heard before.
-    is_said: HashSet<(Event, Event)>,
+    /// What was said by now, each with the last that was heard before, and whether by none but paths that somebody forced.
+    is_said: HashMap<(Event, Event), bool>,
     says: Vec<Proposal>,
     come: Vec<Rc<Proposal>>,
     /// Those that come behind this one.
@@ -97,8 +95,8 @@ pub(crate) struct Talks {
     /// The place of the one that stands so, and of those that heard this last.
     lines: HashMap<(bool, u64), usize>,
     heard: HashMap<([u32; 2], Event), Vec<usize>>,
-    /// Which of the messages went to which line.
-    went: HashSet<(usize, u64)>,
+    /// Which of the messages went to which of those that stand.
+    went: HashSet<(usize, usize)>,
     /// Those that may go to one that stands since this turn, each with its place.
     owed: Vec<(usize, usize)>,
 }
@@ -197,7 +195,10 @@ impl Explorer<'_> {
     fn goes_to(&mut self, message: usize, at: usize) {
         let of = self.talks.come[message].clone();
         let stood = &self.talks.stood[at];
-        if !self.talks.fits(&of, stood) || !self.talks.went.insert((message, stood.line)) {
+        if stood.base.stand.way.is_replaced(self.marked)
+            || !self.talks.fits(&of, stood)
+            || !self.talks.went.insert((message, at))
+        {
             return;
         }
         let mut all = std::mem::take(&mut self.talks.stood);
@@ -238,14 +239,18 @@ impl Explorer<'_> {
         let stood = Stood {
             base,
             is_visits,
-            line,
             talks,
         };
         if let Some(at) = self.talks.lines.get(&(is_visits, line)) {
+            let other = &mut self.talks.stood[*at];
             if is_visits {
-                self.talks.stood[*at] = stood;
+                *other = stood;
+                return;
             }
-            return;
+            // Where a text leads now to where that one had to be given an answer, this one goes on in its place.
+            if !other.base.stand.way.is_replaced(self.marked) {
+                return;
+            }
         }
         let at = self.talks.stood.len();
         self.talks.lines.insert((is_visits, line), at);
@@ -314,11 +319,17 @@ impl Explorer<'_> {
         here.way.talks = true;
         let digest = is.digest.expect("it is no message of the visit");
         here.way.said.set(digest, ());
-        if here.is_made_again() || !self.talks.is_said.insert((is, heard)) {
+        if here.is_made_again() {
             return;
         }
         let mut texts = renderer_page::texts_of(&value).into_iter();
-        let is_sought = texts.any(|(is_sought, _)| is_sought);
+        let is_forced = here.way.given() > 0 || texts.any(|(is_sought, _)| is_sought);
+        // One that a visit may say after all is said once more.
+        let known = self.talks.is_said.get(&(is, heard));
+        if known.is_some_and(|was| !was || is_forced) {
+            return;
+        }
+        self.talks.is_said.insert((is, heard), is_forced);
         self.talks.says.push(Proposal {
             windows,
             origin: target,
@@ -326,7 +337,7 @@ impl Explorer<'_> {
             is,
             before,
             heard,
-            is_forced: here.way.given() > 0 || is_sought,
+            is_forced,
             with: here.way.heard_of(),
         });
     }

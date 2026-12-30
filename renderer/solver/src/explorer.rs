@@ -532,7 +532,7 @@ pub struct Explorer<'s> {
     /// How much of it the visit's pictures were.
     painted: u64,
     /// How many arms a text has led to that ran, or waited, with their answers given.
-    marked: u32,
+    pub(crate) marked: u32,
     /// The work of all turns, and how far trails were walked in them.
     pub(crate) worked: u64,
     pub(crate) walked: u64,

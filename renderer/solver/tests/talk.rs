@@ -153,9 +153,9 @@ fn a_conversation_of_many_turns_goes_to_its_end() {
     let page = "let count = 0;
         const says = () => frames[0].postMessage({ count: ++count }, '*');
         if (location.search.includes('debug')) setTimeout(says, 50);
-        onmessage = e => { if (e.data.count !== count) fetch('/strays'); else if (count < 4) says(); else fetch('/end/' + e.data.last); };";
+        onmessage = e => { if (e.origin !== 'https://b.test') return; if (e.data.count !== count) fetch('/strays'); else if (count < 4) says(); else fetch('/end/' + e.data.last); };";
     let frame = "let last = '';
-        onmessage = e => { last += e.data.count; parent.postMessage({ count: e.data.count, last }, '*'); if (last === '1234') fetch('/all'); };";
+        onmessage = e => { if (e.origin !== 'https://a.test') return; last += e.data.count; parent.postMessage({ count: e.data.count, last }, '*'); if (last === '1234') fetch('/all'); };";
     check(page, frame, &["/all", "/end/1234"]);
 }
 

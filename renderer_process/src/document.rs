@@ -493,6 +493,7 @@ impl<'s> Document<'s> {
             let bytes = std::mem::take(&mut self.content);
             let said = Proposed::of(&bytes).expect("the zone says what it brings");
             let said = proposed(&said);
+            self.inputs += 1;
             match &mut self.explorer {
                 Some(explorer) => explorer.is_proposed(said),
                 None => self.said_early.push(said),
