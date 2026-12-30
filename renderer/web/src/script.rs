@@ -6,6 +6,7 @@ use crate::canvas;
 use crate::element;
 use crate::frames;
 use crate::given::{Given, GivenText};
+use crate::history;
 use crate::image;
 use crate::imports;
 use crate::inner_text;
@@ -33,7 +34,6 @@ use renderer_js::operate::Fault;
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
-use renderer_js::unknown::Question;
 
 /// What "prepare the script element" came to.
 pub enum Prepared {
@@ -132,21 +132,17 @@ pub enum Prepares {
     Judged(Value),
 }
 
-/// What the path is asked of an unknown text of the script, or of the address of its `src`, that is empty at hand: one that is runs nothing.
-fn emptiness(store: &Store, mem: &mut Mem, r: Ref<Node>, source: Value) -> Option<Question> {
-    let all = [Some(source), source_of(store, mem, r)];
-    let mut empty = all.into_iter().flatten();
-    empty.find_map(|of| match text::len(store, mem, of) {
-        0 => nodes::emptiness(store, mem, of),
-        _ => None,
-    })
+/// An unknown address in the `src` of the script that is empty at hand. Nothing is asked for there, and a driver is told of it.
+fn empty_address(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Value> {
+    let is_empty = |of: &Value| text::len(store, mem, *of) == 0 && text::has_parts(store, mem, *of);
+    source_of(store, mem, r).filter(is_empty)
 }
 
 /// Trusted Types §3.8 "Prepare the script text", as far as no code of the page runs for it: whether `execute` has to ask what the text is.
 /// So it has for an unknown one of which the path does not know whether it is empty.
 fn is_open(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, source: Value) -> bool {
     let store = interpreter.store;
-    if emptiness(store, mem, r, source).is_some() {
+    if text::len(store, mem, source) == 0 && nodes::emptiness(store, mem, source).is_some() {
         return true;
     }
     if !security_policy::requires_types(interpreter, mem) {
@@ -196,7 +192,9 @@ pub fn prepare(
         return Prepared::Nothing;
     };
     match by {
-        Prepares::Page if is_open(interpreter, mem, r, source) => {
+        Prepares::Page
+            if is_open(interpreter, mem, r, source) || empty_address(store, mem, r).is_some() =>
+        {
             return Prepared::Runs(source, Value::FALSE);
         }
         Prepares::Judged(text) => source = text,
@@ -535,10 +533,18 @@ pub fn shown(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Valu
 fn judges(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
     const JUDGED: i32 = 1;
+    const TOLD: i32 = 2;
     let (r, store) = (s.object(A), s.interpreter.store);
-    if s.stage() == 0 {
+    if s.stage() == 0
+        && let Some(address) = empty_address(store, s.mem, r)
+    {
+        return history::tell_host(s, "script", address, GOT, TOLD);
+    }
+    if s.stage() != JUDGED {
         let source = s.frame[B];
-        if let Some(question) = emptiness(store, s.mem, r, source) {
+        if text::len(store, s.mem, source) == 0
+            && let Some(question) = nodes::emptiness(store, s.mem, source)
+        {
             return Next::Ask(question);
         }
         if !is_open(s.interpreter, s.mem, r, source) {
