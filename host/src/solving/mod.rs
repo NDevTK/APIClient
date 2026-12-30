@@ -415,6 +415,8 @@ struct Worker {
     beside: HashMap<Document, Document>,
     /// How much work it did until it rested last, and how many inputs of the person it had.
     done: u64,
+    /// See `ToHost::Resting`: how much of it was behind what other renderers said to paths at their end, and how often one heard that.
+    heard: [u64; 2],
     inputs: u32,
     /// How many of these it had when it rested last.
     taken: u32,
@@ -1019,6 +1021,7 @@ impl Worker {
             frames: BTreeMap::new(),
             beside: HashMap::new(),
             done: 0,
+            heard: [0; 2],
             room: Room::default(),
             holds: 0,
             at: 0,
@@ -4052,7 +4055,8 @@ impl Solving {
                 eprintln!(
                     "[host] @SOLVERWORK {}",
                     json_object!("url": page.document.url(), "units": solver.done, "memory": solver.holds,
-                        "at": solver.at, "state": format!("{:?}", solver.state), "waits_for": open.join(" "))
+                        "at": solver.at, "heard": solver.heard[0], "woken": solver.heard[1],
+                        "state": format!("{:?}", solver.state), "waits_for": open.join(" "))
                 );
             }
             let workers = page.visit.iter_mut().chain(&mut page.solver);
@@ -4572,11 +4576,14 @@ impl Visited {
                 memory,
                 done,
                 again,
+                heard,
+                woken,
                 ..
             }) => {
                 let worker = self.worker(is_visits).as_mut().expect("just seen");
                 worker.room.did(waits == Waits::Memory, done, again);
                 worker.done = done;
+                worker.heard = [heard, woken];
                 worker.taken = inputs;
                 worker.settled.rests(&waits, (inputs, is_awaited), at);
                 let has_all = inputs == worker.inputs;
