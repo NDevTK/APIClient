@@ -784,7 +784,7 @@ impl Conversation {
 mod tests {
     use super::*;
     use apiclient_messages::picture::{
-        Area, Cut, Ground, Held, Layer, Number, Scroller, Sticky, TILES, Tile, Wanted,
+        Area, Bar, Bars, Cut, Ground, Held, Layer, Number, Scroller, Sticky, TILES, Tile, Wanted,
     };
     use apiclient_messages::sockets::{Hears, Says};
     use apiclient_messages::streams::{Ends, Wants};
