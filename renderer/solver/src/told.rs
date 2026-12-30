@@ -72,7 +72,7 @@ impl Explorer<'_> {
             input,
             Input::Windows(_) | Input::Posted(_) | Input::PortCloses(_) | Input::Stored { .. }
         );
-        if !is_heard {
+        if !is_heard || self.person.is_none() {
             return;
         }
         let number = u32::try_from(self.told.all.len()).expect("what is in memory");
