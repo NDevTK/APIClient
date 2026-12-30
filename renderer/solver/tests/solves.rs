@@ -320,6 +320,30 @@ fn a_value_behind_its_name_is_solved() {
     );
 }
 
+/// An address taken apart as routers do: the path is what comes before `?` and `#`, whichever is first.
+#[test]
+fn a_route_is_solved_from_an_address_that_is_taken_apart() {
+    let routes = ["/", "/a", "/account", "/signin"].map(|path| path.to_string());
+    let ends = ["", "#", "?", "#?", "?#"];
+    let all = routes
+        .iter()
+        .flat_map(|path| ends.map(|end| format!("{path}{end}")));
+    let texts = all.map(|text| vec![("h".to_string(), text)]);
+    let given = only_given(
+        "var h = '/' + unknown('h', '').slice(1), hash = h.indexOf('#'), query = h.indexOf('?'), path;
+        if (hash < query && hash >= 0) query = -1;
+        if (query > -1) path = h.slice(0, query);
+        if (hash > -1) path = path || h.slice(0, hash);
+        if (path == null) path = h;
+        if (!path.startsWith('/')) print('no path');
+        var routes = [['signin', /^\\/signin\\/?$/i], ['account', /^\\/account(?:\\/([^/]+?))?\\/?$/i], ['index', /^\\/?$/i]];
+        var route = routes.find(route => route[1].test(path));
+        print(route ? route[0] : 'none');",
+        &texts.collect::<Vec<_>>(),
+    );
+    assert_eq!(given.0, 0);
+}
+
 /// A class from outside that a rule of the page's sheet is about: the style that a script asks for has both answers.
 #[test]
 fn a_style_by_a_class_from_outside_is_solved() {
@@ -712,6 +736,8 @@ fn no_path_a_page_can_take_is_missing() {
                 "(h.indexOf('a') + 1)",
                 "h.slice(1).indexOf('c')",
                 "(h.length - 1)",
+                "(h.indexOf('a') < h.indexOf('b') ? 1 : 2)",
+                "(h.slice(1).indexOf('b') + 1 >= h.indexOf('ca') ? 1 : 2)",
                 "['a', 'bc', 'ab', 'a'].indexOf(h)",
                 "['a', 'b', 'c'].indexOf(h.charAt(1))",
             ],
@@ -725,6 +751,37 @@ fn no_path_a_page_can_take_is_missing() {
         100 * texts.len()
     );
     assert!(given <= 5 && proven > 30, "{given} {proven}");
+}
+
+/// Two numbers of one text compared, each with something added: a page that has either answer is found for every text.
+#[test]
+fn two_places_in_a_text_are_compared() {
+    let mut chance = Chance(0x2545_F491_4F6C_DD1D);
+    let texts = texts(4)
+        .into_iter()
+        .map(|text| vec![("h".to_string(), text)]);
+    let texts: Vec<_> = texts.collect();
+    let sides = [
+        "h.indexOf('a')",
+        "h.indexOf('ab')",
+        "h.indexOf('b')",
+        "h.indexOf('ba')",
+        "h.length",
+    ];
+    for _ in 0..150 {
+        let mut side = || {
+            format!(
+                "{} + {}",
+                chance.pick(&sides),
+                chance.pick(&["0", "0", "1", "2", "-1", "-2"])
+            )
+        };
+        let (a, b) = (side(), side());
+        let compare = chance.pick(&["<", "<=", ">", ">=", "===", "!=="]);
+        let source = format!("var h = unknown('h', ''); print({a} {compare} {b} ? 1 : 2)");
+        let (given, _) = only_given(&source, &texts);
+        assert_eq!(given, 0, "{source}");
+    }
 }
 
 /// Texts that are split have any number of pieces, so the solver goes on without end: what a page prints for a short text has to
