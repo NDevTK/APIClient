@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use apiclient_messages::films::{Break, Clock, Does, Film, FromFilms, ToFilms, tiles_of};
 use apiclient_messages::fonts::Shared;
@@ -21,6 +21,7 @@ use apiclient_messages::picture::{Frame, Ground, Layer, TILE, TILE_BYTES, TILES,
 use apiclient_messages::sounds;
 use apiclient_messages::visit::Size;
 use apiclient_messages::{Bytes, Reader, frame};
+use apiclient_sandbox::platform::monotonic_ns;
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
 use apiclient_sandbox::read_only::ReadOnlyMemory;
 use apiclient_sandbox::region::Region;
@@ -207,18 +208,24 @@ fn is_no_page(frame: &Frame) -> bool {
 }
 
 impl Films {
-    /// Starts the process, which `program` is with these arguments behind its name. `room`: how many bytes the frames of its decoders may have.
+    /// Starts the process, which `program` is with these arguments behind its name. `room`: how many bytes the frames of its decoders may have. `began`: when the
+    /// page's time did.
     pub fn start(
         pump: &Pump,
         program: &Path,
         room: u64,
+        began: Instant,
         args: &[&OsStr],
     ) -> Result<Films, Refused> {
         let memory = Region::new(sounds::MEMORY);
         let (ours, theirs) = channel();
         let room = format!("{}{room}", film_process::ROOM);
         let own = [program.as_os_str(), OsStr::new(film_process::SWITCH)];
-        let args = args.iter().copied().chain([OsStr::new(&room)]);
+        let before = u64::try_from(began.elapsed().as_nanos()).expect("no page is so old");
+        let began = monotonic_ns().saturating_sub(before);
+        let began = format!("{}{began}", film_process::BEGAN);
+        let args = args.iter().copied();
+        let args = args.chain([OsStr::new(&room), OsStr::new(&began)]);
         let args: Vec<_> = own.into_iter().chain(args).collect();
         let child = Sandboxed::spawn(Spec {
             role: Role::Films,
@@ -326,10 +333,10 @@ impl Films {
         all.into_flattened()
     }
 
-    /// Tells it the clock of a film. `now`: the time of the page.
-    pub fn goes(&mut self, of: Film, now: u32, clock: Clock) {
+    /// Tells it the clock of a film.
+    pub fn goes(&mut self, of: Film, clock: Clock) {
         if let Some(film) = self.said.numbers.get(&of).copied() {
-            self.say(&ToFilms::Goes { film, now, clock });
+            self.say(&ToFilms::Goes { film, clock });
         }
     }
 
