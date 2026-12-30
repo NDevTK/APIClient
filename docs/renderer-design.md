@@ -348,7 +348,7 @@ is in its world (section 3).
 - The documents of one origin have one storage area only where each has the same place in the page: in one bit of the storage key Chrome 159
   tells one that a document of another site is around from one that none is (measured), and the areas, the databases, the caches, the locks and
   the channels of the two are apart in the same world.
-- All renderers of a page's visit have one budget that the zone counts: their memory, against a share of the machine's. An idle one has
+- All renderers of a page's visit have one budget that the zone counts: their memory and that of its films, against a share of the machine's. An idle one has
   about 20 MB of its own (measured, a page of one line, Linux, 27 December 2026). Where the next does not fit, the frame is not loaded: its
   container hears `load` as for a frame whose server failed, its place shows the browser's own sign for that, and the page's result names it.
   Nothing of the page waits for room, so no page hangs by asking for many frames. A page has 1,000 frames at the most: beyond that a

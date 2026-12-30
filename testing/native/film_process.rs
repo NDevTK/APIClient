@@ -155,7 +155,7 @@ fn stand_in(mode: &str) -> ! {
 fn start(pump: &Pump, args: &[&str]) -> Films {
     let me = std::env::current_exe().expect("this binary's path");
     let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
-    Films::start(pump, &me, &args).expect("a sandbox")
+    Films::start(pump, &me, 1 << 24, &args).expect("a sandbox")
 }
 
 /// The next frames that it says, or how it is gone.
