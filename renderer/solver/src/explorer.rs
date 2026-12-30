@@ -535,6 +535,7 @@ pub struct Explorer<'s> {
     pub(crate) marked: u32,
     pub(crate) spent_all: u64,
     was_visit: bool,
+    shown_notes: usize,
     looks_visit: u64,
     /// The work of all turns, and how far trails were walked in them.
     pub(crate) worked: u64,
@@ -744,6 +745,7 @@ impl<'s> Explorer<'s> {
             marked: 0,
             spent_all: 0,
             was_visit: false,
+            shown_notes: 0,
             looks_visit: 0,
             queue: Queue::default(),
             ahead: VecDeque::new(),
@@ -1778,6 +1780,12 @@ impl<'s> Explorer<'s> {
                 Poll::Pending => Rest::Quantum,
                 Poll::Ready(()) => self.pages.run(&mut self.world, work),
             };
+            let notes = renderer_js::unknown::NOTES.take();
+            if is_visit && self.shown_notes < 60 {
+                self.shown_notes += notes.len();
+                self.threw
+                    .extend(notes.into_iter().map(|of| (format!("NOTE {of}"), false)));
+            }
             self.has_made(&mut here);
             self.has_said(&mut here);
             let threw = self.pages.threw().into_iter();
@@ -2461,7 +2469,7 @@ impl<'s> Explorer<'s> {
                 | Question::Is(v, _)
                 | Question::Compare(_, v, _) => v,
             };
-            let held = renderer_js::unknown::example(&self.world.mem, of);
+            let held = renderer_js::unknown::shown(self.store, &self.world.mem, of);
             let steps = said(
                 self.store,
                 &self.world.mem,
@@ -2488,7 +2496,7 @@ impl<'s> Explorer<'s> {
                 .collect();
             self.threw.push((
                 format!(
-                    "VISIT given {given:?} likely {likely:?} {calls:?} {:?} held {held:?} {how}",
+                    "VISIT given {given:?} likely {likely:?} {calls:?} {:?} {held}",
                     std::mem::discriminant(&question)
                 )
                 .chars()

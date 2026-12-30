@@ -289,6 +289,57 @@ pub fn stand_in(mem: &Mem, v: Value) -> Option<Value> {
     }
 }
 
+thread_local! {
+    pub static NOTES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub fn note(what: String) {
+    NOTES.with_borrow_mut(|all| {
+        if all.len() < 30 {
+            all.push(what.chars().take(230).collect())
+        }
+    });
+}
+
+/// What it is and was made of.
+pub fn shown(store: &Store, mem: &Mem, v: Value) -> String {
+    let mut out = String::new();
+    let mut at = as_unknown(v);
+    for _ in 0..5 {
+        let Some(r) = at else { break };
+        let of = mem.get(r);
+        let source = if of.source == Value::HOLE {
+            String::new()
+        } else {
+            text::whole(store, mem, of.source).to_string()
+        };
+        let example = if of.example == Value::HOLE {
+            "-".to_owned()
+        } else if text::is_text(of.example) {
+            format!(
+                "{:?}",
+                text::whole(store, mem, of.example)
+                    .to_string()
+                    .chars()
+                    .take(24)
+                    .collect::<String>()
+            )
+        } else {
+            format!("{:?}", of.example)
+        };
+        out += &format!(
+            "[{source} ex {example} set {:?} t{} al{} sp{} as{}]",
+            of.settled,
+            of.truth,
+            of.always,
+            !of.spot.is_none(),
+            !of.asked.is_none()
+        );
+        at = of.first.some();
+    }
+    out
+}
+
 /// An unknown out of `source`, with an example or a hole.
 pub fn from_outside(store: &Store, mem: &mut Mem, source: Name, example: Value) -> Value {
     let (r, unknown) = mem.make::<Unknown>(0);
@@ -307,7 +358,15 @@ pub fn from_outside(store: &Store, mem: &mut Mem, source: Name, example: Value) 
 
 /// An unknown of the sort that is made of others, and of which no example is at hand. A text goes on with the least of them, whose units say
 /// that it is of one that nobody knows.
+#[track_caller]
 pub fn without_example(store: &Store, mem: &mut Mem, of: &[Value], sort: Sort) -> Value {
+    let by = std::panic::Location::caller();
+    note(format!(
+        "without at {}:{} {}",
+        by.file().rsplit('/').next().unwrap_or(""),
+        by.line(),
+        of.first().map_or(String::new(), |v| shown(store, mem, *v))
+    ));
     let v = derived(mem, of, Value::HOLE);
     always(mem, v, sort);
     match sort {
@@ -808,6 +867,32 @@ pub fn answer(store: &Store, mem: &mut Mem, question: Question, negated: bool) -
 pub fn ask(store: &Store, mem: &mut Mem, path: Ref<Path>, question: Question) -> Option<bool> {
     let (question, negated) = behind(store, mem, question);
     if let Some(answer) = fixed(store, mem, question) {
+        if question
+            .likely(store, mem)
+            .is_some_and(|likely| likely != answer)
+        {
+            let v = match question {
+                Question::Truth(v)
+                | Question::Nullish(v)
+                | Question::Match(_, v, _)
+                | Question::Json(v)
+                | Question::Is(v, _)
+                | Question::Compare(_, v, _) => v,
+            };
+            let of = if let Question::Match(p, ..) = question {
+                text::whole(store, mem, Value::name(store.pattern(p).source.0))
+                    .to_string()
+                    .chars()
+                    .take(40)
+                    .collect()
+            } else {
+                format!("{question:?}").chars().take(50).collect::<String>()
+            };
+            note(format!(
+                "fixed {answer} unlike it {of} {}",
+                shown(store, mem, v)
+            ));
+        }
         return Some(answer != negated);
     }
     let answer = std::mem::take(&mut mem.edit(path).answer);
