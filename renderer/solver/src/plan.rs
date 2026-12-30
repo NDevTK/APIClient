@@ -135,6 +135,20 @@ impl Plan {
         })
     }
 
+    /// The same for the units alone of this source that the fact is about: all around them stays as the path has it.
+    pub fn alone(name: Name, fact: Fact, of: &Sources) -> Option<Plan> {
+        let source = source(of, name);
+        let sought = Sought::of(&fact, name, source.whole(), &source.held, of)?;
+        Some(Plan {
+            source: name,
+            kind: Kind::Parts,
+            left: vec![sought.run],
+            proves: false,
+            only: Some(Rc::new(fact)),
+            wish: None,
+        })
+    }
+
     /// What is sought for the last fact in one of the sources it is about, one plan after the other, the others staying as they are.
     ///
     /// Residual: a pair of texts that leads there only together is not found, and the arm runs with its answer given. The diff
