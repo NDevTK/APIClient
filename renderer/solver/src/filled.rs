@@ -120,12 +120,12 @@ impl Explorer<'_> {
 
     /// Asks for what the record says, if each part of it has a value now and it did not go before.
     fn fills(&mut self, record: u32) {
-        let (since, did) = (self.since(), self.did.len());
+        let did = self.did.len();
         let waits = self.filled.0.get_mut(&record).expect("it waits");
         if waits.went.is_none()
             && let Some(sent) = waits.whole(self.network.sent(waits.held))
         {
-            waits.went = Some(self.network.fills(sent, (since, did), self.gone));
+            waits.went = Some(self.network.fills(sent, (waits.held, did), self.gone));
         }
     }
 

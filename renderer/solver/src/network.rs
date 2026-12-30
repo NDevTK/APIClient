@@ -374,8 +374,10 @@ impl Network {
         &self.entries[entry as usize].sent
     }
 
-    /// The place of the entry for the request that goes in the place of one that was held back.
-    pub fn fills(&mut self, sent: Sent, at: (f64, usize), gone: f64) -> u32 {
+    /// The place of the entry for the request that goes in the place of this one, which was held back, and is asked for when that was: no path need run as
+    /// a value for it comes.
+    pub fn fills(&mut self, sent: Sent, (held, behind): (u32, usize), gone: f64) -> u32 {
+        let at = (self.entries[held as usize].at, behind);
         let marks = Marks {
             forced: true,
             pinned: false,

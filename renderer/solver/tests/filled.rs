@@ -6,12 +6,19 @@ const ADDRESS: &str = "https://a.test/p/";
 
 /// The addresses that a server is asked for, which says this to those that it knows and refuses who asks for another.
 fn asked(script: &str, says: &[(&str, &str)]) -> Vec<String> {
+    asked_behind(1, script, says)
+}
+
+/// The same of a server that answers once so many turns are over.
+fn asked_behind(turns: usize, script: &str, says: &[(&str, &str)]) -> Vec<String> {
     let store = renderer_page::store();
     let markup = format!("<!doctype html><script>{script}</script>");
     let mut explorer = Explorer::new(&store, &markup, &Visit::of(&[("location.href", ADDRESS)]));
     let mut all = Vec::new();
-    for _ in 0..600 {
-        explorer.turn(1000);
+    for _ in 0..600 / turns {
+        for _ in 0..turns {
+            explorer.turn(1000);
+        }
         for ask in explorer.asks() {
             let url = ask.sent.address.clone();
             let to = url.replace(ADDRESS, "");
@@ -76,6 +83,14 @@ fn a_part_goes_with_a_value_that_a_reply_brings() {
     };";
     let says = [("folders", r#"[{"id":"f-9","name":"a"}]"#)];
     assert_eq!(asked(script, &says), ["folders", "folders/f-9"]);
+}
+
+/// So it does where the reply comes as no path of the page has anything to do.
+#[test]
+fn a_part_goes_with_a_value_of_a_reply_that_comes_late() {
+    let script = "window.api = { one: id => fetch('folders/' + id), all: () => fetch('folders') };";
+    let says = [("folders", r#"[{"id":"f-1"}]"#)];
+    assert_eq!(asked_behind(200, script, &says), ["folders", "folders/f-1"]);
 }
 
 /// What a page does with a reply is seen on a path that somebody forced, though the server refuses it.
