@@ -2698,6 +2698,8 @@ impl<'s> Explorer<'s> {
 pub(crate) enum Put {
     Source(Name, Text),
     Made(Fact),
+    /// The source, by the units of it that the fact is about and no others.
+    Part(Name, Fact),
 }
 
 impl Put {
@@ -2709,6 +2711,10 @@ impl Put {
                 let plan = Plan::only(fact, &from.sources)?;
                 let held = from.source(plan.source)?.held.clone();
                 Some((plan, held))
+            }
+            Put::Part(source, fact) => {
+                let held = from.source(source)?.held.clone();
+                Some((Plan::alone(source, fact, &from.sources)?, held))
             }
         }
     }

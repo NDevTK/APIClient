@@ -164,6 +164,12 @@
       "why": "the name stands in two places of one markup" },
     { "id": "name-twice-encoded", "verdict": "none",
       "steps": [{ "open": "http://page.test/name-twice-encoded.html", "name": "\"><img src=x onerror=\"W\">" }],
-      "why": "it is encoded for both" }
+      "why": "it is encoded for both" },
+    { "id": "hash-compared", "verdict": "finding", "sink": "innerHTML",
+      "steps": [{ "open": "http://page.test/hash-compared.html#%3Cimg%20src=x%20onerror=%22W%22%3E" }],
+      "why": "the page compares each letter with many names, and shows the text whatever comes of that" },
+    { "id": "hash-compared-kept", "verdict": "none",
+      "steps": [{ "open": "http://page.test/hash-compared-kept.html#%3Cimg%20src=x%20onerror=%22W%22%3E" }],
+      "why": "it shows only what has its letters in one of the names, and no name has a <" }
   ]
 }

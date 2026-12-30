@@ -6,7 +6,7 @@
 
 use crate::act::{self, Act};
 use crate::breakout::breakouts;
-use crate::explorer::{Aim, Explorer, Here};
+use crate::explorer::{Aim, Explorer, Here, Put};
 use crate::fact::{Fact, Learned, Step, steps};
 use crate::program;
 use crate::queue::{Rank, To};
@@ -41,6 +41,9 @@ pub(crate) struct Attack {
     turn: usize,
     /// Whether one of them before was given up without a proof that no text brings it there.
     is_open: bool,
+    /// No text brings it there with every answer that the path took, and it is to come there with none of them asked for: which of them the page needs
+    /// on the way only the page shows.
+    is_alone: bool,
     /// It fired already with so many steps, and is to with fewer: see `shorter`.
     pub shorter: Option<usize>,
     /// Its signs stand as they are where they were escapes, and whether this run is to see that it fires so, with as many steps.
@@ -58,6 +61,7 @@ impl Attack {
             of: self.of.clone(),
             turn: self.turn,
             is_open: self.is_open,
+            is_alone: self.is_alone,
             shorter: Some(shorter),
             is_plain: self.is_plain,
             is_respelled: false,
@@ -74,13 +78,18 @@ impl Attack {
         self.of.way.let_go();
     }
 
-    /// With the next text for the place, this one having run nothing. `proven`: no text of the page's sources brings it there.
+    /// This one having run nothing, the same without what the path was asked, and then the next text for the place. `proven`: no text of the page's
+    /// sources brings it there with the answers of the path.
     pub fn next(self, proven: bool) -> Attack {
-        let turn = self.turn + 1;
-        let is_open = self.is_open || !proven;
+        let is_open = self.is_open || !proven && !self.is_alone;
+        let (turn, is_alone) = match self.is_alone {
+            true => (self.turn + 1, false),
+            false => (self.turn, true),
+        };
         Attack {
             turn,
             is_open,
+            is_alone,
             ..self
         }
     }
@@ -241,6 +250,8 @@ pub(crate) struct Sites {
     aimed: HashSet<(String, (String, u32))>,
     /// Those that a path came to with nothing in what the attacker sets.
     filled: HashSet<Rc<Site>>,
+    /// The texts for a place, by their numbers, that were sought there without what a path was asked. Another path to the place has other answers alone.
+    alone: HashSet<(Rc<Site>, usize)>,
     /// Those where no program was found to run and nothing proves that none does, with the sink of each.
     open: HashMap<Rc<Site>, Sink>,
     /// The questions that the sources were asked on each path that came with these digests of them.
@@ -480,6 +491,7 @@ impl Explorer<'_> {
             }),
             turn: 0,
             is_open: false,
+            is_alone: false,
             shorter: None,
             is_plain: false,
             is_respelled: false,
@@ -567,9 +579,20 @@ impl Explorer<'_> {
         };
         let fact = Fact::holding(payload.clone(), place, of.steps.clone());
         let payload = spelled(&payload, &of.steps);
-        let aim = Aim::attack(Attack { payload, ..attack });
         let sought = Rc::new(of.way.seeking(fact.clone()));
-        self.seek(&of.way, &sought, Some(&Learned::Text(fact)), aim);
+        if !attack.is_alone {
+            let aim = Aim::attack(Attack { payload, ..attack });
+            return self.seek(&of.way, &sought, Some(&Learned::Text(fact)), aim);
+        }
+        let is_set = |of: &Source| of.class.is_attackers();
+        let mut sources = fact.each_source().into_iter();
+        let source = sources.find(|name| of.way.source(*name).is_some_and(is_set));
+        let is_new = (self.sites.alone).insert((of.site.clone(), attack.turn));
+        let put = source.filter(|_| is_new);
+        let put = put.map(|source| Put::Part(source, fact));
+        let aim = Aim::attack(Attack { payload, ..attack });
+        let item = self.puts_in(put, of.way.clone(), sought, aim);
+        self.puts(item);
     }
 
     /// `None` where a text of the path is none that an attacker sets, or nothing was set at all.

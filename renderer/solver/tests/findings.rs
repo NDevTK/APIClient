@@ -1119,6 +1119,14 @@ fn what_a_page_does_with_a_text_before_a_sink() {
             include_str!("../../../testing/findings/pages/name-twice-encoded.html"),
             0,
         ),
+        (
+            include_str!("../../../testing/findings/pages/hash-compared.html"),
+            1,
+        ),
+        (
+            include_str!("../../../testing/findings/pages/hash-compared-kept.html"),
+            0,
+        ),
         // It parts the text at a letter of the attack's.
         (
             "<p id=p></p><script>p.innerHTML = decodeURIComponent(location.hash.split('r')[0].slice(1))</script>",
