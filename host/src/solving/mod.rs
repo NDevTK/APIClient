@@ -299,7 +299,8 @@ pub enum Standing {
 /// What a page said, as the rows of who keeps the records.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Said {
-    Found(Box<FindingRow>),
+    /// With how much work the solver was at, but for the slice that it is in.
+    Found(Box<FindingRow>, u64),
     Record(Box<ApiRow>),
     /// The page asks for that of a record with nothing of an attacker's: as it is opened, or, where that is said, as the person does something there.
     Unled(Identity, bool),
@@ -783,6 +784,8 @@ pub struct Solving {
     paused: Option<PageId>,
     /// `--disable-popup-blocking`: a window needs no act of the person.
     pub opens_freely: bool,
+    /// `--solver-work`: how much work the solver of a page does at most, for who measures it.
+    pub most: Option<u64>,
     /// Whether a page may open a tab.
     pub has_tabs: bool,
     windows: Windows,
@@ -2691,7 +2694,8 @@ impl Solving {
         }
         let page = self.pages.get_mut(&who.page).expect("just seen");
         let solver = page.solver.as_ref();
-        let is_done = solver.is_some_and(Worker::is_done);
+        let is_all = |solver: &Worker| self.most.is_some_and(|most| solver.done >= most);
+        let is_done = solver.is_some_and(|solver| solver.is_done() || is_all(solver));
         let done = solver.map(|solver| solver.done);
         heard.done = done.filter(|_| is_done && !page.is_told);
         let is_ended = solver.is_none_or(|solver| solver.state == State::Ends);
@@ -3836,7 +3840,8 @@ impl Solving {
         };
         self.pages.iter().filter_map(move |(id, page)| {
             let solver = page.solver.as_ref()?;
-            let is_there = matches!(solver.state, State::Rests(_));
+            let is_there = matches!(solver.state, State::Rests(_))
+                && self.most.is_none_or(|most| solver.done < most);
             (is_there && is_due(*id, page, solver)).then_some((*id, solver.done))
         })
     }
@@ -4701,6 +4706,7 @@ impl Visited {
                     return done.err().and_then(|why| self.breaks(is_visits, &why));
                 }
                 Long::Finding { finding } => {
+                    let done = worker.done;
                     let Some(row) = self.solved(|of| rows::finding(of, &finding)) else {
                         eprintln!(
                             "[host] @FINDINGREFUSED {}",
@@ -4708,7 +4714,7 @@ impl Visited {
                         );
                         return None;
                     };
-                    Said::Found(Box::new(row))
+                    Said::Found(Box::new(row), done)
                 }
             },
             Event::Broke(broken) => return self.breaks(is_visits, &format!("{broken:?}")),
