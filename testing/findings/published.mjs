@@ -122,13 +122,15 @@ const units = Number(args.units ?? 100);
  * and what else it says of the page. */
 async function solved({ origin }, visit) {
   const solver = solverResult(), reached = [];
-  let done = false;
+  let done = false, isStopped = false;
   const session = await hostSession(args, origin + visit, { solves: true, extra: ['--solver-work', String(units)], done: () => done, ms: MINUTES * 60000, line: (name, body) => {
     solver.take(name, body);
     if (name === '@REACHED') reached.push(body);
-    done ||= name === '@SOLVED' || name === '@SOLVERGONE' || name === '@SOLVING' && !body.solved;
+    /* The machine has no memory left for it. */
+    isStopped ||= name === '@SOLVERROOM';
+    done ||= isStopped || name === '@SOLVED' || name === '@SOLVERGONE' || name === '@SOLVING' && !body.solved;
   } });
-  return { ...solver.document(), reached, code: session.code, ended: session.held };
+  return { ...solver.document(), reached, isStopped, code: session.code, ended: session.held };
 }
 
 if (args.host) {
@@ -148,9 +150,9 @@ if (args.host) {
           .concat(first ? [`at ${(first.units / 1e6).toFixed(0)}M units, ${first.sink} by ${first.source}`] : [`after ${(said.units / 1e6).toFixed(0)}M units`],
             fired.size ? [`${[...fired.values()].filter((how) => how === true).length} of ${fired.size} fire in Chrome`] : [],
             asks ? ['the page asks a server of the attacker\'s'] : [], isHeldBack ? ['held back'] : [],
-            said.ended ? [] : [`stopped after ${MINUTES} minutes`], said.gone.length ? [`the solver ended: ${said.gone[0].slice(0, 160)}`] : []));
+            said.isStopped ? ['NOT MEASURED: no memory was left for the solver'] : said.ended ? [] : [`stopped after ${MINUTES} minutes`], said.gone.length ? [`the solver ended: ${said.gone[0].slice(0, 160)}`] : []));
         console.log(table.at(-1).join(' | '));
-        isRed ||= !of.isOpen && said.found.length > 0 || said.gone.length > 0 || said.code !== '0';
+        isRed ||= said.isStopped || !said.ended || !of.isOpen && said.found.length > 0 || said.gone.length > 0 || said.code !== '0';
       }
     });
   }

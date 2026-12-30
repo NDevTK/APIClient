@@ -4018,6 +4018,11 @@ impl Solving {
             self.paused = shown;
         }
         let page = self.pages.get_mut(&id).expect("it is one of them");
+        let units = page.solver.as_ref().map_or(0, |solver| solver.done);
+        eprintln!(
+            "[host] @SOLVERROOM {}",
+            json_object!("url": page.document.url(), "units": units)
+        );
         page.solver.iter_mut().for_each(Worker::end);
         says_paused(page.document.url(), Some(id) == shown);
         true
