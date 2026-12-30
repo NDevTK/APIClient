@@ -50,7 +50,7 @@ use crate::{Exit, Role};
 pub(crate) use handle_closer::open_objects;
 pub(crate) use pump::{Pump, Waker};
 pub(crate) use read_only::{ReadOnly, map_read_only, unmap_read_only};
-pub(crate) use region::{Shared, take as take_region};
+pub(crate) use region::{Shared, handed as handed_region, take as take_region};
 #[cfg(feature = "probe")]
 pub(crate) use spawn::spawn_without_win32k_lockdown;
 pub(crate) use spawn::{Process, spawn, spawn_within};

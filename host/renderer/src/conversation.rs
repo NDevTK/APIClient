@@ -257,7 +257,7 @@ impl Conversation {
                 return;
             }
             // Whoever waits for it knows by itself what it asked for.
-            ToRenderer::FilmPicture { .. } => return,
+            ToRenderer::FilmPicture { .. } | ToRenderer::FilmSheet { .. } => return,
             ToRenderer::Shown {
                 document, frame, ..
             } => {

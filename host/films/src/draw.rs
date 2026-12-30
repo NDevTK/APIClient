@@ -111,15 +111,20 @@ impl Whole {
     fn pixels(&self, [y, u, v]: [&Line; 3], to: &mut [[u8; 4]; WIDE]) {
         // The upper half of the product is all that is taken.
         let by = |of: i16, by: i16| ((i32::from(of) * i32::from(by)) >> 16) as i16;
-        let part = |of: i16| i32::from((of >> (BITS - 1)).clamp(0, 255));
+        let part = |of: i16| (of >> (BITS - 1)).clamp(0, 255) as u8;
+        let added = self.added.map(|of| of >> 1);
+        // Each colour by itself, so that no step has more than 16 bits.
+        let [mut red, mut green, mut blue] = [[0; WIDE]; 3];
         for x in 0..WIDE {
             // Half of each, so that none is too large.
             let y = by(y[x] << 1, self.luma);
             let [u, v] = [u[x], v[x]].map(|of| (of - (128 << BITS)) << 2);
-            let red = y + by(v, self.red) + (self.added[0] >> 1);
-            let green = y + by(u, self.green[0]) + by(v, self.green[1]) + (self.added[1] >> 1);
-            let blue = y + by(u, self.blue) + (self.added[2] >> 1);
-            to[x] = (part(red) | part(green) << 8 | part(blue) << 16 | 255 << 24).to_le_bytes();
+            red[x] = part(y + by(v, self.red) + added[0]);
+            green[x] = part(y + by(u, self.green[0]) + by(v, self.green[1]) + added[1]);
+            blue[x] = part(y + by(u, self.blue) + added[2]);
+        }
+        for (x, to) in to.iter_mut().enumerate() {
+            *to = [red[x], green[x], blue[x], 255];
         }
     }
 }
@@ -238,6 +243,13 @@ impl Look {
 
     /// The tile that begins so many pixels from the left and the upper edge.
     pub fn tile(&self, [left, top]: [u32; 2], to: &mut Pixels) {
+        if self.size == self.shown {
+            return self.same([left, top].map(|at| at as usize), to);
+        }
+        self.scaled([left, top], to);
+    }
+
+    fn scaled(&self, [left, top]: [u32; 2], to: &mut Pixels) {
         let along = |x: usize| (left as f32 + x as f32 + 0.5) / self.size[0];
         let all: [Between; WIDE] = std::array::from_fn(|x| self.between(0, along(x)));
         let planes = [Columns::of(&all), Columns::of(&all.map(Between::halved))];
@@ -254,6 +266,43 @@ impl Look {
                     &mut mixed,
                     line,
                 );
+            }
+            let [y, u, v] = &lines;
+            colors.pixels([y, u, v], row);
+        }
+    }
+
+    /// The same where each sample of luma is a pixel. What is beyond the last one is as that.
+    fn same(&self, at: [usize; 2], to: &mut Pixels) {
+        let [across, down] = [0, 1].map(|axis| {
+            let first = self.of.crop[2 * axis] as usize;
+            let end = first + self.shown[axis] as usize;
+            (first + at[axis], end)
+        });
+        let count = WIDE.min(across.1 - across.0);
+        let colors = self.colors.whole();
+        let mut lines = [[0; WIDE]; 3];
+        for (y, row) in to.as_chunks_mut::<WIDE>().0.iter_mut().enumerate() {
+            let y = (down.0 + y).min(down.1 - 1);
+            let luma = &self.of.row(0, y)[across.0..across.1];
+            for (to, of) in lines[0].iter_mut().zip(luma) {
+                *to = i16::from(*of) << BITS;
+            }
+            let odd = across.0 % 2;
+            for (i, line) in lines.iter_mut().enumerate().skip(1) {
+                let chroma = &self.of.row(i, y / 2)[across.0 / 2..across.1.div_ceil(2)];
+                line[0] = i16::from(chroma[0]) << BITS;
+                let pairs = line[odd..].as_chunks_mut::<2>().0;
+                for (to, of) in pairs.iter_mut().zip(&chroma[odd..]) {
+                    *to = [i16::from(*of) << BITS; 2];
+                }
+                if odd == 1 && count == WIDE {
+                    line[WIDE - 1] = i16::from(chroma[WIDE / 2]) << BITS;
+                }
+            }
+            for line in &mut lines {
+                let last = line[count - 1];
+                line[count..].fill(last);
             }
             let [y, u, v] = &lines;
             colors.pixels([y, u, v], row);
@@ -364,6 +413,29 @@ mod tests {
             let sides = [2 * x, 2 * x + 1].map(|x| f32::from(two[7 * WIDE + x][0]));
             assert!((sides[0] - (own(x) * 0.75 + own(x - 1) * 0.25)).abs() <= 1.0);
             assert!((sides[1] - (own(x) * 0.75 + own(x + 1) * 0.25)).abs() <= 1.0);
+        }
+    }
+
+    #[test]
+    fn one_in_its_own_size_is_as_any_other() {
+        let plane = |stride: usize, by: usize| Plane {
+            samples: (0..stride * stride).map(|i| (i * by % 251) as u8).collect(),
+            stride,
+        };
+        for crop in [[0, 0, 0, 0], [1, 1, 3, 2], [2, 21, 1, 0]] {
+            let mut frame = Frame::of([320, 280], &[plane(320, 7), plane(160, 3), plane(160, 5)]);
+            frame.crop = crop;
+            let size = [320 - crop[0] - crop[1], 280 - crop[2] - crop[3]];
+            let look = Look::new(Arc::new(frame), size, true);
+            for at in [[0, 0], [256, 0], [0, 256], [256, 256]] {
+                let mut both = [(); 2].map(|()| Box::new([[0; 4]; WIDE * WIDE]));
+                look.scaled(at, &mut both[0]);
+                look.same(at.map(|at| at as usize), &mut both[1]);
+                let [one, two] = &both;
+                for (one, two) in one.as_flattened().iter().zip(two.as_flattened()) {
+                    assert!(one.abs_diff(*two) <= 1, "{crop:?} {at:?}: {one} {two}");
+                }
+            }
         }
     }
 

@@ -271,13 +271,19 @@ pub fn source(s: &mut Step<'_, '_>, of: Ref<Object>) -> Source {
 /// What a video shows now. The path waits until that is there, as an element may have another film before somebody looks at the canvas, and as a page that draws
 /// each picture would be ahead of them for ever.
 fn of_video(s: &mut Step<'_, '_>, element: Ref<Object>) -> Source {
-    let player::Shows::Film { film, at, size } = player::shows(s.interpreter, s.mem, element)
+    let shows = player::shows(s.interpreter, s.mem, element);
+    let player::Shows::Film {
+        film,
+        at,
+        size,
+        goes_on,
+    } = shows
     else {
         return Source::Comes;
     };
     let shown = FilmPicture { film, at, size };
     let images = thread(s.interpreter).images.as_ref();
-    let begins = images.and_then(|images| images.film(shown));
+    let begins = images.and_then(|images| images.film(shown, goes_on));
     // A picture has one key, however often it is drawn while it is shown. Whoever wants the pixels of one that nobody makes says so.
     let begins = begins.map(|of| of.map(|of| of.unwrap_or(at)));
     let (begins, is_made) = match begins {
@@ -293,6 +299,10 @@ fn of_video(s: &mut Step<'_, '_>, element: Ref<Object>) -> Source {
     let thread = thread(s.interpreter);
     if is_made && thread.canvases.get(key).is_none() {
         let images = thread.images.as_ref().expect("they were just asked");
+        let shown = FilmPicture {
+            at: begins,
+            ..shown
+        };
         let Poll::Ready(pixels) = images.film_pixels(shown) else {
             player::waits(s.interpreter, s.mem, element, Some(at));
             return Source::Waits;
@@ -472,7 +482,7 @@ fn begin(
         };
         let images = thread(interpreter).images.as_ref();
         let shown = images.and_then(|images| {
-            Some(match images.film(of)? {
+            Some(match images.film(of, false)? {
                 Poll::Ready(_) => images.film_pixels(of),
                 Poll::Pending => Poll::Pending,
             })
