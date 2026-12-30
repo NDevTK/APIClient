@@ -254,6 +254,7 @@ choice! {
             done: u64,
             /// How much of that went into making paths again whose worlds had gone.
             again: u64,
+            visit: VisitIs,
             /// How much of it went into paths that had come to their end and heard then what the visit heard of other renderers, and how often one did.
             heard: u64,
             woken: u64,
@@ -410,6 +411,19 @@ choice! {
         Other = 3,
         /// No path: it is so of the page.
         Page = 4,
+    }
+}
+
+choice! {
+    /// How far the path of the visit is, in the renderer that has all paths: until it stands nobody does anything to the page there, and the results lack what
+    /// comes of that.
+    pub enum VisitIs {
+        /// It has work.
+        Goes = 1,
+        /// For the answer to this request.
+        Waits { request: Request, } = 2,
+        /// The loaded page stood, for somebody to do something, behind so much work of the document.
+        Stood { done: u64, } = 3,
     }
 }
 

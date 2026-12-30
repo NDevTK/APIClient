@@ -28,7 +28,7 @@ use apiclient_messages::films::Times;
 use apiclient_messages::fonts::{File, Shared as SharedFont};
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::{Did, Input as Given};
-use apiclient_messages::{Document as Number, Reader, Str, ToHost, ToRenderer, frame};
+use apiclient_messages::{Document as Number, Reader, Str, ToHost, ToRenderer, VisitIs, frame};
 use apiclient_sandbox::socket::Inbox;
 use apiclient_sandbox::{Channel, Role, lockdown};
 use document::{Document, gap};
@@ -621,6 +621,14 @@ fn solves(
                         memory: renderer_solver::taken() as u64,
                         done: of.done,
                         again: of.again(),
+                        visit: match of.visit_is() {
+                            renderer_solver::VisitIs::Goes => VisitIs::Goes,
+                            renderer_solver::VisitIs::Stood(done) => VisitIs::Stood { done },
+                            // One that no message holds was never asked for, and has its answer.
+                            renderer_solver::VisitIs::Waits(number) => requests
+                                .number(document, number)
+                                .map_or(VisitIs::Goes, |request| VisitIs::Waits { request }),
+                        },
                         heard: of.at_end()[0],
                         woken: of.at_end()[1],
                     });

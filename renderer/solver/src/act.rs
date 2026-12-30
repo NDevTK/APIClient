@@ -461,7 +461,7 @@ impl Explorer<'_> {
                 return;
             }
         }
-        self.has_stood |= here.is_visits();
+        self.stands_visit(here);
         self.tells_attacked();
         let all = self.taken(here);
         here.way.takes(&all);

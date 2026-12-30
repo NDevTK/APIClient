@@ -30,7 +30,7 @@ use apiclient_messages::visit::{
 use apiclient_messages::windows::{Change, Navigable, Post, To};
 use apiclient_messages::{
     AddressSpace, Bytes, Cache, Client, Credentials, Destination, Document, FrameOf, List, Mode,
-    Paths, Policy, Reader, Redirect, Request, Str, ToHost, ToRenderer, Waits, Way, frame,
+    Paths, Policy, Reader, Redirect, Request, Str, ToHost, ToRenderer, VisitIs, Waits, Way, frame,
 };
 use apiclient_net_stack::websockets::websocket_basic_handshake_stream::compute_sec_websocket_accept;
 use apiclient_sandbox::{Channel, Role, lockdown};
@@ -1221,6 +1221,7 @@ fn lies(own: &str) -> Vec<Lie> {
             memory: 0,
             done: 0,
             again: 0,
+            visit: VisitIs::Goes,
             heard: 0,
             woken: 0,
         })],
@@ -2303,6 +2304,7 @@ fn asks_by_itself(
                 memory: 0,
                 done: 0,
                 again: 0,
+                visit: VisitIs::Goes,
                 heard: 0,
                 woken: 0,
             };
@@ -2896,6 +2898,7 @@ fn goes_round(
                 memory: 0,
                 done: 0,
                 again: 0,
+                visit: VisitIs::Goes,
                 heard: 0,
                 woken: 0,
             };

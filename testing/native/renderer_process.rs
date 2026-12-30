@@ -21,7 +21,7 @@ use apiclient_messages::visit::{
 };
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, Filter, List, Mode, On, Paths,
-    Policy, Reader, Redirect, Request, Str, ToHost, ToRenderer, Waits, Way, frame,
+    Policy, Reader, Redirect, Request, Str, ToHost, ToRenderer, VisitIs, Waits, Way, frame,
 };
 use apiclient_renderer::{Answer, Asked, Broken, Event, Renderer, Reply};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
@@ -1042,6 +1042,7 @@ fn stand_in(mode: &str) -> ! {
             heard: 0,
             woken: 0,
             again: 0,
+            visit: VisitIs::Goes,
         })
     };
     let part = |long: Long| {

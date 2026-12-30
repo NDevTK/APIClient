@@ -794,7 +794,7 @@ mod tests {
     use apiclient_messages::windows::Navigable;
     use apiclient_messages::{
         Bytes, Cache, Client, Credentials, Destination, End, FrameOf, List, Mode, On, Policy,
-        Redirect, Str, Waits, Way,
+        Redirect, Str, VisitIs, Waits, Way,
     };
 
     /// Document 1 has its bytes and is visited, and document 2 waits for more and is solved.
@@ -865,6 +865,7 @@ mod tests {
             memory: 0,
             done: 0,
             again: 0,
+            visit: VisitIs::Goes,
             heard: 0,
             woken: 0,
         };
@@ -1166,6 +1167,7 @@ mod tests {
             memory: 0,
             done: 0,
             again: 0,
+            visit: VisitIs::Goes,
             heard: 0,
             woken: 0,
         }
@@ -1456,6 +1458,7 @@ mod tests {
                     memory: 0,
                     done: 0,
                     again: 0,
+                    visit: VisitIs::Goes,
                     heard: 0,
                     woken: 0,
                 }],
@@ -1472,6 +1475,7 @@ mod tests {
                     memory: 0,
                     done: 0,
                     again: 0,
+                    visit: VisitIs::Goes,
                     heard: 0,
                     woken: 0,
                 }],

@@ -34,7 +34,7 @@ pub mod windows;
 
 pub use field::{Bytes, Field, List, Piece, Str, Wrong};
 pub use frame::{LARGEST, Reader, frame};
-pub use kinds::{Document, On, Paths, ToHost, ToRenderer, Waits};
+pub use kinds::{Document, On, Paths, ToHost, ToRenderer, VisitIs, Waits};
 pub use requests::{
     AddressSpace, Cache, Client, Credentials, Destination, End, Filter, FrameOf, Mode, Policy,
     Redirect, Request, Way,

@@ -65,7 +65,7 @@ use apiclient_messages::visit::{
 use apiclient_messages::windows::{Change, Name, Navigable, Post, To as PostTo};
 use apiclient_messages::{
     Bytes, Cache, Client, Destination, Document, Field, List, Mode, On, Paths, Redirect, Request,
-    Str, ToHost, ToRenderer, Waits,
+    Str, ToHost, ToRenderer, VisitIs, Waits,
 };
 use apiclient_net::NetProcess;
 use apiclient_net::stream::FromStream;
@@ -427,6 +427,8 @@ struct Worker {
     /// How many bytes of memory it had as it rested last, and how far the visit was in it, by the page's clock.
     holds: u64,
     at: u32,
+    /// Whether that stands there.
+    visit: VisitIs,
     /// An answer reached it since its slice began, and more of a document that is to stand in it.
     is_told: bool,
     is_read: bool,
@@ -1028,6 +1030,7 @@ impl Worker {
             room: Room::default(),
             holds: 0,
             at: 0,
+            visit: VisitIs::Goes,
             inputs: 0,
             taken: 0,
             settled: Settled::default(),
@@ -4062,11 +4065,21 @@ impl Solving {
         for page in self.pages.values_mut() {
             if let Some(solver) = page.solver.as_ref().filter(|of| of.state != State::Ends) {
                 let open: Vec<&str> = page.replay.open().take(8).collect();
+                let visit = match &solver.visit {
+                    VisitIs::Goes => "has not stood, and has work".to_owned(),
+                    VisitIs::Stood { done } => format!("stood behind {done} units"),
+                    VisitIs::Waits { request } => {
+                        let of = page.fates.get(&(false, request.0));
+                        let (of, fate) =
+                            of.map_or(("nothing it asked for", ""), |of| (&of.0, of.1));
+                        format!("has not stood, and waits for {of}, {fate}")
+                    }
+                };
                 eprintln!(
                     "[host] @SOLVERWORK {}",
                     json_object!("url": page.document.url(), "units": solver.done, "memory": solver.holds,
                         "at": solver.at, "heard": solver.heard[0], "woken": solver.heard[1],
-                        "state": format!("{:?}", solver.state), "waits_for": open.join(" "))
+                        "visit": visit, "state": format!("{:?}", solver.state), "waits_for": open.join(" "))
                 );
             }
             let workers = page.visit.iter_mut().chain(&mut page.solver);
@@ -4588,12 +4601,14 @@ impl Visited {
                 again,
                 heard,
                 woken,
+                visit,
                 ..
             }) => {
                 let worker = self.worker(is_visits).as_mut().expect("just seen");
                 worker.room.did(waits == Waits::Memory, done, again);
                 worker.done = done;
                 worker.heard = [heard, woken];
+                worker.visit = visit;
                 worker.taken = inputs;
                 worker.settled.rests(&waits, (inputs, is_awaited), at);
                 let has_all = inputs == worker.inputs;

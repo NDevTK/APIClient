@@ -401,6 +401,11 @@ impl<'s> Document<'s> {
         self.explorer.as_ref().map_or([0; 2], |of| of.counts.heard)
     }
 
+    pub fn visit_is(&self) -> renderer_solver::VisitIs {
+        let of = self.explorer.as_ref();
+        of.map_or(renderer_solver::VisitIs::Goes, |of| of.visit_is)
+    }
+
     pub fn is_visits(&self) -> bool {
         self.paths == Paths::Visit
     }

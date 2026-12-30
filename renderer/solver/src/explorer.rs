@@ -481,6 +481,17 @@ pub struct Counts {
     pub heard: [u64; 2],
 }
 
+/// How far the path of the visit is: until it stands nobody does anything to the page, and what it asks for then is not known.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum VisitIs {
+    /// It has work.
+    Goes,
+    /// For the answer to the request at this place: see [`Ask::number`](crate::Ask::number).
+    Waits(u32),
+    /// Somebody could do something to the loaded page, behind so much work of all paths.
+    Stood(u64),
+}
+
 /// What still waits.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Waits {
@@ -529,6 +540,8 @@ pub struct Explorer<'s> {
     brought: u64,
     /// Whether somebody could do something on the visit's page once it was loaded.
     pub(crate) has_stood: bool,
+    /// Where the path of the visit is on its way there.
+    pub visit_is: VisitIs,
     /// Where the visit's page waited for its own clock and brought nothing new since: how much work it had, as [`Queue::now`] counts it.
     idles: Option<u64>,
     /// How many requests differ in no more than their queries, headers and bodies, by the rest: see `is_another`.
@@ -734,6 +747,7 @@ impl<'s> Explorer<'s> {
             last_question: 0,
             brought: 0,
             has_stood: false,
+            visit_is: VisitIs::Goes,
             idles: None,
             asked_of: HashMap::new(),
             spent: 0,
@@ -1747,6 +1761,9 @@ impl<'s> Explorer<'s> {
                 return self.loses(here);
             }
             let is_visit = here.is_visits();
+            if is_visit && !self.has_stood {
+                self.visit_is = VisitIs::Goes;
+            }
             // What the page has to say to who shows it is work, so a path that is made again has it where it was the visit's, and nobody hears it.
             let is_as_visits = is_visit || here.is_made_again() && here.way.is_visits_so_far();
             self.pages.notes = is_as_visits;
@@ -2071,6 +2088,13 @@ impl<'s> Explorer<'s> {
         self.miss(here.aim);
     }
 
+    /// The page stands on this path, for somebody to do something.
+    pub(crate) fn stands_visit(&mut self, here: &Here) {
+        if here.is_visits() && !std::mem::replace(&mut self.has_stood, true) {
+            self.visit_is = VisitIs::Stood(self.worked);
+        }
+    }
+
     /// The path ended. One whose page asks nothing any more, for the text of its aim says it, was where that should lead.
     fn ends(&mut self, here: &mut Here) {
         let is_there = |aim: &Aim| {
@@ -2097,6 +2121,9 @@ impl<'s> Explorer<'s> {
         if here.way.composing.of.is_some() {
             drop(self.leave());
             return self.never_comes(&here, Some(entry));
+        }
+        if here.is_visits() && !self.has_stood {
+            self.visit_is = VisitIs::Waits(entry);
         }
         self.looks_past(&here, false);
         here.rank.had_turn(here.brings, here.ticks);
