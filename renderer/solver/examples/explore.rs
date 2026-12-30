@@ -472,6 +472,8 @@ fn main() {
     println!("it ended as {end}");
     let again = explorer.counts.again;
     println!("{again} units of work to come back to worlds that had gone");
+    let (sought, program) = explorer.sought;
+    println!("{sought} units of work in searches for texts, {program} of them for a program's");
     println!(
         "{} records at most that one turn went through beside the page",
         explorer.longest

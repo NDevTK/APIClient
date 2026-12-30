@@ -877,7 +877,18 @@ pub fn enters(
     };
     others::enters(interpreter, mem, frame, entered);
     match goal {
-        None => true,
+        None => {
+            // It goes nowhere, and the host sees where another text would have it go.
+            let store = interpreter.store;
+            let src = attribute_of(interpreter, mem, r, "src");
+            let is_empty = |src: &Value| text::len(store, mem, *src) == 0;
+            let src = src.filter(|src| is_empty(src) && text::has_parts(store, mem, *src));
+            if let Some(src) = src {
+                let task = [value(frame), Value::HOLE, src];
+                tasks::queue(interpreter, mem, web(store).frame_told, task);
+            }
+            true
+        }
         Some(goal) => {
             mem.edit(frame).is_initial |= KEPT;
             process(interpreter, mem, frame, goal);
@@ -1088,15 +1099,15 @@ fn departs(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, 
     }
 }
 
-/// The host sees an address that holds something unknown, the text in `C`, before the frame in `A` goes to it by the request in `B`.
+/// The host sees an address that holds something unknown, the text in `C`, before the frame in `A` goes to it by the request in `B`, if there is one.
 pub fn told(s: &mut Step<'_, '_>) -> Next {
-    let (frame, r) = (at(s.at(A)), request::request(s.at(B)));
+    let (frame, r) = (at(s.at(A)), s.at(B));
     if s.stage() == 0 {
         let src = s.at(C);
         return history::tell_host(s, "src", src, OWN, 1);
     }
-    if is_alive(s.mem, frame) {
-        departs(s.interpreter, s.mem, frame, r);
+    if is_alive(s.mem, frame) && r != Value::HOLE {
+        departs(s.interpreter, s.mem, frame, request::request(r));
     }
     Next::Return(Value::UNDEFINED)
 }

@@ -190,11 +190,14 @@ impl Headers {
         let store: &Store = s.interpreter.store;
         let named = Value::name(store.name(name).0);
         if s.stage() == read {
-            let text = s.at(OWN);
+            let read = s.at(OWN);
             let at = Headers::of_name(s.mem, r, named)[0].0;
+            // Whoever reads the list wants texts there: of an unknown its text, whose units say where they are from.
+            let text = unknown::example(s.mem, read).filter(|v| text::is_text(*v));
+            let text = text.expect("the source of a header holds a text");
             s.mem.get(r).list.set(s.mem, at + 1, text);
             Headers::remove(s.mem, r, named, 1);
-            return Ok(Some(text));
+            return Ok(Some(read));
         }
         let reply = s.mem.get(r).reply;
         let Some(value) = Headers::get(store, s.mem, r, name) else {

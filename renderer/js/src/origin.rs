@@ -339,6 +339,8 @@ pub enum Step {
     Cut(Cutting),
     /// The text that it spells with escapes, where a `+` is a space if so.
     Decode { plus: bool },
+    /// The same in capitals, or in small letters.
+    Case { upper: bool },
 }
 
 /// Those that make the text of an unknown, of which there may be none at hand.
@@ -377,7 +379,7 @@ pub fn edges(store: &Store, mem: &Mem, text: Value) -> Edges {
                 made.pop().expect("two texts are joined").join(right)
             }
             Step::Cut(cutting) => made.pop().expect("a text is cut").cut(cutting),
-            Step::Decode { .. } => {
+            Step::Decode { .. } | Step::Case { .. } => {
                 made.pop();
                 Edges::default()
             }
@@ -467,8 +469,12 @@ pub fn steps(store: &Store, mem: &Mem, v: Value) -> Vec<Step> {
             text::Made::Join(left, right) => {
                 next.extend([Next::Step(Step::Join), Next::Text(right), Next::Text(left)]);
             }
-            text::Made::Decoded(from, plus) => {
-                next.extend([Next::Step(Step::Decode { plus }), Next::Text(from)]);
+            text::Made::Decoded(from, reading) => {
+                let step = match reading {
+                    text::Reading::Escapes { plus } => Step::Decode { plus },
+                    text::Reading::Case { upper } => Step::Case { upper },
+                };
+                next.extend([Next::Step(step), Next::Text(from)]);
             }
             text::Made::Cut(of, cutting) => {
                 next.extend([Next::Step(Step::Cut(cutting)), Next::Text(of)]);
