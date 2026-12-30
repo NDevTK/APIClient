@@ -139,6 +139,11 @@ pub fn safelisted_method(m: &str) -> bool {
     matches!(m, "GET" | "HEAD" | "POST")
 }
 
+/// RFC 9110 §9.2.1 Safe Methods: "request methods are considered 'safe' if their defined semantics are essentially read-only".
+pub fn method_is_safe(method: &str) -> bool {
+    matches!(method, "GET" | "HEAD" | "OPTIONS" | "TRACE")
+}
+
 /// Fetch §2.2.2: whether a request without CORS may carry a header, whose value is all that it has of that name: a "no-CORS-safelisted
 /// request-header".
 pub fn no_cors_safelisted(name: &[u8], value: &[u8]) -> bool {

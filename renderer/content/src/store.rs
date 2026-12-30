@@ -8,6 +8,7 @@ use crate::code::{Code, Op};
 use crate::source::{Entry, Plan, Source};
 use crate::tree::{Node, Tree};
 use renderer_base::hash::Seeded;
+use renderer_base::text::hash_units;
 use renderer_base::{Shelf, Text};
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
@@ -60,6 +61,36 @@ macro_rules! symbols {
     (@known) => { SymbolSort::Known };
     (@own) => { SymbolSort::Private(None) };
 }
+/// The names of the texts of one unit that fits a byte: known ones, or those that stand behind the known ones.
+const OF_UNITS: [Name; 256] = {
+    let mut names = [Name(0); 256];
+    let (mut unit, mut next) = (0, KNOWN.len());
+    while unit < names.len() {
+        let mut at = 0;
+        while at < KNOWN.len() {
+            let text = KNOWN[at].as_bytes();
+            if text.len() == 1 && text[0] as usize == unit {
+                break;
+            }
+            at += 1;
+        }
+        if at == KNOWN.len() {
+            (at, next) = (next, next + 1);
+        }
+        names[unit] = Name(at as u32);
+        unit += 1;
+    }
+    names
+};
+
+impl Name {
+    /// The name of the text of this unit.
+    #[inline]
+    pub fn of_unit(unit: u8) -> Name {
+        OF_UNITS[unit as usize]
+    }
+}
+
 symbols! {
     known ASYNC_ITERATOR = "Symbol.asyncIterator",
     known HAS_INSTANCE = "Symbol.hasInstance",
@@ -511,16 +542,8 @@ impl Units<'_> {
     fn hashed(self, by: Seeded) -> u64 {
         let mut state = by.build_hasher();
         match self {
-            Units::Bytes(bytes) => state.write(bytes),
-            Units::Wide(units) => {
-                let (words, rest) = units.as_chunks::<4>();
-                let word = |four: &[u16]| {
-                    let all = four.iter().rev();
-                    all.fold(0, |word, unit| word << 16 | u64::from(*unit))
-                };
-                words.iter().for_each(|four| state.write_u64(word(four)));
-                state.write_u64(word(rest) ^ (units.len() as u64) << 48);
-            }
+            Units::Bytes(units) => hash_units(units, &mut state),
+            Units::Wide(units) => hash_units(units, &mut state),
         }
         state.finish()
     }
@@ -534,7 +557,13 @@ impl Hash for dyn Sought + '_ {
 
 impl PartialEq for dyn Sought + '_ {
     fn eq(&self, other: &Self) -> bool {
-        self.sought() == other.sought()
+        let ((hash, one), (other_hash, other)) = (self.sought(), other.sought());
+        // The bytes of a reply are the store's own from the second path on that has it.
+        let is_it = match (one, other) {
+            (Units::Bytes(one), Units::Bytes(other)) => std::ptr::eq(one, other),
+            _ => false,
+        };
+        hash == other_hash && (is_it || one == other)
     }
 }
 
@@ -573,6 +602,8 @@ struct Indexes {
     /// for a form.
     pairs: HashSet<u64>,
     in_markup: HashSet<u64>,
+    /// Those of the constants of the scripts that stand in the page's own markup.
+    inline: HashSet<u64>,
 }
 
 impl Indexes {
@@ -610,6 +641,25 @@ fn pairs(text: &str) -> Vec<u64> {
     pairs.filter(has_value).map(digest).collect()
 }
 
+/// The longest constant that is looked for in the text of a script.
+///
+/// A placeholder.
+const CONSTANT: usize = 200;
+
+/// The digests of what stands between two quotes of a script's text without another between them, and of its numbers. A lexer would tell a quote of a
+/// text from one of a comment: a digest more says no more than that.
+fn constants(text: &str) -> HashSet<u64> {
+    let mut all = HashSet::new();
+    for quote in ['"', '\'', '`'] {
+        let own = text.split(quote).filter(|of| of.len() <= CONSTANT);
+        all.extend(own.map(digest));
+    }
+    let is_of_number = |c: char| c.is_ascii_digit() || c == '.';
+    let numbers = text.split(|c: char| !is_of_number(c));
+    all.extend(numbers.filter(|of| !of.is_empty()).map(digest));
+    all
+}
+
 pub struct Store {
     names: Shelf<Named>,
     symbols: Shelf<Symbol>,
@@ -642,6 +692,10 @@ impl Store {
                 Name(i as u32),
                 "two known names have one text"
             );
+        }
+        for (unit, name) in OF_UNITS.iter().enumerate() {
+            let is = store.name_of(&[unit as u16]);
+            assert_eq!(is, *name, "the name of a text of one unit");
         }
         for (i, (text, sort)) in SYMBOLS.iter().enumerate() {
             let symbol = store.symbol_of(Symbol {
@@ -890,6 +944,18 @@ impl Store {
     /// Whether `name=value` of a query stands so in a text of a source, or in the markup.
     pub fn is_written_pair(&self, pair: &str) -> bool {
         self.indexes().pairs.contains(&digest(pair))
+    }
+
+    /// The text of a script that stands in the page's own markup: what a server wrote for this page and not a file of the app.
+    pub fn put_inline(&self, text: &str) {
+        if self.is_asked_constants() {
+            let all = constants(text);
+            self.indexes().inline.extend(all);
+        }
+    }
+
+    pub fn is_inline(&self, text: &str) -> bool {
+        self.indexes().inline.contains(&digest(text))
     }
 
     pub fn is_in_markup(&self, text: &str) -> bool {

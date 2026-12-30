@@ -20,6 +20,7 @@ use crate::own_list::OwnList;
 use crate::own_text::OwnTexts;
 use crate::page_dialog::{self, Part};
 use crate::page_view::Place;
+use crate::panel_state::Solver;
 use crate::solving::Root;
 use crate::status_bubble;
 use crate::suggestions;
@@ -81,8 +82,7 @@ pub struct Shown {
     /// How many attacks and how many requests the solver has.
     pub findings: usize,
     pub requests: usize,
-    /// Whether it ended before it had run what it could reach, so that there may be more.
-    pub is_early: bool,
+    pub solver: Solver,
 }
 
 /// What the strip shows of a tab.
@@ -254,6 +254,12 @@ impl Parts {
         toolbar::tab_at(width, self.scale, x, count)
     }
 
+    /// See `toolbar::drop_at`.
+    pub fn drop_at(self, x: f64, count: usize) -> (usize, bool) {
+        let buttons = toolbar::buttons(self.frame, self.scale);
+        toolbar::drop_at(self.width.saturating_sub(buttons), self.scale, x, count)
+    }
+
     /// The page's area.
     pub fn page(self, is_panel_open: bool) -> Place {
         Place {
@@ -334,8 +340,10 @@ impl Screen {
             drawn: RefCell::default(),
         };
         let page = parts.page(shown.is_panel_open);
+        let is_panel = shown.is_panel_open && pointer.0 >= f64::from(parts.panel().left);
+        let within = if is_panel { parts.panel() } else { page };
         let tip = shown.tip.as_deref();
-        screen.tooltip = tooltip::Layout::of(tip, (page, pointer), parts.scale, texts);
+        screen.tooltip = tooltip::Layout::of(tip, (within, pointer), parts.scale, texts);
         let (link, look) = (shown.link.as_ref(), (parts.scale, parts.is_behind));
         screen.bubble = status_bubble::Layout::of(link, (page, pointer), look);
         screen.full = full_screen::Layout::of(shown.full.as_ref(), page, parts.scale);
@@ -625,7 +633,7 @@ mod tests {
             find: None,
             findings: 0,
             requests: 2,
-            is_early: false,
+            solver: Solver::Done,
         }
     }
 

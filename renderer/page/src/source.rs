@@ -94,12 +94,7 @@ pub fn unnumbered(name: &str) -> Option<String> {
         })
 }
 
-/// Whether a source of this name is an item of one of the areas of HTML §12.2 "The API", by its key.
-pub fn is_item(name: &str) -> bool {
-    ["localStorage.", "sessionStorage."]
-        .iter()
-        .any(|area| name.starts_with(area))
-}
+pub use renderer_js::spot::is_item;
 
 /// What the name of the status of a reply has before that of its text.
 pub const STATUS: &str = "status of ";

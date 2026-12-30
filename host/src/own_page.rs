@@ -3,6 +3,7 @@
 //! it is a link to a fragment, whose words are those of who wrote the document. Its process may be anybody's by the words that stand in it, so
 //! that nothing it says is an act of the person's unless they did something in it: `did`.
 
+use apiclient_net::address_space::Space;
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::sync::Arc;
@@ -16,7 +17,6 @@ use apiclient_net_stack::json_object;
 use apiclient_sandbox::pump::Pump;
 use apiclient_view::surface::Reached;
 use apiclient_window::Cursor;
-use apiclient_zone::egress_policy::{DocRecord, Reach};
 use apiclient_zone::request_referrer::ReferrerPolicy;
 use csp::sandbox::Flags;
 use url::Url;
@@ -59,6 +59,8 @@ pub enum Own {
     Asks(String),
     /// The shape of the pointer over it.
     Points(Cursor),
+    /// The words for what is under the pointer, or none. Where a link leads is nothing to the person.
+    Says(String),
 }
 
 /// An element of the body by its id, or the body itself by an empty one, and the elements in it, each as its markup.
@@ -186,6 +188,7 @@ impl OwnPage {
                 let cursor = solving::cursor(&name).expect("no other was heard");
                 return Some(Own::Points(cursor));
             }
+            Did::Under { title, .. } => return Some(Own::Says(title.to_string())),
             _ => return None,
         };
         let is_persons = |at: Instant| at.elapsed() < ACTIVE;
@@ -227,16 +230,12 @@ impl OwnPage {
             ..Opens::at(self.of.address).expect("it is short")
         };
         solving::Page {
+            is_solved: false,
             top_level_site: Site::of_origin(&origin),
             document: DocumentRecord {
                 name: self.of.name.to_owned(),
                 place: DocumentPlace::new(self.of.address.to_owned(), origin),
                 referrer_policy: ReferrerPolicy::NoReferrer,
-                record: DocRecord {
-                    reach: Reach::Observed,
-                    driven: false,
-                    pinned: false,
-                },
                 is_worker: false,
                 is_cross_site: false,
                 is_without_same_site: false,
@@ -245,6 +244,7 @@ impl OwnPage {
                 is_secure: true,
                 prohibits_mixed: false,
                 permissions: Arc::default(),
+                space: Space::Public,
             },
             opens,
             from: None,
@@ -514,7 +514,7 @@ mod tests {
             });
             match did? {
                 Own::Asks(words) => Some(words),
-                Own::Points(_) => unreachable!("it asks"),
+                Own::Points(_) | Own::Says(_) => unreachable!("it asks"),
             }
         };
         let link = || format!("{address}#1-a");

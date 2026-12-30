@@ -234,42 +234,31 @@ impl Bytes {
         }
     }
 
-    /// `size` bytes, at most eight, as a number.
+    /// `size` bytes, which are one, two, four or eight, as a number.
     #[inline]
     pub fn read(mem: &Mem, r: Ref<Bytes>, at: u32, size: u32) -> u64 {
-        let words = *mem.get(r).words;
-        let word = |i| words.get(mem, i).expect("inside of the bytes");
-        let shift = at % 8 * 8;
-        let mut bits = word(at / 8) >> shift;
-        if at % 8 + size > 8 {
-            bits |= word(at / 8 + 1) << (64 - shift);
-        }
-        if size == 8 {
-            bits
-        } else {
-            bits & ((1 << (size * 8)) - 1)
+        let (words, at) = (*mem.get(r).words, u64::from(at));
+        match size {
+            1 => words.load::<1>(mem, at),
+            2 => words.load::<2>(mem, at),
+            4 => words.load::<4>(mem, at),
+            _ => words.load::<8>(mem, at),
         }
     }
 
     #[inline]
     pub fn write(mem: &mut Mem, r: Ref<Bytes>, at: u32, size: u32, bits: u64) {
-        let words = *mem.get(r).words;
-        if !mem.get(r).texts.is_empty() {
+        let of = mem.get(r);
+        let words = *of.words;
+        if !of.texts.is_empty() {
             said::forget(mem, r, at, size);
         }
-        let mask = if size == 8 {
-            u64::MAX
-        } else {
-            (1 << (size * 8)) - 1
-        };
-        let (i, shift) = (at / 8, at % 8 * 8);
-        let mut put = |i: u32, mask: u64, bits: u64| {
-            let old = words.get(mem, i).expect("inside of the bytes");
-            words.set(mem, i, old & !mask | bits & mask);
-        };
-        put(i, mask << shift, bits << shift);
-        if at % 8 + size > 8 {
-            put(i + 1, mask >> (64 - shift), bits >> (64 - shift));
+        let at = u64::from(at);
+        match size {
+            1 => words.store::<1>(mem, at, bits),
+            2 => words.store::<2>(mem, at, bits),
+            4 => words.store::<4>(mem, at, bits),
+            _ => words.store::<8>(mem, at, bits),
         }
     }
 
@@ -505,10 +494,16 @@ impl Window {
     /// ) and §10.4.5.13 IsTypedArrayOutOfBounds ( taRecord ).
     #[inline]
     pub fn now(&self, mem: &Mem) -> Option<u32> {
-        if mem.get(Bytes::at(mem, self.buffer)).is_detached() {
+        let own = mem.get(self.buffer);
+        let bytes = mem.get(Bytes::at(mem, self.buffer));
+        if bytes.is_detached() {
             return None;
         }
-        let room = Bytes::length_of(mem, self.buffer).checked_sub(self.offset)?;
+        let whole = match own.is(Class::SharedBuffer) {
+            true => Bytes::length_of(mem, self.buffer),
+            false => bytes.length(),
+        };
+        let room = whole.checked_sub(self.offset)?;
         let size = self.element.size();
         match self.length {
             None => Some(room / size),

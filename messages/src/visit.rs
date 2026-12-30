@@ -5,6 +5,7 @@ use crate::caches;
 use crate::custom_data::CUSTOM;
 use crate::databases;
 use crate::field::{choice, record};
+use crate::films::{Break, Film};
 use crate::locks;
 use crate::ports::{self, Port};
 use crate::service_workers::{self, Registration, Runs};
@@ -103,14 +104,19 @@ record! {
     #[derive(Copy)]
     pub struct Permits {
         pub clipboard_read: Permitted,
+        pub local_network: Permitted,
+        pub loopback_network: Permitted,
     }
 }
 
 choice! {
-    /// What a site asks the person for: Permissions §4.2 "powerful feature".
+    /// What a site asks the person for: Permissions §3.3 "powerful feature".
     #[derive(Copy, PartialOrd, Ord)]
     pub enum Permission {
         ClipboardRead = 1,
+        /// Local Network Access §3.3: the servers of the network around this machine, and those of the machine.
+        LocalNetwork = 2,
+        LoopbackNetwork = 3,
     }
 }
 
@@ -428,6 +434,8 @@ choice! {
         Holds { window: Navigable, is_held: bool, } = 15,
         /// Nobody shows the picker of this number that the page asked for: see `Did::Picks`.
         PickerRefused { picker: u32, } = 16,
+        /// A film of the document's stops at this picture: see `films`.
+        FilmBreaks { film: Film, at: Break, } = 61,
         /// They answer the dialog of this number, by OK or not, with this in the field of a prompt.
         Answers { number: u32, is_ok: bool, text: Str<{ DIALOG }>, } = 17,
         /// They look for these words in the documents that are here of this one's window and of those in it. The answers have the number.
@@ -682,6 +690,8 @@ choice! {
         Drags { data: Dragged, area: Option<Bounds>, at: Place, } = 60,
         /// What a drag does where it is by the act of this number, as one of `effect`, or 0.
         DragIs { act: u32, effect: u32, } = 61,
+        /// The document has no use for the link that fell on it by the act of this number: who runs the page opens it.
+        DropOpens { act: u32, } = 64,
     }
 }
 
@@ -1026,6 +1036,8 @@ impl Opens {
             secret: [0; 4],
             permits: Permits {
                 clipboard_read: Permitted::Asks,
+                local_network: Permitted::Allowed,
+                loopback_network: Permitted::Blocked,
             },
         })
     }

@@ -54,7 +54,7 @@ pub fn seen(
         port: [axes(&|axis| at[axis] + start[axis]), room],
         whole: axes(&|axis| goes.to[axis] - goes.from[axis]),
         at: axes(&|axis| scrolled[axis] - first[axis]),
-        bars: fragment.bars,
+        bars: fragment.shown_bars(),
         is_left: fragment.is_bar_left,
         colors,
         own: own.bars.own.clone(),

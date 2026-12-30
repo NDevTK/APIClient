@@ -32,6 +32,7 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const { port } = server.address(), inner = `http://b.test:${port}/`;
 const records = new Set(), found = [];
 const session = await hostSession(args, `http://a.test:${port}/`, {
+  solves: true,
   done: () => found.length > 0 && [...records].some((of) => of.includes('/forced/')),
   ms: 60000,
   line: (name, of) => {

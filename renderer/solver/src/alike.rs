@@ -246,14 +246,53 @@ impl<'s> Alike<'s> {
         self.said.insert(within(0, what));
     }
 
+    /// One that is not known is no other for where it is from.
     pub fn method(&mut self, runs: &Runs) {
-        let units = self.units(runs);
-        self.marked(within(0, "method"), &units, By::Units);
+        let known = runs.iter().map(|run| run.text.as_deref());
+        self.says(("method", known.collect::<Option<String>>()));
     }
 
-    pub fn header(&mut self, name: &str, runs: &Runs) {
+    /// `name`: none where nobody gave it, as one of those that an object may have.
+    pub fn header(&mut self, name: Option<&str>, runs: &Runs) {
         let units = self.units(runs);
-        self.value(within(0, ("header", name.to_ascii_lowercase())), &units);
+        let is_given = runs.iter().any(|run| !run.from.is_empty());
+        let name = name.filter(|name| !is_given || name.parse::<u32>().is_err());
+        match name {
+            Some(name) => self.value(within(0, ("header", name.to_ascii_lowercase())), &units),
+            None => {
+                let units = self.any_member(&units);
+                self.value(within(0, "a header"), &units);
+            }
+        }
+    }
+
+    /// The same with each member that an object nobody gave may have as any of them.
+    fn any_member(&mut self, units: &[Unit]) -> Vec<Unit> {
+        let any = |path: &Option<String>| {
+            let path = path.as_deref()?;
+            Some(path.rsplit_once('/').map_or("", |(before, _)| before)).map(|of| format!("{of}/*"))
+        };
+        let one = |unit: &Unit| match unit {
+            Unit::Own(c) => Unit::Own(*c),
+            Unit::From(at) => {
+                let (from, asks) = &self.from[*at];
+                let from = from.iter().map(|(name, path)| (name.clone(), any(path)));
+                let from = (from.collect(), *asks);
+                self.from.push(from);
+                Unit::From(self.from.len() - 1)
+            }
+        };
+        units.iter().map(one).collect()
+    }
+
+    /// What tells the name of a member from others, or `None` where it is one of those that an object nobody gave may have. How many a path has of these is
+    /// no fact of the API, and neither is how many elements of a list an object has by their numbers.
+    ///
+    /// `is_given`: its value is from elsewhere.
+    fn name(&self, units: &[Unit], is_given: bool) -> Option<Vec<Mark>> {
+        let is_element = is_given && text(units).is_some_and(|name| name.parse::<u32>().is_ok());
+        let is_open = is_element || units.iter().any(|unit| matches!(unit, Unit::From(_)));
+        (!is_open).then(|| self.marks(units, By::Units))
     }
 
     pub fn address(&mut self, runs: &Runs) {
@@ -394,7 +433,11 @@ impl<'s> Alike<'s> {
 
     /// `is_constant`: the code has the whole of it, name and value, in one of its texts.
     fn entry(&mut self, name: &[Unit], value: &[Unit], is_constant: bool) {
-        let way = within(within(0, "entry"), self.marks(name, By::Units));
+        let is_given = value.iter().any(|unit| matches!(unit, Unit::From(_)));
+        let named = self.name(name, is_given);
+        let way = within(within(0, "entry"), &named);
+        let any = named.is_none().then(|| self.any_member(value));
+        let value = any.as_deref().unwrap_or(value);
         let is_operation = || text(name).is_some_and(|name| OPERATIONS.contains(&&*name));
         match is_constant || is_operation() {
             true => self.marked(way, value, By::Units),
@@ -475,8 +518,13 @@ impl<'s> Alike<'s> {
             open.truncate(node.depth as usize);
             let of = open.last().copied().unwrap_or(way);
             let name = node.name.as_ref().map(|name| self.units(name));
-            let at = match &name {
-                Some(name) => within(of, self.marks(name, By::Units)),
+            let is_given = match &node.value {
+                Value::Leaf { runs, .. } => runs.iter().any(|run| !run.from.is_empty()),
+                Value::Object { .. } | Value::List(_) => false,
+            };
+            let named = name.as_ref().map(|name| self.name(name, is_given));
+            let at = match &named {
+                Some(name) => within(of, name),
                 None => within(of, "item"),
             };
             open.push(at);
@@ -490,14 +538,25 @@ impl<'s> Alike<'s> {
                 Value::Leaf { kind, runs } => {
                     let name = name.as_deref().and_then(text);
                     let is_operation = name.is_some_and(|name| OPERATIONS.contains(&&*name));
-                    self.leaf(at, *kind, runs, is_operation);
+                    let is_any = matches!(named, Some(None));
+                    self.leaf(at, *kind, (runs, is_any), is_operation);
                 }
             }
         }
     }
 
-    fn leaf(&mut self, at: u64, kind: Option<Kind>, runs: &Runs, is_operation: bool) {
-        let units = self.units(runs);
+    /// `is_any`: it is one of the members that an object nobody gave may have.
+    fn leaf(
+        &mut self,
+        at: u64,
+        kind: Option<Kind>,
+        (runs, is_any): (&Runs, bool),
+        is_operation: bool,
+    ) {
+        let mut units = self.units(runs);
+        if is_any {
+            units = self.any_member(&units);
+        }
         match kind {
             _ if is_operation => self.marked(at, &units, By::Units),
             Some(Kind::Truth | Kind::Null) => self.marked(at, &units, By::Units),
@@ -521,7 +580,7 @@ impl<'s> Alike<'s> {
                     self.said.insert(within(at, "message"));
                 }
                 Wired::Leaf { kind, runs } => {
-                    self.leaf(at, Some(*kind), runs, false);
+                    self.leaf(at, Some(*kind), (runs, false), false);
                 }
                 Wired::Bytes(runs) => {
                     let units = self.units(runs);

@@ -6,7 +6,7 @@ mod ahem;
 /// What a file of sound or video says of itself.
 fn media(body: &[u8]) -> Answer {
     let facts = media::facts(body);
-    Answer::Media(facts.map(|of| (of.size.unwrap_or_default(), of.duration)))
+    Answer::Media(facts)
 }
 
 use ahem::Ahem;
@@ -21,8 +21,8 @@ use renderer_page::drawing::Drawings;
 use renderer_page::{
     Act, Answer, Asked, Changed, Clip, Comes, Composes, Copied, Destination, Ends, File, Filter,
     Happened, Heard, ImageFile, Images, Key, Keys, Leaves, Load, Navigated, Pages, Permits,
-    Permitted, Played, Pointer, Reply, Rest, Says, Sent, Sizes, TextPiece, Timing, Use, Visit,
-    Wants, Window, picker,
+    Permitted, Pointer, Reply, Rest, Says, Sent, Sizes, TextPiece, Timing, Use, Visit, Wants,
+    Window, picker,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -118,7 +118,7 @@ fn good(url: String, kind: &str, body: Vec<u8>) -> Reply {
             ("content-type".to_owned(), kind.to_owned()),
             ("content-length".to_owned(), body.len().to_string()),
         ],
-        body,
+        body: body.into(),
         ..Reply::default()
     }
 }
@@ -314,16 +314,19 @@ fn acts(markup: &str, window: Window) -> Vec<Vec<Changed<'_>>> {
                 return Changed::Composes(Composes::Writes(said));
             }
             "permit" => {
-                assert_eq!(words[1], "clipboard-read", "nothing else is asked for");
-                let clipboard_read = match words[2] {
+                let said = match words[2] {
                     "granted" => Permitted::Allowed,
                     "denied" => Permitted::Blocked,
                     _ => Permitted::Asks,
                 };
-                return Changed::Permits {
-                    window: 0,
-                    now: Permits { clipboard_read },
-                };
+                let mut now = Permits::default();
+                match words[1] {
+                    "clipboard-read" => now.clipboard_read = said,
+                    "local-network" => now.local_network = said,
+                    "loopback-network" => now.loopback_network = said,
+                    name => panic!("{name} is not asked for"),
+                }
+                return Changed::Permits { window: 0, now };
             }
             "down" | "up" => return key(words[1], words[0] == "down", &mut pointer.keys),
             name => panic!("nobody does {name}"),
@@ -411,9 +414,8 @@ impl Images for Files {
         Some(Pixels::of(size, rgba.as_chunks().0.to_vec()))
     }
 
-    fn played(&self, file: &[u8]) -> Option<Played> {
-        let of = media::facts(file)?;
-        Some((of.size.unwrap_or_default(), of.duration))
+    fn played(&self, file: &[u8]) -> Option<media::Facts> {
+        media::facts(file)
     }
 }
 
@@ -530,6 +532,9 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     let mut pages = Pages::new(&store);
     pages.measures_with(Box::new(Ahem::read()));
     pages.reads_images_with(Box::<Files>::default());
+    if name != "media-none" {
+        pages.decodes = renderer_page::media_types::ALL;
+    }
     let is_served = name.starts_with("picker") || name.starts_with("file");
     pages.notes = is_served
         || [
@@ -888,7 +893,10 @@ fn at_once(address: &str, query: &str) -> Reply {
             Comes::Ends(_) | Comes::Socket(_) | Comes::Markup(_) | Comes::Forbidden(_) => {}
         }
     }
-    Reply { body, ..whole }
+    Reply {
+        body: body.into(),
+        ..whole
+    }
 }
 
 /// The server of `speak` and `streams` in chrome.mjs, as the one that says what comes of the page's sockets and event streams.
@@ -1547,6 +1555,23 @@ fn media_say_what_they_do_in_chrome() {
     check("media");
 }
 
+#[test]
+fn types_of_media_are_what_chrome_takes_them_for() {
+    check("media-types");
+}
+
+/// What a page puts together from pieces has its frames, its ranges and its events as in Chrome.
+#[test]
+fn a_media_source_goes_as_in_chrome() {
+    check("mediasource");
+}
+
+/// Chrome has none for the pictures of one file, and this browser for those of any.
+#[test]
+fn a_video_that_nobody_decodes_fails_as_in_chrome() {
+    check("media-none");
+}
+
 /// Files that the page has itself, by a `data:` and a `blob:` address.
 #[test]
 fn media_of_the_page_itself_are_read() {
@@ -1879,6 +1904,11 @@ fn what_a_page_fetches_is_what_chrome_gives_it() {
 }
 
 #[test]
+fn a_request_names_the_address_space_of_its_target_as_in_chrome() {
+    check("address-space");
+}
+
+#[test]
 fn inserted_scripts_run_in_the_order_of_chrome() {
     check("inserted");
 }
@@ -2207,6 +2237,11 @@ fn a_window_has_bars_as_wide_as_its_root_says() {
 #[test]
 fn what_is_seen_keeps_its_place_as_something_above_it_changes() {
     check("scroll-anchors");
+}
+
+#[test]
+fn a_box_has_room_for_a_scroll_bar_that_is_not_there() {
+    check("scroll-gutters");
 }
 
 #[test]

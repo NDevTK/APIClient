@@ -1,9 +1,15 @@
-//! ISO/IEC 14496-12 ISO base media file format: the movie box.
+//! ISO/IEC 14496-12 ISO base media file format: the boxes, and what the movie box says of a file.
 
-use crate::{Facts, number};
+pub mod fragment;
+pub mod movie;
+pub mod tables;
+#[cfg(test)]
+mod tests;
+
+use crate::{Facts, Pictures, number};
 
 /// The boxes of a run of bytes: the name of each, and what is in it.
-struct Boxes<'a>(&'a [u8]);
+pub(crate) struct Boxes<'a>(pub(crate) &'a [u8]);
 
 impl<'a> Iterator for Boxes<'a> {
     type Item = (&'a [u8], &'a [u8]);
@@ -23,8 +29,36 @@ impl<'a> Iterator for Boxes<'a> {
     }
 }
 
+/// How a box begins: its name, how many bytes stand before its content, and how many it has with them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Head {
+    pub name: [u8; 4],
+    pub head: usize,
+    pub size: u64,
+}
+
+/// The head of the box that begins there, or none while not all of it came. One that is to have what is left has a size of 0.
+pub fn head(bytes: &[u8]) -> Option<Head> {
+    let name = *bytes.get(4..)?.first_chunk()?;
+    let (size, head) = match number(bytes, 0, 4)? {
+        1 => (number(bytes, 8, 8)?, 16),
+        size => (size, 8),
+    };
+    Some(Head { name, head, size })
+}
+
+/// What is in each box of this name that no other is around, with where the box begins: of the last as much as there is.
+pub fn outer<'a>(file: &'a [u8], name: &'static [u8; 4]) -> impl Iterator<Item = (u64, &'a [u8])> {
+    let mut boxes = Boxes(file);
+    let all = std::iter::from_fn(move || {
+        let at = file.len() - boxes.0.len();
+        boxes.next().map(|(own, content)| (at as u64, own, content))
+    });
+    all.filter_map(move |(at, own, content)| (own == name).then_some((at, content)))
+}
+
 /// The first box of that way of names.
-fn find<'a>(mut bytes: &'a [u8], way: &[&[u8; 4]]) -> Option<&'a [u8]> {
+pub(crate) fn find<'a>(mut bytes: &'a [u8], way: &[&[u8; 4]]) -> Option<&'a [u8]> {
     for name in way {
         bytes = Boxes(bytes).find(|of| of.0 == *name)?.1;
     }
@@ -43,7 +77,15 @@ fn length(header: &[u8]) -> Option<(u64, u64)> {
 }
 
 /// The codecs that Chrome 159 has a decoder for on Linux, by the names of their sample entries.
-const VIDEOS: [&[u8; 4]; 6] = [b"avc1", b"avc3", b"av01", b"vp08", b"vp09", b"encv"];
+const VIDEOS: [(&[u8; 4], Option<Pictures>); 6] = [
+    (b"avc1", Some(Pictures::H264)),
+    (b"avc3", Some(Pictures::H264)),
+    (b"av01", Some(Pictures::Av1)),
+    (b"vp08", Some(Pictures::Vp8)),
+    (b"vp09", Some(Pictures::Vp9)),
+    // It says behind which key.
+    (b"encv", None),
+];
 const SOUNDS: [&[u8; 4]; 5] = [b"mp4a", b"fLaC", b"Opus", b".mp3", b"enca"];
 
 pub fn facts(bytes: &[u8]) -> Option<Facts> {
@@ -65,12 +107,14 @@ pub fn facts(bytes: &[u8]) -> Option<Facts> {
         let Some((codec, _)) = codec else {
             continue;
         };
-        let is_video = VIDEOS.iter().any(|of| *of == codec);
+        let video = VIDEOS.iter().find(|(of, _)| *of == codec);
+        let is_video = video.is_some();
         if !is_video && !SOUNDS.iter().any(|of| *of == codec) {
             continue;
         }
-        if is_video && facts.size.is_none() {
+        if let Some((_, pictures)) = video.filter(|_| facts.size.is_none()) {
             facts.size = find(track, &[b"tkhd"]).and_then(size);
+            facts.pictures = *pictures;
         }
         facts.has_sound |= !is_video;
         let header = find(track, &[b"mdia", b"mdhd"]).and_then(length);
@@ -81,18 +125,34 @@ pub fn facts(bytes: &[u8]) -> Option<Facts> {
             end = end.max(shown.map_or(units, |shown| shown.min(units)) / scale as f64);
         }
     }
-    // §8.8.2 Movie Extends Header Box: how long the fragments are together.
     if end == 0.0
         && let Some(more) = find(movie, &[b"mvex", b"mehd"])
     {
-        let wide = if more.first() == Some(&1) { 8 } else { 4 };
-        let units = number(more, 4, wide).unwrap_or(0);
+        let units = extended(more).unwrap_or(0);
         end = units as f64 / movie_scale.max(1) as f64;
     }
     // Chrome counts in microseconds.
     let end = (end * 1e6).round() / 1e6;
     facts.duration = if end > 0.0 { end } else { f64::INFINITY };
     Some(facts)
+}
+
+/// How many seconds the presentation of a movie box has, for a MediaSource: `mp4_stream_parser.cc`. Infinite for one that does not say.
+pub fn duration(movie: &[u8]) -> f64 {
+    let header = find(movie, &[b"mvhd"]).and_then(length);
+    let (units, scale) = header.unwrap_or((0, 1));
+    let extended = find(movie, &[b"mvex", b"mehd"]).and_then(extended);
+    let units = extended.filter(|units| *units > 0).unwrap_or(units);
+    match units {
+        0 => f64::INFINITY,
+        units => (units as f64 / scale.max(1) as f64 * 1e6).round() / 1e6,
+    }
+}
+
+/// §8.8.2 Movie Extends Header Box: how long the fragments are together.
+fn extended(header: &[u8]) -> Option<u64> {
+    let wide = if header.first() == Some(&1) { 8 } else { 4 };
+    number(header, 4, wide)
 }
 
 /// §8.6.6 Edit List Box: how long the edits are together, in the units of the movie.

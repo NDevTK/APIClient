@@ -103,6 +103,12 @@ pub struct Bars {
     /// How wide the one at its side is, and how high the one below.
     pub wide: Point,
     pub own: Option<Own>,
+    /// css-overflow-4 §3.3 Reserving space for the scrollbar: `scrollbar-gutter: stable`, which has the room of the one at its side whether that is there
+    /// or not.
+    ///
+    /// Residual. Not covered: `both-edges`. The next diff builds: the same room at the other side, before the content. Absence shows as: text in the
+    /// middle of a page that stands half a bar beside where Chrome has it.
+    pub is_stable: bool,
 }
 
 /// The styles that the page has for the parts of the bars of a box, each as `Rules` found it.
@@ -172,6 +178,7 @@ impl Bars {
         Bars {
             wide: [bar_width(wide, style.scale); 2],
             own: None,
+            is_stable: word(style, "scrollbar-gutter") == "stable",
         }
     }
 
@@ -180,6 +187,7 @@ impl Bars {
         Bars {
             wide: [bar_width(BAR, scale); 2],
             own: None,
+            is_stable: false,
         }
     }
 
@@ -226,6 +234,7 @@ impl Bars {
         Some(Bars {
             wide,
             own: Some(own),
+            is_stable: word(style, "scrollbar-gutter") == "stable",
         })
     }
 }

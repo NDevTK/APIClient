@@ -10,7 +10,7 @@
 
 use crate::attacked::Lead;
 use crate::breakout::NOTHING;
-use crate::explorer::{Did, Explorer, Here, Item, Waiting};
+use crate::explorer::{Did, Explorer, Here, Item, READS, Waiting};
 use crate::queue::{Rank, To};
 use crate::shared::Shared;
 use crate::stand::{Stand, drifts};
@@ -18,6 +18,9 @@ use crate::step::Step;
 use crate::table::Table;
 use crate::trail::Trail;
 use crate::way::Way;
+use renderer_base::Work;
+use renderer_compile::compiler::{Compiler, Step as Read};
+use renderer_content::source::Entry as Entered;
 use renderer_heap::Value;
 use renderer_js::store::Name;
 use renderer_page::caches::{Does, Done};
@@ -27,7 +30,7 @@ use renderer_page::service_workers;
 use renderer_page::source::{is_attackers, is_item};
 use renderer_page::{
     Aim, Answer, Asked, Comes, Destination, Ends, Filter, Happened, Heard, Leaves, Load, Own,
-    Pages, Reply, Says, Sent, TextPiece, Use, Wants, Weighs,
+    Pages, Reply, Says, Sent, TextPiece, Use, Wants, Weighs, text_of_script,
 };
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -86,13 +89,26 @@ pub enum Left {
     Go(u32, i32),
 }
 
+/// The answer to a request for a script on the visit that a person has before them, whose text is read before the page has it.
+pub(crate) struct Ahead {
+    number: u32,
+    came: Came,
+    text: Compiler,
+}
+
+/// The length of a text that is worth that, in units: a shorter one is read in less time than a frame takes.
+const LONG: usize = 1 << 16;
+
 struct Entry {
     marks: Marks,
+    /// Of a request for a script, what it is.
+    script: Option<Entered>,
     /// What came so far of one that has more than one answer, a socket's and one that comes in pieces, each so many milliseconds behind
     /// the asking. One that did not leave has `came` alone.
     heard: Vec<(Comes, f64)>,
     /// What was asked, and how many equal ones its paths had asked before.
     sent: Rc<Sent>,
+    is_whole: bool,
     before: u32,
     came: Option<Came>,
     /// What the page may know of how it came: said before the last of it.
@@ -114,7 +130,8 @@ struct Equal {
 
 #[derive(Default)]
 pub(crate) struct Network {
-    equal: HashMap<Rc<Sent>, Equal>,
+    /// Beside each whether a path had a value for each part of it: see filled.rs.
+    equal: HashMap<(Rc<Sent>, bool), Equal>,
     entries: Vec<Entry>,
     /// Those that who drives the page was not told of yet.
     asks: Vec<Ask>,
@@ -288,7 +305,7 @@ impl Network {
     pub fn page(&mut self, address: &str, start: f64) -> Requests {
         let mut way = Way::default();
         let (sent, now) = (Sent::of_page(address), (Some((0.0, 0)), 0.0));
-        let entry = self.entry(&mut way, Marks::default(), sent, now);
+        let entry = self.entry(&mut way, Marks::default(), (sent, true), now);
         self.asks.clear();
         let page = Open {
             id: 0,
@@ -301,16 +318,17 @@ impl Network {
     }
 
     /// The place of the entry for the request of a path, which asks at this moment and behind so many acts. Without them, none is asked that nobody asked yet.
+    /// `is_whole`: whether it has a value for each part, else it is held back.
     fn entry(
         &mut self,
         way: &mut Way,
         marks: Marks,
-        sent: Sent,
+        (sent, is_whole): (Sent, bool),
         (at, gone): (Option<(f64, usize)>, f64),
     ) -> Option<u32> {
         let sent = Rc::new(sent);
         let next = u32::try_from(self.equal.len()).expect("requests that are in memory");
-        let equal = self.equal.entry(sent.clone()).or_insert(Equal {
+        let equal = self.equal.entry((sent.clone(), is_whole)).or_insert(Equal {
             number: next,
             asked: Vec::new(),
         });
@@ -336,11 +354,13 @@ impl Network {
         let number = u32::try_from(self.entries.len()).expect("requests that are in memory");
         of.push(number);
         // A method that nobody knows is none that a request could have, and such a one is not asked for.
-        let is_one = !sent.method.is_empty();
+        let is_one = is_whole && !sent.method.is_empty();
         self.entries.push(Entry {
             marks,
+            script: None,
             heard: Vec::new(),
             sent: sent.clone(),
+            is_whole,
             before,
             came: (!is_one).then_some(Came::Unsent),
             load: Load::default(),
@@ -356,6 +376,30 @@ impl Network {
             behind,
         }));
         Some(number)
+    }
+
+    /// Whether the request at this place was held back for a part that it has no value for, and is one by which a script only asks a server for something:
+    /// RFC 9110 §9.2.1 "Safe Methods".
+    pub fn is_held(&self, entry: u32) -> bool {
+        let of = &self.entries[entry as usize];
+        let is_safe = matches!(&of.sent.method[..], "GET" | "HEAD" | "OPTIONS");
+        !of.is_whole && is_safe && of.sent.destination == Destination::None
+    }
+
+    pub fn sent(&self, entry: u32) -> &Sent {
+        &self.entries[entry as usize].sent
+    }
+
+    /// The place of the entry for the request that goes in the place of this one, which was held back, and is asked for when that was: no path need run as
+    /// a value for it comes.
+    pub fn fills(&mut self, sent: Sent, (held, behind): (u32, usize), gone: f64) -> u32 {
+        let at = (self.entries[held as usize].at, behind);
+        let marks = Marks {
+            forced: true,
+            pinned: false,
+        };
+        let entry = self.entry(&mut Way::default(), marks, (sent, true), (Some(at), gone));
+        entry.expect("it is asked now")
     }
 }
 
@@ -375,8 +419,41 @@ impl Explorer<'_> {
         self.network.entries[number as usize].load.sizes.encoded = length;
     }
 
-    /// Says what came of a request, once of each, and lets the paths go on that wait for it.
+    /// Says what came of a request, once of each, and lets the paths go on that wait for it. A long script is read first where a person has the
+    /// page before them, between the page's own work, as Chrome reads it on another thread: until then the page has frames and hears them.
     pub fn came(&mut self, number: u32, came: Came) {
+        let script = self.network.entries[number as usize].script.clone();
+        if let Some(entry) = script.filter(|_| self.person.is_some())
+            && let Came::Answer {
+                answer: Answer::Reply(reply),
+                ..
+            } = &came
+            && reply.body.len() >= LONG
+        {
+            let text = text_of_script(reply, matches!(entry, Entered::Module));
+            let text = Compiler::text(text.into(), entry);
+            self.ahead.push_back(Ahead { number, came, text });
+            return;
+        }
+        self.has_come(number, came);
+    }
+
+    /// Reads a piece of the first script that came and that the page has not yet, unless it is the page's turn.
+    pub(crate) fn reads_ahead(&mut self) -> bool {
+        let Some(first) = self.ahead.front_mut().filter(|_| self.ahead_first > 0) else {
+            return false;
+        };
+        self.ahead_first = self.ahead_first.saturating_sub(u64::from(READS));
+        let read = first.text.step(self.store, &mut Work::new(READS));
+        if !matches!(read, Read::More) {
+            // One that is wrong or not built is found so again by who evaluates it.
+            let Ahead { number, came, .. } = self.ahead.pop_front().expect("just seen");
+            self.has_come(number, came);
+        }
+        true
+    }
+
+    fn has_come(&mut self, number: u32, came: Came) {
         let mut came = came;
         if let Came::Answer { took, .. } = &mut came {
             *took = self.took(number, *took);
@@ -384,6 +461,7 @@ impl Explorer<'_> {
         let of = &mut self.network.entries[number as usize];
         assert!(of.came.is_none(), "request {number} was answered twice");
         let is_answered = matches!(came, Came::Answer { .. });
+        let mut better = Vec::new();
         if let Came::Answer {
             answer: Answer::Reply(reply),
             ..
@@ -392,10 +470,10 @@ impl Explorer<'_> {
             && reply.kind_of_content().contains("json")
         {
             let text = String::from_utf8_lossy(&reply.body);
-            let better = (self.examples).hears(&of.sent.method, &of.sent.address, &text);
-            self.better.extend(better);
+            better = (self.examples).hears(&of.sent.method, &of.sent.address, &text);
         }
         of.came = Some(came);
+        self.is_better(better);
         self.wakes_of(number);
         if is_answered {
             self.gives_equal(number);
@@ -427,8 +505,9 @@ impl Explorer<'_> {
     /// An equal one that did not leave has the answer of this one too, on a path that has gone on to nothing behind it.
     fn gives_equal(&mut self, number: u32) {
         let of = &self.network.entries[number as usize];
-        let (marks, sent, before) = (of.marks, of.sent.clone(), of.before);
-        for other in self.network.equal[&sent].asked[before as usize].clone() {
+        let (marks, before) = (of.marks, of.before);
+        let equal = (of.sent.clone(), of.is_whole);
+        for other in self.network.equal[&equal].asked[before as usize].clone() {
             let of = &mut self.network.entries[other as usize];
             if !marks.are_of(of.marks) || !matches!(of.came, Some(Came::Unsent)) {
                 continue;
@@ -587,15 +666,22 @@ impl Explorer<'_> {
         let is_script = sent.destination == Destination::Script;
         let at = self.pages.time_of(&self.world, asked.id);
         let since = self.since();
+        let lacking = self.lacking(here, asked);
         // A document that a frame has by itself, as `srcdoc` and `data:` say it, is nothing of a server's, nor is what a page keeps.
         let is_served =
             sent.own.is_none() && (asked.purpose != Use::Frame || sent.address.starts_with("http"));
         let entry = self.network.entry(
             &mut here.way,
             marks,
-            sent,
+            (sent, lacking.is_none()),
             (asks.then_some((since, self.did.len())), self.gone),
         );
+        if let Some(entry) = entry.filter(|_| is_script) {
+            self.network.entries[entry as usize].script = Some(match asked.purpose {
+                Use::Module => Entered::Module,
+                _ => Entered::Script,
+            });
+        }
         if asks && is_served && !here.is_made_again() && asked.purpose != Use::FrameLoads {
             self.assumes(here);
             let is_new = self.record(here, asked, entry) && self.is_another(name);
@@ -619,7 +705,9 @@ impl Explorer<'_> {
             here.brings |= is_new;
             here.rank.loads |= is_new && is_script;
         }
-        if let Some(entry) = entry {
+        if let Some(mut entry) = entry {
+            let went = lacking.and_then(|of| self.went_for(entry, &of));
+            entry = went.filter(|_| !names).unwrap_or(entry);
             if names {
                 here.way.requests.named.set(asked.id, entry);
             }
@@ -654,7 +742,7 @@ impl Explorer<'_> {
         let own = here.way.composing.entry(asked.id);
         let equal = self
             .network
-            .entry(&mut here.way, marks, sent, (None, self.gone));
+            .entry(&mut here.way, marks, (sent, true), (None, self.gone));
         let Some(entry) = own.or(equal) else {
             return;
         };
@@ -733,7 +821,7 @@ impl Explorer<'_> {
                 header("Access-Control-Allow-Origin", &origin),
                 header("Access-Control-Allow-Credentials", "true"),
             ],
-            body: body.into_bytes(),
+            body: body.into_bytes().into(),
             ..Reply::default()
         };
         let answer = Answer::Reply(reply);
@@ -994,23 +1082,25 @@ impl Explorer<'_> {
     }
 
     /// The path has the answer that is next. Beside one that has an error of the network where a script reads the reply another goes on with
-    /// one that is made up, as beside one whose request did not leave: what the page does with a reply is to be seen all the same.
+    /// one that is made up, as beside one whose request did not leave: what the page does with a reply is to be seen all the same. A path that
+    /// somebody forced does so itself, and where the server refuses it or has nothing to say: what the page does with that is seen on the visit.
     fn has_answer(&mut self, here: &mut Here, given: Given) {
         if self.is_unsent(given.open.entry) {
             return self.makes_up(here, given);
         }
         let came = &self.network.entries[given.open.entry as usize].came;
-        let (has_failed, is_refused) = match came {
+        let (has_failed, is_refused, is_empty) = match came {
             Some(Came::Answer { answer, .. }) => match answer {
-                Answer::Failed | Answer::Forbidden(_) => (true, true),
-                Answer::Reply(reply) => (false, reply.status >= 400),
-                _ => (false, false),
+                Answer::Failed | Answer::Forbidden(_) => (true, true, true),
+                Answer::Reply(reply) => (false, reply.status >= 400, reply.body.is_empty()),
+                _ => (false, false, false),
             },
-            _ => (false, false),
+            _ => (false, false, false),
         };
         // What the server refuses who is not signed in is no answer to the visitor who was here before.
         let is_first = given.open.behind == Behind::Reply && given.open.heard == 0;
-        if is_refused && is_first && here.way.is_kept {
+        let is_forced = Marks::of(&here.way).forced;
+        if is_first && (is_refused && here.way.is_kept || (is_refused || is_empty) && is_forced) {
             let is_made = true;
             return self.give_answer(here, Given { is_made, ..given });
         }
@@ -1115,7 +1205,7 @@ impl Explorer<'_> {
             status: 200,
             kind: if is_own { Filter::Basic } else { Filter::Cors },
             headers: vec![("Content-Type".to_owned(), kind.to_owned())],
-            body: body.as_bytes().to_vec(),
+            body: body.as_bytes().into(),
             is_made: true,
             ..Reply::default()
         }

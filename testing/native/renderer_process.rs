@@ -990,6 +990,7 @@ fn stand_in(mode: &str) -> ! {
         let _ = channel.write_all(&frame(&ToHost::Gap {
             document,
             what,
+            of: Str::cut(""),
             on: On::Page,
         }));
     }));
@@ -1010,6 +1011,7 @@ fn stand_in(mode: &str) -> ! {
         frame(&ToHost::Gap {
             document: Document(document),
             what: Str::new(what).expect("a short text"),
+            of: Str::cut(""),
             on: On::Page,
         })
     };
@@ -1055,6 +1057,7 @@ fn stand_in(mode: &str) -> ! {
             destination: Destination::None,
             is_prefetch: false,
             keepalive: false,
+            target: None,
             frame: None,
             integrity: Str::new("").expect("short"),
             guards: 0,

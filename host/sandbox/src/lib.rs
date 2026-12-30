@@ -69,6 +69,8 @@ pub enum Role {
     Fonts,
     /// What alone has the cookies of the profile, for which it answers the zone: under the renderer's policy.
     Cookies,
+    /// What makes the pictures of a page's films from their files, which the zone hands it: under the policy of a page's renderer.
+    Films,
 }
 
 /// How the OS shares a busy machine's cores with a process, set as it starts and inherited by all of its threads
@@ -220,6 +222,7 @@ fn role_name(role: Role) -> &'static str {
         Role::Network => "network",
         Role::Fonts => "fonts",
         Role::Cookies => "cookies",
+        Role::Films => "films",
     }
 }
 
@@ -333,11 +336,13 @@ pub fn lockdown(role: Role, read: &[&Path]) -> Locked {
 }
 
 /// The most private memory that a program may commit on a machine with so much: SandboxLinux's GetProcessDataSizeLimit at Chromium
-/// 159.0.8154.112. A renderer has 8 GiB, 16 where the machine holds more than that and 32 where it holds more than 32; any other 4.
+/// 159.0.8154.112. A renderer has 8 GiB, 16 where the machine holds more than that and 32 where it holds more than 32; any other 4 but that of films.
 fn data_size_limit(role: Role, machine: u64) -> u64 {
     const GIB: u64 = 1 << 30;
     match (role, machine / GIB) {
         (Role::Network | Role::Fonts | Role::Cookies, _) => 4 * GIB,
+        // The zone counts what it gives one and what that may make of it: `DECODERS` and `MOST` in host/src/solving/films.rs.
+        (Role::Films, _) => 2 * GIB,
         (Role::Renderer, 32..) => 32 * GIB,
         (Role::Renderer, 16..) => 16 * GIB,
         (Role::Renderer, _) => 8 * GIB,

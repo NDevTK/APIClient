@@ -11,6 +11,7 @@ mod selected;
 pub mod source;
 mod workers;
 
+use media::Facts;
 use renderer_base::Work;
 use renderer_dom::{Changes, Node, Tree, node};
 use renderer_heap::{Heap, Kind, List, Mem, Ref, Value, World, record};
@@ -25,6 +26,7 @@ use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{Path, example};
+pub use renderer_web::body::ahead as text_of_script;
 pub use renderer_web::caches::does as caches;
 pub use renderer_web::context_menu::Choice;
 use renderer_web::cookie;
@@ -33,6 +35,7 @@ pub use renderer_web::estimate::Weighs;
 use renderer_web::filling;
 pub use renderer_web::filling::{Offers, Sort as Entered};
 use renderer_web::frames::Frame;
+pub use renderer_web::headers::is_method;
 pub use renderer_web::history::Steps;
 pub use renderer_web::indexed_db::does as databases;
 use renderer_web::load_timing;
@@ -40,12 +43,15 @@ use renderer_web::loading;
 pub use renderer_web::loading::Reads;
 pub use renderer_web::locks::does as locks;
 pub use renderer_web::markup::Gives;
-pub use renderer_web::member::{Faces, Images, Played, ReadsImage};
+pub use renderer_web::media_types;
+use renderer_web::media_types::{DECODED, Family};
+pub use renderer_web::member::{Faces, Images, ReadsImage};
 use renderer_web::member::{thread, web};
 pub use renderer_web::others::{self, Became, Post};
 pub use renderer_web::own_page::Edit;
 pub use renderer_web::person::By;
 pub use renderer_web::picker;
+pub use renderer_web::player::{Break as FilmBreak, Does as FilmDoes, Shot};
 use renderer_web::reopen::{Ended, Opened};
 use renderer_web::request::{self, Request};
 pub use renderer_web::request::{
@@ -316,7 +322,7 @@ pub enum Answer {
     Reply(Reply),
     Image(ImageFile),
     /// A file of sound or video that has a picture of so many pixels and so many seconds, or one that is none.
-    Media(Option<([u32; 2], f64)>),
+    Media(Option<Facts>),
     /// What came of what the page does to its caches.
     Kept(caches::Done),
     /// The same of its service workers.
@@ -347,6 +353,8 @@ pub struct Pages<'s> {
     pub notes: bool,
     /// Whether a person has the page before them: what it asks them in a dialog waits for [`Pages::answers_dialog`].
     pub has_person: bool,
+    /// The codecs whose sound and pictures it is shown: what its elements and its questions go by.
+    pub decodes: &'static [Family],
     /// Whether the page rests behind each frame of its documents, with [`Rest::Frame`].
     pub frame: bool,
     /// Has the page rest once as soon as none of its tasks runs and at least so many began, with [`Rest::Between`].
@@ -389,6 +397,7 @@ impl<'s> Pages<'s> {
             prints_errors: false,
             notes: false,
             has_person: false,
+            decodes: DECODED,
             frame: false,
             between: None,
             now: None,
@@ -503,7 +512,7 @@ impl<'s> Pages<'s> {
     fn feed_all(&mut self, world: &mut World, number: u32, visit: &Visit<'_>, markup: &str) {
         let whole = if loading::Comes::of(visit.kind) == Some(loading::Comes::Picture) {
             let reply = Reply {
-                body: visit.file.to_vec(),
+                body: visit.file[..].into(),
                 ..Reply::default()
             };
             body::reply(&self.interpreter, &mut world.mem, &reply)
@@ -979,6 +988,11 @@ impl<'s> Pages<'s> {
         })
     }
 
+    /// Whether a link of the page's own document leads to this address: see [`links::lead_to`].
+    pub fn links_to(&self, world: &World, to: &url::Url) -> bool {
+        links::lead_to(self.store, &world.mem, Self::document(world), to)
+    }
+
     /// The texts of what the page asks for, which say where their units came from.
     pub fn parts(&self, world: &World, asked: Asked) -> Parts {
         Parts::of(&world.mem, asked.request)
@@ -1194,7 +1208,7 @@ impl<'s> Pages<'s> {
         self.interpreter.stand(&world.mem, Self::path(world));
         let of = thread(&mut self.interpreter);
         (of.prints_errors, of.notes) = (self.prints_errors, self.notes);
-        of.has_person = self.has_person;
+        (of.has_person, of.decodes) = (self.has_person, self.decodes);
         self.interpreter.real = self.now.unwrap_or(f64::NEG_INFINITY);
         loop {
             if let Some(missed) = thread(&mut self.interpreter).missed.pop() {

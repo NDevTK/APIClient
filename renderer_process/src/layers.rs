@@ -3,7 +3,7 @@
 //! have a layer of their own. What is painted behind something of another layer goes with its own below that, unless the two may lie over
 //! each other, as in Blink's PaintArtifactCompositor. The box of a frame whose document another renderer has is a layer of its own as well.
 //!
-//! What takes more of the window than a frame may is drawn with fewer, and then as one picture, drawn again as the page is scrolled.
+//! What takes more of the window than a frame may is drawn with fewer, and then as one picture with all below it, drawn anew at each scroll.
 //!
 //! A group with an opacity that has such a frame beside other things is as many layers, which the window puts together before they are seen as far as
 //! that says. One that is there for the blending of something in it alone, as that around a page with `mix-blend-mode` is, is none here where it has
@@ -19,7 +19,7 @@ use apiclient_messages::picture::{
     Sticky, TILE, covers,
 };
 use raster::filter::Filter;
-use raster::list::{List, Node, Part, Place, Run, Shape};
+use raster::list::{Elsewhere, List, Node, Part, Place, Run, Shape};
 use raster::matrix::Matrix;
 use raster::path::Rect;
 use renderer_solver::{ScrollArea, Sticks};
@@ -34,8 +34,8 @@ pub struct Layer {
     pub backdrop: Option<u32>,
     /// The group whose opacity is the layer's, which the list has at 1.
     pub fades: Option<u32>,
-    /// The number of the picture that it shows, where that is another renderer's: it has one run, of a `Paint::Place`.
-    pub shows: Option<u32>,
+    /// The picture that it shows, where that is another process's: it has one run, of a `Paint::Place`.
+    pub shows: Option<Elsewhere>,
 }
 
 /// A box that scrolls with layers of its own.
@@ -126,7 +126,7 @@ struct Row {
     /// It is laid on what is below it in another way than over that.
     blends: bool,
     /// See `Layer`.
-    shows: Option<u32>,
+    shows: Option<Elsewhere>,
 }
 
 struct Making {
@@ -884,7 +884,7 @@ fn layered_by(
 mod tests {
     use super::*;
     use raster::filter::{Backdrop, Filters};
-    use raster::list::{Group, Item, Paint, Transform};
+    use raster::list::{Elsewhere, Group, Item, Paint, Transform};
     use raster::matrix::Matrix;
     use raster::mode::Mode;
     use std::sync::Arc;
@@ -1135,7 +1135,7 @@ mod tests {
             }])),
         };
         let own = |group| item(Paint::Color([0, 0, 0, 255]), group);
-        let frame = |number, group| item(Paint::Place(number), group);
+        let frame = |number, group| item(Paint::Place(Elsewhere::Window(number)), group);
         let mut list = List {
             groups: vec![group(None), group(None), group(Some(Box::new(blurred)))],
             runs: vec![
@@ -1165,10 +1165,10 @@ mod tests {
             .map(|of| (of.runs.clone(), of.shows, of.fades));
         let wanted = [
             (0..1, None, None),
-            (1..2, Some(5), None),
+            (1..2, Some(Elsewhere::Window(5)), None),
             (2..3, None, None),
-            (3..4, Some(6), Some(0)),
-            (4..5, Some(7), None),
+            (3..4, Some(Elsewhere::Window(6)), Some(0)),
+            (4..5, Some(Elsewhere::Window(7)), None),
             (5..6, None, None),
             (6..7, None, None),
         ];
@@ -1414,7 +1414,7 @@ mod tests {
             }
         };
         let card = |group| painted(group, Paint::Color([0; 4]));
-        let place = |group| painted(group, Paint::Place(4));
+        let place = |group| painted(group, Paint::Place(Elsewhere::Window(4)));
         let mut list = List {
             groups: vec![group(0.5)],
             runs: vec![
@@ -1439,7 +1439,7 @@ mod tests {
         let runs: Vec<_> = own.all.iter().map(|of| of.runs.clone()).collect();
         assert_eq!(runs, [0..1, 1..2, 2..3, 3..4, 4..5]);
         assert_eq!(own.groups, [(0, 1..4)]);
-        assert_eq!(own.all[2].shows, Some(4));
+        assert_eq!(own.all[2].shows, Some(Elsewhere::Window(4)));
         assert_eq!(list.groups[0].opacity, 1.0);
         // One in a group that is not the window's is empty.
         let mut list = List {

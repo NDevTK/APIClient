@@ -65,7 +65,7 @@ const page = click(700, TOP + 650);
 /* A button of a box with so many lines of text, and a field: how far its middle is below the page's top. */
 const ok = (n, field) => click(700 + 225 - 20 - 34, TOP - 5 + 20 + 30 + 21 * n + (field ? 56 : 0) + 18 + 19);
 const cancel = (n, field) => click(700 + 225 - 20 - 68 - 10 - 45, TOP - 5 + 20 + 30 + 21 * n + (field ? 56 : 0) + 18 + 19);
-lines.push('wait 500', key('F12', 'F12', 123), 'wait 2500');
+lines.push('wait 3000');
 step('the page', [], 'asks');
 step('an alert', page, 'asks', true);
 step('is no button elsewhere', click(700, TOP + 400), 'asks', true);

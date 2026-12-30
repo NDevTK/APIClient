@@ -3,7 +3,7 @@
 use crate::requests::{Asked, Asking, is_first_of_worker, stays};
 use crate::sockets::Socket;
 use apiclient_messages::fonts::File;
-use apiclient_messages::picture::{Bar, Bars, Frame, Ground, TILES, UNSHOWN};
+use apiclient_messages::picture::{Frame, UNSHOWN};
 use apiclient_messages::records::{Composed, Content, Long, Record, Step, Words};
 use apiclient_messages::streams::Comes;
 use apiclient_messages::visit::{Did, Input};
@@ -29,8 +29,10 @@ pub enum Broken {
     /// An attack that it found opens no page.
     Attack(Document),
     /// It gave a request a number that is not greater than all before it, or did not say all of it in its order and nothing else,
-    /// or more than a request may have, or an address that is none.
+    /// or more than a request may have.
     Request(Request),
+    /// It gave a request this for an address, which is none.
+    Nowhere(Request, String),
     /// It gave a question about fonts a number that is not greater than those before it, or asked for a file that it was not given or
     /// has asked for.
     Font(u32),
@@ -149,64 +151,6 @@ enum Asks {
     Nothing,
     Asked,
     Has,
-}
-
-/// Whether each place among the parts of a frame that it names is one that it has, as is each pixel of a bar: the window looks there without
-/// another look. Every field stands here, so that one more is not forgotten. The others are numbers, of which the window takes any.
-fn names_what_it_has(frame: &Frame) -> bool {
-    let Frame {
-        scrollers,
-        stickies,
-        layers,
-        tiles,
-        backdrops,
-        embeds,
-        groups,
-        bars,
-        number: _,
-        at: _,
-        width: _,
-        height: _,
-        left: _,
-        top: _,
-        wheels: _,
-        across: _,
-        down: _,
-        thumb: _,
-        track: _,
-        holds: _,
-        writes: _,
-        lines: _,
-        letters: _,
-        map: _,
-        ground: _,
-    } = frame;
-    // Each is moved by one that is before it, or by what sticks in one that is, so that no two move each other.
-    let is_scroller = |on: &Ground, before: usize| match on {
-        Ground::Page => true,
-        Ground::Scroller { at } => (*at as usize) < before,
-        Ground::Window | Ground::Sticky { .. } => false,
-    };
-    let stands = |on: &Ground, before: usize| match on {
-        Ground::Window => true,
-        Ground::Sticky { at } => {
-            let own = stickies.get(*at as usize);
-            own.is_some_and(|own| is_scroller(&own.on, before))
-        }
-        on => is_scroller(on, before),
-    };
-    let has_bars = |of: &Bars| (of.place as usize) < TILES && of.parts.iter().all(Bar::is_whole);
-    let is_layer = |of: u32| (of as usize) < layers.len();
-    (scrollers.iter().enumerate()).all(|(at, of)| stands(&of.on, at))
-        && stickies.iter().all(|of| is_scroller(&of.on, scrollers.len()))
-        && layers.iter().all(|of| stands(&of.on, scrollers.len()))
-        && (tiles.iter()).all(|of| (of.place as usize) < TILES && is_layer(of.layer))
-        && backdrops.iter().all(|of| is_layer(of.layer))
-        && embeds.iter().all(|of| is_layer(of.layer))
-        && bars.iter().all(has_bars)
-        // Each group ends before the next begins.
-        && groups.is_sorted_by(|a, b| a.end <= b.first)
-        && groups.iter().all(|of| of.first < of.end && of.end as usize <= layers.len())
 }
 
 impl Conversation {
@@ -408,6 +352,7 @@ impl Conversation {
             | ToRenderer::Pasted { .. }
             | ToRenderer::Compose { .. }
             | ToRenderer::ComposeStops { .. }
+            | ToRenderer::Visited { .. }
             | ToRenderer::File { .. }
             | ToRenderer::FileBytes { .. } => {
                 return;
@@ -478,7 +423,8 @@ impl Conversation {
             | ToHost::Moves { .. }
             | ToHost::IsDrawn { .. }
             | ToHost::FrameGone { .. }
-            | ToHost::FrameSized { .. } => 0,
+            | ToHost::FrameSized { .. }
+            | ToHost::Film { .. } => 0,
             ToHost::Part { bytes, .. } => bytes.len(),
             message => ENTRY + frame(message).len(),
         };
@@ -581,6 +527,11 @@ impl Conversation {
                     if self.far.get(&request) != Some(&document) {
                         return Err(Broken::Request(request));
                     }
+                    return Ok(Some(Heard::Said(Box::new(message))));
+                }
+                ToHost::Film { document, .. } => {
+                    self.judge(document, &message)?;
+                    self.judge_paths(document, Paths::Visit)?;
                     return Ok(Some(Heard::Said(Box::new(message))));
                 }
                 // At rest as well: a message that waited for room goes on.
@@ -771,7 +722,7 @@ impl Conversation {
         let [last, shown] = self.frames.entry(document).or_default();
         let is_next = last.checked_add(1) == Some(frame.number);
         let is_in_time = frame.number.wrapping_sub(*shown) <= UNSHOWN;
-        if !is_next || !is_in_time || !names_what_it_has(frame) {
+        if !is_next || !is_in_time || !frame.names_what_it_has() {
             return Err(Broken::Frame(frame.number));
         }
         *last = frame.number;
@@ -833,7 +784,7 @@ impl Conversation {
 mod tests {
     use super::*;
     use apiclient_messages::picture::{
-        Area, Cut, Held, Layer, Number, Scroller, Sticky, Tile, Wanted,
+        Area, Cut, Ground, Held, Layer, Number, Scroller, Sticky, TILES, Tile, Wanted,
     };
     use apiclient_messages::sockets::{Hears, Says};
     use apiclient_messages::streams::{Ends, Wants};
@@ -982,6 +933,7 @@ mod tests {
             referrer: None,
             is_prefetch: false,
             keepalive: false,
+            target: None,
             frame: None,
             integrity: Str::new("").unwrap(),
             guards: 0,
@@ -1005,6 +957,7 @@ mod tests {
             redirect,
             is_prefetch,
             keepalive,
+            target,
             integrity,
             guards,
             headers,
@@ -1033,6 +986,7 @@ mod tests {
             referrer: None,
             is_prefetch,
             keepalive,
+            target,
             frame: Some(FrameOf {
                 window: apiclient_messages::windows::Navigable(1),
                 name: Str::new("").unwrap(),
@@ -1080,6 +1034,7 @@ mod tests {
         ToHost::Gap {
             document: Document(document),
             what: Str::new("a").unwrap(),
+            of: Str::cut(""),
             on: On::Page,
         }
     }
@@ -1378,6 +1333,7 @@ mod tests {
                 policy,
                 is_prefetch,
                 keepalive,
+                target,
                 frame,
                 integrity,
                 guards,
@@ -1403,6 +1359,7 @@ mod tests {
                 referrer: None,
                 is_prefetch,
                 keepalive,
+                target,
                 frame,
                 integrity,
                 guards,
@@ -1467,7 +1424,8 @@ mod tests {
         assert_eq!(hears(7, ""), Ok(()));
         assert_eq!(hears(0, "http://a.test/"), Ok(()));
         for to in ["", "nowhere"] {
-            assert_eq!(hears(0, to), Err(Broken::Request(Request(1))), "{to}");
+            let nowhere = Broken::Nowhere(Request(1), to.to_owned());
+            assert_eq!(hears(0, to), Err(nowhere));
         }
     }
 

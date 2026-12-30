@@ -43,6 +43,8 @@ pub struct Placed {
     /// The whole pixels that it is in, and what of them is seen.
     pub place: Area,
     pub seen: Area,
+    /// How large it is by itself.
+    pub size: [u32; 2],
     /// How its document's window lies in them, where it is more than moved, which its renderer draws it by.
     pub map: Option<[Number; 6]>,
 }
@@ -226,6 +228,7 @@ impl Stand {
         Placed {
             place,
             seen: place.meet(cut),
+            size: [of.width, of.height],
             map: own.map(|of| [of.a, of.b, of.c, of.d, of.e, of.f].map(Number)),
         }
     }

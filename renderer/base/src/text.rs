@@ -1,6 +1,7 @@
 //! Immutable text as ECMAScript §6.1.4 The String Type has it: a sequence of 16-bit units, any of them.
 
 use std::fmt::Write;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 /// A text in one of two forms. One whose units all fit a byte is always `Latin1`, so equal texts have one form. A clone shares its units.
@@ -8,6 +9,40 @@ use std::sync::Arc;
 pub enum Text {
     Latin1(Arc<[u8]>),
     Units(Arc<[u16]>),
+}
+
+/// Units at each end of a long text that its `hash_units` goes by, and how many pieces of so many units between them.
+const END: usize = 1024;
+const PIECES: usize = 128;
+const PIECE: usize = 8;
+
+/// The hash of a text for a table that compares the whole texts, and for nothing else: of a long one it goes by the length, the ends and some
+/// places between, since a reply and a sheet are looked up for each path that comes to them. V8 has the length alone for more than 2^14 units.
+pub fn hash_units<T: Hash>(units: &[T], state: &mut impl Hasher) {
+    state.write_usize(units.len());
+    let middle = units.len().saturating_sub(2 * END);
+    if middle <= PIECES * PIECE {
+        return T::hash_slice(units, state);
+    }
+    T::hash_slice(&units[..END], state);
+    for i in 0..PIECES {
+        let at = END + i * (middle - PIECE) / (PIECES - 1);
+        T::hash_slice(&units[at..at + PIECE], state);
+    }
+    T::hash_slice(&units[units.len() - END..], state);
+}
+
+/// A text as the key of such a table.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Sought(pub Text);
+
+impl Hash for Sought {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match &self.0 {
+            Text::Latin1(units) => hash_units(units, state),
+            Text::Units(units) => hash_units(units, state),
+        }
+    }
 }
 
 impl Text {
@@ -80,7 +115,30 @@ impl std::fmt::Display for Text {
 
 #[cfg(test)]
 mod tests {
-    use super::Text;
+    use super::{END, PIECE, PIECES, Text, hash_units};
+    use std::hash::{DefaultHasher, Hasher};
+
+    #[test]
+    fn long_texts_that_differ_in_one_place_are_told_apart() {
+        let by = |units: &[u8]| {
+            let mut state = DefaultHasher::new();
+            hash_units(units, &mut state);
+            state.finish()
+        };
+        for len in [0, 7, 1024, 2048, 3072, 3073, 3100, 100_000] {
+            let mut units = vec![b'a'; len];
+            let plain = by(&units);
+            assert_ne!(plain, by(&vec![b'a'; len + 1]));
+            // Of a long text not each place counts, but those near its ends and one in each stretch between do.
+            let stretch = len.saturating_sub(2 * END) / (PIECES - 1) + PIECE;
+            for from in (0..len).step_by(stretch.max(1)) {
+                let to = len.min(from + stretch);
+                units[from..to].fill(b'b');
+                assert_ne!(plain, by(&units), "{from}..{to} of {len}");
+                units[from..to].fill(b'a');
+            }
+        }
+    }
 
     #[test]
     fn equal_units_have_one_form() {

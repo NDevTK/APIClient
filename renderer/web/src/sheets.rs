@@ -21,6 +21,7 @@ use crate::{platform, scheme, script, stylesheet, svg_files, tasks, window};
 use ::fonts::Face;
 use encoding::Encoding;
 use renderer_base::hash::Seeded;
+use renderer_base::text::Sought;
 use renderer_base::{Text, Work};
 use renderer_css::cascade::Origin;
 use renderer_css::compute::{Environment, Fonts, Shares, Wide};
@@ -76,7 +77,7 @@ struct Set {
 #[derive(Default)]
 pub struct Read {
     /// Sheets by their texts and whether their document is in quirks mode.
-    sheets: HashMap<(Text, bool), Arc<Sheet>, Seeded>,
+    sheets: HashMap<(Sought, bool), Arc<Sheet>, Seeded>,
     /// The rows of sheets that were used last.
     sets: Vec<Set>,
     /// Those that register a property each: see `css::sheet_of`.
@@ -653,8 +654,8 @@ pub fn parsed(interpreter: &mut Interpreter<'_>, text: &Text, quirks: bool) -> A
     if read.len() >= SHEETS {
         read.clear();
     }
-    read.entry((text.clone(), quirks))
-        .or_insert_with_key(|(text, quirks)| Arc::new(whole(store, text, *quirks)))
+    read.entry((Sought(text.clone()), quirks))
+        .or_insert_with_key(|(text, quirks)| Arc::new(whole(store, &text.0, *quirks)))
         .clone()
 }
 

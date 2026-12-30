@@ -7,17 +7,21 @@ mod act;
 mod alike;
 mod attack;
 mod attacked;
+mod borrowed;
 mod breakout;
 mod callers;
 mod compose;
 mod explorer;
 mod fact;
+mod filled;
 mod gone;
 mod graphql;
 mod in_place;
 mod inside;
 mod kept;
 mod network;
+mod nowhere;
+mod opened;
 mod person;
 mod pictures;
 mod plan;
@@ -40,6 +44,7 @@ mod tally;
 mod trail;
 mod uncalled;
 mod units;
+mod visited;
 mod warm;
 mod way;
 
@@ -58,10 +63,11 @@ pub use renderer_page::service_workers;
 pub use renderer_page::shared_worker;
 pub use renderer_page::{
     Act, Aim, Answer, Area, Around, Asks, Became, Bounds, Browser, Choice, Client, Clip, Comes,
-    Copied, Destination, Disposition, Edit, Ends, Entry, File, Filter, Flags, Framing, Goes,
-    Happened, Heard, Hints, How, Images, Inherited, Keys, Load, Navigated, NavigationType, Noted,
-    Own, Permits, Permitted, Pointer, Post, Reply, Routed, Says, Sent, Sizes, Steps, TextPiece,
-    Timing, Visit, Wants, Weighs, Window, fragment_of, others, picker,
+    Copied, Destination, Disposition, Edit, Ends, Entry, File, FilmBreak, FilmDoes, Filter, Flags,
+    Framing, Goes, Happened, Heard, Hints, How, Images, Inherited, Keys, Load, Navigated,
+    NavigationType, Noted, Own, Permits, Permitted, Pointer, Post, Reply, Routed, Says, Sent, Shot,
+    Sizes, Steps, TextPiece, Timing, Visit, Wants, Weighs, Window, fragment_of, others, picker,
 };
 pub use renderer_page::{caches, databases, locks};
 pub use step::{Key, Step};
+pub use visited::{Seen, Visited};

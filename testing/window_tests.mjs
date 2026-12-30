@@ -1,5 +1,6 @@
-// Every test of the browser's window that this directory has, testing/window_*_native.mjs and window_native.mjs, several at a time, each with a host and a
-// profile of its own. A new one is run from the day that it is there. One that takes the screen from all others comes last and alone.
+// Every test of the browser's window that this directory has, testing/window_*_native.mjs and window_native.mjs, and what the solver sends beside a
+// visit, solving_sends_native.mjs, several at a time, each with a host and a profile of its own. A new one is run from the day that it is there. One
+// that takes the screen from all others comes last and alone.
 //
 //   node testing/window_tests.mjs --host <apiclient-host> [--chrome <Chrome's binary>] [--at-once <2>] [--only <name,name>] [--most <900 seconds>]
 //
@@ -16,7 +17,7 @@ import { NOT_RUN, hostArguments } from './host_session.mjs';
 
 const args = hostArguments('window_tests.mjs', ['host'], " [--chrome <Chrome's binary>] [--at-once <2>] [--only <name,name>] [--most <900 seconds>]");
 const directory = dirname(fileURLToPath(import.meta.url)), only = args.only?.split(',');
-const all = readdirSync(directory).map((file) => /^(window(?:_\w+)?)_native\.mjs$/.exec(file)?.[1]).filter((name) => name && (!only || only.includes(name)));
+const all = readdirSync(directory).map((file) => /^(window(?:_\w+)?|solving_sends)_native\.mjs$/.exec(file)?.[1]).filter((name) => name && (!only || only.includes(name)));
 if (!all.length) { console.log('no test has such a name'); process.exit(2); }
 /* The most that one takes on a machine that has others beside it. */
 const most = Number(args.most ?? 15 * 60);

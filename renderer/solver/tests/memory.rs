@@ -192,6 +192,39 @@ fn what_went_comes_to_the_same() {
     assert_eq!(short, free);
 }
 
+/// A path is not begun again from where it waited for a text to be read.
+#[test]
+fn a_world_is_made_again_behind_a_long_script() {
+    let store = renderer_page::asked_store();
+    let long = "f({a:1});".repeat(50_000);
+    let asks = (0..6).map(|i| format!("if (unknown('h{i}', '') === 'a') own.push({i});"));
+    let asks: String = asks.collect();
+    let markup = format!(
+        "<script>function f() {{}} if (0) {{{long}}} var own = []; {asks} print(own.join())</script>"
+    );
+    let run = |forgets: bool| {
+        let mut explorer = Explorer::new(&store, &markup, &Visit::of(&[]));
+        explorer.calls_uncalled = false;
+        let mut turns = 0;
+        while !matches!(explorer.turn(1000), Waits::Nothing | Waits::Again(4..)) {
+            turns += 1;
+            if forgets && turns % 100 == 0 {
+                explorer.limit(1);
+                explorer.limit(8 << 30);
+            }
+        }
+        let ends = explorer.ended.iter().map(|end| end.printed.join(" "));
+        let mut ends: Vec<_> = ends.collect();
+        ends.sort();
+        (ends, explorer.counts.again)
+    };
+    let (free, again) = run(false);
+    assert_eq!((free.len(), again), (1 << 6, 0));
+    let (short, again) = run(true);
+    assert!(again > 0);
+    assert_eq!(short, free);
+}
+
 /// A reply that comes while a worker computes has its moment behind what the worker did by then, and has it again where the page is made again: a build
 /// with asserts compares how much was done at each question.
 #[test]
@@ -221,7 +254,7 @@ fn a_reply_that_came_while_a_worker_computed_comes_so_again() {
                 let ask = late.take().expect("the page asks for it");
                 let answer = Answer::Reply(Reply {
                     status: 200,
-                    body: b"late".to_vec(),
+                    body: b"late"[..].into(),
                     ..Reply::default()
                 });
                 explorer.came(ask.number, Came::Answer { answer, took: 1.0 });

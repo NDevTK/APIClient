@@ -10,6 +10,7 @@ pub fn facts(bytes: &[u8]) -> Option<Facts> {
     Some(Facts {
         duration: (duration * 1e6).round() / 1e6,
         size: None,
+        pictures: None,
         has_sound: true,
     })
 }

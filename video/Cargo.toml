@@ -1,0 +1,13 @@
+# Decoders of moving pictures, of our own: the bytes of a frame in, its samples out. What takes them is a process that can do nothing else. It has no
+# dependency.
+[package]
+name = "video"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dev-dependencies]
+media.workspace = true

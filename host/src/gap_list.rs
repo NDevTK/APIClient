@@ -1,35 +1,58 @@
 //! The solver panel's Gaps list as the zone keeps it: what pages came to that is not built, folded from the record store's feed as
-//! it lands, one row for each with the origins of those pages. The panel's head counts them on every tab, so what was found on a page
+//! it lands, one row for each with the origins of those pages, and with what of them where it is about several things of a page. The panel's head counts them on every tab, so what was found on a page
 //! that came to one is never read as complete. What a visit comes to stands first, and each kind in the order the zone first learned
 //! them, so the first can be told apart from the ones that may be its consequences.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use apiclient_view::surface::{BROWSER, Change, Construct, Feed, GapRow, Row, RowKey};
+use apiclient_view::surface::{BROWSER, Change, Feed, GapRow, Row, RowKey};
 
 use crate::panel_state::{Count, Detail, PanelIntent, PanelState, RowRef, RowTone, RowView, Tab};
 use crate::record_detail::{DetailLine, Lines};
 use crate::record_row::counted;
 use crate::text_filter::Words;
 
-/// One construct: the order the zone first learned it in, and its row in each partition that crossed it.
+/// One construct: the order the zone first learned it in, and its row in each partition that crossed it, for each thing that it is about there.
 #[derive(Debug)]
 struct Crossed {
     learned: u64,
-    rows: BTreeMap<String, GapRow>,
+    rows: BTreeMap<(String, String), GapRow>,
 }
+
+impl Crossed {
+    /// The origins, each with how many of its pages came to it at least, and whether one did on the visit.
+    fn origins(&self) -> BTreeMap<&str, (u64, bool)> {
+        let mut all = BTreeMap::new();
+        for ((partition, _), row) in &self.rows {
+            let (pages, on_visit) = all.entry(&partition[..]).or_insert((0, false));
+            *pages = row.reached.max(*pages);
+            *on_visit |= row.on_visit;
+        }
+        all
+    }
+
+    /// What it is about, where that is one of several things.
+    fn about(&self) -> BTreeSet<&str> {
+        let all = self.rows.keys().map(|(_, of)| &of[..]);
+        all.filter(|of| !of.is_empty()).collect()
+    }
+}
+
+/// How many of these a row names.
+const NAMED: usize = 8;
 
 #[derive(Debug, Default)]
 pub struct GapList {
     /// The feed revision folded.
     seen: u64,
     learned: u64,
-    constructs: HashMap<Construct, Crossed>,
+    /// By their words.
+    constructs: HashMap<String, Crossed>,
     /// The constructs in the order the zone first learned them.
-    order: BTreeMap<u64, Construct>,
+    order: BTreeMap<u64, String>,
     words: Words,
     /// The construct whose detail is shown.
-    detail: Option<Construct>,
+    detail: Option<String>,
 }
 
 impl GapList {
@@ -42,28 +65,28 @@ impl GapList {
         for change in feed.changes_since(self.seen) {
             match change {
                 Change::Upsert(Row::Gap(g)) => {
-                    let c = match self.constructs.get_mut(&g.construct) {
+                    let message = &g.construct.message;
+                    let c = match self.constructs.get_mut(message) {
                         Some(c) => c,
                         None => {
                             self.learned += 1;
-                            self.order.insert(self.learned, g.construct.clone());
-                            self.constructs
-                                .entry(g.construct.clone())
-                                .or_insert(Crossed {
-                                    learned: self.learned,
-                                    rows: BTreeMap::new(),
-                                })
+                            self.order.insert(self.learned, message.clone());
+                            self.constructs.entry(message.clone()).or_insert(Crossed {
+                                learned: self.learned,
+                                rows: BTreeMap::new(),
+                            })
                         }
                     };
-                    c.rows.insert(g.partition.clone(), g);
+                    let of = g.construct.of.clone();
+                    c.rows.insert((g.partition.clone(), of), g);
                     any = true;
                 }
                 Change::Removed(RowKey::Gap(partition, construct)) => {
-                    if let Some(c) = self.constructs.get_mut(&construct) {
-                        c.rows.remove(&partition);
+                    if let Some(c) = self.constructs.get_mut(&construct.message) {
+                        c.rows.remove(&(partition, construct.of));
                         if c.rows.is_empty() {
                             let learned = c.learned;
-                            self.constructs.remove(&construct);
+                            self.constructs.remove(&construct.message);
                             self.order.remove(&learned);
                         }
                     }
@@ -88,30 +111,37 @@ impl GapList {
     }
 
     /// The constructs the filter passes, in order.
-    fn passing(&self) -> impl Iterator<Item = &Construct> {
+    fn passing(&self) -> impl Iterator<Item = &String> {
         let of = |on_visit| {
             let all = self.order.values();
             all.filter(move |c| self.is_on_visit(c) == on_visit)
         };
-        of(true)
-            .chain(of(false))
-            .filter(|c| self.words.pass(&c.message.to_lowercase()))
+        let words = |c: &String| {
+            let all = self.constructs[c].about().into_iter();
+            let all: Vec<&str> = all.chain([&c[..]]).collect();
+            all.join("\n").to_lowercase()
+        };
+        { of(true).chain(of(false)) }.filter(move |c| self.words.pass(&words(c)))
     }
 
-    fn is_on_visit(&self, c: &Construct) -> bool {
+    fn is_on_visit(&self, c: &str) -> bool {
         self.constructs[c].rows.values().any(|r| r.on_visit)
     }
 
-    fn detail_lines(&self, c: &Construct) -> Vec<DetailLine> {
+    fn detail_lines(&self, c: &str) -> Vec<DetailLine> {
         let mut l = Lines::default();
-        let rows = self.constructs.get(c).map(|x| &x.rows);
-        let is_own = rows.is_some_and(|rows| rows.contains_key(BROWSER));
+        let of = self.constructs.get(c);
+        let origins = of.map(Crossed::origins).unwrap_or_default();
+        let is_own = origins.contains_key(BROWSER);
         l.heading(if is_own {
             "Not as it should be"
         } else {
             "Not built"
         });
-        l.field("what", &c.message);
+        l.field("what", c);
+        for about in of.into_iter().flat_map(Crossed::about) {
+            l.field("of", about);
+        }
         let means = match is_own {
             true => {
                 "the browser goes on without this, so a page may show less to it than to the person's other browsers"
@@ -124,10 +154,10 @@ impl GapList {
         if is_own {
             return l.0;
         }
-        for r in rows.into_iter().flat_map(BTreeMap::values) {
-            l.field("origin", &r.partition);
-            l.field("pages", &r.reached.to_string());
-            let path = match r.on_visit {
+        for (partition, (pages, on_visit)) in origins {
+            l.field("origin", partition);
+            l.field("pages", &pages.to_string());
+            let path = match on_visit {
                 true => "the one that a visit takes",
                 false => "not the one that a visit takes",
             };
@@ -136,31 +166,39 @@ impl GapList {
         l.0
     }
 
-    fn row(&self, c: &Construct) -> RowView {
-        let rows = &self.constructs[c].rows;
-        let first = rows.values().next().expect("a construct holds a row");
-        let is_own = rows.contains_key(BROWSER);
-        let pages: u64 = rows.values().map(|r| r.reached).sum();
-        let at = match rows.len() {
-            1 => first.partition.clone(),
+    fn row(&self, c: &str) -> RowView {
+        let of = &self.constructs[c];
+        let (origins, about) = (of.origins(), of.about());
+        let (first, _) = { origins.first_key_value() }.expect("a construct holds a row");
+        let pages: u64 = origins.values().map(|(pages, _)| pages).sum();
+        let at = match origins.len() {
+            1 => (*first).to_owned(),
             n => format!("{n} origins"),
         };
-        let pages = counted(pages, "page");
-        let on = if self.is_on_visit(c) {
-            ", on the visit"
-        } else {
-            ""
+        let on = match self.is_on_visit(c) {
+            true => ", on the visit",
+            false => "",
         };
+        let whence = match *first == BROWSER {
+            true => format!("of {BROWSER}"),
+            false => format!("{} of {at}{on}", counted(pages, "page")),
+        };
+        let mut said: Vec<&str> = about.iter().copied().take(NAMED).collect();
+        let more = format!("{} more", about.len().saturating_sub(NAMED));
+        if about.len() > NAMED {
+            said.push(&more);
+        }
+        let mut sub = said.join(", ");
+        if !sub.is_empty() {
+            sub += " \u{B7} ";
+        }
         RowView {
             fields: Vec::new(),
             reach: None,
-            key: RowRef::Gap(c.clone()),
+            key: RowRef::Gap(c.to_owned()),
             lead: String::new(),
-            main: c.message.clone(),
-            sub: match is_own {
-                true => format!("of {BROWSER}"),
-                false => format!("{pages} of {at}{on}"),
-            },
+            main: c.to_owned(),
+            sub: sub + &whence,
             mark: None,
             tone: RowTone::Plain,
         }
@@ -173,10 +211,9 @@ impl GapList {
             let lines = self.detail_lines(c);
             Detail {
                 of: vec![RowRef::Gap(c.clone())],
-                title: c.message.clone(),
+                title: c.clone(),
                 lines,
                 gone: !self.constructs.contains_key(c),
-                grant: None,
                 copies: Vec::new(),
                 lists: Vec::new(),
                 send: None,
@@ -207,8 +244,7 @@ impl GapList {
             PanelIntent::Row(_) | PanelIntent::List => {
                 return Err("the panel showed the other view".to_owned());
             }
-            PanelIntent::Grant
-            | PanelIntent::Copy(_)
+            PanelIntent::Copy(_)
             | PanelIntent::Open
             | PanelIntent::Send
             | PanelIntent::Compose
@@ -219,7 +255,10 @@ impl GapList {
             PanelIntent::Sort | PanelIntent::Attacker => {
                 return Err("the Gaps list has one order".to_owned());
             }
-            PanelIntent::Tab(_) | PanelIntent::Filter | PanelIntent::FilterClear => {
+            PanelIntent::Tab(_)
+            | PanelIntent::Filter
+            | PanelIntent::FilterClear
+            | PanelIntent::Switch(_) => {
                 unreachable!(
                     "the panel's tabs and its filter are the session's PanelView's to answer"
                 )
@@ -231,13 +270,18 @@ impl GapList {
 
 #[cfg(test)]
 mod tests {
+    use apiclient_view::surface::Construct;
+
     use super::*;
 
+    /// What a construct is about stands behind its words and a colon.
     fn gap(partition: &str, message: &str, reached: u64) -> Row {
+        let (message, of) = message.split_once(": ").unwrap_or((message, ""));
         Row::Gap(GapRow {
             partition: partition.to_owned(),
             construct: Construct {
                 message: message.to_owned(),
+                of: of.to_owned(),
             },
             reached,
             on_visit: message == "unbuilt v",
@@ -283,6 +327,38 @@ mod tests {
         assert_eq!(rows, ["5 pages of https://a.test"]);
     }
 
+    /// One that several things of a page come to is one row, which names them, each found by its name.
+    #[test]
+    fn a_construct_names_what_it_is_about() {
+        let (mut feed, mut l) = (Feed::default(), GapList::default());
+        feed.upsert(gap("https://a.test", "hears: wheel", 2));
+        feed.upsert(gap("https://a.test", "hears: blur", 1));
+        feed.upsert(gap("https://b.test", "hears: blur", 1));
+        l.fold(&feed);
+        let shown = l.view();
+        let [row] = &shown.rows[..] else {
+            panic!("one row: {:?}", shown.rows);
+        };
+        assert_eq!(row.sub, "blur, wheel \u{B7} 3 pages of 2 origins");
+        assert_eq!(l.count(), (1, 1));
+        l.filter(&Words::of("wheel"));
+        assert_eq!(l.count(), (1, 1));
+        l.filter(&Words::default());
+        l.act(PanelIntent::Row(0), &shown).unwrap();
+        let lines = l.view().detail.expect("it is shown").lines;
+        let of: Vec<&str> = { lines.iter() }
+            .filter(|line| line.label == "of")
+            .map(|line| &line.value[..])
+            .collect();
+        assert_eq!(of, ["blur", "wheel"]);
+        for kind in ["click", "copy", "cut", "drag", "drop", "focus", "input"] {
+            feed.upsert(gap("https://a.test", &format!("hears: {kind}"), 1));
+        }
+        l.fold(&feed);
+        let sub = l.view().rows.remove(0).sub;
+        assert!(sub.contains("input, 1 more \u{B7} 3 pages"), "{sub}");
+    }
+
     /// A slot opens its construct's detail, which states every origin that crossed it; the list's filters are
     /// refused, and the detail goes back to the list.
     #[test]
@@ -308,7 +384,7 @@ mod tests {
             .collect();
         assert_eq!(origins, ["https://a.test", "https://b.test"]);
         let shown = l.view();
-        assert!(l.act(PanelIntent::Grant, &shown).is_err());
+        assert!(l.act(PanelIntent::Sort, &shown).is_err());
         l.act(PanelIntent::List, &shown).unwrap();
         assert_eq!(l.view().detail, None);
     }

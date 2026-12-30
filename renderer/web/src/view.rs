@@ -206,7 +206,10 @@ fn client<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
             false => node::document_element(mem, mem.get(r).owner()),
         };
         if of == r {
-            return boxes::whole_side(view.window().size[AXIS].pixels() as f32, view.zoom());
+            // As in Chrome 159 with the room for a scroll bar that is not there.
+            let (run, size) = (view.laid().run, view.window().size[AXIS]);
+            let size = size + run.bars()[AXIS] - run.shown_bars()[AXIS];
+            return boxes::whole_side(size.pixels() as f32, view.zoom());
         }
         // Of a table Chrome 159 has it with the borders.
         rounded(view.own_pixels(

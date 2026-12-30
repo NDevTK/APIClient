@@ -37,3 +37,11 @@ pub(crate) fn map_read_only(inbox: &mut Inbox, bytes: &[u8], len: usize) -> *con
     );
     start
 }
+
+/// # Safety
+/// `start` came of `map_read_only` with this `len`, and nothing refers to what is there.
+pub(crate) unsafe fn unmap_read_only(start: *const libc::c_void, len: usize) {
+    // SAFETY: the caller's word.
+    let ok = unsafe { libc::munmap(start.cast_mut(), len) };
+    debug_assert_eq!(ok, 0, "a view is unmapped as it was made");
+}

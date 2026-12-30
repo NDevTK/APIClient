@@ -142,6 +142,10 @@ pub enum Pictured {
     Unbuilt(&'static str),
     /// An image, by the number that who draws it knows it by.
     Image(u32),
+    /// The same before a film is played, whose size the element has: with that of the image itself.
+    Poster(u32, [u32; 2]),
+    /// A film, by the number that the page has for it.
+    Film(u32),
     /// Another document.
     Document,
     /// The sign that an image is missing.
@@ -1716,7 +1720,11 @@ impl Builder {
                 .first()
                 .is_none_or(|root| !is_standard(&root.style));
             if is_root || is_body && is_free && has_box && bars.is_some() {
-                let own = bars.clone().unwrap_or_else(|| styled.own.bars.clone());
+                let mut own = bars.clone().unwrap_or_else(|| styled.own.bars.clone());
+                // The gutter is what the root says.
+                if let Some(of_root) = &self.boxes.bars {
+                    own.is_stable = of_root.is_stable;
+                }
                 self.boxes.bars = Some(own);
             }
             if let Some(bars) = bars {

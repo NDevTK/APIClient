@@ -17,9 +17,9 @@ use std::time::{Duration, Instant};
 use apiclient_messages::List as Few;
 use apiclient_messages::picture::{
     Area, COVERED, Embed, Frame, GROUP, Ground, Group, Number, Scroller, TILE, TILE_BYTES, TILES,
-    Tile, Wanted, Within,
+    Tile, Wanted, Whose, Within,
 };
-use apiclient_messages::windows::Navigable;
+use apiclient_messages::visit::Size;
 use apiclient_sandbox::region::Region;
 
 use crate::backdrop;
@@ -37,8 +37,8 @@ pub struct Picture {
     pub of: Root,
     /// The document of the tab that it is in.
     pub top: Root,
-    /// Where that is in a frame: the page of its container, and the container's window by the number that this page has for it.
-    pub within: Option<(PageId, Navigable)>,
+    /// Where that is in a frame, or a film: the page that has it, and by what number.
+    pub within: Option<(PageId, Whose)>,
     /// It is that of the picker which is open: see `picker`.
     pub is_picker: bool,
     pub memory: Arc<Region>,
@@ -56,6 +56,8 @@ pub struct Sees {
     scrollers: Vec<(u32, [[u32; 4]; 2])>,
     /// See `Wanted`.
     map: Option<[Number; 6]>,
+    /// How large the picture of a frame or a film is to be, before the map.
+    size: [u32; 2],
 }
 
 impl Sees {
@@ -67,7 +69,13 @@ impl Sees {
             tiles: [[0; 4]; 2],
             scrollers: Vec::new(),
             map: None,
+            size: [0; 2],
         }
+    }
+
+    pub fn size(&self) -> Size {
+        let [width, height] = self.size;
+        Size { width, height }
     }
 
     pub fn wants(&self) -> Wanted {
@@ -294,6 +302,8 @@ pub struct PageView {
     near: Option<raster::path::Area>,
     /// The map that such a picture is wanted by: see `Wanted`. The one that is there may be by another.
     map: Option<[Number; 6]>,
+    /// How large such a one is by itself.
+    whole: [u32; 2],
     /// Where it shows its picture from, whatever that says: one of several views of one picture.
     from: Option<[u32; 2]>,
     /// The last frame of one whose tiles its renderer was given back, until which nothing of it can be seen.
@@ -496,16 +506,18 @@ impl PageView {
     }
 
     /// The same of one in a frame, with what of the window's surroundings it is drawn ahead for.
-    pub fn place_in(&mut self, Placed { place, seen, map }: Placed, near: raster::path::Area) {
-        (self.seen, self.near, self.map) = (seen, Some(near), map);
+    pub fn place_in(&mut self, to: Placed, near: raster::path::Area) {
+        (self.seen, self.near) = (to.seen, Some(near));
+        (self.map, self.whole) = (to.map, to.size);
+        let place = to.place;
         if self.place != place {
             self.place = place;
             self.stands_again();
         }
     }
 
-    /// The windows in it that other documents are shown in, by the numbers that its page has for them.
-    pub fn embeds(&self) -> Vec<(Navigable, Placed)> {
+    /// The windows in it that other documents are shown in, and the films, by the numbers that its page has for them.
+    pub fn embeds(&self) -> Vec<(Whose, Placed)> {
         let Some(picture) = &self.picture else {
             return Vec::new();
         };
@@ -518,7 +530,7 @@ impl PageView {
             let on = &frame.layers[embed.layer as usize].on;
             let own = stands.of(on).embed(embed);
             let seen = own.seen.meet(self.seen);
-            (embed.window, Placed { seen, ..own })
+            (embed.of, Placed { seen, ..own })
         };
         frame.embeds.iter().map(of).collect()
     }
@@ -732,6 +744,7 @@ impl PageView {
             },
             scrollers: self.wanted_within(&picture.frame),
             map: self.map,
+            size: self.whole,
         };
         if self.told.as_ref() == Some(&sees) {
             return None;
@@ -979,7 +992,7 @@ impl PageView {
             let own = tiles.next_if(|own| own[0].layer == number);
             let own = own.unwrap_or_default();
             if let Some(embed) = frame.embeds.iter().find(|of| of.layer == number) {
-                let key = (shown.picture.of.0, embed.window);
+                let key = (shown.picture.of.0, embed.of);
                 let cover = Cover {
                     drawing: &drawing,
                     embed,

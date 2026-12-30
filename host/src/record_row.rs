@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use apiclient_view::attack::Step;
 use apiclient_view::body::NodeValue;
 use apiclient_view::endpoint::{
-    GroupRow, ObservedRequest, ObservedRow, Operation, Outcome, Part, RequestKind,
+    Basis, GroupRow, ObservedRequest, ObservedRow, Operation, Outcome, Part, RequestKind, Sender,
 };
 use apiclient_view::surface::{
     ApiRow, Body, BodyContent, Feed, FindingRow, Header, Provenance, Row, RowKey,
@@ -15,7 +15,7 @@ use apiclient_view::surface::{
 use apiclient_view::unknown::spelled;
 
 use crate::field_values::{self, FieldValues, Leaves, Request, Way};
-use crate::panel_state::{Mark, RowRef, RowTone, RowView, Section, section_words};
+use crate::panel_state::{Field, Mark, RowRef, RowTone, RowView, Section, section_words};
 use crate::plain_words;
 use crate::poc_steps;
 use crate::record_detail;
@@ -72,34 +72,46 @@ impl Record {
     pub fn says_nothing(&self) -> bool {
         let path = self.view.main.split('?').next().unwrap_or_default();
         let mut parts = path.split('/').filter(|part| !part.is_empty());
-        !matches!(self.view.mark, Some(Mark::Sent(_))) && parts.all(|part| part.starts_with('<'))
+        !matches!(self.view.mark, Some(Mark::Sent(..))) && parts.all(|part| part.starts_with('<'))
     }
 }
 
-/// How near the page's code came to sending `a`. That one was sent is the zone's word alone, of what it sent: an unforced path of the solver may
-/// rest on what no person did.
-fn mark(a: &ApiRow) -> Mark {
-    match a.provenance {
-        Provenance::Observed | Provenance::Derived => Mark::Unsent,
-        Provenance::Forced => Mark::Checked,
-    }
-}
-
-/// What a mark says, for the text filter.
+/// What a mark says. Who sent a request is the zone's word alone: an unforced path of the solver may rest on what no person did.
 pub fn marked(mark: &Mark) -> String {
-    match mark {
-        Mark::Sent(answers) => format!("sent, {}", answers.join(", ")),
-        Mark::Unsent => "not sent yet".to_owned(),
-        Mark::Checked => "behind a check".to_owned(),
-        Mark::Held => "held back".to_owned(),
+    let (by, answers) = match mark {
+        Mark::NotYet => return "not sent yet".to_owned(),
+        Mark::Sent(Sender::Page, answers) => ("sent", answers),
+        Mark::Sent(Sender::Person, answers) => ("you sent it", answers),
+        Mark::Sent(Sender::Solver, answers) => ("the solver sent it", answers),
+    };
+    format!("{by}, {}", answers.join(", "))
+}
+
+/// What came of a request, in a word, or none for one that did not leave.
+fn answer(of: &Outcome) -> Option<String> {
+    match of {
+        Outcome::Answered { status, .. } => Some(status.to_string()),
+        Outcome::NetworkError(_) => Some("no answer".to_owned()),
+        Outcome::Unsent(_) => None,
     }
+}
+
+/// Who else than the page had one sent, by the last that left.
+fn others_sent(g: &GroupRow) -> Mark {
+    let others = g.sent.iter().filter(|of| of.by != Sender::Page);
+    let first = { others }.find_map(|of| Some(Mark::Sent(of.by, vec![answer(&of.outcome)?])));
+    first.unwrap_or(Mark::NotYet)
 }
 
 pub const COOKIES: &str = "with cookies";
+pub const CHECKED: &str = "behind a check";
 
-/// Whether `a` spends the person's session, in a few words.
+/// Whether a check of the page that this visit did not pass stands before `a`, and whether it spends the person's session, in a few words.
 fn says(a: &ApiRow) -> Vec<String> {
     let mut said = Vec::new();
+    if a.provenance == Provenance::Forced {
+        said.push(CHECKED.to_owned());
+    }
     if a.credentials
         .iter()
         .any(|c| c.as_deref() == Some("include"))
@@ -111,6 +123,24 @@ fn says(a: &ApiRow) -> Vec<String> {
 
 fn lower(parts: &[&str]) -> String {
     parts.join("\n").to_lowercase()
+}
+
+/// Whether a request of this method and these parts, which had these answers, loads a file as an element of the page would: some code of the page
+/// fetched it, as a service worker does with all that its site is made of. What an address asks for by a query is no file.
+fn is_file<'a>(method: &str, fields: &[Field], answers: impl Iterator<Item = &'a Outcome>) -> bool {
+    let is_plain = method == "GET" && fields.iter().all(|field| field.part == "path");
+    let mut types = answers.filter_map(|of| match of {
+        Outcome::Answered { status, mime, .. } if (200..300).contains(status) => Some(&mime[..]),
+        _ => None,
+    });
+    let of_file = |mime: &str| {
+        let (kind, sub) = mime.split_once('/').unwrap_or((mime, ""));
+        matches!(kind, "image" | "font" | "audio" | "video")
+            || matches!(sub, "css" | "wasm")
+            || sub.contains("javascript")
+            || sub.contains("font")
+    };
+    is_plain && types.next().is_some_and(of_file) && types.all(of_file)
 }
 
 /// The section a request of `kind` stands in.
@@ -145,20 +175,17 @@ fn page_sent(sent: &[&ObservedRow]) -> (Vec<String>, Mark) {
     if times > 1 {
         said.push(format!("{times} times"));
     }
-    // What came back, each kind once.
-    let answer = |r: &ObservedRequest| match &r.outcome {
-        Outcome::Answered { status, .. } => Some(status.to_string()),
-        Outcome::NetworkError(_) => Some("not answered".to_owned()),
-        Outcome::Declined(_) => None,
-    };
     let requests = || sent.iter().flat_map(|o| &o.requests);
-    let answers = requests().filter_map(answer).collect::<BTreeSet<String>>();
+    // What came back, each kind once.
+    let answers = requests()
+        .filter_map(|r| answer(&r.outcome))
+        .collect::<BTreeSet<String>>();
     if requests().any(|r| !r.cookies.is_empty()) {
         said.push(COOKIES.to_owned());
     }
     let mark = match answers.is_empty() {
-        true => Mark::Held,
-        false => Mark::Sent(answers.into_iter().collect()),
+        true => Mark::NotYet,
+        false => Mark::Sent(Sender::Page, answers.into_iter().collect()),
     };
     (said, mark)
 }
@@ -193,8 +220,14 @@ pub fn observed(o: &ObservedRow) -> Record {
     let requests: Vec<Request<'_>> = leaves.iter().map(|of| (0, of)).collect();
     let values = values(&o.key.template, &requests);
     let fields = row_parts::with_values(row_parts::sent(o), &values);
+    let answers = o.requests.iter().map(|r| &r.outcome);
+    let kind = match is_file(&o.key.method, &fields, answers) {
+        true => RequestKind::Asset,
+        false => o.kind,
+    };
+    let (main, fields) = row_parts::in_address(main, fields, &[]);
     Record {
-        section: of_kind(o.kind),
+        section: of_kind(kind),
         view: RowView {
             key: RowRef::Row(RowKey::Observed(o.key.clone())),
             lead: o.key.method.clone(),
@@ -229,7 +262,7 @@ pub fn has_cookies(a: &ApiRow) -> bool {
 pub fn api(a: &ApiRow) -> Record {
     let r = RequestText::new(a);
     let own = r.template.strip_prefix(&a.partition).unwrap_or(&r.template);
-    let (said, mark) = (says(a), mark(a));
+    let (said, mark) = (says(a), Mark::NotYet);
     let marked = marked(&mark);
     let spelled = spelled(&a.address);
     let mut engine: Vec<&str> = vec![&spelled, &a.partition, &a.door, &r.address];
@@ -343,10 +376,12 @@ pub fn counted(n: u64, thing: &str) -> String {
     format!("{n} {thing}{}", if n == 1 { "" } else { "s" })
 }
 
-/// What a row calls the requests of an address: by it without its query, whose params the row has beside it, and by their operation.
+/// What a row calls the requests of an address: by it without its query, whose params the row has beside it, and by their operation where it does not
+/// have that itself.
 fn called(address: &str, of: Option<&Operation>) -> String {
     let path = address.split('?').next().expect("a first part");
-    match of {
+    let is_new = |of: &&Operation| !path.split('/').any(|part| part == of.value);
+    match of.filter(is_new) {
         Some(of) => format!("{path} {}", operation(of)),
         None => path.to_owned(),
     }
@@ -421,7 +456,8 @@ pub fn endpoint(
         let is_plain = !a.is_reachable;
         let chosen = Reverse(row_parts::count_chosen(a));
         let (fields, unknown) = leaves[key][0].counts();
-        let says = (Reverse(fields), unknown);
+        // What can be sent as it stands comes before what has another field that nobody knows.
+        let says = (Reverse(fields - unknown), Reverse(fields));
         (
             rests_on_nobody(a),
             is_plain,
@@ -459,10 +495,14 @@ pub fn endpoint(
     let best = rows.first().expect("a group holds a record");
 
     let (mut said, mark) = if sent.is_empty() {
-        (best.said.clone(), best.view.mark.clone())
+        (best.said.clone(), others_sent(g))
     } else {
         let (said, mark) = page_sent(&sent.iter().map(|(_, o)| *o).collect::<Vec<_>>());
-        (said, Some(mark))
+        let mark = match mark {
+            Mark::NotYet => others_sent(g),
+            mark => mark,
+        };
+        (said, mark)
     };
     let mut requests: Vec<(&ObservedRequest, bool)> = Vec::new();
     for (key, o) in &sent {
@@ -489,21 +529,41 @@ pub fn endpoint(
     values.iter_mut().for_each(|of| of.settles(done));
     let fields = row_parts::with_values(fields, &values);
 
+    let answers = sent.iter().flat_map(|(_, o)| &o.requests);
+    let answers = answers.map(|r| &r.outcome);
+    let is_file = {
+        let answers = answers.chain(g.sent.iter().map(|of| &of.outcome));
+        is_file(&g.key.method, &fields, answers)
+    };
     let main = called(&best.view.main, g.key.operation.as_ref());
+    let computed = g.params.iter().filter(|p| p.basis == Basis::Computed);
+    let computed: Vec<&str> = computed.map(|p| &p.name[..]).collect();
+    let template = main.to_lowercase();
+    let (mut main, fields) = row_parts::in_address(main, fields, &computed);
+    // An address that is another's from where it begins is told by where that went.
+    let went: BTreeSet<&str> = { sent.iter() }
+        .flat_map(|(_, o)| o.requests.iter().map(|r| &r.address[..]))
+        .collect();
+    if let (true, [address]) = (main.starts_with('<'), &Vec::from_iter(went)[..]) {
+        main = called(address, g.key.operation.as_ref());
+    }
     let mut words: Vec<String> = rows.iter().map(|r| r.text.clone()).collect();
     words.extend(sent.iter().map(|(_, o)| observed(o).text));
-    words.push(main.to_lowercase());
+    words.extend([template, main.to_lowercase()]);
     words.push(said.join("\n").to_lowercase());
     let askers = sent.iter().map(|_| Asker::Page);
     let askers = askers.chain(rows.iter().map(|r| r.asker));
     let kinds = sent.iter().map(|(_, o)| o.kind).chain([g.kind]);
     Record {
-        section: of_kind(kinds.min().expect("a group has a kind")),
+        section: match is_file {
+            true => Section::Assets,
+            false => of_kind(kinds.min().expect("a group has a kind")),
+        },
         view: RowView {
             key: RowRef::Row(RowKey::Group(g.key.clone())),
             lead: best.view.lead.clone(),
             main,
-            mark,
+            mark: Some(mark),
             sub: String::new(),
             fields,
             reach,

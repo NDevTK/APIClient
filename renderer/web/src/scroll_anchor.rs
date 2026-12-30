@@ -30,7 +30,7 @@ use std::hash::{BuildHasher, Hash, Hasher};
 
 record! {
     /// What of a document is scrolled down.
-    pub struct Anchors = 187 {
+    pub struct Anchors = 192 {
         /// Nothing: the next is at a multiple of its size.
         gap: u16,
         /// How many changes the document had when it was looked at last whether something moved.

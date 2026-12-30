@@ -12,8 +12,7 @@
 import { writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
-import { inflateSync } from 'node:zlib';
-import { chromeWindow } from './chrome_window.mjs';
+import { chromeWindow, pixels } from './chrome_window.mjs';
 import { hostArguments } from './host_session.mjs';
 import { scripted } from './scripted_windows.mjs';
 import { TOP } from './window_places.mjs';
@@ -107,23 +106,6 @@ const THERE = DOCUMENTS.map((of) => `${of} 0 loads`);
 /* Its single acts, of which each turn of the wheel is as many as it has notches. */
 const single = (act) => { const [kind, , y] = act.split(' '); return kind === 'wheel' ? Array(Number(y) / NOTCH).fill('wheel') : [act]; };
 
-/* PNG §9 Filtering: the pixels of an image of 8 bits to a channel, three bytes each. */
-function pixels(png) {
-  const at = png.readUInt32BE(16), rows = png.readUInt32BE(20), depth = { 2: 3, 6: 4 }[png[25]], parts = [];
-  for (let i = 8; i < png.length; i += 12 + png.readUInt32BE(i)) if (png.toString('latin1', i + 4, i + 8) === 'IDAT') parts.push(png.subarray(i + 8, i + 8 + png.readUInt32BE(i)));
-  const raw = inflateSync(Buffer.concat(parts)), wide = at * depth, all = Buffer.alloc(wide * rows), out = Buffer.alloc(at * rows * 3);
-  for (let y = 0; y < rows; y++) {
-    const kind = raw[y * (wide + 1)];
-    for (let x = 0; x < wide; x++) {
-      const a = x >= depth ? all[y * wide + x - depth] : 0, b = y ? all[(y - 1) * wide + x] : 0, c = x >= depth && y ? all[(y - 1) * wide + x - depth] : 0;
-      const p = a + b - c, near = [a, b, c].reduce((one, of) => (Math.abs(p - of) < Math.abs(p - one) ? of : one));
-      all[y * wide + x] = raw[y * (wide + 1) + 1 + x] + [0, a, b, (a + b) >> 1, near][kind];
-    }
-    for (let x = 0; x < at; x++) for (let i = 0; i < 3; i++) out[(y * at + x) * 3 + i] = all[y * wide + x * depth + i];
-  }
-  return out;
-}
-
 let told = [], last = 0;
 const server = createServer((req, res) => {
   const { pathname, search } = new URL(req.url, 'http://a.test');
@@ -170,8 +152,8 @@ function differs(own, want) {
   }
   return [count, `${count} pixels differ, by at most ${most}${first ? `, first at ${first}` : ''}`];
 }
-const s = await scripted(args.host, answer, ['--host-resolver-rules', 'MAP * 127.0.0.1'], { isSolved: true, name: 'a.test', size: [SIZE[0], SIZE[1] + TOP] });
-await s.step('the documents are there', ['key F12 F12 123'], THERE);
+const s = await scripted(args.host, answer, ['--host-resolver-rules', 'MAP * 127.0.0.1'], { name: 'a.test', size: [SIZE[0], SIZE[1] + TOP] });
+await s.step('the documents are there', [], THERE);
 for (const [name, acts] of STEPS) {
   // As many at once as are not told together: moves within one frame are one, and turns of the wheel scroll once. So what comes behind a press is there
   // before its document has it.

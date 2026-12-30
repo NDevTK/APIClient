@@ -56,6 +56,12 @@ pub fn is_token(name: &str) -> bool {
     !name.is_empty() && name.bytes().all(is_one)
 }
 
+/// Fetch §2.2.1 Methods: one that is no "forbidden method".
+pub fn is_method(text: &str) -> bool {
+    let forbidden = ["CONNECT", "TRACE", "TRACK"];
+    is_token(text) && forbidden.iter().all(|of| !text.eq_ignore_ascii_case(of))
+}
+
 /// A method that a script gives for a request.
 pub enum Method {
     Is(Value),

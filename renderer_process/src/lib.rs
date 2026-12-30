@@ -5,6 +5,7 @@ mod caches;
 mod databases;
 mod document;
 mod faces;
+mod films;
 mod hands;
 mod heard;
 mod images;
@@ -120,7 +121,10 @@ fn listen(to: &Sender<Hears>, draw: Option<&Sender<Draws>>) {
                     draw.send(Draws::Shown(document, frame, wants)).is_ok()
                 }
                 ToRenderer::FontBytes { file, bytes } => {
-                    let map = |of: SharedFont| inbox.take_memory(&of.handle, of.length as usize);
+                    let map = |of: SharedFont| {
+                        let memory = inbox.take_memory(&of.handle, of.length as usize);
+                        memory.forever()
+                    };
                     to.send(Hears::Font(file, bytes.map(map))).is_ok()
                 }
                 message => to.send(Hears::Zone(message)).is_ok(),
@@ -148,6 +152,17 @@ fn say_did(requests: &mut Requests, page: Number, of: &mut Document<'_>, told: T
                 did: Did::Service { says },
             });
             records::said(document, did).iter().for_each(say);
+        }
+        Told::Film(document, film, does) => {
+            let document = requests.document(page, document);
+            let request = |number| requests.number(page, number);
+            films::does(does, request, |does| {
+                say(&ToHost::Film {
+                    document,
+                    film,
+                    does,
+                });
+            });
         }
         Told::Took { number, bytes } => requests.takes(page, number, bytes, &say),
         Told::Gone(number) => requests.gone(page, number).iter().for_each(say),
@@ -441,6 +456,14 @@ fn solves(
                 if of.runs && !was {
                     running.push_back(document);
                 }
+            }
+            Some(ToRenderer::Visited {
+                document,
+                bytes,
+                last,
+            }) => {
+                let of = documents.get_mut(&document).expect("it was committed");
+                of.sees(&bytes, last);
             }
             Some(ToRenderer::ComposeStops { document, number }) => {
                 let of = documents.get_mut(&document).expect("it was committed");

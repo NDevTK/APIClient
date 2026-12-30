@@ -114,6 +114,13 @@ pub enum Op {
         a: Reg,
         b: Reg,
     },
+    /// The same with a constant for `b`.
+    CompareConstant {
+        compare: Compare,
+        to: Reg,
+        a: Reg,
+        index: u8,
+    },
     Not {
         to: Reg,
         a: Reg,
@@ -212,6 +219,19 @@ pub enum Op {
         compare: Compare,
         a: Reg,
         b: Reg,
+        at: u32,
+    },
+    /// The same two with a constant for `b`. `compare` is no `StrictNotEqual`, for which the other of the two stands.
+    JumpIfConstant {
+        compare: Compare,
+        a: Reg,
+        index: u8,
+        at: u32,
+    },
+    JumpUnlessConstant {
+        compare: Compare,
+        a: Reg,
+        index: u8,
         at: u32,
     },
 
@@ -374,6 +394,12 @@ pub enum Op {
     },
 
     GetProperty {
+        to: Reg,
+        object: Reg,
+        site: u32,
+    },
+    /// The same of what is called behind it: `object` goes into the cell behind `to`, as a call has its `this`.
+    GetMethod {
         to: Reg,
         object: Reg,
         site: u32,
@@ -603,11 +629,13 @@ pub enum Op {
     },
     /// ECMAScript §10.2.1.2 OrdinaryCallBindThis ( F, calleeContext, thisArgument ), step 6, of sloppy code.
     SloppyThis,
-    /// Calls the function in cell `from` with the `this` behind it and `count` arguments behind that.
+    /// Calls the function in cell `from` with the `this` behind it and `count` arguments behind that. With `is_bare` nothing was put there
+    /// for `this`, which is undefined.
     Call {
         to: Reg,
         from: Reg,
         count: u8,
+        is_bare: bool,
     },
     /// The same as `Call`, or as `CallWith` where it `spreads`, of what the name `eval` has: ECMAScript §13.3.6.1 Runtime Semantics:
     /// Evaluation. The function that is `eval` itself evaluates the text here, as the call of this number in the source.

@@ -87,7 +87,7 @@ fn turns(page: &str, forgets: bool) -> (Vec<String>, usize) {
         for ask in explorer.asks() {
             let reply = Reply {
                 status: 200,
-                body: b"{}".to_vec(),
+                body: b"{}"[..].into(),
                 url: ask.sent.address.clone(),
                 ..Reply::default()
             };
@@ -236,4 +236,21 @@ fn a_loop_is_gone_round_as_often_as_it_takes() {
         assert!(all < 60 * work, "{script}: {at:?}");
         assert!(all_beside < 60 * beside.max(10_000), "{script}: {at:?}");
     }
+}
+
+/// What else there is to do comes in between two pieces of a text that is read.
+#[test]
+fn a_long_script_is_read_in_pieces() {
+    let calls = |text: &str| {
+        let store = renderer_page::store();
+        let page = format!("<script>function f(){{{text}}}print(1)</script>");
+        let mut explorer = Explorer::new(&store, &page, &Visit::of(&[]));
+        let calls = std::iter::from_fn(|| (explorer.turn(1000) == Waits::New).then_some(()));
+        let calls = calls.count();
+        assert_eq!(explorer.ended[0].printed, ["1"]);
+        calls
+    };
+    let long = "f({a:1,b:[2,3]});".repeat(50_000);
+    let [few, many] = ["", &long].map(calls);
+    assert!(many > few + 40, "{few} and {many} calls");
 }
