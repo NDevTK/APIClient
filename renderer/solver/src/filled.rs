@@ -78,6 +78,19 @@ impl Bases {
         ])
     }
 
+    /// The text without what the page's address put before it, where that is so.
+    pub fn behind<'t>(&self, text: &'t str) -> &'t str {
+        let [server, directory] = &self.0;
+        let is_there = |base: &&String| !base.is_empty();
+        let mut all = [directory, server].into_iter().filter(is_there);
+        all.find_map(|base| {
+            let bare = base.trim_end_matches('/');
+            text.strip_prefix(&base[..])
+                .or_else(|| text.strip_prefix(bare).filter(|rest| rest.is_empty()))
+        })
+        .unwrap_or(text)
+    }
+
     pub fn has(&self, text: &str) -> bool {
         !text.is_empty() && self.0.iter().any(|base| base == text)
     }

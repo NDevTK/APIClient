@@ -246,9 +246,10 @@ impl<'s> Alike<'s> {
         self.said.insert(within(0, what));
     }
 
+    /// One that is not known is no other for where it is from.
     pub fn method(&mut self, runs: &Runs) {
-        let units = self.units(runs);
-        self.marked(within(0, "method"), &units, By::Units);
+        let known = runs.iter().map(|run| run.text.as_deref());
+        self.says(("method", known.collect::<Option<String>>()));
     }
 
     /// `name`: none where nobody gave it, as one of those that an object may have.

@@ -6,6 +6,7 @@ use crate::explorer::{Explorer, Here};
 use crate::fact::{self, Asks, Fact, Held, Wanted};
 use crate::filled::Lacking;
 use crate::network::Marks;
+use crate::nowhere;
 use crate::protobuf;
 use crate::record::{
     self, At, Body, Bound, Kept, Place, Question, Record, Run, Runs, Source, What, Why,
@@ -243,6 +244,9 @@ struct Told<'w> {
     is_page: bool,
     /// The path has no method for it, or no name for one of its headers. What such a word is says no other place of the run, so it does not go.
     is_nameless: bool,
+    has_method: bool,
+    /// The function that was called, where the request does not say of itself where it goes: see `nowhere.rs`.
+    client: Option<String>,
     /// Which of its headers nobody gave the name of.
     open_names: Vec<usize>,
 }
@@ -322,6 +326,10 @@ impl<'w> Told<'w> {
         let of = &self.named;
         let names = of.names.iter().map(|name| of.store.text(*name).to_string());
         let mut alike = Alike::new(of.store, names);
+        if let Some(client) = &self.client {
+            alike.says(("a client", client));
+            return alike.digest();
+        }
         alike.says(self.is_page);
         alike.method(&self.method);
         alike.address(&self.address);
@@ -862,8 +870,16 @@ impl Explorer<'_> {
         if is_forced && lacks_value(&plain(&told.address)) {
             return false;
         }
+        // The one that a call goes to by the name of the member alone may be another's: this has something else where that takes a method.
+        let is_guess = way.called().is_some_and(|of| of.inside.is_some());
+        if is_guess && !told.has_method {
+            return false;
+        }
         let found = told.found();
         let told = told.structured(way);
+        // The one place in the code that sends whatever it is given is one record at the most, and none where nothing at all is known.
+        let is_nothing =
+            told.client.is_some() && nowhere::says_nothing(&told.address, told.body.as_ref());
         let alike = told.alike();
         let rests = RestsOn {
             marks: Marks::of(way),
@@ -877,11 +893,12 @@ impl Explorer<'_> {
         for of in found {
             is_new |= said.texts.insert(of);
         }
-        if let Some(number) = number {
+        let number_said = number.filter(|_| !is_nothing);
+        if let Some(number) = number_said {
             self.recorder.asked.insert(number, said.number);
         }
         if said.paths.iter().any(|of| of.covers(&rests)) {
-            if is_new {
+            if is_new && !is_nothing {
                 let example_of = Some(said.number);
                 self.recorder.count += 1;
                 let record = Record {
@@ -895,15 +912,22 @@ impl Explorer<'_> {
         }
         said.paths.push(rests);
         said.number = next;
-        if let Some(number) = number {
-            self.recorder.asked.insert(number, next);
-        }
         self.recorder.count += 1;
         let (to, all) = told.names();
         let known = &mut self.recorder.names;
         let mut brings = false;
         for name in all {
             brings |= known.insert((to.clone(), name));
+        }
+        if is_nothing {
+            let record = self.states(way, told, (next, number), false);
+            if let Some(called) = here.way.called().cloned() {
+                self.asks_callers(&called, &record);
+            }
+            return brings;
+        }
+        if let Some(number) = number {
+            self.recorder.asked.insert(number, next);
         }
         let held = number.filter(|entry| self.network.is_held(*entry));
         let held = held.filter(|_| !told.is_nameless).map(|entry| {
@@ -996,8 +1020,9 @@ impl Explorer<'_> {
         let (method, address) = (runs(parts.method), runs(parts.address));
         let has_none = |runs: &Runs| runs.iter().any(|run| run.text.is_none());
         // What a pattern of the page is asked with in the place of one may be none.
-        let mut is_nameless =
-            has_none(&method) || !is_method(&text::whole(store, mem, parts.method).to_string());
+        let said = text::whole(store, mem, parts.method).to_string();
+        let has_method = !has_none(&method) && is_method(&said) && !is_none(&said);
+        let mut is_nameless = !has_method;
         let mut names = Vec::new();
         for (at, (name, _)) in parts.headers.iter().enumerate() {
             if text::has_parts(store, mem, *name) {
@@ -1044,11 +1069,14 @@ impl Explorer<'_> {
                 }],
             })
         });
-        // One of those that an object nobody gave may have has a letter for a name, which is nobody's either.
         let is_given = |place: &Place| {
             let source = named.names[place.source as usize];
             is_of_code(&store.text(source).to_string())
         };
+        let has_path = || nowhere::has_path(&address, &self.examples.bases, is_given);
+        let client = way.called().filter(|_| !has_path());
+        let client = client.map(|of| of.words(store));
+        // One of those that an object nobody gave may have has a letter for a name, which is nobody's either.
         let is_open = |run: &Run| run.text.is_none() || run.from.iter().any(is_given);
         let open_names = names.into_iter();
         let open_names = open_names.filter(|(_, runs)| runs.iter().any(is_open));
@@ -1063,6 +1091,8 @@ impl Explorer<'_> {
             texts,
             is_page: parts.is_page,
             is_nameless,
+            has_method,
+            client,
             open_names,
         }
     }
@@ -1086,6 +1116,8 @@ impl Explorer<'_> {
             texts: _,
             is_page,
             is_nameless: _,
+            has_method: _,
+            client: _,
             open_names: _,
         } = told;
         let (needs, given) = self.chain(&mut named, way);

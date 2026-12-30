@@ -798,6 +798,39 @@ fn who_calls_one_that_sends_what_it_is_given_says_its_fields() {
     assert!(rows.all(|[.., body]| !body.contains("kind")), "{all:#?}");
 }
 
+/// What a call has to do with a function of the page is only the name of the member where nobody gave the object. A request without a method says that the
+/// function is another one.
+#[test]
+fn a_member_that_is_only_called_the_same_makes_no_request() {
+    let script = "window.wire = { send: (to, data, how) => { const x = new XMLHttpRequest; x.open(how, 'wire/' + to); x.send(data); } };
+        window.start = async () => { const { bus, frames } = await inject('bus');
+            const tell = data => { bus.send('shown', data, frames.id); }; const keep = data => { bus.send('kept', data, 'PUT'); };
+            expose(tell, keep); };";
+    let all = records(script);
+    let has = |of: &str| all.iter().any(|one| one.contains(of));
+    assert!(has("PUT wire/kept"), "{all:#?}");
+    assert!(!has("wire/shown"), "{all:#?}");
+}
+
+/// The page's own client, called with nothing known, is no endpoint; who gives it an address is, and so is one that puts a name of its own there, once.
+#[test]
+fn a_client_that_is_given_nothing_makes_no_request() {
+    let script = "window.api = {
+        send: of => fetch(of.url || of.path, { method: of.method, body: of.data }),
+        ask: of => fetch((of.base || of.server) + '?lang=' + of.lang + (of.size ? '&size=' + of.size : '')),
+        far: path => fetch('https://far.test/' + path),
+        drop: id => api.send({ url: 'items/' + id, method: 'DELETE' }) };";
+    let all = [
+        "ask: GET {}?lang={}&size={}",
+        "drop: DELETE items/{}",
+        "far: GET https://far.test/{}",
+    ];
+    assert_eq!(records(script), all);
+    let asks = run(1 << 33, script);
+    let asks = asks.iter().filter(|of| spelled(of).starts_with("ask"));
+    assert_eq!(asks.count(), 1);
+}
+
 /// A function that was called before anybody made it, and asked for nothing without what its scope holds, is called once more where somebody did.
 #[test]
 fn who_was_called_before_it_was_made_is_called_again() {
