@@ -74,6 +74,16 @@ fn a_method_that_nobody_gave_goes_with_none() {
     );
 }
 
+/// An address that nobody gave stands there as it is, and not as a part of one.
+#[test]
+fn a_request_goes_to_an_address_that_nobody_gave() {
+    let script = "const note = of => { window.noted = of; };
+        window.api = { loads: to => { if (to === 'https://b.test/js') note(1); fetch(new URL(to, 'https://c.test/')); } };";
+    let all = asked(script, &[]);
+    assert!(all.contains(&"https://b.test/js".to_owned()), "{all:?}");
+    assert!(all.iter().all(|to| to.starts_with("https://")), "{all:?}");
+}
+
 /// Its value may come with a later reply.
 #[test]
 fn a_part_goes_with_a_value_that_a_reply_brings() {
