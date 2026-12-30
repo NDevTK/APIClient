@@ -364,12 +364,15 @@ impl Network {
         self.entries[TOLD_AT as usize].answered.hears(comes, at);
     }
 
-    /// Those of the paths that rest which are such rest no more.
-    pub fn lets_go(&mut self, mut is_such: impl FnMut(&mut Waiting) -> bool) -> Vec<Waiting> {
+    /// Those of the paths that rest which are such rest no more: each with whether it rests at its end, for what other renderers say.
+    pub fn lets_go(
+        &mut self,
+        mut is_such: impl FnMut(&mut Waiting) -> bool,
+    ) -> Vec<(bool, Waiting)> {
         let mut all = Vec::new();
-        for of in &mut self.entries {
+        for (at, of) in (0..).zip(&mut self.entries) {
             let these = of.waiting.extract_if(.., |(_, path)| is_such(path));
-            all.extend(these.map(|(_, path)| path));
+            all.extend(these.map(|(_, path)| (at == TOLD_AT, path)));
         }
         all
     }
