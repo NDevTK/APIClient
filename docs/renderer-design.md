@@ -272,6 +272,7 @@ The messages start from what a page, its requests and the window need, divided a
 | The machine's fonts | `Face`: which font, or none; `FontBytes`: its tables alone, as memory that nobody can write | `AskFace`: a family, a generic one, a face's own name or a character; `AskFont`, once of each font |
 | Input and the window | `Input`, with its moment on the page's clock: the window's sizes, the pointer, the wheel and the keys so far; editing command, display, visibility | `Resting`: how many inputs it had by then; the cursor, as what the page did; `Took` (which input, prevented or not), menu, dialog, an ask for the clipboard |
 | Frames | `Shown`: which frame the window shows, and which part of the page and of each box that scrolls is wanted | `Drawn`: a frame with its number, the moment of the page's clock, the page's size and its tiles, its layers and the boxes in it that scroll, how many turns of the wheel it has, and where another may be for something else in the page; `Moves`: when something that the person sees is another by an animation alone |
+| Films (`messages/src/films.rs`) | | `Film`: a video has a new film, which the zone has the file of by the number of its request, or whose bytes and order the page says itself (Media Source Extensions); where it stands and how fast it goes from there on; it is there no more |
 | Findings and the API's records | the names already known | `Record`, `Found`, `Gap`, `Threw`, `Reached` |
 | Parked paths | `Resume`, `Rest` | `Parked`: its value, what it waits for, its bytes |
 | Other renderers, of a page's frames or its popups | `Posted`, with the zone's stamp and its moment; `Tree`: a navigable is there, has another name, or is gone | `Frame`: what a document did to a frame of its own, with its name, sandbox, permissions and content box; `Post`; `Goes`: a navigation of another window; `Focuses`; `Passes`: an input is the frame's |
@@ -301,6 +302,9 @@ side makes room for; a download is a request whose answer the zone keeps for the
   could by any other way.
   The host asks for tiles beyond the view, to scroll while the renderer is busy. The rasterizer is one crate in Rust, which the window's own
   drawing uses too. Were a graphics processor to raster, this is decided again.
+- **A video's clock is path state, and its pictures are not.** The element's position is a function of its path's clock (`renderer/web/src/player.rs`), and which picture
+  belongs to a time is one of the file alone. So the visit says when the one is no more what its last word comes to, a process of the zone's
+  decodes and draws (`host/films`), and the frame has a layer that names the film. A solver plays the same film by the same clock and draws none.
 - **Shared memory and its writer.** What the zone parses it reads only once the writer can change it no more: Linux seals the memory; on
   Windows and macOS the zone copies it once and checks the copy. Tiles need neither. The zone reads them as bytes, with bounds from its own
   record, and by volatile or atomic reads, never as a `&[u8]` over memory another process writes; a writer that changes one spoils its own

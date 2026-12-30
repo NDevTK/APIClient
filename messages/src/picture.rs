@@ -1,6 +1,7 @@
 //! The page's picture: what of it a renderer drew into the memory that it shares with the zone, and what of it the window shows.
 
 use crate::field::{choice, record};
+use crate::films::Film;
 use crate::windows::Navigable;
 use crate::{Field, List, Piece, Wrong};
 
@@ -99,7 +100,7 @@ record! {
         pub tiles: List<Tile, TILES>,
         /// The layers that are no picture, but a filter of what is below them.
         pub backdrops: List<Backdrop, { LAYERS as usize }>,
-        /// The layers that show documents of other renderers, each in one of its own.
+        /// The layers that show documents of other renderers, or films, each in one of its own.
         pub embeds: List<Embed, { LAYERS as usize }>,
     }
 }
@@ -309,11 +310,10 @@ record! {
 }
 
 record! {
-    /// A layer that shows the picture of a document whose container is in this one, where another renderer has it.
+    /// A layer that shows a picture that another process draws.
     pub struct Embed {
         pub layer: u32,
-        /// The container's window.
-        pub window: Navigable,
+        pub of: Whose,
         /// How large the picture is, and how it stands on the layer's ground: its two axes, and where it begins, which may be before that. That
         /// is in whole pixels where it is only moved.
         pub width: u32,
@@ -323,6 +323,17 @@ record! {
         pub cut: Area,
         /// Whether so much of it is seen as the alpha of the layer's tiles says. It has none where all of it is.
         pub is_masked: bool,
+    }
+}
+
+choice! {
+    /// Whose picture it is.
+    #[derive(Copy, PartialOrd, Ord)]
+    pub enum Whose {
+        /// That of a document whose container is in this one, and has this window.
+        Window { window: Navigable, } = 0,
+        /// Of the page's own films.
+        Film { film: Film, } = 1,
     }
 }
 

@@ -63,10 +63,10 @@ pub use renderer_page::service_workers;
 pub use renderer_page::shared_worker;
 pub use renderer_page::{
     Act, Aim, Answer, Area, Around, Asks, Became, Bounds, Browser, Choice, Client, Clip, Comes,
-    Copied, Destination, Disposition, Edit, Ends, Entry, File, Filter, Flags, Framing, Goes,
-    Happened, Heard, Hints, How, Images, Inherited, Keys, Load, Navigated, NavigationType, Noted,
-    Own, Permits, Permitted, Pointer, Post, Reply, Routed, Says, Sent, Sizes, Steps, TextPiece,
-    Timing, Visit, Wants, Weighs, Window, fragment_of, others, picker,
+    Copied, Destination, Disposition, Edit, Ends, Entry, File, FilmBreak, FilmDoes, Filter, Flags,
+    Framing, Goes, Happened, Heard, Hints, How, Images, Inherited, Keys, Load, Navigated,
+    NavigationType, Noted, Own, Permits, Permitted, Pointer, Post, Reply, Routed, Says, Sent, Shot,
+    Sizes, Steps, TextPiece, Timing, Visit, Wants, Weighs, Window, fragment_of, others, picker,
 };
 pub use renderer_page::{caches, databases, locks};
 pub use step::{Key, Step};

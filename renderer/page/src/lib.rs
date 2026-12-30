@@ -51,6 +51,7 @@ pub use renderer_web::others::{self, Became, Post};
 pub use renderer_web::own_page::Edit;
 pub use renderer_web::person::By;
 pub use renderer_web::picker;
+pub use renderer_web::player::{Break as FilmBreak, Does as FilmDoes, Shot};
 use renderer_web::reopen::{Ended, Opened};
 use renderer_web::request::{self, Request};
 pub use renderer_web::request::{

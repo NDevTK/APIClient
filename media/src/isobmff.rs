@@ -6,7 +6,7 @@ pub mod tables;
 #[cfg(test)]
 mod tests;
 
-use crate::{Facts, number};
+use crate::{Facts, Pictures, number};
 
 /// The boxes of a run of bytes: the name of each, and what is in it.
 pub(crate) struct Boxes<'a>(pub(crate) &'a [u8]);
@@ -77,7 +77,15 @@ fn length(header: &[u8]) -> Option<(u64, u64)> {
 }
 
 /// The codecs that Chrome 159 has a decoder for on Linux, by the names of their sample entries.
-const VIDEOS: [&[u8; 4]; 6] = [b"avc1", b"avc3", b"av01", b"vp08", b"vp09", b"encv"];
+const VIDEOS: [(&[u8; 4], Option<Pictures>); 6] = [
+    (b"avc1", Some(Pictures::H264)),
+    (b"avc3", Some(Pictures::H264)),
+    (b"av01", Some(Pictures::Av1)),
+    (b"vp08", Some(Pictures::Vp8)),
+    (b"vp09", Some(Pictures::Vp9)),
+    // It says behind which key.
+    (b"encv", None),
+];
 const SOUNDS: [&[u8; 4]; 5] = [b"mp4a", b"fLaC", b"Opus", b".mp3", b"enca"];
 
 pub fn facts(bytes: &[u8]) -> Option<Facts> {
@@ -99,12 +107,14 @@ pub fn facts(bytes: &[u8]) -> Option<Facts> {
         let Some((codec, _)) = codec else {
             continue;
         };
-        let is_video = VIDEOS.iter().any(|of| *of == codec);
+        let video = VIDEOS.iter().find(|(of, _)| *of == codec);
+        let is_video = video.is_some();
         if !is_video && !SOUNDS.iter().any(|of| *of == codec) {
             continue;
         }
-        if is_video && facts.size.is_none() {
+        if let Some((_, pictures)) = video.filter(|_| facts.size.is_none()) {
             facts.size = find(track, &[b"tkhd"]).and_then(size);
+            facts.pictures = *pictures;
         }
         facts.has_sound |= !is_video;
         let header = find(track, &[b"mdia", b"mdhd"]).and_then(length);

@@ -120,7 +120,7 @@ pub mod person;
 pub mod picker;
 pub mod picture_document;
 pub mod platform;
-mod player;
+pub mod player;
 pub mod plugins;
 mod pointer;
 mod popover;

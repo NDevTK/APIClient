@@ -10,11 +10,12 @@ mod hosts;
 
 use apiclient_messages::caches::{Does, Head, Kind, New, Of};
 use apiclient_messages::databases;
+use apiclient_messages::films::{self, Clock, Film, Shot, Stretch};
 use apiclient_messages::locks;
 use apiclient_messages::own::Own;
 use apiclient_messages::picture::{
     Area, Backdrop, Cut, Embed, Frame, Ground, Group, Held, Layer, Number, Scroller, Step, Sticky,
-    Tile,
+    Tile, Whose,
 };
 use apiclient_messages::ports::{Goes, Port};
 use apiclient_messages::records::{Long, Question, What};
@@ -280,6 +281,78 @@ fn asks_for_locks() -> Vec<Act> {
         Does::Ends { number: 2 },
     ];
     asks_own(all.map(|does| Own::Locks { does }).into())
+}
+
+/// Films that are not there, of an answer that is none, and one whose pieces have other bytes than it says and stand in no order.
+fn films() -> Vec<Act> {
+    let most = u32::MAX;
+    let says = |film: u32, does: films::Does| {
+        asks(ToHost::Film {
+            document: PAGE,
+            film: Film(film),
+            does,
+        })
+    };
+    let shot = Shot {
+        shown: i64::MIN,
+        duration: i64::MAX,
+        length: most,
+        is_sync: false,
+    };
+    let stretch = |piece: u32, from: u32, to: u32| Stretch { piece, from, to };
+    let line = vec![stretch(9, 0, most), stretch(1, 2, 0), stretch(1, 0, most)];
+    let clock = Clock {
+        since: most,
+        at: u64::MAX,
+        end: 0,
+        rate: Number(f32::MIN),
+    };
+    let request = Request(1);
+    let bytes = || Bytes::new(vec![0xFF; 5000]).expect("short");
+    vec![
+        says(1, films::Does::Ends),
+        says(1, films::Does::Goes { clock }),
+        says(1, films::Does::File { request }),
+        says(2, films::Does::Opens),
+        says(2, films::Does::Opens),
+        says(
+            2,
+            films::Does::Head {
+                head: most,
+                record: bytes(),
+            },
+        ),
+        says(
+            2,
+            films::Does::Shots {
+                piece: 1,
+                head: most,
+                shots: List::new(vec![shot; 4000]).expect("short"),
+            },
+        ),
+        says(
+            2,
+            films::Does::Bytes {
+                piece: 7,
+                bytes: bytes(),
+            },
+        ),
+        says(
+            2,
+            films::Does::Line {
+                stretches: List::new(line).expect("short"),
+                is_last: true,
+            },
+        ),
+        says(2, films::Does::Goes { clock }),
+        says(
+            2,
+            films::Does::Part {
+                bytes: bytes(),
+                is_last: true,
+            },
+        ),
+    ]
 }
 
 /// A second database, whose name is half a unit.
@@ -764,6 +837,7 @@ fn lies(own: &str) -> Vec<Lie> {
             false,
             vec![socket(1), cancel(1)],
         ),
+        ("says of films what none is", true, films()),
         (
             "gives up a frame that it does not show",
             false,
@@ -1865,9 +1939,16 @@ fn lying_picture(place: usize, number: u32) -> ToHost {
         map: [most; 6],
         steps: all(Step::Blur { sigma: most }),
     };
+    // By turns a window and a film that are not there.
+    let of = match number % 3 {
+        0 => Whose::Film { film: Film(9) },
+        _ => Whose::Window {
+            window: Navigable(1),
+        },
+    };
     let embed = |layer: u32, at: Number| Embed {
         layer,
-        window: Navigable(1),
+        of,
         map: [Number(1.0), at, at, most, at, at],
         width: u32::MAX,
         height: u32::MAX,

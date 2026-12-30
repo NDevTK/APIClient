@@ -2,6 +2,7 @@
 //! origin, which the host takes from its own record of the document.
 
 use crate::field::choice;
+use crate::films::{self, Film};
 use crate::fonts::{File, Font, Question, Shared as SharedFont};
 use crate::picture::{Frame, Wanted};
 use crate::requests::{
@@ -368,6 +369,8 @@ choice! {
         Moves { document: Document, at: u32, } = 18,
         /// To an `Input::Draws` of this number: the frame of this number, or one behind it, shows the document as it was when that came to it.
         IsDrawn { document: Document, number: u32, frame: u32, } = 19,
+        /// The visit does this with a film of its own.
+        Film { document: Document, film: Film, does: films::Does, } = 20,
     }
 }
 
