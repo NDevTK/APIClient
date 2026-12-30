@@ -189,9 +189,21 @@ impl Peer {
         &self,
         of: &crate::read_only::ReadOnlyMemory,
     ) -> std::io::Result<crate::socket::HandOff> {
+        crate::socket::HandOff::memory(of, self.program()?)
+    }
+
+    /// The same of memory that it shares (region.rs).
+    pub fn hand_region(
+        &self,
+        of: &crate::region::Region,
+    ) -> std::io::Result<crate::socket::HandOff> {
+        crate::socket::HandOff::region(of, self.program()?)
+    }
+
+    /// The pid of its program, which may have ended.
+    fn program(&self) -> std::io::Result<u32> {
         let program = self.pids().last().copied();
-        let program = program.ok_or_else(|| std::io::Error::other("its sandbox has ended"))?;
-        crate::socket::HandOff::memory(of, program)
+        program.ok_or_else(|| std::io::Error::other("its sandbox has ended"))
     }
 
     /// Queues `frame`, which carries `h`'s bytes, with what `h` moves beside them (`send` otherwise).

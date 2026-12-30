@@ -11,6 +11,8 @@ use windows_sys::Win32::System::Memory::{
 };
 
 use super::last_error;
+use super::read_only::given;
+use super::socket::{Attached, Inbox};
 use crate::region::Region;
 
 /// What the program's handle may do.
@@ -71,6 +73,15 @@ impl Shared {
             .expect("the zone's side has the section")
             .as_raw_handle() as HANDLE
     }
+
+    pub(crate) fn hand_off(&self, target: u32) -> std::io::Result<(Vec<u8>, Attached)> {
+        let section = self.section.as_ref();
+        given(
+            section.expect("the zone's side has the section"),
+            target,
+            ACCESS,
+        )
+    }
 }
 
 impl Drop for Shared {
@@ -92,8 +103,16 @@ pub(crate) fn take() -> Option<Region> {
     let cleared = unsafe { SetStdHandle(STD_OUTPUT_HANDLE, std::ptr::null_mut()) };
     assert!(cleared != 0, "clearing standard output failed");
     // SAFETY: the inherited handle, whose one owner this is.
-    let section = unsafe { OwnedHandle::from_raw_handle(h) };
-    let view = mapped(&section);
+    Some(whole(&unsafe { OwnedHandle::from_raw_handle(h) }))
+}
+
+pub(crate) fn handed(_: &mut Inbox, bytes: &[u8], _: usize) -> Region {
+    whole(&super::read_only::handed(bytes))
+}
+
+/// All of the region, whose handle is closed.
+fn whole(section: &OwnedHandle) -> Region {
+    let view = mapped(section);
     let mut info = MEMORY_BASIC_INFORMATION::default();
     // SAFETY: an address of this process and a writable struct of its size.
     let written =
@@ -105,5 +124,5 @@ pub(crate) fn take() -> Option<Region> {
     );
     let section = None;
     // A whole number of pages, which the spawner's own number may be less than.
-    Some(Region::of(Shared { view, section }, info.RegionSize))
+    Region::of(Shared { view, section }, info.RegionSize)
 }

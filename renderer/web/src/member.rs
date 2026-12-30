@@ -604,8 +604,8 @@ pub trait Images {
         None
     }
     /// When the picture begins that a film shows at a time, or that it comes yet, and is asked for where it was not; or none where nobody here makes it. A film
-    /// without a picture at that time has none.
-    fn film(&self, _of: FilmPicture) -> Option<Poll<Option<u64>>> {
+    /// without a picture at that time has none. Of one that `goes_on` it may be one that was shown a little before.
+    fn film(&self, _of: FilmPicture, _goes_on: bool) -> Option<Poll<Option<u64>>> {
         None
     }
     /// What it shows then, for whoever asks for it first: it is asked for once more behind that.

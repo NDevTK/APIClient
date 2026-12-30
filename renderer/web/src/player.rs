@@ -883,6 +883,8 @@ pub enum Shows {
         /// In microseconds.
         at: u64,
         size: [i32; 2],
+        /// It plays now.
+        goes_on: bool,
     },
     /// It has no picture yet, or none at all.
     Nothing,
@@ -918,6 +920,7 @@ pub fn shows(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> 
             film: own,
             at: at as u64,
             size,
+            goes_on: was.moves() && !was.is_at_end(now),
         },
         false => Shows::Nothing,
     }

@@ -17,7 +17,7 @@ use apiclient_messages::picture::MEMORY;
 use apiclient_messages::records::{Compose, Long};
 use apiclient_messages::visit::{Clip, Content, Goes, Input, Opens, Size, Stores, Window};
 use apiclient_messages::windows::{Navigable, Posted};
-use apiclient_messages::{Bytes, Document, Paths, Request, Str, ToHost, ToRenderer, frame};
+use apiclient_messages::{Bytes, Document, List, Paths, Request, Str, ToHost, ToRenderer, frame};
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
 use apiclient_sandbox::read_only::ReadOnlyMemory;
 use apiclient_sandbox::region::Region;
@@ -280,43 +280,36 @@ impl Renderer {
         self.says(&ToRenderer::FontBytes { file, bytes }, beside);
     }
 
-    /// Gives a canvas of a document what a film shows at a time, row by row, or nothing.
+    /// Hands it the memory in which the process of its page's films gives it pictures from now on.
+    pub fn film_sheet(&mut self, sheet: &Region) {
+        // Its process has ended where it takes nothing, of which the pump tells.
+        let Ok(beside) = self.peer.hand_region(sheet) else {
+            return;
+        };
+        let sheet = Shared {
+            length: u32::try_from(sheet.len()).expect("a sheet of a few tiles"),
+            handle: Bytes::new(&beside.bytes[..]).expect("a handle has 8 bytes at most"),
+        };
+        self.says(&ToRenderer::FilmSheet { sheet }, Some(beside));
+    }
+
+    /// Gives a canvas of a document what a film shows at a time, by its places in the sheet, or none.
     pub fn film_picture(
         &mut self,
         (document, film): (Document, Film),
         (at, size): (u64, Size),
-        shown: Option<(Times, &[u8])>,
+        shown: Option<(Times, Vec<u32>)>,
     ) {
-        let (times, pixels) = shown.unzip();
-        let memory = pixels.map(ReadOnlyMemory::of);
-        let (beside, pixels) = match memory {
-            Some(Ok(of)) => match self.peer.hand_memory(&of) {
-                // Its process has ended, of which the pump tells.
-                Err(_) => return,
-                Ok(beside) => {
-                    let shared = Shared {
-                        length: u32::try_from(of.len()).expect("a picture of a few tiles"),
-                        handle: Bytes::new(&beside.bytes[..])
-                            .expect("a handle has 8 bytes at most"),
-                    };
-                    (Some(beside), Some(shared))
-                }
-            },
-            Some(Err(why)) => {
-                eprintln!("[host] no memory for the picture of a film: {why}");
-                (None, None)
-            }
-            None => (None, None),
-        };
+        let (times, places) = shown.unwrap_or((Times { begins: 0, ends: 0 }, Vec::new()));
         let message = ToRenderer::FilmPicture {
             document,
             film,
             at,
             size,
-            times: times.unwrap_or(Times { begins: 0, ends: 0 }),
-            pixels,
+            times,
+            places: List::new(places).expect("no more than there are"),
         };
-        self.says(&message, beside);
+        self.says(&message, None);
     }
 
     /// Has a page of the browser's own hold this, so many milliseconds after it began.

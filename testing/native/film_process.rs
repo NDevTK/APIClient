@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use apiclient_films::film_process::{self, EXIT_REFUSED, OPEN_CONTROL, SWITCH};
 use apiclient_films::{Films, Gone, Heard};
-use apiclient_messages::films::{Break, Clock, Does, Film, FromFilms, Times};
+use apiclient_messages::films::{Break, Clock, Does, Film, FromFilms, Times, tiles_of};
 use apiclient_messages::picture::{
     Area, Frame, Ground, Layer, Number, TILE, TILE_BYTES, TILES, Tile, Wanted, Writes,
 };
@@ -271,6 +271,7 @@ fn a_canvas_has_pictures(pump: &Pump) {
     let mut films = start(pump, &[]);
     let film = Film(1);
     films.opens(film, &ReadOnlyMemory::of(FILM).expect("memory"));
+    let sheet = films.shares();
     let size = |width: u32, height: u32| Size { width, height };
     let all = [
         (700_000, size(98, 70)),
@@ -292,12 +293,16 @@ fn a_canvas_has_pictures(pump: &Pump) {
             assert_eq!((of, at, size.clone()), (film, next.0, next.1));
             assert_eq!(places.is_empty(), size.width == 0);
             if !places.is_empty() {
-                let pixels = films.takes(film, &size, &places);
-                let [width, height] = [size.width, size.height].map(|side| side as usize);
-                assert_eq!(pixels.len(), 4 * width * height);
+                let [across, down] = tiles_of(&size).expect("a size");
+                assert_eq!(places.len(), (across * down) as usize);
                 // The first of its columns is red, down to the last row.
-                let last = &pixels[4 * width * (height - 1)..][..4];
-                assert!(last[0] > 200 && last[1] < 60 && last[2] < 60, "{last:?}");
+                let place = places[(across * (down - 1)) as usize] as usize;
+                let row = ((size.height - 1) % TILE * TILE) as usize;
+                let mut last = [[0; 4]];
+                sheet.read(place * TILE_BYTES + row * 4, &mut last);
+                let [red, green, blue, _] = last[0];
+                assert!(red > 200 && green < 60 && blue < 60, "{last:?}");
+                films.does(film, Does::Took);
                 assert_eq!(times.begins, at.min(1_500_000));
                 assert_eq!(
                     times.ends,
