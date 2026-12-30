@@ -70,6 +70,7 @@ pub enum Has {
 /// comes, from the first moment on: it asks for a style sheet before the visit does, whose clock was past that moment as it read the line.
 ///
 /// A placeholder.
+/// On a machine that takes longer to begin a renderer the visit is as far behind as the requests that both made say: `Replay::lag`.
 const BEHIND: u32 = 1000;
 
 #[derive(Default)]
@@ -80,6 +81,8 @@ pub struct Replay {
     waits: Vec<(Box<Asked>, Option<usize>)>,
     /// The last moment that the visit spoke of, on the page's clock.
     at: u32,
+    /// By how much the visit was later than the solver with a request that both made, at the most.
+    lag: u32,
     /// The last at which it did nothing and waited for nothing that is on its way: what it did before is all known.
     rested: Option<u32>,
     /// Whether the visit makes no more.
@@ -236,7 +239,8 @@ impl Replay {
     /// Whether the visit did all that is before this moment.
     pub fn is_past(&self, at: u32) -> bool {
         let has_rested = self.rested.is_some_and(|rested| rested > at);
-        self.is_over || has_rested || self.at > at.saturating_add(BEHIND)
+        let behind = self.lag.saturating_add(BEHIND);
+        self.is_over || has_rested || self.at > at.saturating_add(behind)
     }
 
     /// The visit makes no more, and what of it has no answer has none for good.
@@ -273,7 +277,9 @@ impl Replay {
                 let is_its = |of: &Made| !of.is_taken && is_same(&of.asked, &asked);
                 place = self.made.iter().position(is_its);
                 if let Some(place) = place {
-                    self.made[place].is_taken = true;
+                    let of = &mut self.made[place];
+                    of.is_taken = true;
+                    self.lag = self.lag.max(of.asked.at.saturating_sub(asked.at));
                 }
             }
             if let Some(of) = place.map(|place| &mut self.made[place])
@@ -411,9 +417,30 @@ mod tests {
         replay.answered(place, Answer::Failed, 3, None);
         assert_eq!(numbers(&replay.known()), [(1, true)]);
         replay.asks(Box::new(at(50, "https://a.test/other")));
-        replay.passes(50 + BEHIND);
+        // The sheet came 43 later than the solver asked for it.
+        replay.passes(50 + 43 + BEHIND);
         assert_eq!(replay.known(), []);
-        replay.passes(51 + BEHIND);
+        replay.passes(51 + 43 + BEHIND);
+        assert_eq!(numbers(&replay.known()), [(1, false)]);
+    }
+
+    /// A renderer that takes long to begin has its first request at a moment far behind the solver's.
+    #[test]
+    fn a_visit_that_begins_late_is_waited_for() {
+        let mut replay = Replay::default();
+        replay.asks(Box::new(at(3, "https://a.test/app.js")));
+        let place = replay.makes(at(3 + 3 * BEHIND, "https://a.test/app.js"));
+        replay.answered(place, Answer::Failed, 20, None);
+        assert_eq!(numbers(&replay.known()), [(1, true)]);
+        replay.asks(Box::new(at(23, "https://a.test/me")));
+        assert_eq!(replay.known(), []);
+        let place = replay.makes(at(23 + 3 * BEHIND, "https://a.test/me"));
+        replay.answered(place, Answer::Failed, 5, None);
+        assert_eq!(numbers(&replay.known()), [(1, true)]);
+        replay.asks(Box::new(at(30, "https://a.test/no")));
+        replay.passes(30 + 4 * BEHIND);
+        assert_eq!(replay.known(), []);
+        replay.passes(31 + 4 * BEHIND);
         assert_eq!(numbers(&replay.known()), [(1, false)]);
     }
 
