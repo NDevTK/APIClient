@@ -534,6 +534,8 @@ pub struct Explorer<'s> {
     /// How many arms a text has led to that ran, or waited, with their answers given.
     pub(crate) marked: u32,
     pub(crate) spent_all: u64,
+    was_visit: bool,
+    looks_visit: u64,
     /// The work of all turns, and how far trails were walked in them.
     pub(crate) worked: u64,
     pub(crate) walked: u64,
@@ -741,6 +743,8 @@ impl<'s> Explorer<'s> {
             longest: 0,
             marked: 0,
             spent_all: 0,
+            was_visit: false,
+            looks_visit: 0,
             queue: Queue::default(),
             ahead: VecDeque::new(),
             ahead_first: 0,
@@ -1693,6 +1697,7 @@ impl<'s> Explorer<'s> {
             self.leaves_station(&mut here);
         }
         self.is_way_back = here.is_made_again();
+        self.was_visit = false;
         self.is_hearing = here.rank.hears;
         self.pages.interpreter.printed = std::mem::take(&mut here.way.printed);
         #[cfg(debug_assertions)]
@@ -1708,6 +1713,23 @@ impl<'s> Explorer<'s> {
                 return self.loses(here);
             }
             let is_visit = here.is_visits();
+            if is_visit {
+                self.was_visit = true;
+                if here.way.work > self.looks_visit {
+                    self.looks_visit = here.way.work * 2;
+                    self.threw.push((
+                        format!(
+                            "VISIT works at {} work {} all {}",
+                            self.since(),
+                            here.way.work,
+                            self.spent_all
+                        ),
+                        false,
+                    ));
+                }
+            } else if std::mem::take(&mut self.was_visit) {
+                self.threw.push((format!("VISIT is none at {} forced {} acts {} changed {} led {} again {} due {} work {} all {}", self.since(), here.way.given(), here.way.acts.len(), here.way.sources.count_changed(), here.way.is_led, here.is_made_again(), here.way.due.len(), here.way.work, self.spent_all), false));
+            }
             // What the page has to say to who shows it is work, so a path that is made again has it where it was the visit's, and nobody hears it.
             let is_as_visits = is_visit || here.is_made_again() && here.way.is_visits_so_far();
             self.pages.notes = is_as_visits;
@@ -2112,6 +2134,17 @@ impl<'s> Explorer<'s> {
     }
 
     pub(crate) fn end(&mut self, here: &Here, thrown: u32, waits: bool) {
+        if here.is_visits() {
+            self.threw.push((
+                format!(
+                    "VISIT ends at {} work {} gap {:?} waits {waits}",
+                    self.since(),
+                    here.way.work,
+                    here.way.missed
+                ),
+                false,
+            ));
+        }
         let way = &here.way;
         let name = |name: &Name| self.store.text(*name).to_string();
         self.ended.push(End {
