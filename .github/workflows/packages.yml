@@ -127,6 +127,9 @@ jobs:
         with:
           name: profile
           path: ${{ runner.temp }}/profile
+      - name: A try, not to land - the profile is cut on Linux
+        if: runner.os == 'Linux'
+        run: truncate -s 5000000 "$RUNNER_TEMP/profile/profile.profdata"
       - name: Build
         run: bash testing/ci/build_host.sh "$RUNNER_TEMP/build.md" "$RUNNER_TEMP/built" "$RUNNER_TEMP/profile/profile.profdata"
       - name: What the build said
