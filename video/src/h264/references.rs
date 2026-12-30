@@ -1,7 +1,7 @@
 //! §8.2.1 the order of pictures, §8.2.4 the lists of those that a slice takes samples from, and §8.2.5 which are kept for that.
 
-use super::frame::Frame;
 use super::macroblock::Reference;
+use super::picture::Picture;
 use super::sets::{Order, Sequence};
 use super::slice::{Header, Kind, Marking, Marks, Moves};
 use crate::Wrong;
@@ -18,7 +18,7 @@ pub enum Kept {
 }
 
 pub struct Held {
-    pub frame: Arc<Frame>,
+    pub frame: Arc<Picture>,
     pub kept: Kept,
 }
 
@@ -240,7 +240,7 @@ impl Orders {
     }
 
     /// The picture is one that others may take samples from.
-    pub fn holds(&mut self, held: &mut Vec<Held>, header: &Header, frame: Arc<Frame>) {
+    pub fn holds(&mut self, held: &mut Vec<Held>, header: &Header, frame: Arc<Picture>) {
         let own = match &header.marking {
             _ if header.is_refresh && header.is_long => Kept::Long(0),
             Marking::Said(all) => {

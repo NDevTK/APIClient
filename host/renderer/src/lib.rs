@@ -11,6 +11,7 @@ pub use conversation::{Broken, Conversation, Heard};
 use requests::is_first_of_worker;
 pub use requests::{Answer, Asked, Comes, Reply};
 
+use apiclient_messages::films::Film;
 use apiclient_messages::fonts::{File, Shared};
 use apiclient_messages::picture::MEMORY;
 use apiclient_messages::records::{Compose, Long};
@@ -277,6 +278,43 @@ impl Renderer {
             }
         };
         self.says(&ToRenderer::FontBytes { file, bytes }, beside);
+    }
+
+    /// Gives a canvas of a document what a film shows at a time, row by row, or nothing.
+    pub fn film_picture(
+        &mut self,
+        (document, film): (Document, Film),
+        (at, size): (u64, Size),
+        pixels: Option<&[u8]>,
+    ) {
+        let memory = pixels.map(ReadOnlyMemory::of);
+        let (beside, pixels) = match memory {
+            Some(Ok(of)) => match self.peer.hand_memory(&of) {
+                // Its process has ended, of which the pump tells.
+                Err(_) => return,
+                Ok(beside) => {
+                    let shared = Shared {
+                        length: u32::try_from(of.len()).expect("a picture of a few tiles"),
+                        handle: Bytes::new(&beside.bytes[..])
+                            .expect("a handle has 8 bytes at most"),
+                    };
+                    (Some(beside), Some(shared))
+                }
+            },
+            Some(Err(why)) => {
+                eprintln!("[host] no memory for the picture of a film: {why}");
+                (None, None)
+            }
+            None => (None, None),
+        };
+        let message = ToRenderer::FilmPicture {
+            document,
+            film,
+            at,
+            size,
+            pixels,
+        };
+        self.says(&message, beside);
     }
 
     /// Has a page of the browser's own hold this, so many milliseconds after it began.

@@ -5,6 +5,7 @@ use crate::callers::Callers;
 use crate::explorer::{Explorer, Here};
 use crate::fact::{self, Asks, Fact, Held, Wanted};
 use crate::filled::Lacking;
+use crate::groups::Pattern;
 use crate::network::Marks;
 use crate::nowhere;
 use crate::protobuf;
@@ -15,7 +16,7 @@ use crate::stands::{self, Argument, Knows};
 use crate::structure;
 use crate::units::{self, Part, Stretch};
 use crate::way::Way;
-use renderer_base::{Text, json};
+use renderer_base::Text;
 use renderer_content::code::Compare;
 use renderer_heap::Value;
 use renderer_js::assumed::words;
@@ -469,13 +470,13 @@ impl<'w> Named<'w> {
             let within = of.within.as_ref()?;
             let source = within.sources().next()?;
             let json = self.way.made(&within.steps).unwrap_or_default();
-            let value = json::at(&json, &within.pointer);
+            let value = within.at(&json);
             let is_absent = value.is_none();
             let value = value.unwrap_or(0..0);
             let is_text = json.get(value.start) == Some(&u16::from(b'"'));
             Some(Rc::new(Inside {
                 source,
-                path: within.pointer.clone(),
+                path: within.shown().to_owned(),
                 is_plain: is_text && value.len() == of.held.len() + 2,
                 value: value.start as u32..value.end as u32,
                 is_made: within.steps.len() > 1,
@@ -492,7 +493,7 @@ impl<'w> Named<'w> {
     fn is_given(&self, value: &Held) -> bool {
         let of = |json: Option<Vec<u16>>| {
             let json = json?;
-            json::at(&json, &value.pointer).map(|of| json[of].to_vec())
+            value.at(&json).map(|of| json[of].to_vec())
         };
         let mut from = value.sources().filter_map(|name| self.way.source(name));
         let is_made = from.any(|of| of.is_made);
@@ -546,8 +547,8 @@ impl<'w> Named<'w> {
                 let held = |name| self.way.source(name).map(|of| of.held.clone());
                 let parts = units::of_steps(&fact.steps, &held);
                 let runs = self.runs(parts);
-                let of = fact.pattern.map(|of| self.store.pattern(of).source);
-                let named = of.and_then(|of| name_in(&self.store.text(of).to_string()));
+                let named = fact.pattern.as_ref();
+                let named = named.and_then(|of| name_in(&of.source.to_string()));
                 return (self.at_parameters(runs, named), what(self.store, fact));
             }
             Kind::Value(of) => of,
@@ -681,11 +682,11 @@ impl Hash for What {
 }
 
 fn what(store: &Store, fact: &Fact) -> What {
-    if let Some(pattern) = fact.pattern {
-        if pattern == reads::spells(store) {
+    if let Some(Pattern { number, .. }) = fact.pattern.as_deref() {
+        if *number == reads::spells(store) {
             return What::Other("it has a decoding, as decodeURIComponent reads it".to_owned());
         }
-        let of = store.pattern(pattern);
+        let of = store.pattern(*number);
         if name_in(&store.text(of.source).to_string()).is_some() {
             let said = if of.group == 0 { IS_THERE } else { HAS_VALUE };
             return What::Other(said.to_owned());

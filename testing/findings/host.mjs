@@ -16,8 +16,10 @@ import { solverResult } from '../solver_result.mjs';
 const here = dirname(fileURLToPath(import.meta.url));
 const args = hostArguments('findings/host.mjs', ['host'], ' [--chrome <binary>]');
 const stated = JSON.parse(readFileSync(join(here, 'rows.json'), 'utf8')), rows = stated.rows;
+// A page stands at its name and at all below that, as a server of a single-page app has it.
+const pageOf = (path) => path.replace(/(\.html)\/.*/, '$1');
 const server = createServer((q, r) => {
-  const path = new URL(q.url, 'http://x').pathname;
+  const path = pageOf(new URL(q.url, 'http://x').pathname);
   let body = null;
   try { body = readFileSync(join(here, 'pages', path)); } catch { /* no page of that name */ }
   r.writeHead(body ? 200 : 404, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...stated.headers[path.slice(1)] });
@@ -30,22 +32,25 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 const visits = new Map();
 for (const row of rows) {
   const last = row.steps.findLast((s) => s.open), { pathname, search, hash } = new URL(last.open);
-  const page = `${pathname}${!search || search.includes('W') ? '?q=1' : search}#a`;
+  const own = pageOf(pathname), page = `${own}${!search || search.includes('W') ? '?q=1' : search}#a`;
   // A message to the page itself is a step more on the same page.
   const post = row.steps.length === 2 && row.steps[1].post !== undefined && row.steps[1].frame === undefined;
-  const from = [last.name && 'window.name', hash.includes('W') && 'location.hash', search.includes('W') && 'location.search', post && 'message 1'];
+  const from = [last.name && 'window.name', hash.includes('W') && 'location.hash', search.includes('W') && 'location.search', pathname !== own && 'location.pathname', post && 'message 1', row.opener && 'window.opener'];
   if (!visits.has(page)) visits.set(page, []);
   visits.get(page).push({ ...row, attack: row.steps.length === 1 || post ? last : null, from: from.filter(Boolean).sort().join(' and ') });
 }
 
 const plain = (text) => { try { return decodeURIComponent(text); } catch { return text; } };
 // What an attack sets, however the address spells it.
-const sets = (open, name) => JSON.stringify([plain(new URL(open).search), plain(new URL(open).hash), name ?? '']);
+const sets = (open, name) => {
+  const { pathname, search, hash } = new URL(open);
+  return JSON.stringify([...[pathname, search, hash].map(plain), name ?? '']);
+};
 const verdicts = [], found = [];
 for (const [page, of] of visits) {
   const solver = solverResult();
   let done = false;
-  const session = await hostSession(args, origin + page, { done: () => done, ms: 60000, line: (name, body) => {
+  const session = await hostSession(args, origin + page, { solves: true, done: () => done, ms: 60000, line: (name, body) => {
     solver.take(name, body);
     done ||= name === '@SOLVED' || name === '@SOLVERGONE' || name === '@SOLVING' && !body.solved;
   } });

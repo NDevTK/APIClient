@@ -45,7 +45,7 @@ pub use renderer_web::locks::does as locks;
 pub use renderer_web::markup::Gives;
 pub use renderer_web::media_types;
 use renderer_web::media_types::{DECODED, Family};
-pub use renderer_web::member::{Faces, Images, ReadsImage};
+pub use renderer_web::member::{Faces, FilmPicture, Images, ReadsImage};
 use renderer_web::member::{thread, web};
 pub use renderer_web::others::{self, Became, Post};
 pub use renderer_web::own_page::Edit;
@@ -444,6 +444,21 @@ impl<'s> Pages<'s> {
         frame.is_some_and(|frame| frames::is_retiring(&world.mem, frame))
     }
 
+    /// Whether the page had a window of this number by now, or it is one that who runs the page gave the number.
+    pub fn has_window(&self, world: &World, window: u32) -> bool {
+        others::had(&self.interpreter, &world.mem, window)
+    }
+
+    /// See [`others::has_others`].
+    pub fn has_others(&self, world: &World) -> bool {
+        others::has_others(&self.interpreter, &world.mem)
+    }
+
+    /// See [`others::posted_first`].
+    pub fn posted_first(&self, world: &World, count: u32) -> Option<u32> {
+        others::posted_first(&self.interpreter, &world.mem, count)
+    }
+
     /// Another document of the page's origin comes into the window of the number `window`, whose container is in another renderer. `number`: see
     /// [`Sent::document`]. Its text comes as that of the first, with [`Pages::feed`], and a picture is there at once. Nothing where that window is
     /// gone.
@@ -745,10 +760,14 @@ impl<'s> Pages<'s> {
         self.waits_again(world);
     }
 
-    /// Whether the page listens for messages of others.
+    /// Whether the page listens for messages of others, and one of them may have its window.
     pub fn hears_messages(&mut self, world: &mut World) -> bool {
         let kind = self.store.name("message");
         self.at_top(world, |interpreter, mem| {
+            let own = frames::current(interpreter, mem);
+            if frames::is_alone(mem, own) {
+                return false;
+            }
             let global = interpreter.intrinsic(mem, Intrinsic::Global);
             target::has(interpreter, mem, global, kind)
         })
@@ -1319,7 +1338,8 @@ impl<'s> Pages<'s> {
             _ => Value::HOLE,
         };
         let running = match running {
-            Value::HOLE | Value::NULL => Ref::NONE,
+            // The last for a script that is judged first: see `script::Prepared`.
+            Value::HOLE | Value::NULL | Value::FALSE => Ref::NONE,
             running => request::request(running),
         };
         let of = world.mem.edit(page);

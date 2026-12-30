@@ -593,7 +593,7 @@ pub fn behind(store: &Store, mem: &Mem, question: Question) -> (Question, bool) 
 
 /// The question about a text that is behind one about its length, a place in it or the code of a unit.
 fn of_part(store: &Store, mem: &Mem, question: Question) -> Option<(Question, bool)> {
-    measure::behind(mem, question).or_else(|| codes::behind(store, mem, question))
+    measure::behind(store, mem, question).or_else(|| codes::behind(store, mem, question))
 }
 
 /// What it asks to compare `word`, which `typeof` said of a value in JSON, with a known one.

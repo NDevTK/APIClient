@@ -1,7 +1,8 @@
 //! What the calls brought that nothing in a page made, by why each was made and how long it went on: docs/scheduler-policy.md. The next turn
 //! goes to the one of which that says the most.
 
-use std::collections::{BTreeSet, HashMap};
+use renderer_base::hash::Numbered;
+use std::collections::BTreeSet;
 
 /// That of the calls of functions which make one that names an address.
 pub(crate) const HOLDS: usize = 3;
@@ -87,7 +88,7 @@ impl Brought {
 }
 
 #[derive(Default)]
-pub(crate) struct Tally(HashMap<(bool, u32), [Brought; STAGES]>);
+pub(crate) struct Tally(Numbered<(bool, u32), [Brought; STAGES]>);
 
 /// Whether the first turns of a call of that kind are one stage: see `WHOLE`.
 fn is_whole(kind: usize) -> bool {

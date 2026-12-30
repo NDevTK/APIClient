@@ -48,14 +48,17 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
   memory that it can only read; of what a script made with Media Source Extensions, what the page's renderer said (`ToFilms` in `messages/src/films.rs`).
   It is given the clock of each film, and what of its picture the window shows. It hears no address, no cookie and nothing of another page. The renderer
   names a request of its own page or none, so it has no way to the file of another.
-- It draws into one memory that it shares with the zone and writes its sound there, and says two things: that a frame stands there, and that a film is broken at a picture. The zone
+- It draws into one memory that it shares with the zone and writes its sound there, and says three things: that a frame stands there, that the pixels do which a canvas asked for, and that a film is broken at a picture. The zone
   (`Said::hear` in `host/films/src/lib.rs`) ends one that says anything else: bytes that are no message, a film that it was not given, a frame out of
-  its turn or more than two before the window took the first, a place outside its memory, a film broken twice, and a frame with
+  its turn or more than two before the window took the first, a place outside its memory, pixels that nobody asked for, a film broken twice, and a frame with
   any of what only a document's has: where the person writes, what scrolls, what is embedded. `testing/native/film_process.rs` tells such lies.
 - What stays for one that lies, as after a video that took it over: other pixels, at other times, within the place that the page gave the video, over which
   the window lays what the page has above it, and a click there is the page's; and that a video is broken where it is not. It has the bytes of the other
   videos of the same page too, some of them of other origins. It can show them there, which no script reads, and can say them to the page only by the five numbers that go
-  with each broken video.
+  with each broken video, and by the pixels of a canvas.
+- A canvas has the pixels of a video by the zone, which copies them for the renderer that asked, of a film of its own document and one after the other, in no
+  more than a fourth of its time (`Own` in `host/src/solving/films.rs`). So the renderer has them of a video of another origin too, as it has the bytes of any
+  image that it shows: that no script reads those is its own rule (`player::is_foreign`), as in Chrome.
 - Its sound is samples by the time of the page, which a thread of the zone reads at each moment that the system's device comes to, adds up with that of other pages and
   gives to that (`host/loudspeaker`): any bits are a sample, one that is no number is silence, and none is louder than the loudest that there is. How much there is it
   says by two numbers, which name a place in that memory or none. So one that lies lets other sound be heard than the page's. That a page nobody touched is not loud is

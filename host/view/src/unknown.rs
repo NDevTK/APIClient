@@ -9,6 +9,11 @@ pub const PARAMETER: &str = "location.search?";
 pub const TYPED: &str = "typed in ";
 pub const CHOSEN: &str = "chosen in ";
 
+/// Of a source that is a header of a reply, the name of that header and the source that the text of the reply is.
+pub fn header(name: &str) -> Option<(&str, &str)> {
+    name.strip_prefix("header ")?.split_once(" of ")
+}
+
 /// What a value has of the units that it was made of.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum How {
@@ -81,13 +86,14 @@ impl Unknown {
             "document.referrer" => Some("referrer"),
             "document.cookie" => Some("cookie"),
             "window.name" => Some("name"),
+            "window.opener" => Some("opener"),
             name if name.starts_with("message ") || name.starts_with("posted ") => Some("message"),
             name if name.starts_with("request ") => match name.ends_with(" query") {
                 true => Some("query"),
                 false => Some("path"),
             },
             name if name.starts_with(STATUS) => Some("status"),
-            _ => None,
+            name => header(name).map(|(name, _)| name),
         })
     }
 

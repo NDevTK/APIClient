@@ -89,7 +89,8 @@ record! {
         /// The number of the document that it shows (`number`), and that of the one that comes with the next task.
         pub shown: u32,
         comes: u32,
-        /// Of a tab's own: `OPENED` where a script opened it, and `CLOSES` once one closed it.
+        /// Of a tab's own: `OPENED` where a script opened it, `CLOSES` once one closed it, and `ALONE` where the page was told on the path that nobody
+        /// has it open.
         tab: u32,
         /// How its next document comes to be at its entry: a `Way`.
         way: u16,
@@ -161,6 +162,7 @@ enum Way {
 
 const OPENED: u32 = 1;
 const CLOSES: u32 = 2;
+const ALONE: u32 = 4;
 
 /// How many frames a page may have. One more is an element that shows nothing: Chrome 159, which counts those of all its renderers.
 const MOST: u32 = 1000;
@@ -328,6 +330,15 @@ pub fn has_opener(mem: &mut Mem, frame: Ref<Frame>, opener: Ref<Frame>) {
     let of = mem.edit(frame);
     of.opener = opener;
     of.tab |= u32::from(!opener.is_none()) * OPENED;
+}
+
+/// No page of another site has the window open on this path: see `auxiliary::own_opener`.
+pub fn stays_alone(mem: &mut Mem, frame: Ref<Frame>) {
+    mem.edit(frame).tab |= ALONE;
+}
+
+pub fn is_alone(mem: &Mem, frame: Ref<Frame>) -> bool {
+    mem.get(frame).tab & ALONE != 0
 }
 
 pub fn is_opened_by_script(mem: &Mem, frame: Ref<Frame>) -> bool {
@@ -518,6 +529,11 @@ pub fn within<R>(
 pub fn realm_here(mem: &Mem, frame: Ref<Frame>) -> Option<Ref<Realm>> {
     let of = mem.get(frame);
     of.realm.some().filter(|_| of.is_far & FAR == 0)
+}
+
+/// Whether what the frame shows is in another renderer.
+pub fn is_far(mem: &Mem, frame: Ref<Frame>) -> bool {
+    mem.get(frame).is_far & FAR != 0
 }
 
 /// Runs this in the realm of the document that the frame shows.

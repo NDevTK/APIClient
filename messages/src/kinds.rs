@@ -117,6 +117,14 @@ choice! {
             file: File,
             bytes: Option<SharedFont>,
         } = 10,
+        /// What a film shows at a time that `films::Does::Shows` named, in that size: its pixels come beside this, row by row, or it is none.
+        FilmPicture {
+            document: Document,
+            film: Film,
+            at: u64,
+            size: Size,
+            pixels: Option<SharedFont>,
+        } = 49,
         /// The window shows this frame, and this part of the page is to be drawn from now on. Where that is nothing, it shows none of the frames so
         /// far any more.
         Shown {

@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<!-- lasts 6000 -->
+<body><script>
+// What a SourceBuffer makes of WebM.
+const rest = time => new Promise(done => setTimeout(done, time)), till = (of, type) => new Promise(done => of.addEventListener(type, done, { once: true }));
+const span = of => Array.from({ length: of.length }, (_, i) => of.start(i).toFixed(4) + "-" + of.end(i).toFixed(4)).join(" ") || "none";
+const tries = (name, does) => { try { print(name, String(does())); } catch (error) { print(name, "threw", error.name + ": " + error.message); } };
+const state = v => [v.readyState, v.duration, v.videoWidth, v.videoHeight, "buffered", span(v.buffered), v.error && v.error.code + " " + v.error.message].join();
+const BOTH = 'video/webm; codecs="vp9, opus"';
+const open = async kind => { const v = document.createElement("video"), m = new MediaSource; v.muted = true; v.src = URL.createObjectURL(m); await till(m, "sourceopen"); return [v, m, m.addSourceBuffer(kind)]; };
+// Chrome's decoder has its first picture sooner or later.
+const plays = async v => { for (let i = 0; i < 80 && v.readyState < 4; i++) await rest(25); };
+const put = async (b, bytes) => { b.appendBuffer(bytes); await till(b, "updateend"); };
+// The number at a place: of an ID with its marker, and of a size without.
+const number = (all, at, is_id) => { let wide = Math.clz32(all[at]) - 23, of = is_id ? all[at] : all[at] & (1 << 8 - wide) - 1; for (let i = 1; i < wide; i++) of = of * 256 + all[at + i]; return [of, wide]; };
+const element = (all, at) => { const [id, one] = number(all, at, true), [size, other] = number(all, at + one, false); return [id, at + one + other, size]; };
+const HEAD = 0x18538067, CLUSTER = 0x1F43B675;
+const join = (...all) => new Uint8Array(all.flatMap(of => [...of]));
+// Another element that nobody reads in the place of each with this ID, as long as it.
+const without = (all, id) => { const of = all.slice(); for (let at = 0; at < of.length - 4; at++) if (id.every((byte, i) => of[at + i] === byte)) { const long = of[at + id.length] & 0x7F; of[at] = 0xEC; of[at + 1] = 0x80 | id.length - 1 + long; at += long; } return of; };
+addEventListener("load", async () => {
+  for (const type of ["video/webm", "audio/webm", BOTH, ...["vp8", "vp8.0", "vp9", "vp9.0", "vp9.1", "vp09.00.10.08", "vp09.00", "vp09", "av01.0.05M.08", "av1", "opus", "Opus", "vorbis", "flac", "avc1.42E01E", "mp4a.40.2", "mp3", "vp8,vorbis", "vp9, opus", "opus,opus", "vp9,nonsense"].flatMap(name => [`video/webm; codecs="${name}"`, `audio/webm; codecs="${name}"`]), 'VIDEO/WEBM;CODECS="vp9"', 'video/x-matroska; codecs="vp9"', "video/webm;codecs=vp9"]) print(type, "=>", MediaSource.isTypeSupported(type));
+  const all = new Uint8Array(await (await fetch("both.webm")).arrayBuffer()), parts = [];
+  { let at = 0, begins = 0; while (at < all.length) { const [id, from, size] = element(all, at); if (id === CLUSTER) { parts.push(all.slice(begins, at)); begins = at; } at = id === HEAD ? from : from + size; } parts.push(all.slice(begins)); }
+  print(parts.map(of => of.length).join());
+  const head = parts[0], bare = without(head, [0x23, 0xE3, 0x83]);
+  { const [v, m, b] = await open(BOTH); await put(b, head); await rest(30); print("head", m.duration, state(v), span(b.buffered)); tries("offset", () => b.timestampOffset = 0);
+    for (const at of [1, 2, 4]) { await put(b, parts[at]); await plays(v); print(at, m.duration, state(v), span(b.buffered)); }
+    await put(b, parts[3]); await rest(30); print("whole", span(b.buffered)); await put(b, parts[5]); print("end", span(b.buffered)); m.endOfStream(); await plays(v); print(m.duration, state(v), span(b.buffered)); b.remove(1.5, 2.5); await till(b, "updateend"); print("removed", span(b.buffered)); }
+  { const [v, m, b] = await open(BOTH), whole = join(head, parts[1], parts[2]); let last = ""; for (let at = 0; at < whole.length; at += 211) { await put(b, whole.subarray(at, at + 211)); const now = span(b.buffered); if (now !== last) print("bytes", at, last = now); } await plays(v); tries("in a cluster", () => b.mode = "sequence"); print(state(v)); }
+  { const [v, m, b] = await open(BOTH), whole = join(bare, parts[1], parts[2].subarray(0, 2000)); let last = ""; for (let at = 0; at < whole.length; at += 211) { await put(b, whole.subarray(at, at + 211)); const now = span(b.buffered); if (now !== last) print("no duration", at, last = now); } tries("offset in a cluster", () => b.timestampOffset = 1); b.abort(); print("aborted", span(b.buffered)); tries("offset", () => b.timestampOffset = 1); await put(b, parts[1]); print(span(b.buffered)); }
+  { const [v, m, b] = await open(BOTH); b.mode = "sequence"; await put(b, join(head, parts[3], parts[1])); await plays(v); print("sequence", span(b.buffered), b.timestampOffset, state(v)); }
+  // A cluster that does not say how long it is, and a file that is written on.
+  { const long = parts[1].slice(), [, from] = element(long, 0); long.fill(0xFF, 5, from); long[4] = from === 6 ? 0x7F : long[4]; const [v, m, b] = await open(BOTH); print(from); await put(b, join(head, long)); print("open", span(b.buffered)); await put(b, parts[2]); print("closed", span(b.buffered)); await put(b, join(head, parts[3])); await plays(v); print("anew", span(b.buffered), state(v)); }
+  // `readyState` behind an error is another by chance in Chrome.
+  const fails = async (name, kind, ...all) => { const [v, m, b] = await open(kind); let events = []; for (const type of ["update", "error", "updateend"]) b.addEventListener(type, () => events.push(type)); for (const of of all) { b.appendBuffer(of); await rest(40); if (m.readyState !== "open") break; } print(name, m.readyState, events.join(), span(m.sourceBuffers.length ? b.buffered : []), v.duration, v.error && v.error.code + " " + v.error.message); };
+  await fails("no head", BOTH, parts[1]); await fails("nonsense", BOTH, new TextEncoder().encode("nonsense that is none")); await fails("nonsense behind", BOTH, head, new TextEncoder().encode("nonsense that is none")); await fails("one kind", 'video/webm; codecs="vp9"', head); await fails("other kind", 'video/webm; codecs="vp8, opus"', head); await fails("sound alone", 'audio/webm; codecs="opus"', head); await fails("no time", BOTH, head, without(parts[1], [0xE7])); await fails("short", BOTH, head, parts[1].subarray(0, 300), parts[2]);
+  { const laced = parts[1].slice(), at = laced.indexOf(0xA3); laced[element(laced, at)[1] + 3] |= 2; await fails("laced", BOTH, head, laced); } await fails("MP4", 'video/mp4; codecs="vp09.00.10.08"', head);
+  { const [v, m, b] = await open(BOTH); await put(b, join(head, parts[1])); tries("change", () => b.changeType('audio/mp4; codecs="opus"')); tries("back", () => b.changeType(BOTH)); await put(b, join(head, parts[2])); print("changed", span(b.buffered)); }
+  { const [v, m, b] = await open(BOTH); document.body.append(v); await put(b, join(...parts)); m.endOfStream(); v.currentTime = 3.2; await v.play(); await till(v, "ended"); print("ended", v.currentTime, state(v)); }
+});
+</script>

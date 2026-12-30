@@ -4,7 +4,7 @@
 #[path = "../../layout/tests/common/ahem.rs"]
 mod ahem;
 
-use renderer_solver::{Came, Explorer, Visit, Waits};
+use renderer_solver::{Answer, Came, Destination, Explorer, Visit, Waits};
 
 /// How much work the product gives each turn: `QUANTUM` of renderer_process.
 const QUANTUM: u32 = 1000;
@@ -30,7 +30,15 @@ fn main() {
             println!("found at {done}: {:?} {:?}", finding.sink, finding.steps);
         }
         for ask in explorer.asks() {
-            explorer.came(ask.number, Came::Unsent);
+            // The scripts of a page wait for its style sheets.
+            let came = match ask.sent.destination {
+                Destination::Style => Came::Answer {
+                    answer: Answer::Failed,
+                    took: 0.0,
+                },
+                _ => Came::Unsent,
+            };
+            explorer.came(ask.number, came);
         }
         if matches!(waits, Waits::Nothing | Waits::Again(4..)) {
             break;
