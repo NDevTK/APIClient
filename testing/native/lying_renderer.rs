@@ -1221,6 +1221,8 @@ fn lies(own: &str) -> Vec<Lie> {
             memory: 0,
             done: 0,
             again: 0,
+            heard: 0,
+            woken: 0,
         })],
     )]);
     let of_solvers = [
@@ -2301,6 +2303,8 @@ fn asks_by_itself(
                 memory: 0,
                 done: 0,
                 again: 0,
+                heard: 0,
+                woken: 0,
             };
             channel.write_all(&frame(&rests)).expect("the zone hears");
         }
@@ -2892,6 +2896,8 @@ fn goes_round(
                 memory: 0,
                 done: 0,
                 again: 0,
+                heard: 0,
+                woken: 0,
             };
             channel.write_all(&frame(&rests)).expect("the zone hears");
         }
