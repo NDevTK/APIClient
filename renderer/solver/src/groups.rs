@@ -155,12 +155,12 @@ impl Group {
         run.unwrap_or_else(|| "[^]".to_owned())
     }
 
-    /// The part of a pattern that holds the texts with the answer yes, where these stages lie between the group and the question; `None` where that is
-    /// not said.
-    pub fn holds(&self, fact: &Fact, stages: &[Stage]) -> Option<String> {
+    /// What it holds where the answer is yes, with these stages between it and the question; `None` where that is not said.
+    pub fn holds(&self, fact: &Fact, stages: &[Stage]) -> Option<Content> {
         if let (Test::Pattern(_), Some(pattern)) = (&fact.test, &fact.pattern) {
             let source = pattern.source.to_string();
-            return inside(&source, pattern, self).filter(|_| stages.is_empty());
+            let texts = inside(&source, pattern, self).filter(|_| stages.is_empty())?;
+            return Some(Content::Texts(texts, 0, false));
         }
         let mut test = fact.test.clone();
         let mut spells = None;
@@ -177,12 +177,67 @@ impl Group {
                 _ => return None,
             }
         }
-        let writes = Writes {
+        let is_spelled = spells.is_some();
+        let (least, most) = match &test {
+            Test::Length { least, most } => (*least, *most),
+            Test::Equal(text) if text.is_empty() => (0, 0),
+            _ => {
+                let writes = Writes {
+                    is_program: fact.number.is_none(),
+                    ..self.writes(spells)
+                };
+                let texts = writes.test(&test)?;
+                return Some(Content::Texts(texts, 1, is_spelled));
+            }
+        };
+        let is_counted = least <= COUNTED.min(most) && (most == u32::MAX || most <= COUNTED);
+        is_counted.then_some(Content::Units(least, most, is_spelled))
+    }
+
+    fn writes(&self, spells: Option<(u32, bool)>) -> Writes {
+        Writes {
             spells,
             folds: self.program.flags.has(Flags::IGNORE_CASE),
             unit: self.unit(),
-        };
-        writes.test(&test)
+            is_program: false,
+        }
+    }
+
+    /// That as a part of the pattern.
+    pub fn part(&self, content: &Content) -> String {
+        match content {
+            Content::Texts(texts, ..) => texts.clone(),
+            Content::Units(least, most, is_spelled) => {
+                let spells = is_spelled.then_some((1, false));
+                self.writes(spells).units(*least, *most)
+            }
+        }
+    }
+}
+
+/// What a group holds, and whether escapes spell it, each of which stands whole.
+#[derive(Clone)]
+pub(crate) enum Content {
+    /// So many units.
+    Units(u32, u32, bool),
+    /// The texts of this pattern, which have so many at the least.
+    Texts(String, u32, bool),
+}
+
+impl Content {
+    /// Both of the same group, where one says it.
+    pub fn with(&self, other: &Content) -> Option<Content> {
+        match (self, other) {
+            (Content::Units(a, b, one), Content::Units(c, d, two)) => {
+                let (least, most) = (*a.max(c), *b.min(d));
+                (least <= most).then_some(Content::Units(least, most, *one || *two))
+            }
+            (texts @ Content::Texts(_, has, one), Content::Units(least, u32::MAX, two))
+            | (Content::Units(least, u32::MAX, two), texts @ Content::Texts(_, has, one)) => {
+                (least <= has && (*one || !two)).then(|| texts.clone())
+            }
+            _ => None,
+        }
     }
 }
 
@@ -321,36 +376,44 @@ struct Writes {
     folds: bool,
     /// What the pattern takes for a unit.
     unit: String,
+    /// Whether it is an attack's, which has all its signs by their escapes.
+    is_program: bool,
 }
 
 impl Writes {
     fn test(&self, test: &Test) -> Option<String> {
-        let any = self.units(0, u32::MAX)?;
+        let any = self.units(0, u32::MAX);
         Some(match test {
             Test::Equal(text) => self.text(text)?,
             Test::Holds { text, place } => {
-                let text = self.text(text)?;
+                let most = match *place {
+                    Place::At(at) => at,
+                    Place::First {
+                        from, least, most, ..
+                    } => from.max(least).max(if most == u32::MAX { 0 } else { most }),
+                    _ => 0,
+                };
+                let text = self.text(text).filter(|_| most <= COUNTED)?;
                 match *place {
-                    Place::At(at) => format!("{}{text}{any}", self.units(at, at)?),
+                    Place::At(at) => format!("{}{text}{any}", self.units(at, at)),
                     Place::End => format!("{any}{text}"),
                     Place::First { from, least, most } if from.max(least) <= most => {
-                        format!("{}{text}{any}", self.units(from.max(least), most)?)
+                        format!("{}{text}{any}", self.units(from.max(least), most))
                     }
                     _ => return None,
                 }
             }
-            Test::Length { least, most } if least <= most => self.units(*least, *most)?,
             Test::Unit { index, ranges } if self.spells.is_none() => {
                 let of = |(from, to): &(u16, u16)| format!("\\u{from:04x}-\\u{to:04x}");
                 let ranges: String = ranges.iter().map(of).collect();
-                format!("{}[{ranges}]{any}", self.units(*index, *index)?)
+                format!("{}[{ranges}]{any}", self.units(*index, *index))
             }
             _ => return None,
         })
     }
 
     /// So many units, whichever they are.
-    fn units(&self, least: u32, most: u32) -> Option<String> {
+    fn units(&self, least: u32, most: u32) -> String {
         // An escape stands whole, and neither another `%` nor one that is spelled.
         const ESCAPE: &str = "%(?:[013-7][0-9a-fA-F]|2[0-46-9a-fA-F])";
         let one = match (self.spells, self.unit.strip_prefix("[^")) {
@@ -358,13 +421,12 @@ impl Writes {
             (Some(_), Some(set)) => format!("(?:[^%{set}|{ESCAPE})"),
             (Some(_), None) => format!("(?:(?!%){}|{ESCAPE})", self.unit),
         };
-        let is_counted = least <= COUNTED && (most == u32::MAX || most <= COUNTED);
-        is_counted.then(|| match (least, most) {
+        match (least, most) {
             (0, 0) => String::new(),
             (0, u32::MAX) => format!("{one}*"),
             (least, u32::MAX) => format!("{one}{{{least},}}"),
             (least, most) => format!("{one}{{{least},{most}}}"),
-        })
+        }
     }
 
     /// Whether the character by itself may stand in the group.
@@ -386,11 +448,13 @@ impl Writes {
                     let bytes = c.encode_utf8(&mut bytes).bytes();
                     let escapes: String = bytes.map(|byte| format!("%{byte:02X}")).collect();
                     match c {
-                        // One that ends the group where it stands as itself.
-                        c if !self.takes(c) => escapes,
                         '%' => format!("%{}", "25".repeat(times as usize)),
+                        ' ' if plus => format!("(?:\\+|{escapes})"),
                         '+' if plus => escapes,
-                        ' ' if plus => format!("(?:{own}|\\+|{escapes})"),
+                        // What would end the group where it stands as itself goes by its escapes.
+                        c if !self.takes(c) => escapes,
+                        c if c.is_ascii_alphanumeric() => own,
+                        _ if self.is_program => escapes,
                         _ => format!("(?:{own}|{escapes})"),
                     }
                 };

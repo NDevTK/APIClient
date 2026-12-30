@@ -570,6 +570,8 @@ pub struct Explorer<'s> {
     /// Units of work beside the steps of the page, for the texts that were copied for a side of a question.
     copied: u64,
     pub counts: Counts,
+    /// How many units of the work went into searches for texts, and of these into those for a program's.
+    pub sought: (u64, u64),
     /// The functions of the page that some path called, by the numbers of their codes.
     pub called: HashSet<u32>,
     /// Those of which a world was seen to have them while nothing had called them, those of them that wait to be called, and whether the next has
@@ -751,6 +753,7 @@ impl<'s> Explorer<'s> {
             tells_held: false,
             copied: 0,
             counts: Counts::default(),
+            sought: (0, 0),
             called: HashSet::new(),
             known: HashSet::new(),
             uncalled: Uncalled::default(),
@@ -950,7 +953,12 @@ impl<'s> Explorer<'s> {
             Some(Turn::Of(Item::Seek(seek)))
                 if seek.of.is_replaced(self.marked) || self.is_done(Some(&seek.aim)) => {}
             Some(Turn::Of(Item::World(waiting))) => self.run(waiting, &mut work),
-            Some(Turn::Of(Item::Seek(seek))) => self.search(seek, &mut work),
+            Some(Turn::Of(Item::Seek(seek))) => {
+                let is_program = seek.aim.attack.is_some();
+                self.search(seek, &mut work);
+                self.sought.0 += work.charged();
+                self.sought.1 += u64::from(is_program) * work.charged();
+            }
             Some(Turn::Of(Item::Attack(attack))) => self.seek_attack(*attack),
             Some(Turn::Call) => {
                 if let Some(path) = self.calls_next() {
@@ -2761,9 +2769,14 @@ fn search(plan: &Plan, held: &Text, arm: &Way, aim: &Aim, work: &mut Work) -> Se
     // Each has the text once.
     work.charge((questions.len() * (1 + held.len() / COPIED)) as u64);
     let search = Search::new(Alphabet::any(), questions);
+    // The part that is found first has it, and the others are to lead there.
+    let has = |payload: &Text| {
+        let [held, payload] = [held, payload].map(|of| of.units().collect::<Vec<u16>>());
+        held.windows(payload.len().max(1)).any(|of| of == payload)
+    };
     match &aim.attack {
-        Some(attack) => search.with_payload(attack.payload.clone()),
-        None => search,
+        Some(attack) if !has(&attack.payload) => search.with_payload(attack.payload.clone()),
+        _ => search,
     }
 }
 

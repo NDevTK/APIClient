@@ -1,7 +1,7 @@
 //! From the facts of a path to searches for a text: which units of which source are sought, and what every fact says of them.
 
 use crate::fact::{Fact, Step};
-use crate::groups::Group;
+use crate::groups::{Content, Group};
 use crate::sources::{Source, Sources};
 use crate::trail::Trail;
 use renderer_base::{Text, decode};
@@ -198,7 +198,7 @@ impl Plan {
         let mut matches: Vec<Matched> = Vec::new();
         let is_asked = |fact: &&Rc<Fact>| self.only.is_none() || fact.number.is_none();
         let facts = source.facts.iter().filter(is_asked);
-        for fact in facts.chain(&self.only).chain(&self.wish) {
+        for (i, fact) in facts.chain(&self.only).chain(&self.wish).enumerate() {
             let Some(sought) = Sought::of(fact, self.source, part, held, of) else {
                 continue;
             };
@@ -213,7 +213,10 @@ impl Plan {
             {
                 continue;
             }
-            if sought.is_of_match(fact, &mut matches) || !is_counted(&sought.stages) {
+            // Of what was asked of a group before, and what no pattern says, only the page shows whether another text has it: taken to lie where it does in
+            // this one, it would keep the group as it is.
+            let is_kept = i > 0 && !sought.groups.0.is_empty();
+            if sought.is_of_match(fact, &mut matches) || is_kept || !is_counted(&sought.stages) {
                 continue;
             }
             let new = Question {
@@ -362,7 +365,7 @@ struct Matched {
     stages: Vec<Stage>,
     /// Those that the match was looked for in.
     chain: Vec<Rc<Group>>,
-    groups: Vec<(Rc<Group>, String, bool)>,
+    groups: Vec<(Rc<Group>, Content, bool)>,
 }
 
 impl Matched {
@@ -377,7 +380,9 @@ impl Matched {
         };
         let (yes, no): (Vec<_>, Vec<_>) = self.groups.iter().partition(|(.., yes)| *yes);
         let [yes, no] = [yes, no].map(|all| {
-            let all = all.into_iter().map(|(of, holds, _)| (&**of, holds.clone()));
+            let all = all
+                .into_iter()
+                .map(|(of, holds, _)| (&**of, of.part(holds)));
             all.collect::<Vec<_>>()
         });
         let each = |all: &[(&Group, String)], yes| {
@@ -535,17 +540,28 @@ impl Sought {
                 ..Cut::default()
             }));
         }
-        let holds = (group.clone(), holds, fact.yes);
         let is_same = |of: &&mut Matched| {
             of.stages == stages && of.chain == chain && of.groups[0].0.is_beside(group)
         };
-        match matches.iter_mut().find(is_same) {
-            Some(of) => of.groups.push(holds),
-            None => matches.push(Matched {
+        let Some(of) = matches.iter_mut().find(is_same) else {
+            matches.push(Matched {
                 stages,
                 chain: chain.to_vec(),
-                groups: vec![holds],
-            }),
+                groups: vec![(group.clone(), holds, fact.yes)],
+            });
+            return true;
+        };
+        // What is asked of the group again is one with what was before, if one says both.
+        let mut had = of.groups.iter_mut();
+        let both = had.find_map(|(had, of, yes)| {
+            let both = of
+                .with(&holds)
+                .filter(|_| *yes && fact.yes && had == group)?;
+            Some((of, both))
+        });
+        match both {
+            Some((of, both)) => *of = both,
+            None => of.groups.push((group.clone(), holds, fact.yes)),
         }
         true
     }
