@@ -107,7 +107,10 @@ fn a_number_of_who_signed_in_is_one() {
             fetch('views'); }).catch(() => fetch('sign-in'));";
     let all = asked(script, 40);
     let of = |of: &str| all.iter().position(|(to, _)| to == of);
-    assert!(of("views") < of("sign-in") && of("views").is_some(), "{all:?}");
+    assert!(
+        of("views") < of("sign-in") && of("views").is_some(),
+        "{all:?}"
+    );
 }
 
 /// Nobody but the browser of who signed in has such an item, so what stands behind one is no attack, whatever an attacker's text does there.
@@ -181,7 +184,8 @@ fn a_refusal_is_no_answer_to_who_was_here_before() {
                 explorer.came(ask.number, Came::Answer { answer, took: 5.0 });
             }
         }
-        let is_in = |of: &Record| of.address[0].text.as_deref() == Some(&format!("{ADDRESS}in")[..]);
+        let is_in =
+            |of: &Record| of.address[0].text.as_deref() == Some(&format!("{ADDRESS}in")[..]);
         assert!(explorer.records.iter().any(is_in), "{asks}");
     }
 }
