@@ -1,25 +1,30 @@
 //! cssom-view-1 §4.2 The MediaQueryList Interface.
 //!
-//! Residual. Not covered: a path that solves is asked in the window and with the settings of the visit alone. The next diff builds: the features as
-//! sources, whose other answer waits behind all other paths. Absence shows as: a page for narrow or dark windows is met in the wide light one.
+//! A path that solves asks which colour scheme the person prefers by a source, `SCHEME`, where the answer to a query turns by that.
+//!
+//! Residual. Not covered: the other features as such sources, and the scheme for a document in a frame of the page's own renderer. The next diff builds:
+//! a source for each feature that a query of the page turns by. Absence shows as: a page for narrow windows is met in the wide one.
 
 use crate::given::Given;
 use crate::member::{Built, does, steps};
 use crate::style::tokenized;
+use crate::url_record::answer;
 use crate::visit::Window;
 use crate::{event, frames, platform, rendering, target, window};
 use renderer_base::Text;
 use renderer_base::hash::Seeded;
+use renderer_content::code::Compare;
 use renderer_css::media::{Machine, Media};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::Next;
+use renderer_js::machine::{Machine as Runs, Next, OWN, Step};
 use renderer_js::map::Map;
 use renderer_js::need;
 use renderer_js::object::{Object, ObjectValue, Row};
 use renderer_js::store::Name;
 use renderer_js::text;
+use renderer_js::unknown::Question;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -129,12 +134,45 @@ pub fn turned(
     None
 }
 
+/// The source of what the person prefers, and what it holds.
+pub const SCHEME: &str = "colour scheme that the person prefers";
+const SCHEMES: [&str; 2] = ["light", "dark"];
+
+/// Whether the answer turns by that in a document that says it itself.
+fn turns(s: &mut Step<'_, '_>, media: &Media) -> bool {
+    let sizes = window::sizes(s.interpreter, s.mem);
+    let answer = |prefers_dark| {
+        media.matches(&machine(Window {
+            prefers_dark,
+            ..sizes
+        }))
+    };
+    let solves = !crate::member::thread(s.interpreter).has_person;
+    solves && frames::is_top(s.interpreter, s.mem) && answer(true) != answer(false)
+}
+
 /// A frame is as large as its container is now.
 pub const WINDOW: &[Built] = &[steps("matchMedia", 0, |s| {
+    const SAID: usize = OWN;
+    const ASKED: i32 = 1;
+    const MAKES: i32 = 2;
+    if s.stage() == ASKED {
+        let dark = Value::name(s.interpreter.store.name(SCHEMES[1]).0);
+        let is_dark = Question::Compare(Compare::StrictEqual, s.at(SAID), dark);
+        let is_dark = need!(answer(s, is_dark));
+        window::prefers(s.interpreter, s.mem, is_dark);
+        return s.to(MAKES);
+    }
     need!(frames::measures(s));
     let store = s.interpreter.store;
     let text = text::whole(store, s.mem, s.given(0));
     let media = tokenized(&text, |text| Media::read(store, text, 0..text.end()));
+    if s.stage() == 0 && turns(s, &media) {
+        let prefers_dark = window::sizes(s.interpreter, s.mem).prefers_dark;
+        let given = [SCHEME, SCHEMES[usize::from(prefers_dark)]];
+        let given = given.map(|of| Value::name(store.name(of).0));
+        return s.run(Runs::ReadSource, given, SAID, ASKED);
+    }
     let (text, matches) = (
         media.text(),
         media.matches(&machine(window::sizes(s.interpreter, s.mem))),

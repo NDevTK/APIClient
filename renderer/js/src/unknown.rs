@@ -593,7 +593,7 @@ pub fn behind(store: &Store, mem: &Mem, question: Question) -> (Question, bool) 
 
 /// The question about a text that is behind one about its length, a place in it or the code of a unit.
 fn of_part(store: &Store, mem: &Mem, question: Question) -> Option<(Question, bool)> {
-    measure::behind(mem, question).or_else(|| codes::behind(store, mem, question))
+    measure::behind(store, mem, question).or_else(|| codes::behind(store, mem, question))
 }
 
 /// What it asks to compare `word`, which `typeof` said of a value in JSON, with a known one.
@@ -660,8 +660,11 @@ fn of_number(store: &Store, mem: &Mem, a: Value, b: Value) -> Option<Question> {
     }
 }
 
-/// ECMAScript §13.5.3 The typeof Operator of a value that is unknown.
+/// ECMAScript §13.5.3 The typeof Operator.
 pub fn type_of(mem: &mut Mem, v: Value) -> Value {
+    if as_unknown(v).is_none() {
+        return operate::type_of(mem, v);
+    }
     if let Some(word) = sort(mem, v).and_then(Sort::word) {
         return Value::name(word.0);
     }

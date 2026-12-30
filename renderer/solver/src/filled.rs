@@ -27,8 +27,9 @@ struct Waits {
     before: usize,
     /// Its entry, as it was held back.
     held: u32,
-    /// That of the request that went.
-    went: Option<u32>,
+    /// Those of the requests that went, one for each way that a path takes the reply: a script that stands still for it wants it whole, and it comes in
+    /// pieces to another.
+    went: Vec<u32>,
 }
 
 /// By the number of the record.
@@ -103,7 +104,8 @@ pub(crate) fn is_address(value: &str) -> bool {
 }
 
 impl Waits {
-    /// The request with a value for each part that it lacks, if there is one and its address is one of the web.
+    /// The request with a value for each part that it lacks, if there is one and a script of the page can have made it: each part goes through what the
+    /// page's own call has it go through (Fetch §2.2.1 and §2.2.2, URL §4.4), since that was done before its value was known.
     fn whole(&self, sent: &Sent, bases: &Bases) -> Option<Sent> {
         let mut at = 0;
         let mut whole = |runs: &Runs, spells: fn(&str) -> String| {
@@ -129,7 +131,7 @@ impl Waits {
         sent.address = whole(&self.of.address, spelled)
             .filter(|of| is_address(of) && url::Url::parse(of, None).is_some())?;
         for (name, runs) in &self.of.headers {
-            let value = whole(runs, str::to_owned)?;
+            let value = request_headers::as_header(name, &whole(runs, str::to_owned)?)?;
             let mut all = sent.headers.iter_mut();
             if let Some(of) = all.find(|(other, _)| other.eq_ignore_ascii_case(name)) {
                 of.1 = value;
@@ -152,7 +154,7 @@ impl Explorer<'_> {
             values: HashMap::new(),
             before: record.method.len(),
             held,
-            went: None,
+            went: Vec::new(),
         };
         record.holes.iter().for_each(|hole| waits.learns(hole));
         self.filled.0.insert(record.number, waits);
@@ -174,17 +176,29 @@ impl Explorer<'_> {
     fn fills(&mut self, record: u32) {
         let did = self.did.len();
         let waits = self.filled.0.get_mut(&record).expect("it waits");
-        if waits.went.is_none()
+        if waits.went.is_empty()
             && let Some(sent) = waits.whole(self.network.sent(waits.held), &self.examples.bases)
         {
-            waits.went = Some(self.network.fills(sent, (waits.held, did), self.gone));
+            waits.went = vec![self.network.fills(sent, (waits.held, did), self.gone)];
         }
     }
 
     /// The entry of what went in the place of this request, which was held back.
-    pub(crate) fn went_for(&self, held: u32, lacking: &Lacking) -> Option<u32> {
-        let waits = self.filled.0.get(&self.recorded(held)?)?;
-        waits.went.filter(|_| waits.asked == *lacking)
+    pub(crate) fn went_for(&mut self, held: u32, lacking: &Lacking) -> Option<u32> {
+        let (record, did) = (self.recorded(held)?, self.did.len());
+        let waits = self.filled.0.get_mut(&record)?;
+        if waits.went.is_empty() || waits.asked != *lacking {
+            return None;
+        }
+        let own = self.network.sent(held);
+        let mut went = waits.went.iter().copied();
+        if let Some(went) = went.find(|went| self.network.sent(*went).wants == own.wants) {
+            return Some(went);
+        }
+        let sent = waits.whole(own, &self.examples.bases)?;
+        let went = self.network.fills(sent, (held, did), self.gone);
+        waits.went.push(went);
+        Some(went)
     }
 
     /// The parts of what the path asks for, if it has no value for one of them.

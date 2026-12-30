@@ -156,7 +156,70 @@ impl Cutting {
             Cutting::Split(split) => split.of(units),
         }
     }
+}
 
+/// What each text is that some steps make, whatever its unknowns hold.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Edges {
+    pub begins: Vec<u16>,
+    pub ends: Vec<u16>,
+    /// How many units it has at the least.
+    pub least: u32,
+    /// Whether it is one text, which is what it begins and ends with.
+    pub is_all: bool,
+}
+
+impl Edges {
+    pub fn known(units: Vec<u16>) -> Edges {
+        Edges {
+            ends: units.clone(),
+            least: units.len() as u32,
+            begins: units,
+            is_all: true,
+        }
+    }
+
+    pub fn join(self, right: Edges) -> Edges {
+        Edges {
+            begins: match self.is_all {
+                true => [&self.begins[..], &right.begins].concat(),
+                false => self.begins,
+            },
+            ends: match right.is_all {
+                true => [&self.ends[..], &right.ends].concat(),
+                false => right.ends,
+            },
+            least: self.least.saturating_add(right.least),
+            is_all: self.is_all && right.is_all,
+        }
+    }
+
+    pub fn cut(self, cutting: Cutting) -> Edges {
+        if self.is_all {
+            let (from, count) = cutting.of(&self.begins);
+            let inside = &self.begins[from as usize..][..count as usize];
+            return Edges::known(inside.to_vec());
+        }
+        let (begins, is_all) = cutting.beginning(&self.begins);
+        if is_all {
+            return Edges::known(begins.to_vec());
+        }
+        let least = match cutting {
+            // Counted from both sides there is less in a longer text.
+            Cutting::Places(of) if of.last == ALL || of.first == ALL => of.of(self.least).1,
+            _ => 0,
+        };
+        let ends = cutting.ending(&self.ends, self.least);
+        Edges {
+            least: least.max(begins.len() as u32).max(ends.len() as u32),
+            begins: begins.to_vec(),
+            ends: ends.to_vec(),
+            is_all: false,
+        }
+    }
+}
+
+impl Cutting {
     /// The units that lie inside of each text which begins with these, as far as they are the same in all, and whether nothing else does.
     pub fn beginning(self, begins: &[u16]) -> (&[u16], bool) {
         let length = begins.len();
@@ -180,6 +243,22 @@ impl Cutting {
             &begins[from.min(length)..to.max(from).min(length)],
             to <= length,
         )
+    }
+
+    /// The units at the end of what lies inside of each text that ends with these and is no less long than `least`, as far as they
+    /// are the same in all.
+    fn ending(self, ends: &[u16], least: u32) -> &[u16] {
+        let length = ends.len();
+        let (skip, last, drop) = match self {
+            Cutting::Places(of) if of.first == ALL => (of.skip, of.last, of.drop),
+            _ => return &[],
+        };
+        let [skip, last, drop] = [skip, last, drop].map(|units| units as usize);
+        let to = length.saturating_sub(drop);
+        // Of the shortest text some of these are cut off.
+        let from = skip.saturating_sub((least as usize).saturating_sub(length));
+        let from = from.max(length.saturating_sub(last)).min(to);
+        &ends[from..to]
     }
 }
 
@@ -257,6 +336,28 @@ pub fn steps_of(store: &Store, mem: &Mem, v: Value) -> Vec<Step> {
             Step::Made(Text::from(&names[..]))
         }
     }]
+}
+
+/// What the text is whatever its unknowns hold.
+pub fn edges(store: &Store, mem: &Mem, text: Value) -> Edges {
+    let mut made: Vec<Edges> = Vec::new();
+    for step in steps(store, mem, text) {
+        let next = match step {
+            Step::Known(text) => Edges::known(text.units().collect()),
+            Step::Of(_) | Step::At(_) | Step::Made(_) => Edges::default(),
+            Step::Join => {
+                let right = made.pop().expect("two texts are joined");
+                made.pop().expect("two texts are joined").join(right)
+            }
+            Step::Cut(cutting) => made.pop().expect("a text is cut").cut(cutting),
+            Step::Decode { .. } => {
+                made.pop();
+                Edges::default()
+            }
+        };
+        made.push(next);
+    }
+    made.pop().expect("steps make a text")
 }
 
 /// The steps that make a text.
@@ -352,7 +453,62 @@ pub fn steps(store: &Store, mem: &Mem, v: Value) -> Vec<Step> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ALL, Bound, Cutting, Places, Split};
+    use super::{ALL, Bound, Cutting, Edges, Places, Split};
+
+    /// Beside each cut the texts of two letters are joined of a known part and any other, on either side.
+    #[test]
+    fn edges_are_those_of_each_text() {
+        let texts = (0..5).flat_map(|len| {
+            (0..1 << len).map(move |bits| (0..len).map(move |i| bits >> i & 1).collect())
+        });
+        let texts: Vec<Vec<u16>> = texts.collect();
+        let bounds = |n| [Bound::Start(n), Bound::End(n)];
+        let all: Vec<Bound> = (0..4).flat_map(bounds).collect();
+        let pairs = all
+            .iter()
+            .flat_map(|from| all.iter().map(move |to| (*from, *to)));
+        let places = pairs.map(|(from, to)| Cutting::Places(Places::between(from, to)));
+        let splits = (0..4).flat_map(|from| (from..5).chain([ALL]).map(move |to| (from, to)));
+        let splits = splits.map(|(from, to)| Cutting::Split(Split { unit: 1, from, to }));
+        let cuts: Vec<Cutting> = places.chain(splits).collect();
+        let cut = |of: &[u16], cutting: &Cutting| {
+            let (from, count) = cutting.of(of);
+            of[from as usize..][..count as usize].to_vec()
+        };
+        let mut said = 0;
+        for known in &texts[..15] {
+            let whole = Edges::known(known.clone());
+            let made = [
+                whole.clone().join(Edges::default()),
+                Edges::default().join(whole.clone()),
+                whole.clone().join(Edges::default()).join(whole),
+            ];
+            for (at, made) in made.into_iter().enumerate() {
+                for (i, first) in cuts.iter().enumerate() {
+                    let second = &cuts[(i * 7 + at) % cuts.len()];
+                    let edges = made.clone().cut(*first);
+                    let twice = edges.clone().cut(*second);
+                    said += edges.ends.len() + twice.begins.len();
+                    for any in &texts {
+                        let text = match at {
+                            0 => [&known[..], any].concat(),
+                            1 => [&any[..], known].concat(),
+                            _ => [&known[..], any, known].concat(),
+                        };
+                        let once = cut(&text, first);
+                        for (is, says) in [(cut(&once, second), &twice), (once, &edges)] {
+                            let fits = is.starts_with(&says.begins)
+                                && is.ends_with(&says.ends)
+                                && is.len() >= says.least as usize
+                                && (!says.is_all || is == says.begins);
+                            assert!(fits, "{first:?} {second:?} of {text:?}: {is:?} {says:?}");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(said > 1000, "{said}");
+    }
 
     #[test]
     fn a_cut_of_a_cut_is_a_cut() {

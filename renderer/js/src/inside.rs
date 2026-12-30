@@ -69,15 +69,22 @@ fn outside(store: &Store, mem: &Mem, of: Ref<Object>) -> Ref<Environment> {
 
 /// The code of the function that a name of the text's own scope is, one that it imports among them, by any function of the text.
 pub fn function_named(store: &Store, mem: &Mem, of: Ref<Object>, binding: u32) -> Option<u32> {
-    let code = mem.get(of).own_cell(function::CODE).as_int()?;
-    let (source, _) = store.source_of(code as u32);
-    let home = source.plan.homes[binding as usize]?;
-    let value = imported(mem, Environment::get(mem, outside(store, mem, of), home));
-    let object = mem.get(value.as_object()?);
+    let object = mem.get(value_named(store, mem, of, binding)?.as_object()?);
     let code = object
         .is(Class::Function)
         .then(|| object.own_cell(function::CODE))?;
     Some(code.as_int()? as u32)
+}
+
+/// The value that a name of the text's own scope has, one that it imports among them, by any function of the text.
+pub fn value_named(store: &Store, mem: &Mem, of: Ref<Object>, binding: u32) -> Option<Value> {
+    let code = mem.get(of).own_cell(function::CODE).as_int()?;
+    let (source, _) = store.source_of(code as u32);
+    let home = source.plan.homes[binding as usize]?;
+    Some(imported(
+        mem,
+        Environment::get(mem, outside(store, mem, of), home),
+    ))
 }
 
 /// What names of the scopes around the function are, by any that its text reads there: none for one of a scope that is not around it.

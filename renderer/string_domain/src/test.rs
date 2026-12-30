@@ -45,11 +45,16 @@ pub enum Test {
 }
 
 impl Test {
-    /// The answer for every text that begins with this one, where they all have the same.
-    pub fn decided_by(&self, begins: &Text) -> Option<bool> {
+    /// The answer for every text that begins with this one, where they all have the same; with `is_all` that for the text itself,
+    /// `None` where neither answer holds it.
+    pub fn decided_by(&self, begins: &Text, is_all: bool) -> Option<bool> {
         if let Some(counter) = Counter::new(self) {
             let step = |state, unit| counter.step(state, unit);
-            return counter.decided(begins.units().fold(counter.begin(), step));
+            let state = begins.units().fold(counter.begin(), step);
+            return match is_all {
+                true => counter.answer(state),
+                false => counter.decided(state),
+            };
         }
         let Test::Pattern(program) = self else {
             unreachable!("every other test counts")
@@ -62,8 +67,11 @@ impl Test {
             let (mut c, mut length) = (u32::from(units[at]), 1);
             if automaton.code_points() && (0xD800..0xDC00).contains(&c) {
                 // What follows may be the other half.
-                let next = u32::from(*units.get(at + 1)?);
-                if (0xDC00..0xE000).contains(&next) {
+                let next = units.get(at + 1).map(|next| u32::from(*next));
+                if next.is_none() && !is_all {
+                    return None;
+                }
+                if let Some(next @ 0xDC00..0xE000) = next {
                     c = 0x10000 + ((c - 0xD800) << 10) + (next - 0xDC00);
                     length = 2;
                 }
@@ -71,7 +79,8 @@ impl Test {
             automaton.step(&mut state, c);
             at += length;
         }
-        automaton.decided(&state)
+        let decided = automaton.decided(&state);
+        decided.or_else(|| is_all.then(|| automaton.matches(&state)))
     }
 }
 

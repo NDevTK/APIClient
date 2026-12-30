@@ -117,7 +117,7 @@ other origins in its frames find and ask for, `wire_frame_goes_native` where suc
 those of one origin reach each other, `wire_images_native` which of them has an image that both ask for, `wire_ports_native` what comes to the MessagePorts that they send each other, `frame_acts_native`
 where the focus and the keys go among them, and of those of the window, which `testing/window_tests.mjs` runs, `window_openers_native` what a page and the windows that it opens find of each other, by clicks in a
 window without a screen, `window_history_native` where Back and Forward lead in a page with frames and what each document finds of the one history,
-`videos_native` the pictures of videos in the window, by their sizes, their times and where their bytes come from, `frame_pictures_native` the pixels of the window that shows them and what each hears of
+`videos_native` the pictures of videos in the window, by their sizes, their times and where their bytes come from, `sounds_native` what a page lets be heard and the sign for it on the tab, by a sound server of its own (`testing/sound_server.mjs`, on Linux), `frame_pictures_native` the pixels of the window that shows them and what each hears of
 the pointer, `pickers_native` the lists that selects drop down, `window_keys_native` what the browser's own keys do and what a page hears of
 them, `window_typing_native` what they type and paste into fields, `window_composing_native` a letter of two keys and what an input method has under
 way, `window_lines_native` the browser's own lines with texts that a renderer draws for it, and `window_zoom_native` what a page has of the zoom that the person gives it.

@@ -12,8 +12,10 @@ use crate::marker;
 use crate::own_text::{OwnTexts, Writer};
 use crate::panel_state::Solver;
 use crate::record_row::counted;
-use crate::screen::{Above, Act, BAR, BLUE, CHOSEN, FAINT, INK, MUTED, RED, Shown, TabShown};
-use crate::signs::{CROSS, GLOBE, PLUS};
+use crate::screen::{
+    Above, Act, BAR, BLUE, CHOSEN, FAINT, INK, MUTED, RED, Shown, Sound, TabShown,
+};
+use crate::signs::{CROSS, GLOBE, LOUD, PLUS, SILENT};
 use crate::window_frame::{self, Part};
 use crate::zoom_levels::Zooms;
 
@@ -529,12 +531,27 @@ impl Bar<'_> {
         let half = APART / 2.0;
         self.act([left - half, 0.0, to + half, STRIP_HEIGHT], Act::Tab(of.id));
         let closes = to - INSIDE - SIGN / 2.0;
+        let around = |at: f32| {
+            let around = SIGN / 2.0 + AROUND;
+            [at - around, MIDDLE - around, at + around, MIDDLE + around]
+        };
+        // Where what stands at the right side begins.
+        let mut ends = to - INSIDE;
         if is_front || to - left >= WITH_CROSS {
             self.icon([closes, MIDDLE], &CROSS, ink);
-            let around = SIGN / 2.0 + AROUND;
-            let [above, below] = [MIDDLE - around, MIDDLE + around];
-            let sides = [closes - around, above, closes + around, below];
-            self.act(sides, Act::CloseTab(of.id));
+            self.act(around(closes), Act::CloseTab(of.id));
+            ends = closes - SIGN / 2.0 - BESIDE;
+        }
+        let sign = match of.sound {
+            Sound::None => None,
+            Sound::Loud => Some(&LOUD[..]),
+            Sound::Silent => Some(&SILENT[..]),
+        };
+        if let Some(sign) = sign.filter(|_| ends - left >= INSIDE + SIGN) {
+            let at = ends - SIGN / 2.0;
+            self.icon([at, MIDDLE], sign, ink);
+            self.act(around(at), Act::Silences(of.id));
+            ends = at - SIGN / 2.0 - BESIDE;
         }
         if to - left < 2.0 * (INSIDE + SIGN) {
             return;
@@ -558,12 +575,7 @@ impl Bar<'_> {
         };
         let own = self.of(TITLE);
         let from = left + INSIDE + SIGN + BESIDE;
-        let sides = [
-            from,
-            ABOVE,
-            closes - SIGN / 2.0 - BESIDE,
-            2.0 * MIDDLE - ABOVE,
-        ];
+        let sides = [from, ABOVE, ends, 2.0 * MIDDLE - ABOVE];
         let within = self.area(sides);
         let texts = &mut *self.texts;
         texts.says((self.sheet, own), Writer::Page, within, (title, ink));

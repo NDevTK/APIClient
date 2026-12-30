@@ -249,6 +249,10 @@ pub const LEFT: usize = 3;
 
 /// css-transforms-2 §3.1 Current Transformation Matrix in the plane, of a box of any size: what it does to a point is a sum of parts that
 /// go by the size.
+///
+/// Residual. Not covered: the `perspective` of the box around, by which Chrome 159 has a box reach less far or further as well. The next diff
+/// builds: the reach of such a box from its children and `space::Scene`, as its fragment is made. Absence shows as: a page whose ground is moved
+/// away and made larger, which can be scrolled further than it is long.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Moves {
     /// Where the unit vectors go.
@@ -1352,11 +1356,10 @@ impl Holds {
 
     fn of_values(style: &Style) -> Holds {
         let is_plain = |name: &&str| words(style.named(name)) == ["none"];
-        let is_painted_alone = || has(style, "contain", &["paint"]);
+        let holds =
+            || has(style, "contain", &["paint"]) || has(style, "transform-style", &["preserve-3d"]);
         match () {
-            () if !ALONE.iter().all(is_plain) || is_alone(style) || is_painted_alone() => {
-                Holds::All
-            }
+            () if !ALONE.iter().all(is_plain) || is_alone(style) || holds() => Holds::All,
             () if word(style, "position") != "static" => Holds::Absolute,
             () => Holds::None,
         }
@@ -1367,7 +1370,7 @@ impl Holds {
         let own = style.named("will-change").items().iter();
         let holds = own.map(|item| match item {
             Item::Ident(name) => match store.text(*name).to_string() {
-                name if ALONE.contains(&&*name) => Holds::All,
+                name if ALONE.contains(&&*name) || name == "transform-style" => Holds::All,
                 name if name == "position" => Holds::Absolute,
                 _ => Holds::None,
             },

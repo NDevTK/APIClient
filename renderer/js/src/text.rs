@@ -801,6 +801,14 @@ fn bytes<'s>(store: &'s Store, mem: &Mem, v: Value) -> Option<Bytes<'s>> {
     }
 }
 
+/// The units of a text that are bytes of the store.
+pub fn bytes_of<'s>(store: &'s Store, mem: &Mem, v: Value) -> Option<&'s [u8]> {
+    match bytes(store, mem, v)? {
+        Bytes::Name(bytes) => Some(&bytes[..len(store, mem, v) as usize]),
+        Bytes::Flat(..) => None,
+    }
+}
+
 /// Whether two texts have the same units at these places, which lie inside both, eight at a time: none where they are not in rows of bytes.
 pub fn are_alike(store: &Store, mem: &Mem, [a, b]: [Value; 2], places: Range<u32>) -> Option<bool> {
     let (a, b) = (bytes(store, mem, a)?, bytes(store, mem, b)?);

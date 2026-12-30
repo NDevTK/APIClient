@@ -4,15 +4,16 @@
 use crate::callers::{Callers, Member};
 use crate::explorer::{Explorer, Here, Waiting};
 use crate::in_place::Ground;
-use crate::record::{Body, Record};
+use crate::record::{Body, Kind, Record};
 use crate::uncalled::{Base, Called, For, Place};
 use crate::way::Way;
-use renderer_heap::Value;
+use renderer_heap::{Mem, Value};
 use renderer_js::closures::{Closure, closures};
-use renderer_js::inside::{function_named, is_inside};
+use renderer_js::inside::{function_named, is_inside, value_named};
 use renderer_js::property::Key;
 use renderer_js::spot::{self, SCOPE};
-use renderer_js::store::Name;
+use renderer_js::store::{Name, Store};
+use renderer_js::{operate, text, unknown};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
@@ -54,6 +55,21 @@ fn sends_whole(of: &Record) -> bool {
     }
 }
 
+/// The text, the number or the truth that a value is.
+fn constant(store: &Store, mem: &Mem, v: Value) -> Option<(Kind, String)> {
+    let v = unknown::known(mem, v)?;
+    if text::is_text(v) {
+        let is_whole = !text::has_parts(store, mem, v);
+        let text = is_whole.then(|| text::whole(store, mem, v).to_string())?;
+        return (!text.is_empty()).then_some((Kind::Text, text));
+    }
+    match operate::kind(v) {
+        operate::Kind::Boolean(v) => Some((Kind::Truth, v.to_string())),
+        operate::Kind::Number(v) => Some((Kind::Number, renderer_js::number::text(v))),
+        _ => None,
+    }
+}
+
 impl Explorer<'_> {
     /// Whether a path called the function of this code. What one did with a scope that is made up says nothing of the function that somebody makes
     /// there later.
@@ -83,20 +99,31 @@ impl Explorer<'_> {
 
     /// These functions stand in the world of this number: who calls others in their scripts is known from now on.
     pub(crate) fn reads_callers(&mut self, found: &[Closure], base: usize) {
-        let mut is_new = false;
+        let mut calls = Vec::new();
         for closure in found {
             let (source, _) = self.store.source_of(closure.code);
             let inside = &mut self.uncalled.inside;
             if !inside.callers.has(source.first_code) {
-                is_new = true;
                 let (store, mem) = (self.store, &self.world.mem);
                 let value = |binding| function_named(store, mem, closure.function, binding);
-                inside.callers.comes(source, value);
+                let constant = |binding| {
+                    constant(
+                        store,
+                        mem,
+                        value_named(store, mem, closure.function, binding)?,
+                    )
+                };
+                calls.push(inside.callers.comes(source, value, constant));
                 let beside = (closure.clone(), base);
                 inside.beside.insert(source.first_code, beside);
             }
         }
-        if is_new {
+        for calls in &calls {
+            let callers = &self.uncalled.inside.callers;
+            let better = self.examples.hears_calls(self.store, callers, calls);
+            self.is_better(better);
+        }
+        if !calls.is_empty() {
             let open = self.uncalled.inside.open.clone();
             open.into_iter()
                 .for_each(|(of, stands)| self.wants_callers(of, &stands));
@@ -195,7 +222,7 @@ impl Explorer<'_> {
     }
 
     /// A function of the script that stands in this world.
-    fn beside_it(&self, script: u32) -> Option<Closure> {
+    fn beside_it(&mut self, script: u32) -> Option<Closure> {
         let (known, _) = &self.uncalled.inside.beside[&script];
         if known.is_in(&self.world.mem) {
             return Some(known.clone());
@@ -207,7 +234,8 @@ impl Explorer<'_> {
             .functions
             .len() as u32;
         let all = script..script + count;
-        let (found, _) = closures(&self.world, 0, None, |code| all.contains(&code));
+        let (found, looked, _) = closures(&self.world, 0, None, |code| all.contains(&code));
+        self.looked += looked as u64;
         found.into_iter().next()
     }
 

@@ -84,6 +84,28 @@ fn a_request_goes_to_an_address_that_nobody_gave() {
     assert!(all.iter().all(|to| to.starts_with("https://")), "{all:?}");
 }
 
+/// Fetch §5.1 "append" normalizes a value and refuses what is no header value, and so does what fills one. A page that has no token sends a scheme alone.
+#[test]
+fn a_header_is_filled_as_a_script_sets_it() {
+    let script = "const token = localStorage.none ?? '';
+        window.api = {
+            all: () => fetch('folders'),
+            one: id => fetch('folders/' + id, { headers: { authorization: `Bearer ${token}` } }),
+            tagged: tag => fetch('folders/tagged', { headers: { tag } }) };";
+    let ask = |tag: &str| {
+        let folders = format!(r#"[{{"id":"f-1","tag":"{tag}"}}]"#);
+        asked(script, &[("folders", &folders)])
+    };
+    let without = ["folders", "folders/f-1"];
+    for tag in [r"a\nb", r"a\u0000b", r"\u0142"] {
+        assert_eq!(ask(tag), without, "{tag}");
+    }
+    let with = ["folders", "folders/f-1", "folders/tagged"];
+    for tag in [r" \ta1\r\n", r"caf\u00e9"] {
+        assert_eq!(ask(tag), with, "{tag}");
+    }
+}
+
 /// Its value may come with a later reply.
 #[test]
 fn a_part_goes_with_a_value_that_a_reply_brings() {
@@ -108,4 +130,24 @@ fn a_part_goes_with_a_value_of_a_reply_that_comes_late() {
 fn a_refusal_ends_no_path_that_was_forced() {
     let script = "window.me = () => fetch('me').then(r => r.ok ? r.json() : Promise.reject()).then(o => { if (o.admin) fetch('admin'); });";
     assert_eq!(asked(script, &[]), ["admin", "me"]);
+}
+
+/// A script that stands still for its reply takes it whole, and one that does not takes it in pieces: each has one that comes so, though both ask for the
+/// same and are one record.
+#[test]
+fn a_script_that_stands_still_has_a_reply_of_its_own() {
+    let script = "window.api = {
+        one: (id, now) => fetch('folders').then(() => {
+            const x = new XMLHttpRequest();
+            x.open('GET', 'folders/' + id, !now);
+            x.onload = () => fetch('beside');
+            x.send();
+            if (now && x.responseText === '7') fetch('behind');
+        }),
+    };";
+    let says = [("folders", r#"[{"id":"f-1"}]"#), ("folders/f-1", "7")];
+    assert_eq!(
+        asked(script, &says),
+        ["behind", "beside", "folders", "folders/f-1"]
+    );
 }

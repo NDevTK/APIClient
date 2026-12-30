@@ -1096,6 +1096,17 @@ impl Extent {
     }
 }
 
+/// The person of this path prefers the dark scheme, or the light one.
+pub fn prefers(interpreter: &mut Interpreter<'_>, mem: &mut Mem, is_dark: bool) {
+    let extent = mem.get(window(interpreter, mem)).extent;
+    let scheme = mem.get(extent).scheme;
+    let new = (scheme & !scheme::ASKED) | (u16::from(is_dark) * scheme::ASKED);
+    if new != scheme {
+        mem.edit(extent).scheme = new;
+        is_resized(interpreter, mem);
+    }
+}
+
 /// Whether the window of the realm that runs is in a frame whose container has no box.
 pub fn is_unseen(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     let extent = mem.get(window(interpreter, mem)).extent;

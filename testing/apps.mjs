@@ -8,8 +8,8 @@
  *   named        those that a request of some path goes to, its method and its path
  *   usable       those of them of which one request is whole: the page names each part of its path and each value of its body, if the server takes
  *                one. None is whole with an object of a caller's, nor with nothing where another request of the endpoint has members
- *   with an id   those that are, or would be once somebody took a value for each unknown part of the path from a list that is named: a GET of
- *                the path before that part
+ *   with an id   those that are, or would be once somebody took a value for each unknown part of the path from a list: one that the record
+ *                names, or a GET of the path before that part
  *   wrong        requests to the app's API that no endpoint takes, another path or the path with another method, and that the scripts do not
  *                spell either: what they spell is no invention, whatever the archive says of it
  * The others in scripts are counted by where they are spelled, and those not usable by what their best request lacks. */
@@ -90,8 +90,9 @@ function reached(places, came) {
 /* The segments of a request's path, each with its text and whether an unknown is in it, or null where that is no address of the app. */
 function pathOf(record) {
   let at = 0;
-  const marked = record.address.map(({ text, from }) => {
-    const is = { text: text ?? '', start: at, isUnknown: from.length > 0 || text === null, isKnown: text !== null && text !== '' };
+  const listed = new Set(record.holes.filter((of) => of.why === 'server' && of.said).map((of) => of.run - record.method.length));
+  const marked = record.address.map(({ text, from }, i) => {
+    const is = { text: text ?? '', start: at, isUnknown: from.length > 0 || text === null, isKnown: text !== null && text !== '', isListed: listed.has(i) };
     at += is.text.length;
     return is;
   });
@@ -107,6 +108,7 @@ function pathOf(record) {
     segments.push({
       text,
       isUnknown: inside.length > 0 || /^(undefined|null|NaN|\[object%20Object\])$/.test(text),
+      isListed: inside.every((of) => of.isKnown || of.isListed),
       isKnown: inside.every((of) => of.isKnown) && !/^(undefined|null|NaN|\[object%20Object\]|)$/.test(text),
     });
     start = stop + 1;
@@ -330,7 +332,7 @@ function read(records, endpoints, app, scripts, most, calls) {
       const isEmpty = ['{}', '[]'].includes(says.json);
       if (segments.every((of) => of.isKnown)) whole.push([best, isEmpty, isTyped]);
       const parts = path.split('/');
-      if (!isTyped) picked.push([best, isEmpty, segments.flatMap((of, i) => (of.isKnown ? [] : [parts.slice(0, i + 1).join('/')]))]);
+      if (!isTyped) picked.push([best, isEmpty, segments.flatMap((of, i) => (of.isKnown || of.isListed ? [] : [parts.slice(0, i + 1).join('/')]))]);
     }
     const lacked = lacking(record, segments, takes.has(best));
     /* A body whose members have names says more than one that is all unknown, and that more than none. */

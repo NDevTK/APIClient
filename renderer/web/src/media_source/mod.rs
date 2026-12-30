@@ -224,6 +224,16 @@ fn both(one: &[[f64; 2]], other: &[[f64; 2]]) -> Vec<[f64; 2]> {
     all.filter(|[from, to]| from < to).collect()
 }
 
+/// Whether what a media element plays of it has any sound.
+pub fn has_sound(mem: &Mem, r: Ref<Object>) -> bool {
+    let mut all = members(mem, mem.get(of(mem, r)).active).into_iter();
+    all.any(|of| {
+        buffer::tracks(mem, of)
+            .iter()
+            .any(|(is_video, _)| !is_video)
+    })
+}
+
 /// §10 "buffered" of a media element, in seconds.
 pub fn buffered(mem: &Mem, r: Ref<Object>) -> Vec<[f64; 2]> {
     let of = mem.get(of(mem, r));

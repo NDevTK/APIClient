@@ -5,7 +5,7 @@ use crate::object::{Class, Object, tag};
 use crate::operate::{self, Kind};
 use crate::store::{ACCESSOR, DICTIONARY, Name, Store};
 use crate::text;
-use renderer_heap::{Mem, Value, World};
+use renderer_heap::{Mem, Reached, Value, World};
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
@@ -23,11 +23,19 @@ fn is_same(store: &Store, mem: &Mem, a: Value, b: Value) -> bool {
 }
 
 /// The names under which every object of the world that has one has the same text, number, or true or false, each with that and with how many have it. And how many
-/// records were looked at.
-pub fn of_one_value(store: &Store, world: &World) -> (Vec<(Name, Value, u32)>, usize) {
+/// records were looked at. `reached`: what the world reached, all of it.
+pub fn of_one_value(
+    store: &Store,
+    world: &World,
+    reached: &Reached,
+) -> (Vec<(Name, Value, u32)>, usize) {
+    assert!(
+        reached.is_whole(),
+        "a name that a page has two values of has one among the last records"
+    );
     let mem = &world.mem;
     let mut all: HashMap<Name, Option<(Value, u32)>> = HashMap::new();
-    let looked = world.each::<Object>(&mut |r, object| {
+    let looked = world.each_of::<Object>(reached, &mut |r, object| {
         let is_plain = object.is(Class::Ordinary) || object.is(Class::Json);
         if !is_plain || object.shape() == DICTIONARY {
             return;

@@ -20,6 +20,7 @@ use crate::plan::Plan;
 use crate::queue::{BESIDE, Queue, Rank, To, Turn};
 use crate::record::{self, Better, Record};
 use crate::recorder::Recorder;
+use crate::rounds::Rounds;
 use crate::shorter::Asks;
 use crate::sources::{Read, Source};
 use crate::stand::{Parts, Replay, Stand, drifts};
@@ -270,6 +271,8 @@ pub(crate) enum Item {
     Attack(Box<Attack>),
     /// A path or a side without what it was made of.
     Gone(Box<Gone>),
+    /// Several sides of one path without theirs, of which the first has its turn next.
+    Rounds(Box<Rounds>),
     /// What stands in the place of one while that goes.
     None,
 }
@@ -287,6 +290,7 @@ impl Item {
                 has_items: false,
             },
             Item::Gone(gone) => gone.lane,
+            Item::Rounds(all) => all.side().lane,
             Item::None => unreachable!("it is there but while it goes"),
         }
     }
@@ -295,7 +299,7 @@ impl Item {
     pub fn is_attack(&self) -> bool {
         let aim = match self {
             Item::World(path) => path.aim.as_ref(),
-            Item::Side(_) => return false,
+            Item::Side(_) | Item::Rounds(_) => return false,
             Item::Gone(gone) => gone.aim.as_deref(),
             Item::None => unreachable!("it is there but while it goes"),
             Item::Seek(seek) => Some(&seek.aim),
@@ -311,6 +315,7 @@ impl Item {
             Item::Seek(seek) => &seek.aim.rank,
             Item::Attack(attack) => &attack.rank,
             Item::Gone(gone) => &gone.rank,
+            Item::Rounds(all) => all.rank(),
             Item::None => unreachable!("it is there but while it goes"),
         }
     }
@@ -322,6 +327,7 @@ impl Item {
             Item::Seek(seek) => &mut seek.aim.rank,
             Item::Attack(attack) => &mut attack.rank,
             Item::Gone(gone) => &mut gone.rank,
+            Item::Rounds(_) => unreachable!("each has its own"),
             Item::None => unreachable!("it is there but while it goes"),
         }
     }
@@ -524,6 +530,10 @@ pub struct Explorer<'s> {
     /// The work of all turns, and how far trails were walked in them.
     pub(crate) worked: u64,
     pub(crate) walked: u64,
+    /// How many records this turn went through.
+    pub(crate) looked: u64,
+    /// The most that one did, for the functions and the values that a world has: the thread does nothing else meanwhile.
+    pub longest: u64,
     pub(crate) queue: Queue,
     /// The scripts that came to the visit and are read before its page has them: see [`Explorer::reads_ahead`].
     pub(crate) ahead: VecDeque<Ahead>,
@@ -716,6 +726,8 @@ impl<'s> Explorer<'s> {
             painted: 0,
             worked: 0,
             walked: 0,
+            looked: 0,
+            longest: 0,
             marked: 0,
             queue: Queue::default(),
             ahead: VecDeque::new(),
@@ -935,7 +947,7 @@ impl<'s> Explorer<'s> {
         let mut work = Work::new(self.begun.left);
         match next {
             None | Some(Turn::Visitor) => {}
-            Some(Turn::Of(Item::Side(_) | Item::Gone(_) | Item::None)) => {
+            Some(Turn::Of(Item::Side(_) | Item::Gone(_) | Item::Rounds(_) | Item::None)) => {
                 unreachable!("it was opened")
             }
             Some(Turn::Of(Item::World(waiting)))
@@ -955,6 +967,7 @@ impl<'s> Explorer<'s> {
         self.spent = work.charged() + std::mem::take(&mut self.copied);
         self.ahead_first = self.spent.max(u64::from(READS));
         self.checks_walks();
+        self.longest = self.longest.max(std::mem::take(&mut self.looked));
         self.listens.extend(self.pages.listens());
         if self.begun.path.is_some() {
             return Waits::New;
@@ -2392,8 +2405,7 @@ impl<'s> Explorer<'s> {
                 return Forked::Repeats;
             }
         }
-        let member = other.iter().flat_map(Learned::held).last();
-        let member = member.map(|of| of.name);
+        let member = other.as_ref().and_then(Learned::member);
         if number >= here.from
             && let Some(visitor) = beside.filter(|_| self.kept.parts(place, member, !answer))
         {
@@ -2697,7 +2709,7 @@ impl Put {
 
 /// Whether the path found all that it was to find, and that is what the visit finds.
 fn is_visits(way: &Way) -> bool {
-    Marks::of(way) == Marks::default() && way.later.is_over()
+    Marks::of(way) == Marks::default() && !way.has_acts() && way.later.is_over()
 }
 
 /// The JSON that the value stands in with another one there, or with none, as a text of what it is made of.
@@ -2788,7 +2800,8 @@ impl Here {
 
     /// Whether it is the path that a visit takes, as it goes the first time: the one of neither of [`Marks`].
     pub fn is_visits(&self) -> bool {
-        Marks::of(&self.way) == Marks::default() && !self.way.is_led && !self.is_made_again()
+        let is_its = Marks::of(&self.way) == Marks::default() && !self.way.has_acts();
+        is_its && !self.way.is_led && !self.is_made_again()
     }
 
     /// The last station on the way to where it was, as long as it is made again.
