@@ -17,7 +17,7 @@ export function solverResult() {
     take(name, body) {
       if (name === '@FOUND') found.push(body);
       else if (name === '@RECORD') records.set(body.identity, body);
-      else if (name === '@GAP') gaps.add(body.what);
+      else if (name === '@GAP') gaps.add(body.of ? `${body.what}: ${body.of}` : body.what);
       else if (name === '@THREW') threw.add(body.what);
       else if (name === '@SOLVERGONE' || name === '@PAGEGONE' || name === '@NETWORKGONE') gone.push(body.why);
       else if (name === '@SOLVING' && body.solved) solving++;

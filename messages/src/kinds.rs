@@ -214,6 +214,8 @@ choice! {
         Gap {
             document: Document,
             what: Str<256>,
+            /// Which of several things of the page it is about, or nothing: such are one gap of several.
+            of: Str<256>,
             on: On,
         } = 1,
         /// On a path of the document a script threw this and nothing caught it, so what lies behind was not run there. Said once

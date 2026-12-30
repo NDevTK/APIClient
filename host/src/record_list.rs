@@ -150,7 +150,14 @@ fn heading(h: &Heading, n: usize, common: &[&str], folded: bool) -> RowView {
     let (name, sub) = panel_state::section_words(h.section);
     let (name, sub) = match &h.site {
         Site::Own => (name.to_owned(), sub),
-        Site::Other(site) => (format!("{name} to {site}"), "another site than the page's"),
+        Site::Checked => (
+            format!("{name} behind a check"),
+            "in the page's code, and not reached by this visit",
+        ),
+        Site::Other => (
+            format!("{name} to other sites"),
+            "each address has its server",
+        ),
         Site::Unknown => (
             format!("{name} to an unknown server"),
             "no run worked out which",
@@ -169,6 +176,17 @@ fn heading(h: &Heading, n: usize, common: &[&str], folded: bool) -> RowView {
             format!("each {}", common.join(" \u{B7} "))
         },
         tone: RowTone::Heading { folded },
+    }
+}
+
+/// What the row of `key` is called under a heading: an address that a frame of another site asks its own server for has that server.
+fn called(h: &Heading, key: &RowKey, view: &RowView) -> String {
+    let is_bare = h.site == Site::Other && view.main.starts_with('/');
+    match key {
+        RowKey::Group(of) | RowKey::Observed(of) if is_bare => {
+            format!("{}{}", of.origin, view.main)
+        }
+        _ => view.main.clone(),
     }
 }
 
@@ -249,8 +267,9 @@ impl RecordList {
             let to = Url::parse(&g.origin, None);
             h.site = match to.as_ref().and_then(site::host) {
                 None => Site::Unknown,
-                Some(s) if self.page.as_deref() == Some(s) => Site::Own,
-                Some(s) => Site::Other(s.to_owned()),
+                Some(s) if self.page.as_deref() != Some(s) => Site::Other,
+                Some(_) if r.asker == Asker::Nobody => Site::Checked,
+                Some(_) => Site::Own,
             };
         }
         h
@@ -277,12 +296,12 @@ impl RecordList {
     fn place(&self, key: &RowKey, r: &Record) -> Place {
         let is_by_address = self.tab == Tab::Api && self.sort != Sort::Learned;
         let asker = (self.tab == Tab::Api && self.sort == Sort::Asker).then_some(r.asker);
+        let h = self.heading_of(key, r);
         let by = match is_by_address {
-            true => format!("{}\n{}", r.view.main, r.view.lead),
+            true => format!("{}\n{}", called(&h, key, &r.view), r.view.lead),
             false => String::new(),
         };
         let says_nothing = is_by_address && r.says_nothing();
-        let h = self.heading_of(key, r);
         (
             h,
             (asker, [says_nothing, r.not_asked, r.waits]),
@@ -488,14 +507,23 @@ impl RecordList {
             let folded = self.folds().contains(s);
             let said = |p: &Place| &self.records[&p.3].said;
             let one = said(places.peek().expect("a section lists its rows"));
-            let common = t.common(one);
+            let mut common = t.common(one);
+            if s.site == Site::Checked {
+                // Its name says so of each.
+                common.retain(|line| *line != record_row::CHECKED);
+            }
             rows.push(heading(s, t.passed, &common, folded));
             for p in places.by_ref().take(t.passed).filter(|_| !folded) {
                 let own = said(p).iter().map(String::as_str);
-                let own: Vec<&str> = own.filter(|x| !common.contains(x)).collect();
+                let is_said = |line: &str| {
+                    common.contains(&line) || s.site == Site::Checked && line == record_row::CHECKED
+                };
+                let own: Vec<&str> = own.filter(|line| !is_said(line)).collect();
+                let view = self.records[&p.3].view.clone();
                 rows.push(RowView {
+                    main: called(s, &p.3, &view),
                     sub: own.join(" \u{B7} "),
-                    ..self.records[&p.3].view.clone()
+                    ..view
                 });
             }
         }
@@ -1593,7 +1621,7 @@ mod tests {
         assert_eq!(view(&l, &feed).rows.len(), 4);
     }
 
-    /// What a visit sends stands behind what an attacker has the page send, and what no input is known to lead to is last.
+    /// What a visit sends stands behind what an attacker has the page send, and what no input is known to lead to is last, under a heading that says so.
     #[test]
     fn requests_stand_by_who_has_the_page_send_them() {
         let (mut feed, mut l) = (Feed::default(), api_list());
@@ -1612,9 +1640,12 @@ mod tests {
         });
         l.fold(&feed);
         let v = view(&l, &feed);
-        assert_eq!(mains(&v)[1..], ["/d", "/c", "/b", "/a"]);
+        let checked = "\u{25be} Requests behind a check (1)";
+        assert_eq!(mains(&v)[1..], ["/d", "/c", "/b", checked, "/a"]);
+        assert_eq!(v.rows[5].sub, "with cookies", "its heading says the rest");
         l.act(PanelIntent::Sort, &v).unwrap();
-        assert_eq!(mains(&view(&l, &feed))[1..], ["/a", "/b", "/c", "/d"]);
+        let by_address = ["/b", "/c", "/d", checked, "/a"];
+        assert_eq!(mains(&view(&l, &feed))[1..], by_address);
     }
 
     /// Rows sort by address, or in the order learned; a replaced row keeps its place in that order, and a removed one
@@ -1635,7 +1666,13 @@ mod tests {
         let shown = view(&l, &feed);
         assert_eq!(
             mains(&shown)[1..],
-            ["/a", "/b", "/c", "/"],
+            [
+                "/a",
+                "/b",
+                "/c",
+                "\u{25be} Requests behind a check (1)",
+                "/"
+            ],
             "what names nothing is last"
         );
         gone(&mut feed, api(4, "/"));
@@ -1940,7 +1977,7 @@ mod tests {
         assert!(shown.rows[2].sub.ends_with("3 forms"));
     }
 
-    /// The page's own site's requests stand first and each other site's under a heading of its own, by the registrable
+    /// The page's own site's requests stand first and those of all others under a heading of their own, by the registrable
     /// domain, and all of them count as requests; where the person moves on to another site, that one's stand first.
     #[test]
     fn requests_stand_by_the_site_they_go_to() {
@@ -1950,11 +1987,16 @@ mod tests {
             (2, "https://api.a.test/2"),
             (3, "https://example.co.uk/3"),
             (4, "https://b.test/4"),
+            (5, "https://c.test/5"),
         ] {
             let Row::Api(mut a) = api(d, a) else {
                 unreachable!()
             };
             a.resolved = Some(spelled(&a.address));
+            if d == 5 {
+                // A frame of that server's asks it, which its row says too.
+                a.partition = "https://c.test".to_owned();
+            }
             put(&mut feed, Row::Api(a));
         }
         l.fold(&feed);
@@ -1964,24 +2006,24 @@ mod tests {
             [
                 "\u{25be} Requests (1)",
                 "https://api.a.test/2",
-                "\u{25be} Requests to b.test (1)",
+                "\u{25be} Requests to other sites (4)",
                 "https://b.test/4",
-                "\u{25be} Requests to example.co.uk (2)",
+                "https://c.test/5",
                 "https://example.co.uk/3",
                 "https://x.example.co.uk/1",
             ]
         );
-        assert_eq!(l.count(Section::Requests), (4, 4));
-        l.act(PanelIntent::Row(4), &shown).unwrap();
-        assert_eq!(view(&l, &feed).rows.len(), 5);
+        assert_eq!(l.count(Section::Requests), (5, 5));
+        l.act(PanelIntent::Row(2), &shown).unwrap();
+        assert_eq!(view(&l, &feed).rows.len(), 3);
         assert!(!l.on_page("https://a.test/other"));
         assert!(l.on_page("https://b.test/"));
         let shown = view(&l, &feed);
         assert_eq!(
             mains(&shown)[1..3],
-            ["https://b.test/4", "\u{25be} Requests to a.test (1)"]
+            ["https://b.test/4", "\u{25b8} Requests to other sites (4)"]
         );
-        assert_eq!(l.count(Section::Requests), (4, 4));
+        assert_eq!(l.count(Section::Requests), (5, 5));
     }
 
     /// A batch states several operations at one address, so it stands in the row of each, named by it, and still in one where
@@ -2036,7 +2078,7 @@ mod tests {
         let shown = view(&l, &feed);
         assert_eq!(mains(&shown)[1..], ["/gql query 01234567\u{2026}"]);
         assert_eq!(shown.rows[1].mark, Some(panel_state::Mark::NotYet));
-        assert_eq!(shown.rows[1].sub, "behind a check \u{B7} with cookies");
+        assert_eq!(shown.rows[1].sub, "with cookies");
     }
 
     /// A row says who had its request sent, the page before the person and the person before the solver, and what came back. The detail has the others.

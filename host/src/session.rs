@@ -5301,13 +5301,13 @@ impl Session {
             }
             solving::Said::Gap(construct, on) => {
                 let partition = serialized_origin(document.origin());
-                let what = construct.message.clone();
+                let (what, of) = (construct.message.clone(), construct.of.clone());
                 let on_visit = matches!(on, On::Visit | On::VisitToo);
                 let is_again = on == On::VisitToo;
                 if self.store.lacks(&partition, construct, on_visit, is_again) {
                     eprintln!(
                         "[host] @GAP {}",
-                        json_object!("url": document.url(), "what": what, "on": format!("{on:?}"))
+                        json_object!("url": document.url(), "what": what, "of": of, "on": format!("{on:?}"))
                     );
                 }
             }
@@ -5667,7 +5667,8 @@ impl Session {
     fn fold(&mut self) {
         fold_passive(&mut self.store, &mut self.zone, &mut self.speakers);
         for message in self.zone.cookies.news() {
-            (self.store).lacks(BROWSER, Construct { message }, true, false);
+            let of = String::new();
+            (self.store).lacks(BROWSER, Construct { message, of }, true, false);
         }
     }
 
