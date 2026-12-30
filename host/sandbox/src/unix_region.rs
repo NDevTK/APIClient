@@ -2,8 +2,9 @@
 
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 
-use crate::backend::nameless_memory;
+use crate::backend::{lent_memory, nameless_memory};
 use crate::region::Region;
+use crate::unix_read_only::ReadOnly;
 use crate::unix_socket::{Attached, Inbox};
 
 /// The descriptor that a sandboxed program's region sits at until it is mapped.
@@ -44,6 +45,17 @@ impl Shared {
             len,
             object: Some(object),
         }
+    }
+
+    /// One with a descriptor for reading alone beside it.
+    pub(crate) fn lent(len: usize) -> (Shared, ReadOnly) {
+        let [object, reads] = lent_memory(len);
+        let shared = Shared {
+            start: mapped(&object, len),
+            len,
+            object: Some(object),
+        };
+        (shared, ReadOnly(reads))
     }
 
     pub(crate) fn start(&self) -> *mut libc::c_void {

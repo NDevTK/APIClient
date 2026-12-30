@@ -1,7 +1,8 @@
 //! Memory that the zone hands to a renderer and that nobody can write (host/sandbox/src/read_only.rs), before a program in the renderer's place that
 //! tries. Each act has a process of its own and is done three times: on memory that may be written, where it goes through, on what is
 //! handed outside of any sandbox, where that alone refuses it, and in the sealed role of a renderer. After each, another sealed program reads
-//! what the zone wrote. Beside those one is handed memory that it shares with the zone (host/sandbox/src/region.rs), which each finds what the other wrote in.
+//! what the zone wrote. The same is tried on memory that one program writes and another is handed to read (host/sandbox/src/region.rs): there the sealed role alone is asked,
+//! which on Linux is what refuses some of them.
 //!
 //!   cargo run -p apiclient-sandbox --example read_only_memory
 
@@ -10,7 +11,7 @@ use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 
 use apiclient_sandbox::read_only::ReadOnlyMemory;
-use apiclient_sandbox::region::Region;
+use apiclient_sandbox::region::Lent;
 use apiclient_sandbox::socket::{HandOff, Inbox};
 use apiclient_sandbox::{
     END_GRACE, Exit, Priority, Role, Sandboxed, Spec, channel, enter_reaper_if_requested, lockdown,
@@ -257,14 +258,25 @@ fn sealed(memory: &ReadOnlyMemory, act: Option<usize>) -> (String, Exit) {
 
 const WORDS: [[u8; 4]; 2] = [[1, 2, 3, 4], [5, 6, 7, 8]];
 
-/// Whether a sealed program that is handed a region finds what is written in it, and what it writes there is found.
-fn is_shared() -> bool {
-    let region = Region::new(LEN);
-    region.write(LEN - 8, &WORDS);
-    let (said, end) = handed("shares", |pid| HandOff::region(&region, pid));
-    let mut read = [[0; 4]; 2];
-    region.read(0, &mut read);
-    (said.as_str(), end, read) == ("the same", Exit::Code(0), WORDS)
+/// Whether a sealed program that is lent a region to write finds what is written in it, and one that is lent it to read finds what that wrote there.
+fn is_lent() -> bool {
+    let lent = Lent::new(LEN);
+    lent.region().write(LEN - 8, &WORDS);
+    let is_done = |said| said == ("the same".to_owned(), Exit::Code(0));
+    is_done(handed("writes", |pid| HandOff::writer(&lent, pid)))
+        && is_done(handed("looks", |pid| HandOff::reader(&lent, pid)))
+}
+
+/// What one that is lent a region to read says of an act that would write it, and whether all is there as it was.
+fn lent(act: usize) -> (String, bool) {
+    let of = Lent::new(LEN);
+    let words = bytes();
+    let words = words.as_chunks::<4>().0;
+    of.region().write(0, words);
+    let (said, _) = handed(&act.to_string(), |pid| HandOff::reader(&of, pid));
+    let mut read = vec![[0; 4]; words.len()];
+    of.region().read(0, &mut read);
+    (said, read == words)
 }
 
 fn handed(act: &str, of: impl Fn(u32) -> std::io::Result<HandOff>) -> (String, Exit) {
@@ -317,10 +329,15 @@ fn is_sealed(act: &str) -> ! {
         }
         Err(_) => {
             let is_same = match act {
-                "shares" => {
+                "writes" => {
                     let (region, mut read) = (inbox.take_region(handle, LEN), [[0; 4]; 2]);
                     region.read(LEN - 8, &mut read);
                     region.write(0, &read);
+                    read == WORDS
+                }
+                "looks" => {
+                    let mut read = [[0; 4]; 2];
+                    inbox.take_view(handle, LEN).read(0, &mut read);
                     read == WORDS
                 }
                 _ => inbox.take_memory(handle, LEN)[..] == *bytes(),
@@ -373,17 +390,23 @@ fn main() {
     let is_same = || sealed(&memory, None) == ("the same".to_owned(), Exit::Code(0));
     let mut good = is_same();
     println!("it is read as it was written\t{good}");
-    let is_shared = is_shared();
-    println!("a region is shared with the one that it is handed\t{is_shared}");
-    good &= is_shared;
+    let is_lent = is_lent();
+    println!("what one writes in a region another reads\t{is_lent}");
+    good &= is_lent;
     for (index, (name, _)) in acts::ACTS.iter().enumerate() {
         let writable = beside("--writable", index);
         let alone = beside("--alone", index);
         let (said, end) = sealed(&memory, Some(index));
-        let holds = writable == "done" && alone != "done" && said != "done" && is_same();
+        let (lent, is_kept) = lent(index);
+        let holds = writable == "done"
+            && [&alone, &said, &lent].iter().all(|of| *of != "done")
+            && is_kept
+            && is_same();
         good &= holds;
         let verdict = if holds { "holds" } else { "REFUSED" };
-        println!("{name}\t{said} {end:?}\talone: {alone}\twritable: {writable}\t{verdict}");
+        println!(
+            "{name}\t{said} {end:?}\talone: {alone}\tlent: {lent}\twritable: {writable}\t{verdict}"
+        );
     }
     std::process::exit(i32::from(!good));
 }

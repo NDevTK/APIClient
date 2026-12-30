@@ -117,7 +117,7 @@ choice! {
             file: File,
             bytes: Option<SharedFont>,
         } = 10,
-        /// The memory comes beside this in which the pictures of `FilmPicture` are from now on: `films::SHEET`.
+        /// The memory comes beside this, to be read, in which the pictures of `FilmPicture` are from now on: `films::SHEET`.
         FilmSheet { sheet: SharedFont, } = 50,
         /// What a film shows at a time that `films::Does::Shows` named, in that size, and how long: the places of its tiles, row by row, which are its until
         /// `films::Does::Took`, or none of one that is not.

@@ -93,19 +93,22 @@ fn shared_memory<T>(
     Ok((object, also?))
 }
 
+/// Another descriptor of the shared memory of this name.
+fn for_reading(name: &std::ffi::CStr) -> std::io::Result<OwnedFd> {
+    // SAFETY: a NUL-terminated name.
+    match unsafe { libc::shm_open(name.as_ptr(), libc::O_RDONLY) } {
+        // SAFETY: a new descriptor, whose one owner this is. shm_open sets FD_CLOEXEC.
+        fd @ 0.. => Ok(unsafe { OwnedFd::from_raw_fd(fd) }),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
 /// A shared memory object without a name that has these bytes, by a descriptor that was opened for reading alone, while the only other one is closed
 /// here. XNU maps such a one with a largest protection that has no writing (`pshm_mmap` of bsd/kern/posix_shm.c), which mprotect and vm_protect do
 /// not go beyond; /dev/fd gives no more than a descriptor has, and without a name nobody opens the object again.
 pub(crate) fn frozen_memory(bytes: &[u8]) -> std::io::Result<OwnedFd> {
     let len = bytes.len();
-    let (object, reads) = shared_memory(len, |name| {
-        // SAFETY: a NUL-terminated name.
-        match unsafe { libc::shm_open(name.as_ptr(), libc::O_RDONLY) } {
-            // SAFETY: a new descriptor, whose one owner this is. shm_open sets FD_CLOEXEC.
-            fd @ 0.. => Ok(unsafe { OwnedFd::from_raw_fd(fd) }),
-            _ => Err(std::io::Error::last_os_error()),
-        }
-    })?;
+    let (object, reads) = shared_memory(len, for_reading)?;
     // SAFETY: a new mapping of the whole object, written and then unmapped.
     unsafe {
         let write = libc::PROT_READ | libc::PROT_WRITE;
@@ -127,6 +130,13 @@ pub(crate) fn nameless_memory(len: usize) -> OwnedFd {
     let made = shared_memory(len, |_| Ok(()));
     let (object, ()) = made.unwrap_or_else(|e| panic!("no memory for a region: {e}"));
     object
+}
+
+/// The same with a descriptor of it that was opened for reading alone, of which `frozen_memory` says what it gives.
+pub(crate) fn lent_memory(len: usize) -> [OwnedFd; 2] {
+    let made = shared_memory(len, for_reading);
+    let (object, reads) = made.unwrap_or_else(|e| panic!("no memory for a region: {e}"));
+    [object, reads]
 }
 
 /// The descriptors `role`'s program holds: its channel, and for the network process an end of `words`.

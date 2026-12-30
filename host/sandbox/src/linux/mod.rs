@@ -65,6 +65,14 @@ pub(crate) fn nameless_memory(len: usize) -> OwnedFd {
     object
 }
 
+/// The same with a descriptor of it that was opened for reading alone, of which no mapping is made that writes (mm/memfd.c, mm/mmap.c).
+pub(crate) fn lent_memory(len: usize) -> [OwnedFd; 2] {
+    let object = nameless_memory(len);
+    let reads = std::fs::File::open(format!("/proc/self/fd/{}", object.as_raw_fd()));
+    let reads = reads.unwrap_or_else(|e| panic!("a region cannot be opened for reading: {e}"));
+    [object, reads.into()]
+}
+
 /// A file without a name that has these bytes, sealed: no descriptor of it writes, cuts or grows it, and none is mapped to be written. The seals are the
 /// file's, so one that is opened anew by /proc/self/fd writes no more than this, and F_SEAL_SEAL has none of them changed (mm/memfd.c).
 pub(crate) fn frozen_memory(bytes: &[u8]) -> std::io::Result<OwnedFd> {

@@ -299,7 +299,7 @@ fn a_canvas_has_pictures(pump: &Pump) {
                 let place = places[(across * (down - 1)) as usize] as usize;
                 let row = ((size.height - 1) % TILE * TILE) as usize;
                 let mut last = [[0; 4]];
-                sheet.read(place * TILE_BYTES + row * 4, &mut last);
+                sheet.region().read(place * TILE_BYTES + row * 4, &mut last);
                 let [red, green, blue, _] = last[0];
                 assert!(red > 200 && green < 60 && blue < 60, "{last:?}");
                 films.does(film, Does::Took);

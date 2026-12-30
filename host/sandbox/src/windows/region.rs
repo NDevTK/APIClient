@@ -6,12 +6,12 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Console::{GetStdHandle, STD_OUTPUT_HANDLE, SetStdHandle};
 use windows_sys::Win32::System::Memory::{
-    CreateFileMappingW, FILE_MAP_READ, FILE_MAP_WRITE, MEMORY_BASIC_INFORMATION,
-    MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile, PAGE_READWRITE, UnmapViewOfFile, VirtualQuery,
+    FILE_MAP_READ, FILE_MAP_WRITE, MEMORY_BASIC_INFORMATION, MEMORY_MAPPED_VIEW_ADDRESS,
+    MapViewOfFile, UnmapViewOfFile, VirtualQuery,
 };
 
 use super::last_error;
-use super::read_only::given;
+use super::read_only::{ReadOnly, given, section};
 use super::socket::{Attached, Inbox};
 use crate::region::Region;
 
@@ -38,29 +38,21 @@ fn mapped(section: &OwnedHandle) -> MEMORY_MAPPED_VIEW_ADDRESS {
 
 impl Shared {
     pub(crate) fn new(len: usize) -> Shared {
-        let len = len as u64;
-        // SAFETY: a section without a name and with default security, which grants the creating user alone.
-        let section = unsafe {
-            CreateFileMappingW(
-                INVALID_HANDLE_VALUE,
-                std::ptr::null(),
-                PAGE_READWRITE,
-                (len >> 32) as u32,
-                len as u32,
-                std::ptr::null(),
-            )
-        };
-        assert!(
-            !section.is_null(),
-            "CreateFileMappingW of {len} bytes failed: {}",
-            last_error()
-        );
-        // SAFETY: a new handle, whose one owner this is.
-        let section = unsafe { OwnedHandle::from_raw_handle(section) };
+        let section = section(len as u64);
+        let section = section.unwrap_or_else(|e| panic!("no memory for a region: {e}"));
         Shared {
             view: mapped(&section),
             section: Some(section),
         }
+    }
+
+    /// One with a handle for reading alone beside it.
+    pub(crate) fn lent(len: usize) -> (Shared, ReadOnly) {
+        let shared = Shared::new(len);
+        let section = shared.section.as_ref().expect("just made");
+        let reads = ReadOnly::of_section(section);
+        let reads = reads.unwrap_or_else(|e| panic!("a region cannot be read: {e}"));
+        (shared, reads)
     }
 
     pub(crate) fn start(&self) -> *mut core::ffi::c_void {

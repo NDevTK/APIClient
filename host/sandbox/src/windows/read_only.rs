@@ -69,7 +69,7 @@ pub(super) fn handed(bytes: &[u8]) -> OwnedHandle {
 const NOBODY: &str = "D:P(A;;RC;;;OW)\0";
 
 /// A section of so many bytes with that security.
-fn section(len: u64) -> std::io::Result<OwnedHandle> {
+pub(super) fn section(len: u64) -> std::io::Result<OwnedHandle> {
     let words: Vec<u16> = NOBODY.encode_utf16().collect();
     let mut security = std::ptr::null_mut();
     // SAFETY: a NUL-terminated string and a writable pointer.
@@ -122,11 +122,14 @@ impl ReadOnly {
             let ok = UnmapViewOfFile(view);
             debug_assert_ne!(ok, 0, "a view is unmapped as it was made");
         }
+        ReadOnly::of_section(&section)
+    }
+
+    pub(super) fn of_section(section: &OwnedHandle) -> std::io::Result<ReadOnly> {
         // SAFETY: a new handle of this process, whose one owner this is.
-        let own = unsafe {
-            OwnedHandle::from_raw_handle(copied(&section, GetCurrentProcess(), FILE_MAP_READ)?)
-        };
-        Ok(ReadOnly(own))
+        Ok(ReadOnly(unsafe {
+            OwnedHandle::from_raw_handle(copied(section, GetCurrentProcess(), FILE_MAP_READ)?)
+        }))
     }
 
     pub(crate) fn hand_off(&self, target: u32) -> std::io::Result<(Vec<u8>, Attached)> {

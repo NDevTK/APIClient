@@ -80,8 +80,8 @@ const PAGES = {
     // One that nobody saw, moved or had read ahead has a size and no picture.
     large.drawImage(await film('cabac.mp4', 'metadata'), 0, 0); said.push(large.getImageData(0, 0, 98, 70).data.some((of) => of));
     whole.drawImage(a, 0, 0); large.drawImage(b, 0, 0, 300, 200); part.drawImage(a, 20, 10, 50, 50, 10, 10, 80, 80);
-    await at(b, 0.75); later.drawImage(b, 0, 0, 196, 140); said.push(later.getImageData(5, 5, 1, 1).data[3]);
-    gone.drawImage(b, 0, 0); b.src = 'cabac.mp4'; await there(b); await at(b, 0.45);
+    await rests(); await at(b, 0.75); later.drawImage(b, 0, 0, 196, 140); said.push(later.getImageData(5, 5, 1, 1).data[3]);
+    gone.drawImage(b, 0, 0); b.src = 'cabac.mp4'; await there(b); await rests(); await at(b, 0.45);
     bitmap.drawImage(await createImageBitmap(b), 0, 0, 196, 140); ground.fillStyle = ground.createPattern(b, 'repeat'); ground.fillRect(0, 0, 196, 140);
     turned.globalAlpha = 0.5; turned.translate(98, 70); turned.rotate(0.5); turned.drawImage(b, -49, -35);
     const c = await film('cabac.mp4'), ends = on(c, 'ended'); await c.play(); const draws = () => { played.drawImage(c, 0, 0); if (!c.ended) requestAnimationFrame(draws); }; draws(); await ends; draws();
@@ -93,7 +93,7 @@ const PAGES = {
     ['stream', 220, 220, 256, 144], ['small', 640, 10, 128, 72, 'src=both.webm'],
   ], `const [first, large, later, played, own] = all, parts = await bytes('both.webm'); await Promise.all([first, large, later, played].map(there)); await at(later, 2.15);
     const ends = on(played, 'ended'); await played.play(); await ends;
-    const [m, to] = await stream(own, 'video/webm; codecs="vp9, opus"'); for (let i = 0; i < parts.byteLength; i += 1000) await put(to, parts.slice(i, i + 1000)); m.endOfStream(); await at(own, 2.45)`),
+    const [m, to] = await stream(own, 'video/webm; codecs="vp9, opus"'); for (let i = 0; i < parts.byteLength; i += 1000) await put(to, parts.slice(i, i + 1000)); m.endOfStream(); await rests(); await at(own, 2.45)`),
   broken: page([], `const of = document.createElement('video'), all = []; of.muted = true; document.body.append(of);
     const now = () => [of.readyState, of.networkState, of.paused, of.seeking, of.error?.code, of.error?.message];
     for (const kind of ['error', 'play', 'playing', 'pause', 'ended', 'seeking', 'seeked']) of.addEventListener(kind, () => all.push([kind, ...now()]));

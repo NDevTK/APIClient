@@ -5,7 +5,7 @@ use apiclient_messages::films::{Does, Film, Times};
 use apiclient_messages::picture::{TILE, TILE_BYTES};
 use apiclient_messages::visit::Size;
 use apiclient_messages::{Document, ToHost};
-use apiclient_sandbox::region::Region;
+use apiclient_sandbox::region::View;
 use raster::Pixel;
 use raster::image::Pixels;
 use renderer_page::FilmPicture;
@@ -25,8 +25,8 @@ const KEPT: usize = 3;
 /// Chrome, and does not wait.
 const LATE: u64 = 50_000;
 
-/// The pixels of a picture whose tiles have these places, row by row.
-pub fn pixels(sheet: &Region, size: &Size, places: &[u32]) -> Vec<Pixel> {
+/// The pixels of a picture whose tiles have these places, row by row. Nothing is seen through one, whatever is there.
+pub fn pixels(sheet: &View, size: &Size, places: &[u32]) -> Vec<Pixel> {
     const WIDE: usize = TILE as usize;
     let [width, height] = [size.width, size.height].map(|side| side as usize);
     let across = width.div_ceil(WIDE);
@@ -35,6 +35,7 @@ pub fn pixels(sheet: &Region, size: &Size, places: &[u32]) -> Vec<Pixel> {
         let places = &places[y / WIDE * across..];
         for (part, place) in row.chunks_mut(WIDE).zip(places) {
             sheet.read(*place as usize * TILE_BYTES + y % WIDE * WIDE * 4, part);
+            part.iter_mut().for_each(|pixel| pixel[3] = 255);
         }
     }
     all

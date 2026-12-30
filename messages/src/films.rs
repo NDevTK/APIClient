@@ -119,8 +119,13 @@ record! {
     }
 }
 
-/// How many bytes the memory has that the process of a page's films gives its renderer the pictures in that canvases are to have. Its tiles are as those of
-/// `picture::MEMORY`, and neither of the two trusts the other: what is there is pixels, which the renderer copies once.
+/// How many bytes the memory has in which the process of a page's films gives the pictures that canvases are to have, in tiles as those of `picture::MEMORY`.
+///
+/// - The process of the films writes there and reads nothing of it. The renderer has it to read alone. The zone hands it to both and looks at none of it.
+/// - What is there may be another thing at each look, whatever the writer said of it. The renderer copies a picture once, and any bytes are a colour: it is no way in.
+/// - It is of the visit of one page: the zone has it made with the process of that page's films, which nobody else has, and gives it to that visit's renderer alone.
+/// - Where the process ends, whatever was asked of it is answered with no picture, and the renderer's view shows what was drawn last until the next process brings memory
+///   of its own. Where the visit ends, its films' process is ended too. The memory goes with the last of the three that has it.
 pub const SHEET: usize = MEMORY;
 
 /// How many tiles a picture of this size has across and down, or none of one that nobody makes: it has a side of none, or more tiles than half of all.

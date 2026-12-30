@@ -5,7 +5,7 @@ use std::os::fd::{AsRawFd, OwnedFd};
 use crate::backend::frozen_memory;
 use crate::unix_socket::{Attached, Inbox};
 
-pub(crate) struct ReadOnly(OwnedFd);
+pub(crate) struct ReadOnly(pub(crate) OwnedFd);
 
 impl ReadOnly {
     pub(crate) fn of(bytes: &[u8]) -> std::io::Result<ReadOnly> {

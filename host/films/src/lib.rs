@@ -26,7 +26,7 @@ use apiclient_messages::{Bytes, Reader, frame};
 use apiclient_sandbox::platform::monotonic_ns;
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
 use apiclient_sandbox::read_only::ReadOnlyMemory;
-use apiclient_sandbox::region::Region;
+use apiclient_sandbox::region::{Lent, Region};
 use apiclient_sandbox::{Exit, Priority, Refused, Role, Sandboxed, Spec, channel};
 
 /// How a process broke the conversation, or ended.
@@ -319,10 +319,10 @@ impl Films {
         }
     }
 
-    /// Makes the memory that it gives the pictures of canvases in, for it and for the renderer of the page.
-    pub fn shares(&mut self) -> Region {
-        let sheet = Region::new(SHEET);
-        if let Ok(beside) = self.peer.hand_region(&sheet) {
+    /// Makes the memory that it gives the pictures of canvases in (`SHEET`), and hands it that to write. The renderer of the page is to have it to read.
+    pub fn shares(&mut self) -> Lent {
+        let sheet = Lent::new(SHEET);
+        if let Ok(beside) = self.peer.hand_writer(&sheet) {
             let shared = Shared {
                 length: u32::try_from(SHEET).expect("a sheet of a few tiles"),
                 handle: Bytes::new(&beside.bytes[..]).expect("a handle has 8 bytes at most"),
