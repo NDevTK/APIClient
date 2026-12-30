@@ -138,7 +138,7 @@ enum Brings {
 impl Brings {
     fn of(destination: &Destination, mode: &Mode) -> Brings {
         match destination {
-            Destination::Frame => Brings::Frame,
+            Destination::Frame | Destination::Document => Brings::Frame,
             _ if is_first_of_worker(destination, mode) => Brings::Worker,
             _ => Brings::Nothing,
         }
@@ -1579,6 +1579,7 @@ mod tests {
             request: Request(request),
             document: Document(3),
             referrer: Str::new("").expect("it is short"),
+            is_apart: false,
         };
         let asks = |request, is| {
             let mut message = ask(1, request, 0, None);
@@ -1610,6 +1611,7 @@ mod tests {
             request: Request(1),
             document: Document(3),
             referrer: Str::new("").expect("it is short"),
+            is_apart: false,
         };
         assert_eq!(hear(&mut conversation, frame_goes(1, 1)), Ok(()));
         conversation.say(&is);

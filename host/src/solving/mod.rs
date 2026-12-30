@@ -71,7 +71,7 @@ use apiclient_net::NetProcess;
 use apiclient_net::stream::FromStream;
 use apiclient_net::web_socket::FromSocket;
 use apiclient_net_stack::json_object;
-use apiclient_renderer::{Answer, Asked, Event, Renderer};
+use apiclient_renderer::{Answer, Asked, Event, Renderer, Reply};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_sandbox::{Exit, Refused, platform};
 use apiclient_view::identity::Identity;
@@ -95,6 +95,7 @@ use crate::file_chooser;
 use crate::find_bar::ToNext;
 use crate::font_service;
 use crate::isolation::{self, Wall};
+use crate::opener_policy;
 use crate::page_leave;
 use crate::page_view::{self, Picture, Sees};
 use crate::site::Site;
@@ -252,6 +253,7 @@ pub struct Page {
     pub is_for_own_site: bool,
     /// See `visit::Document::is_unstored`.
     pub is_unstored: bool,
+    pub opener_policy: opener_policy::Policy,
     pub reached: Reached,
     /// Whether the person has it solved, which the documents of its frames and the shared workers that it makes take from it.
     pub is_solved: bool,
@@ -599,6 +601,7 @@ struct Visited {
     is_anew: bool,
     /// See `Page::is_for_own_site`.
     is_for_own_site: bool,
+    opener_policy: opener_policy::Policy,
     reached: Reached,
     /// See `Page::is_solved`.
     is_solved: bool,
@@ -1847,6 +1850,7 @@ impl Solving {
             is_told: false,
             is_anew: page.is_anew,
             is_for_own_site: page.is_for_own_site,
+            opener_policy: page.opener_policy,
             reached: page.reached,
             is_solved: page.is_solved,
             told: 0,
@@ -2956,6 +2960,7 @@ impl Solving {
             is_anew: self.pages.get(&around.page).is_some_and(|of| of.is_anew),
             is_for_own_site: document.is_for_own_site,
             is_unstored: document.is_unstored,
+            opener_policy: document.opener_policy,
             reached: document.reached,
             is_solved: self.is_solved(of),
         };
@@ -4167,8 +4172,8 @@ impl Visited {
         self.answers(who.is_visits, asked, answer, took);
     }
 
-    /// Tells the solver what came for a frame that one of its paths made: the document, if it is one for the renderer of its container. It is judged as
-    /// the visit's are, and of one that is for another renderer the frame hears that it is loaded.
+    /// Tells the solver what came for a frame or a window that one of its paths made: the document, if it is one for the renderer of its container or its
+    /// opener. It is judged as the visit's are, and of one that is for another renderer the frame hears that it is loaded.
     ///
     /// Residual. Not covered: a file that comes there, and the document of another origin. The next diff builds: the solver of that document, which has no
     /// visit (docs/renderer-design.md section 12). Absence shows as: a checkout in a frame that only a click makes, with no request of its own.
@@ -4192,7 +4197,28 @@ impl Visited {
             top_level_site: self.site(DOCUMENT),
             by: None,
         };
-        let answer = match container.answered(asked, outcome, opaque) {
+        let came = match asked.destination {
+            Destination::Document => container.opened(asked, outcome),
+            _ => container.answered(asked, outcome, opaque),
+        };
+        let parts = |response: &Response| {
+            let origin = record.origin();
+            let from = opener_policy::Stands {
+                policy: self.opener_policy,
+                origin: origin.clone(),
+                // What came there before states the policy of the page, or none where that lets it.
+                is_initial: true,
+            };
+            let to = opener_policy::stated(&response.headers, origin);
+            opener_policy::parts(&from, &response.sent_on, (to, origin), false)
+        };
+        let is_apart = matches!(&came, frames::Came::Near(Outcome::Response(response))
+            if asked.destination == Destination::Document && parts(response));
+        let answer = match came {
+            frames::Came::Near(outcome) if is_apart => match requests::answer(asked, outcome) {
+                Answer::Reply(reply) => Answer::Reply(Reply { is_apart, ..reply }),
+                answer => answer,
+            },
             frames::Came::Near(outcome) => requests::answer(asked, outcome),
             frames::Came::Elsewhere => Answer::Elsewhere,
             frames::Came::Nothing => Answer::Failed,
@@ -4883,6 +4909,9 @@ impl Visited {
         if self.is_own {
             return Err("a page of the browser's own asks for nothing".to_owned());
         }
+        if who.is_visits && asked.destination == Destination::Document {
+            return Err("a window of the zone's own by a request".to_owned());
+        }
         if asked.mode == Mode::Navigate && asked.frame.is_none() && !self.may_navigate(&asked) {
             return Err(format!("a navigation of nothing to {}", asked.address));
         }
@@ -5097,7 +5126,11 @@ impl Visited {
             request.not_before = since + delay;
             self.sockets.asked.insert(asked.request, false);
         }
-        let site = Some(self.site(asked.document).clone());
+        let site = match asked.destination {
+            Destination::Document => Site::of_origin(record.origin()),
+            _ => self.site(asked.document).clone(),
+        };
+        let site = Some(site);
         let fetch = zone.fetch.begin(zone.net, request, site);
         let owed = Owed {
             who,

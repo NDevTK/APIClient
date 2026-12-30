@@ -209,6 +209,31 @@ impl Container<'_> {
         }
     }
 
+    /// The same of the document of a window that a script opened on a path, which nothing is around.
+    pub fn opened(&self, asked: &Asked, outcome: Outcome) -> Came {
+        let response = match outcome {
+            Outcome::Response(response) => response,
+            Outcome::Declined(_) => return Came::Near(outcome),
+            Outcome::Mixed => return Came::Stays(None),
+            _ => return Came::Nothing,
+        };
+        if visit::is_file(&response) {
+            return Came::File(response);
+        }
+        if matches!(response.status, 204 | 205) {
+            return Came::Stays(Some(Box::new(super::requests::load(&response, true))));
+        }
+        let url = response.url_list.last().expect("it has one");
+        let url = Url::parse(url, None).expect("the zone asked for it");
+        let frame = asked.frame.as_ref().expect("it is for a window");
+        let sandbox = visit::sandbox(&visit::policies(&response.headers));
+        let sandbox = Flags::held(frame.sandbox).with(sandbox);
+        if sandbox.is_alone() || origin_of_url(&url) != *self.record.origin() {
+            return Came::Elsewhere;
+        }
+        Came::Near(Outcome::Response(response))
+    }
+
     fn sandbox_of(&self, frame: &FrameOf) -> Flags {
         Flags::held(frame.sandbox).with(self.sandbox)
     }

@@ -75,7 +75,8 @@ fn a_window_that_a_click_opens_answers_its_opener() {
     );
 }
 
-/// The two share what they have, and the window goes on to another document of the origin.
+/// The two share what they have, and the window goes on to another document of the origin. Behind a second click the first window has the opener look into the
+/// second one, which has no title yet.
 #[test]
 fn a_window_goes_on_and_its_opener_sees_into_it() {
     let script = "b.onclick = () => { const w = open('/first'); w.given = 'g'; window.shows = of => fetch('/has/' + of + w.document.title); };";
@@ -92,7 +93,12 @@ fn a_window_goes_on_and_its_opener_sees_into_it() {
     check(
         script,
         &served,
-        &["GET /first", "GET /has/undefinedtwo", "GET /second"],
+        &[
+            "GET /first",
+            "GET /has/undefined",
+            "GET /has/undefinedtwo",
+            "GET /second",
+        ],
     );
 }
 
@@ -120,4 +126,32 @@ fn a_sandbox_holds_on_a_path() {
         "<!doctype html><title>t</title><script>fetch('/api')</script>",
     )];
     check(script, &served, &["GET /screen", "GET /title/t"]);
+}
+
+/// One that a link opens without an opener goes on all the same, and neither of the two finds the other.
+#[test]
+fn a_window_without_an_opener_goes_on_apart() {
+    let script = "const a = document.createElement('a'); a.href = '/next'; a.target = '_blank'; a.id = 'a'; document.body.append(a);
+        a.onclick = () => {}; b.onclick = () => { fetch('/none/' + open('/other', 'named', 'noopener')); };";
+    let served = [
+        (
+            "/next",
+            "<!doctype html><script>fetch('/opener/' + opener);</script>",
+        ),
+        (
+            "/other",
+            "<!doctype html><script>fetch('/name/' + name + opener);</script>",
+        ),
+    ];
+    check(
+        script,
+        &served,
+        &[
+            "GET /name/null",
+            "GET /next",
+            "GET /none/null",
+            "GET /opener/null",
+            "GET /other",
+        ],
+    );
 }

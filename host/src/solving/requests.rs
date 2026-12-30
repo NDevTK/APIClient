@@ -267,8 +267,8 @@ pub fn is_served(address: &str) -> bool {
     url.is_some_and(|url| matches!(url.scheme(), "http" | "https"))
 }
 
-/// Whether it asks for the document of a frame that is none for the renderer of this page: it is of another origin, or of one that is no
-/// one else's.
+/// Whether it asks for the document of a frame, or of a window that a path opened, that is none for the renderer of this page: it is of another origin, or
+/// of one that is no one else's.
 pub fn is_far(asked: &Asked, page: &DocumentRecord) -> bool {
     let Some(frame) = &asked.frame else {
         return false;
@@ -349,6 +349,7 @@ pub fn destination(of: &Destination) -> fetch_metadata::Destination {
         Destination::Font => To::Font,
         Destination::Track => To::Track,
         Destination::Frame => To::IFrame,
+        Destination::Document => To::Document,
         Destination::Worker => To::Worker,
         Destination::SharedWorker => To::SharedWorker,
         Destination::Report => To::Report,
@@ -525,6 +526,7 @@ fn nothing() -> Reply {
         body: Vec::new(),
         violates: Vec::new(),
         referrer: String::new(),
+        is_apart: false,
         load: Box::new(Load::none()),
         served: None,
     }
@@ -576,7 +578,7 @@ fn filtered(asked: &Asked, response: Response) -> Reply {
         _ => shown_headers(asked, &response),
     };
     let whole = Reply {
-        load: Box::new(load(&response, asked.destination == Destination::Frame)),
+        load: Box::new(load(&response, asked.frame.is_some())),
         address: address.clone(),
         redirected: response.url_list.len() > 1,
         filter: Filter::Basic,
@@ -586,6 +588,7 @@ fn filtered(asked: &Asked, response: Response) -> Reply {
         body: response.body,
         violates: response.violates.into(),
         referrer: response.referrer.unwrap_or_default(),
+        is_apart: false,
         served: response.served,
     };
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();

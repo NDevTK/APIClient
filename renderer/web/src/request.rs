@@ -651,6 +651,8 @@ pub struct Reply {
     pub is_made: bool,
     /// `document.referrer` of the document of a frame that it brings, if who runs the page says that.
     pub referrer: Option<String>,
+    /// Of the document of a window that a script opened: its opener policy keeps it from the documents that the opener is among.
+    pub is_apart: bool,
     /// The registration whose active worker serves that document.
     pub served: Option<Box<service_workers::Registration>>,
 }
@@ -1331,6 +1333,14 @@ pub fn numbered(
     if let Some(referrer) = referrer.filter(|_| of.purpose() == Use::Frame) {
         of.referrer = Value::name(interpreter.store.name(referrer).0);
     }
+}
+
+/// The document that this request brings stands in a group of its own, by its opener policy.
+pub fn is_apart(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32) {
+    let r = by_number(interpreter, mem, id);
+    let mut aim = Aim::of(interpreter.store, mem, r);
+    aim.is_alone = true;
+    aim.give(interpreter.store, mem, r);
 }
 
 /// The request of this number was answered: with the `Row` of an image (`image`), with a reply (`body::reply`), or with
