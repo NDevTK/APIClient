@@ -102,15 +102,20 @@ impl Kept {
         let of = path.rank.visitors.expect("it is one of the visitor's");
         if self.heir == Some(of.number) {
             self.heir = None;
-            let led = self.leader.replace(path);
-            return led.into_iter().for_each(|led| self.put(led));
-        }
-        if of.leads && self.leader.is_none() {
+            if let Some(led) = self.leader.replace(path) {
+                self.waits_behind(led);
+            }
+        } else if of.leads && self.leader.is_none() {
             self.leader = Some(path);
         } else {
-            self.count += 1;
-            self.others.insert((of.place(), self.count), path);
+            self.waits_behind(path);
         }
+    }
+
+    fn waits_behind(&mut self, path: Box<Waiting>) {
+        let of = path.rank.visitors.expect("it is one of the visitor's");
+        self.count += 1;
+        self.others.insert((of.place(), self.count), path);
     }
 
     /// Whether none of these went on with this answer there yet. Another that would, and differs from the one that did by what it was asked before,
@@ -183,6 +188,9 @@ impl Explorer<'_> {
             return false;
         };
         drop(self.leave());
+        if std::env::var_os("TRACE_KEPT").is_some() {
+            println!("K{} {} BACK to {} with {:.200}", here.way.tid, self.worked, self.store.text(source), text.to_string());
+        }
         let stand = self.back(&here.way, source, text);
         self.goes_on(Box::new(Waiting {
             stand,
@@ -299,6 +307,9 @@ impl Explorer<'_> {
         let mut way = here.way.clone();
         way.printed = self.pages.interpreter.printed.clone();
         way.is_kept |= begins;
+        if begins {
+            way.tid = 1;
+        }
         if !has_all {
             self.finds_item(&mut way, source, Text::from(MADE));
         }
