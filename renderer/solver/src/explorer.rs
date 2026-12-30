@@ -785,37 +785,43 @@ impl<'s> Explorer<'s> {
     }
 
     /// What was not sought on the page, in words: where these are any, that nothing was found does not say that there is nothing. Asked
-    /// once the explorer rests.
-    pub fn unsought(&self) -> Vec<String> {
+    /// once the explorer rests. Beside each what of the page it is about, where there are several such.
+    pub fn unsought(&self) -> Vec<(String, String)> {
+        let of = |what: &str, on: String| (what.to_owned(), on);
         let sinks: BTreeSet<&str> = self.open_sinks().collect();
         let sinks = sinks.into_iter().map(|sink| {
-            format!(
-                "an attacker's text comes to {sink}, and none was found that runs a program there"
-            )
+            let what = "an attacker's text comes to where a program could run, and none was found that does";
+            of(what, sink.to_owned())
         });
+        let alone = |what: String| (what, String::new());
         let events = self.listens.iter().filter_map(|kind| {
             let kind = self.store.text(*kind).to_string();
             let waits = |what| format!("{what} had no turn yet, and the page hears it");
             match &kind[..] {
-                "message" if self.is_apart => Some(format!("{APART}: a message to the page")),
+                "message" if self.is_apart => {
+                    Some(alone(format!("{APART}: a message to the page")))
+                }
                 "message" if self.scope.is_some() => None,
-                "message" => (!self.has_posted).then(|| waits("a message of another page")),
+                "message" => (!self.has_posted).then(|| alone(waits("a message of another page"))),
                 kind if CLICKS.contains(&kind) => {
-                    (!self.has_clicked).then(|| waits("a click of the person"))
+                    (!self.has_clicked).then(|| alone(waits("a click of the person")))
                 }
                 kind if FILLS.contains(&kind) && self.has_filled => None,
                 kind => ACTS.contains(&kind).then(|| {
-                    format!(
-                        "the page hears {kind}, which only a person causes and the solver cannot do"
+                    of(
+                        "the page hears what only a person does, and the solver cannot do it",
+                        kind.to_owned(),
                     )
                 }),
             }
         });
         let name = (self.is_apart && self.reads_name)
-            .then(|| format!("{APART}: the name of the page's window"));
-        let events: BTreeSet<String> = events.chain(name).collect();
+            .then(|| alone(format!("{APART}: the name of the page's window")));
+        let events: BTreeSet<(String, String)> = events.chain(name).collect();
         let unreached = self.unreached.difference(&self.reached).map(|on| {
-            format!("a click does something at {on}, and neither a pointer nor the keys come to it")
+            let what =
+                "a click does something at an element that neither a pointer nor the keys come to";
+            of(what, on.clone())
         });
         sinks.chain(events).chain(unreached).collect()
     }

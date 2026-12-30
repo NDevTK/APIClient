@@ -147,10 +147,17 @@ fn all_of(section: Section) -> Heading {
 
 /// The heading `h`, which holds `n` rows the filter passes, all of which say `common`.
 fn heading(h: &Heading, n: usize, common: &[&str], folded: bool) -> RowView {
+    // This one says it by its name.
+    let is_said = |line: &&&str| h.site != Site::Checked || **line != record_row::CHECKED;
+    let common: Vec<&str> = common.iter().filter(is_said).copied().collect();
     let (name, sub) = panel_state::section_words(h.section);
     let (name, sub) = match &h.site {
         Site::Own => (name.to_owned(), sub),
-        Site::Other(site) => (format!("{name} to {site}"), "another site than the page's"),
+        Site::Checked => (
+            format!("{name} behind a check"),
+            "in the page's code, and not reached by this visit",
+        ),
+        Site::Other => (format!("{name} to other sites"), "than the page's own"),
         Site::Unknown => (
             format!("{name} to an unknown server"),
             "no run worked out which",
@@ -249,8 +256,9 @@ impl RecordList {
             let to = Url::parse(&g.origin, None);
             h.site = match to.as_ref().and_then(site::host) {
                 None => Site::Unknown,
-                Some(s) if self.page.as_deref() == Some(s) => Site::Own,
-                Some(s) => Site::Other(s.to_owned()),
+                Some(s) if self.page.as_deref() != Some(s) => Site::Other,
+                Some(_) if r.asker == Asker::Nobody => Site::Checked,
+                Some(_) => Site::Own,
             };
         }
         h
