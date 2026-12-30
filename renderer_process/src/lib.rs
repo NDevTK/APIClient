@@ -615,8 +615,8 @@ fn solves(
                         memory: renderer_solver::taken() as u64,
                         done: of.done,
                         again: of.again(),
-                        heard: of.heard()[0],
-                        woken: of.heard()[1],
+                        heard: of.at_end()[0],
+                        woken: of.at_end()[1],
                     });
                     say_moves(document, of);
                 }
