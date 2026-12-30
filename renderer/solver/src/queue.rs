@@ -65,6 +65,8 @@ pub(crate) enum To {
     Question((u32, u32), bool),
     /// Where the page takes a message, in this round of acts: one that is loaded further does something else.
     Message(u32),
+    /// A message of this kind, which a path of another renderer's document posted: see talk.rs.
+    Said(u64),
     /// Where a service worker has a listener for this.
     Serve(Made, u32),
     /// Where it takes a click, on an element of this kind.
@@ -761,7 +763,9 @@ impl Queue {
         for (to, arm) in &self.numbers {
             let of = match to {
                 To::Question(..) => &mut all[0],
-                To::Message(_) | To::Serve(..) | To::Click(..) | To::Fill(..) => &mut all[1],
+                To::Message(_) | To::Said(_) | To::Serve(..) | To::Click(..) | To::Fill(..) => {
+                    &mut all[1]
+                }
                 To::Site(_)
                 | To::Reply(_)
                 | To::Item(_)

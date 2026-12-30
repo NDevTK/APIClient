@@ -833,6 +833,9 @@ impl Explorer<'_> {
             (sent, lacking.is_none()),
             (asks.then_some((since, self.did.len())), self.gone),
         );
+        if asked.purpose == Use::Frame {
+            self.has_frame(here, asked, entry);
+        }
         if let Some(entry) = entry.filter(|_| is_script) {
             self.network.entries[entry as usize].script = Some(match asked.purpose {
                 Use::Module => Entered::Module,
@@ -1372,7 +1375,7 @@ impl Explorer<'_> {
     }
 
     /// Whether the address is of the page's origin.
-    fn is_own(&self, address: &str) -> bool {
+    pub(crate) fn is_own(&self, address: &str) -> bool {
         let origin = |address: &str| {
             let url = url::Url::parse(address, None);
             url.map(|url| url.origin().to_string())

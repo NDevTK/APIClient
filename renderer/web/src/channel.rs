@@ -208,6 +208,35 @@ pub fn deliver(s: &mut Step<'_, '_>) -> Next {
     s.run_last(web(s.interpreter.store).dispatch, given)
 }
 
+/// The same of a message that a path of another document's solver posted, with the bytes in `B`: see `talk`. `A`: a `Row` of the sources that stand for
+/// the texts which that one did not know, each the name and what it held. `C`, `D` and `E`: the target, the source and the origin.
+pub fn deliver_said(s: &mut Step<'_, '_>) -> Next {
+    const AT: usize = OWN;
+    const GOT: usize = OWN + 1;
+    let all = *s.mem.get(s.row(A)).cells;
+    let at = match s.stage() {
+        0 => 0,
+        _ => {
+            let at = s.at(AT).as_int().expect("a place") as u32;
+            all.set(s.mem, at + 1, s.at(GOT));
+            at + 2
+        }
+    };
+    if let Some(name) = all.get(s.mem, at) {
+        let held = all.get(s.mem, at + 1).expect("each has what it held");
+        s.set(AT, Value::int(at as i32));
+        return s.run(Machine::ReadSource, [name, held], GOT, 1);
+    }
+    let texts = Vec::from_iter(all.iter(s.mem).skip(1).step_by(2));
+    let value: Ref<Bytes> = s.at(B).as_handle::<{ tag::STATE }, _>().expect("its bytes");
+    let value = Bytes::row(s.mem, value, 0, s.mem.get(value).length());
+    let data = kept::read_with(s.interpreter, s.mem, &value, [&[], &texts]);
+    let ports = Row::value(Row::of(s.mem, List::default()));
+    let data = data.unwrap_or(Value::HOLE);
+    let given = [s.at(C), data, ports, s.at(D), s.at(E)];
+    s.run_last(web(s.interpreter.store).deliver, given)
+}
+
 /// A message of a page of another origin comes to the window. `A` and `B`: the names of the sources that the message and the origin of who
 /// sent it are, and `C`: an origin that may be. What a page posts is held as the JSON text that spells it. Neither is read where nobody listens any
 /// more, so a path that has read them has a message that somebody heard.
@@ -676,7 +705,7 @@ pub fn read(
         .iter()
         .map(|number| arrives(interpreter, mem, *number));
     let ports: Vec<Value> = ports.collect();
-    let data = kept::read_with(interpreter, mem, value, &ports).unwrap_or(Value::HOLE);
+    let data = kept::read_with(interpreter, mem, value, [&ports, &[]]).unwrap_or(Value::HOLE);
     let ports = List::default().extend(mem, ports);
     (data, Row::value(Row::of(mem, ports)))
 }

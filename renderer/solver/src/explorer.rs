@@ -26,6 +26,7 @@ use crate::sources::{Read, Source};
 use crate::stand::{Parts, Replay, Stand, drifts};
 use crate::stands::{self, Examples};
 use crate::station::{Station, Stations};
+use crate::talk::Talks;
 use crate::told::Told;
 use crate::trail::{self, Trail};
 use crate::uncalled::Uncalled;
@@ -531,7 +532,7 @@ pub struct Explorer<'s> {
     /// How much of it the visit's pictures were.
     painted: u64,
     /// How many arms a text has led to that ran, or waited, with their answers given.
-    marked: u32,
+    pub(crate) marked: u32,
     /// The work of all turns, and how far trails were walked in them.
     pub(crate) worked: u64,
     pub(crate) walked: u64,
@@ -566,6 +567,7 @@ pub struct Explorer<'s> {
     /// How often something came.
     heard: u32,
     pub(crate) told: Told,
+    pub(crate) talks: Talks,
     pub ended: Vec<End>,
     /// Whether an [`End`] has the texts of its sources: a path of a long loop has as many as it went round, and many part from one such.
     pub tells_held: bool,
@@ -753,6 +755,7 @@ impl<'s> Explorer<'s> {
             outside: Vec::new(),
             heard: 0,
             told: Told::default(),
+            talks: Talks::default(),
             ended: Vec::new(),
             tells_held: false,
             copied: 0,
@@ -979,6 +982,7 @@ impl<'s> Explorer<'s> {
         if self.begun.path.is_some() {
             return Waits::New;
         }
+        self.goes_to_owed();
         let spent = std::mem::take(&mut self.begun).spent + self.spent;
         let asked = std::mem::take(&mut self.asked_new);
         self.counts.heard[0] += u64::from(std::mem::take(&mut self.is_hearing)) * spent;
@@ -1750,6 +1754,7 @@ impl<'s> Explorer<'s> {
                 Poll::Ready(()) => self.pages.run(&mut self.world, work),
             };
             self.has_made(&mut here);
+            self.has_said(&mut here);
             let threw = self.pages.threw().into_iter();
             self.threw.extend(threw.map(|what| (what, is_visit)));
             if is_visit {

@@ -751,6 +751,7 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>, told
         operations_by_example: body_spans.iter().any(|of| of.unknown.is_some()),
         provenance,
         made_up: record.made_up.iter().map(|of| of.to_string()).collect(),
+        heard_of: record.heard_of.iter().map(|of| of.to_string()).collect(),
         uncalled: record.uncalled.as_ref().map(|of| of.to_string()),
         is_cut: *is_cut,
         written: record.written.iter().map(|of| of.to_string()).collect(),
@@ -1212,6 +1213,7 @@ mod tests {
             unexplained: given,
             assumed: List::new(vec![]).unwrap(),
             made_up: List::new(vec![]).unwrap(),
+            heard_of: List::new(vec![]).unwrap(),
             uncalled: None,
         };
         let page = Solved {

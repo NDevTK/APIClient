@@ -62,7 +62,7 @@ use apiclient_messages::visit::{
     Act as OfPointer, Bounds, Choice, Clip, Content, Did, Input, Key as OfKey, LONGEST, Opens,
     Owner, Permits, Permitted, Place, Saved, Size, Stores, Target, Window, Zoom,
 };
-use apiclient_messages::windows::{Change, Name, Navigable, Post, To as PostTo};
+use apiclient_messages::windows::{Change, Name, Navigable, Post, Proposed, To as PostTo};
 use apiclient_messages::{
     Bytes, Cache, Client, Destination, Document, Field, List, Mode, On, Paths, Redirect, Request,
     Str, ToHost, ToRenderer, Waits,
@@ -319,6 +319,8 @@ pub enum Said {
 #[derive(Default)]
 pub struct Heard {
     pub said: Vec<Said>,
+    /// What paths of its solver posted to documents of other renderers, for each of which `proposes` is owed.
+    pub proposes: Vec<Proposed>,
     /// The requests that the zone's fetch began, for each of which `answered` is owed.
     pub owed: Vec<(FetchId, Owed)>,
     /// Those of the visit's requests that it wants no more, whose fetches are out: `cancelled` is owed for each.
@@ -610,6 +612,9 @@ struct Visited {
     is_solved: bool,
     /// How much of messages its solver was told, by `Post::weight`.
     told: u64,
+    /// The origins of whose paths its solver was brought a message, and how many messages those were.
+    heard_of: BTreeSet<Str<1024>>,
+    proposed: u32,
     /// How many cookies it set, by its visit's word, whose moment has come.
     written: u32,
     /// How many bytes the solver had as it ended for want of more.
@@ -1860,6 +1865,8 @@ impl Solving {
             reached: page.reached,
             is_solved: page.is_solved,
             told: 0,
+            heard_of: BTreeSet::new(),
+            proposed: 0,
             written: 0,
             full: None,
             is_frozen: false,
@@ -3120,6 +3127,28 @@ impl Solving {
         self.windows.posts(page, post, is_acted);
     }
 
+    /// A path of the page's solver posted a message. It goes to the solver of the page whose document is to have it, and to no visit, where that one of the visit
+    /// would go to its renderer.
+    pub fn proposes(&mut self, page: PageId, of: Proposed, wall: &Wall<'_>) {
+        if self.is_walled((page, of.own), (of.other, true), wall) {
+            return;
+        }
+        let with = of.with.clone();
+        let Some((hears, of)) = self.windows.proposes(page, of) else {
+            return;
+        };
+        let weight = Post::weight(of.value.len(), 0);
+        if !self.may_tell_solver(hears, weight) {
+            return;
+        }
+        if let Some(page) = self.pages.get_mut(&hears) {
+            page.heard_of.extend(with.iter().cloned());
+            page.heard_of.insert(of.origin.clone());
+            page.proposed += 1;
+        }
+        self.tells_solver(hears, |renderer, _| renderer.proposes(DOCUMENT, &of));
+    }
+
     /// Whether the person did something in the page.
     fn is_acted(&self, page: PageId) -> bool {
         self.pages.get(&page).is_some_and(|of| of.pressed.is_some())
@@ -4066,6 +4095,7 @@ impl Solving {
                     "[host] @SOLVERWORK {}",
                     json_object!("url": page.document.url(), "units": solver.done, "memory": solver.holds,
                         "at": solver.at, "heard": solver.heard[0], "woken": solver.heard[1],
+                        "proposed": page.proposed,
                         "state": format!("{:?}", solver.state), "waits_for": open.join(" "))
                 );
             }
@@ -4738,6 +4768,13 @@ impl Visited {
                     let run = self.solved(|of| rows::attacked(of, &run))?;
                     Said::Attacked(row, Box::new(run))
                 }
+                Long::Proposes { of } => {
+                    if !of.with.iter().all(|with| self.heard_of.contains(with)) {
+                        return self.breaks(is_visits, "a message behind one that it did not have");
+                    }
+                    heard.proposes.push(of);
+                    return None;
+                }
                 Long::Unled { record, by_person } => {
                     Said::Unled(worker.told.get(&document)?.row_of(record)?, by_person)
                 }
@@ -5145,6 +5182,9 @@ impl Visited {
             self.sockets.asked.insert(asked.request, false);
         }
         let site = match asked.destination {
+            // The window of a tab, whose document is the outermost, so its cookies are those of its own site, also where the page that opens it stands in one of
+            // another. Chrome sends them so at a click. This one is of a solver's path, whose click nobody made; the visit has such a window only behind an act of the
+            // person's (`window::may_open`).
             Destination::Document => Site::of_origin(record.origin()),
             _ => self.site(asked.document).clone(),
         };

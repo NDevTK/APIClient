@@ -511,6 +511,7 @@ mod tests {
             unexplained: 0,
             assumed: List::new(vec![]).unwrap(),
             made_up: List::new(vec![]).unwrap(),
+            heard_of: List::new(vec![]).unwrap(),
             uncalled: None,
         }
     }
