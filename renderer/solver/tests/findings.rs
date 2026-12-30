@@ -685,6 +685,12 @@ fn a_member_of_json_in_an_address_runs() {
             format!("?q&kind=plugin&o={{%22url%22:%22{theirs}%22}}#a"),
             theirs,
         ),
+        (
+            format!("{hash} for (const k in o) p.innerHTML = k"),
+            Sink::InnerHtml,
+            format!("?q#{{%22{shot}%22:null}}"),
+            "",
+        ),
         // One that is in the document before it has its address.
         (
             format!(
@@ -865,6 +871,10 @@ fn a_message_that_a_page_trusts_runs() {
         ),
         (
             "Object.keys(e.data).forEach(k => p.innerHTML = k)",
+            &[(r#"{"I":null}"#, PLAIN)],
+        ),
+        (
+            "for (const k in e.data) if (k) p.innerHTML = k; else p.innerHTML = [k].length",
             &[(r#"{"I":null}"#, PLAIN)],
         ),
         (
