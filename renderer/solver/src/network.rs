@@ -509,7 +509,9 @@ fn in_its_place(reply: Reply, comes: &Comes) -> Vec<Comes> {
         }
         Comes::Bytes(_) => Vec::new(),
         Comes::Ends(_) | Comes::Forbidden(_) => vec![Comes::Ends(Ends::Whole)],
-        Comes::Socket(_) | Comes::Markup(_) => unreachable!("neither is of a reply"),
+        Comes::Socket(_) | Comes::Markup(_) | Comes::Told(_) => {
+            unreachable!("none of these is of a reply")
+        }
     }
 }
 
