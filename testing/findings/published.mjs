@@ -5,7 +5,8 @@
  *
  * <directory> keeps the archives. With --chrome the advisory's own proof is performed first, in real Chrome on both versions: a row whose proof does not
  * fire where the hole is, or fires where it is not, says nothing of the solver, and the run ends with 1. With --host each page has as many millions of
- * units of work, and the units at which a finding came are said. A finding at a version without the hole is red until somebody has looked at it. */
+ * units of work, and the units at which a finding came are said. A finding at a version without the hole is red until somebody has looked at it.
+ * What the solver said of each is in <directory>/<name>-<version>.said.json. */
 "use strict";
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -146,18 +147,23 @@ if (args.host) {
         const first = said.found.toSorted((a, b) => a.units - b.units)[0];
         /* That the page asks a server of the attacker's is a step on the way, and no finding. */
         const asks = replies && said.reached.some(({ attack }) => attack.some((step) => step.step === 'open'));
-        table.push([name, of.version, way, of.isOpen ? (said.found.length ? 'found' : 'not found') : (said.found.length ? 'FOUND AT THE CLEAN ONE' : 'nothing')]
-          .concat(first ? [`at ${(first.units / 1e6).toFixed(0)}M units, ${first.sink} by ${first.source}`] : [`after ${(said.units / 1e6).toFixed(0)}M units`],
+        /* A solver that ended before its work says nothing by what it did not find. */
+        const isWhole = !said.isStopped && said.ended && !said.gone.length, none = of.isOpen ? 'not found' : 'nothing';
+        const verdict = said.found.length ? (of.isOpen ? 'found' : 'FOUND AT THE CLEAN ONE') : isWhole ? none : 'NOT MEASURED';
+        table.push([name, of.version, way, verdict]
+          /* What was found is in the directory alone: it may be a hole that nobody was told of. */
+          .concat(first ? [`at ${(first.units / 1e6).toFixed(1)}M units`] : [`after ${(said.units / 1e6).toFixed(0)}M units`],
             fired.size ? [`${[...fired.values()].filter((how) => how === true).length} of ${fired.size} fire in Chrome`] : [],
             asks ? ['the page asks a server of the attacker\'s'] : [], isHeldBack ? ['held back'] : [],
-            said.isStopped ? ['NOT MEASURED: no memory was left for the solver'] : said.ended ? [] : [`stopped after ${MINUTES} minutes`], said.gone.length ? [`the solver ended: ${said.gone[0].slice(0, 160)}`] : []));
+            said.isStopped ? ['no memory was left for the solver'] : said.ended ? [] : [`stopped after ${MINUTES} minutes`], said.gone.length ? [`the solver ended: ${said.gone[0].slice(0, 160)}`] : []));
         console.log(table.at(-1).join(' | '));
-        isRed ||= said.isStopped || !said.ended || !of.isOpen && said.found.length > 0 || said.gone.length > 0 || said.code !== '0';
+        isRed ||= !isWhole || !of.isOpen && said.found.length > 0 || said.code !== '0';
       }
     });
   }
-  const open = table.filter((row) => row[3] === 'found' || row[3] === 'not found');
-  console.log(`${open.filter((row) => row[3] === 'found').length} of ${open.length} holes found in ${units}M units each; ${table.filter((row) => row[3].startsWith('FOUND')).length} of ${table.length - open.length} clean versions with a finding`);
+  const count = (verdict) => table.filter((row) => row[3] === verdict).length;
+  const [found, clean] = [count('found'), count('FOUND AT THE CLEAN ONE')];
+  console.log(`${found} of ${found + count('not found')} holes found in ${units}M units each; ${clean} of ${clean + count('nothing')} clean versions with a finding; ${count('NOT MEASURED')} not measured`);
   console.log('No row has window.name, a referrer or a value that the page stored before as its way in: testing/findings/rows.json has those.');
 }
 process.exitCode = isRed ? 1 : 0;

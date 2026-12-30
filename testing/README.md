@@ -239,6 +239,10 @@ hole, by how much work, and whether it claims one where none is. Rows that are h
 node testing/findings/published.mjs --dir <directory of the archives> --chrome <binary> --host <apiclient-host> [--rows <name>,<name>] [--units 100]
 ```
 
+`.github/workflows/published-holes.yml` does so once a week. What a finding is stands in `<name>-<version>.said.json` of the directory alone and is
+never printed: one at a version without the hole may be a hole that nobody was told of. Such a row is run by hand, and what comes of it goes to the
+person and into no file of the repository.
+
 ## Rules that are not style
 
 * **One targeted minimal test at a time.** Never a bulk sweep against live sites.
