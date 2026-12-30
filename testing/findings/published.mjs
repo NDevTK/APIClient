@@ -83,14 +83,16 @@ function sockets(server, says) {
 /* Runs this with the site of each version on a server of its own, whose origin it is given. */
 async function served(name, run) {
   const hole = HOLES[name], all = [];
-  for (const [at, [version, archives]] of Object.entries(hole.versions).entries()) {
-    const site = resolve(join(prepared(`${name}-${version}`, args.dir, { archives, site: hole.site }), 'site'));
-    const server = serving(site, hole);
-    if (hole.socket) sockets(server, hole.socket);
-    await new Promise((done) => server.listen(0, '127.0.0.1', done));
-    all.push({ name, version, isOpen: at === 0, server, origin: `http://127.0.0.1:${server.address().port}` });
-  }
-  try { return await run(all); } finally {
+  try {
+    for (const [at, [version, archives]] of Object.entries(hole.versions).entries()) {
+      const site = resolve(join(prepared(`${name}-${version}`, args.dir, { archives, site: hole.site }), 'site'));
+      const server = serving(site, hole);
+      if (hole.socket) sockets(server, hole.socket);
+      await new Promise((done) => server.listen(0, '127.0.0.1', done));
+      all.push({ name, version, isOpen: at === 0, server, origin: `http://127.0.0.1:${server.address().port}` });
+    }
+    return await run(all);
+  } finally {
     for (const { server } of all) { server.closeAllConnections(); server.close(); }
   }
 }
@@ -111,9 +113,19 @@ async function fires(attacks) {
 }
 
 let isRed = false;
+/* What it was, in a line of the table. */
+const why = (error) => String(error?.message ?? error).split('\n')[0].slice(0, 160);
+/* The same with a row whose site cannot be made or served: that is said of it, and the next has its turn. */
+async function each(name, run, says) {
+  try { await served(name, run); } catch (error) {
+    isRed = true;
+    says(why(error));
+  }
+}
+
 if (args.chrome) {
   for (const name of names) {
-    await served(name, async (all) => {
+    await each(name, async (all) => {
       const { attack, way } = HOLES[name];
       const said = await fires(all.map(({ version, origin }) => ({ page: `${name}-${version}`, sink: 'the advisory', source: way, attack: steps(attack, origin) })));
       for (const { version, isOpen } of all) {
@@ -121,7 +133,7 @@ if (args.chrome) {
         isRed ||= !isRight;
         console.log(`${isRight ? 'ok   ' : 'WRONG'} ${name} ${version}: the proof ${how === true ? 'fired' : `did not fire: ${how.slice(0, 300)}`}`);
       }
-    });
+    }, (error) => console.log(`NOT PERFORMED ${name}: ${error}`));
   }
 }
 
@@ -145,7 +157,7 @@ async function solved({ origin }, visit) {
 if (args.host) {
   const table = [];
   for (const name of names) {
-    await served(name, async (all) => {
+    await each(name, async (all) => {
       const { visit, way, replies, isHeldBack } = HOLES[name];
       for (const of of all) {
         const page = `${name}-${of.version}`;
@@ -153,7 +165,7 @@ if (args.host) {
         /* One that cannot be measured says so in its own row, and the next has its turn. */
         try { said = await solved(of, visit); } catch (error) {
           isRed = true;
-          table.push([name, of.version, way, 'NOT MEASURED', `the measure ended: ${String(error?.message ?? error).split('\n')[0].slice(0, 160)}`]);
+          table.push([name, of.version, way, 'NOT MEASURED', `the measure ended: ${why(error)}`]);
           console.log(table.at(-1).join(' | '));
           continue;
         }
@@ -174,6 +186,12 @@ if (args.host) {
             said.isStopped ? ['no memory was left for the solver'] : said.ended ? [] : [`stopped after ${MINUTES} minutes`], said.gone.length ? [`the solver ended: ${said.gone[0].slice(0, 160)}`] : []));
         console.log(table.at(-1).join(' | '));
         isRed ||= !isWhole || !of.isOpen && said.found.length > 0 || said.code !== '0';
+      }
+    }, (error) => {
+      const done = new Set(table.filter((row) => row[0] === name).map((row) => row[1]));
+      for (const version of Object.keys(HOLES[name].versions).filter((of) => !done.has(of))) {
+        table.push([name, version, HOLES[name].way, 'NOT MEASURED', `the measure ended: ${error}`]);
+        console.log(table.at(-1).join(' | '));
       }
     });
   }
