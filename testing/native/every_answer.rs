@@ -485,6 +485,8 @@ fn renderer() -> ! {
             memory: 0,
             done: 0,
             again: 0,
+            heard: 0,
+            woken: 0,
         })
     };
     says.extend(rests(0));
