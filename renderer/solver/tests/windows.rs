@@ -29,6 +29,12 @@ fn asked(script: &str, served: &[(&str, &str)], forgets: bool) -> Vec<String> {
         for ask in asks {
             let address = ask.sent.address.replace("https://a.test", "");
             let found = served.iter().find(|of| of.0 == address);
+            if !address.starts_with('/') {
+                let answer = Answer::Elsewhere;
+                explorer.came(ask.number, Came::Answer { answer, took: 5.0 });
+                all.push(address);
+                continue;
+            }
             let answer = Answer::Reply(Reply {
                 url: ask.sent.address.clone(),
                 status: 200,
@@ -174,5 +180,18 @@ fn a_person_does_something_in_a_frame_and_in_a_window() {
         script,
         &served,
         &["GET /clicked", "GET /filled", "GET /form", "GET /screen"],
+    );
+}
+
+/// One of another origin is another renderer's: it is no longer the opener's to look into, and stays open.
+#[test]
+fn a_window_of_another_origin_is_far() {
+    let script = "const link = (id, rel) => { const a = document.createElement('a'); a.href = 'https://b.test/' + id; a.target = '_blank'; a.id = id; a.rel = rel; document.body.append(a); a.textContent = 'go'; };
+        link('one', ''); link('two', 'opener'); link('three', 'noopener noreferrer');
+        b.onclick = () => { const w = open('https://b.test/four', 'w'); setTimeout(() => { let of; try { of = w.document; } catch (e) { of = e.name; } fetch('/seen/' + of + w.closed + w.length); w.postMessage('hello', '*'); w.close(); }, 100); };";
+    check(
+        script,
+        &[],
+        &["GET /seen/SecurityErrorfalse0", "https://b.test/four"],
     );
 }
