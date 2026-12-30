@@ -612,12 +612,8 @@ impl Explorer<'_> {
         if let Comes::Bytes(bytes) = &comes {
             of.load.sizes.decoded += bytes.len() as u64;
         }
-        let is_whole = matches!(comes, Comes::Ends(Ends::Whole));
         of.heard.push((comes, took));
         let is_first = of.heard.len() == 1;
-        if is_whole {
-            self.learns_from(number);
-        }
         self.wakes_of(number);
         if is_first {
             self.gives_equal(number);
