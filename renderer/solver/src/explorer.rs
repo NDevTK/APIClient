@@ -39,7 +39,7 @@ use renderer_js::spot::is_of_code;
 use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{Holds, Question};
 use renderer_js::{Reading, interpret, machine, pattern, text};
-use renderer_page::source::{Class, STATUS, TYPED, replied_to, source as source_of};
+use renderer_page::source::{Class, OPENER, STATUS, TYPED, replied_to, source as source_of};
 use renderer_page::{Faces, Noted, Offers, Pages, ReadsImage, Rest, Says, Visit};
 use renderer_regexp::{Match, Outcome, Program};
 use renderer_string_domain::{Alphabet, Answer, Search, Test};
@@ -2172,7 +2172,7 @@ impl<'s> Explorer<'s> {
         let name = self.store.text(source).to_string();
         let is_name = name == "window.name";
         self.reads_name |= is_name;
-        match self.is_apart && is_name {
+        match self.is_apart && (is_name || name == OPENER) {
             true => Class::Other,
             false => source_of(&name).class,
         }

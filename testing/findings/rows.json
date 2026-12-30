@@ -140,6 +140,18 @@
       "why": "a parameter decides a request that changes something: a surface, and no finding" },
     { "id": "address-post", "verdict": "none", "surface": false,
       "steps": [{ "open": "http://page.test/address-post.html?q=2" }],
-      "why": "the page tells its address of every visit: nobody's part" }
+      "why": "the page tells its address of every visit: nobody's part" },
+    { "id": "opener-listens", "verdict": "finding", "sink": "eval",
+      "steps": [{ "open": "http://page.test/opener-listens.html" }, { "post": "W" }],
+      "why": "the page listens where somebody opened it, as the attacker's window did" },
+    { "id": "opener-none", "verdict": "none",
+      "steps": [{ "open": "http://page.test/opener-none.html" }, { "post": "W" }],
+      "why": "it listens where nobody did, and the attacker's window opened it" },
+    { "id": "source-answered", "verdict": "finding", "sink": "eval",
+      "steps": [{ "open": "http://page.test/source-answered.html" }, { "post": "W" }],
+      "why": "the page answers who posted before it runs what they said" },
+    { "id": "source-own", "verdict": "none",
+      "steps": [{ "open": "http://page.test/source-own.html" }, { "post": "W" }],
+      "why": "it hears its own frame alone, and the attacker's window is none" }
   ]
 }

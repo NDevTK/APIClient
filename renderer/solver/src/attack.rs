@@ -23,7 +23,7 @@ use renderer_js::origin::Bound;
 use renderer_js::store::Name;
 use renderer_js::unknown;
 use renderer_js::{interpret, text};
-use renderer_page::source::{Class, is_item};
+use renderer_page::source::{Class, OPENER, is_item};
 use renderer_page::{Behind, Flags, Gives, Reads, Sent};
 use renderer_string_domain::Place;
 use std::collections::{HashMap, HashSet};
@@ -597,6 +597,7 @@ impl Explorer<'_> {
             address: opened(&self.address, &set),
             name: held("window.name"),
             referrer: held("document.referrer"),
+            is_opener: held(OPENER).is_some_and(|of| !of.is_empty()),
         });
         steps.extend(path.acts(self.store));
         (set, steps)

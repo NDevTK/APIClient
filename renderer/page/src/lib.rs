@@ -745,10 +745,14 @@ impl<'s> Pages<'s> {
         self.waits_again(world);
     }
 
-    /// Whether the page listens for messages of others.
+    /// Whether the page listens for messages of others, and one of them may have its window.
     pub fn hears_messages(&mut self, world: &mut World) -> bool {
         let kind = self.store.name("message");
         self.at_top(world, |interpreter, mem| {
+            let own = frames::current(interpreter, mem);
+            if frames::is_alone(mem, own) {
+                return false;
+            }
             let global = interpreter.intrinsic(mem, Intrinsic::Global);
             target::has(interpreter, mem, global, kind)
         })
