@@ -472,5 +472,9 @@ fn main() {
     println!("it ended as {end}");
     let again = explorer.counts.again;
     println!("{again} units of work to come back to worlds that had gone");
+    println!(
+        "{} records at most that one turn went through beside the page",
+        explorer.longest
+    );
     println!("{count} records, {done} work");
 }
