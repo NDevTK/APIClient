@@ -459,7 +459,24 @@ impl Explorer<'_> {
 
     /// Says what came of a request, once of each, and lets the paths go on that wait for it. A long script is read first where a person has the
     /// page before them, between the page's own work, as Chrome reads it on another thread: until then the page has frames and hears them.
+    ///
+    /// Who has a reply whole gives it so, and a page that wants it in pieces hears those: one that a server sends has them too.
     pub fn came(&mut self, number: u32, came: Came) {
+        let is_whole = self.network.sent(number).wants == Wants::Whole;
+        let came = match came {
+            Came::Answer {
+                answer: Answer::Reply(mut reply),
+                took,
+            } if !is_whole => {
+                let body = std::mem::take(&mut reply.body);
+                self.heard(number, Comes::Head(reply), took);
+                if !body.is_empty() {
+                    self.heard(number, Comes::Bytes(body.to_vec()), took);
+                }
+                return self.heard(number, Comes::Ends(Ends::Whole), took);
+            }
+            came => came,
+        };
         let script = self.network.entries[number as usize].script.clone();
         if let Some(entry) = script.filter(|_| self.person.is_some())
             && let Came::Answer {
@@ -499,23 +516,43 @@ impl Explorer<'_> {
         let of = &mut self.network.entries[number as usize];
         assert!(of.came.is_none(), "request {number} was answered twice");
         let is_answered = matches!(came, Came::Answer { .. });
-        let mut better = Vec::new();
-        if let Came::Answer {
-            answer: Answer::Reply(reply),
-            ..
-        } = &came
-            && (200..300).contains(&reply.status)
-            && reply.kind_of_content().contains("json")
-        {
-            let text = String::from_utf8_lossy(&reply.body);
-            better = (self.examples).hears(&of.sent.method, &of.sent.address, &text);
-        }
         of.came = Some(came);
-        self.is_better(better);
+        self.learns_from(number);
         self.wakes_of(number);
         if is_answered {
             self.gives_equal(number);
         }
+    }
+
+    /// What a server says in JSON are examples for the parts of records that have no value. The reply to this request is there, whole or in all its pieces.
+    fn learns_from(&mut self, number: u32) {
+        let of = &self.network.entries[number as usize];
+        let whole = match &of.came {
+            Some(Came::Answer {
+                answer: Answer::Reply(reply),
+                ..
+            }) => Some(reply),
+            _ => None,
+        };
+        let head = of.heard.iter().find_map(|(comes, _)| match comes {
+            Comes::Head(head) => Some(head),
+            _ => None,
+        });
+        let is_said = |reply: &&Reply| {
+            (200..300).contains(&reply.status) && reply.kind_of_content().contains("json")
+        };
+        let Some(reply) = whole.or(head).filter(is_said) else {
+            return;
+        };
+        let pieces = of.heard.iter().filter_map(|(comes, _)| match comes {
+            Comes::Bytes(bytes) => Some(&bytes[..]),
+            _ => None,
+        });
+        let body: Vec<&[u8]> = [&reply.body[..]].into_iter().chain(pieces).collect();
+        let body = body.concat();
+        let text = String::from_utf8_lossy(&body);
+        let better = (self.examples).hears(&of.sent.method, &of.sent.address, &text);
+        self.is_better(better);
     }
 
     /// How long this took by the page's clock, which is told now of a request: see `Person::moment`.
@@ -575,8 +612,12 @@ impl Explorer<'_> {
         if let Comes::Bytes(bytes) = &comes {
             of.load.sizes.decoded += bytes.len() as u64;
         }
+        let is_whole = matches!(comes, Comes::Ends(Ends::Whole));
         of.heard.push((comes, took));
         let is_first = of.heard.len() == 1;
+        if is_whole {
+            self.learns_from(number);
+        }
         self.wakes_of(number);
         if is_first {
             self.gives_equal(number);
@@ -704,6 +745,7 @@ impl Explorer<'_> {
         let is_script = sent.destination == Destination::Script;
         let at = self.pages.time_of(&self.world, asked.id);
         let since = self.since();
+        let wants = sent.wants;
         let lacking = self.lacking(here, asked);
         // A document that a frame has by itself, as `srcdoc` and `data:` say it, is nothing of a server's, nor is what a page keeps.
         let is_served =
@@ -746,6 +788,11 @@ impl Explorer<'_> {
         if let Some(mut entry) = entry {
             let went = lacking.and_then(|of| self.went_for(entry, &of));
             entry = went.filter(|_| !names).unwrap_or(entry);
+            debug_assert!(
+                self.network.sent(entry).wants == wants,
+                "a request has the reply of one that takes it as {:?}, and wants it as {wants:?}",
+                self.network.sent(entry).wants
+            );
             if names {
                 here.way.requests.named.set(asked.id, entry);
             }
@@ -777,7 +824,9 @@ impl Explorer<'_> {
             forced: true,
             pinned: true,
         };
+        // A script that stands still for a reply has none that comes in pieces, though it was one that does not on the path of the record.
         let own = here.way.composing.entry(asked.id);
+        let own = own.filter(|own| self.network.sent(*own).wants == sent.wants);
         let equal = self
             .network
             .entry(&mut here.way, marks, (sent, true), (None, self.gone));
