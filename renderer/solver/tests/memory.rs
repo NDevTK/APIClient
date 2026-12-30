@@ -71,6 +71,16 @@ fn at_rounds(rounds: [u32; 2], forgets: Option<u32>) -> ([usize; 2], Vec<String>
     (at.try_into().expect("two rounds"), all)
 }
 
+/// A path that goes round a loop leaves one that ends it there at each round, and most of these wait for ever. A round takes what the path learned in it
+/// and a line of what waits, and nothing of the path so far.
+#[test]
+fn a_round_of_a_loop_takes_little() {
+    let ([few, many], left) = at_rounds([1000, 9000], None);
+    let each = (many - few) / 8000;
+    println!("{each} bytes for each round, {} left it", left.len());
+    assert!(each < 3000, "{each} bytes for each round");
+}
+
 /// Those that wait as one have each their turn, once, also where all of them went.
 #[test]
 fn each_that_leaves_a_loop_has_its_turn() {

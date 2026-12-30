@@ -1000,8 +1000,9 @@ impl Explorer<'_> {
 
     /// Says what the path was asked: the number of the last question.
     pub(crate) fn says_questions(&mut self, way: &Way) -> Option<u32> {
-        let mut named = Named::of(self.store, way);
-        self.chain(&mut named, way).0
+        let way = way.with_values();
+        let mut named = Named::of(self.store, &way);
+        self.chain(&mut named, &way).0
     }
 
     /// The request that the path asks for, whatever was said before, and nothing is learned of it.
@@ -1144,6 +1145,9 @@ impl Explorer<'_> {
             client: _,
             open_names: _,
         } = told;
+        // The questions that are said name the values that they were asked of.
+        let way = &way.with_values();
+        named.way = way;
         let (needs, given) = self.chain(&mut named, way);
         let mut record = Record {
             number: next,

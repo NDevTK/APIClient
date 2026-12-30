@@ -2398,8 +2398,7 @@ impl<'s> Explorer<'s> {
                 return Forked::Repeats;
             }
         }
-        let member = other.iter().flat_map(Learned::held).last();
-        let member = member.map(|of| of.name);
+        let member = other.as_ref().and_then(Learned::member);
         if number >= here.from
             && let Some(visitor) = beside.filter(|_| self.kept.parts(place, member, !answer))
         {
