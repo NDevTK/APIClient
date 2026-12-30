@@ -150,6 +150,8 @@ pub type Later = fn(&mut Interpreter<'_>, &mut Mem, Ref<Realm>, (Machine, Value)
 pub struct Interpreter<'s> {
     pub store: &'s Store,
     seen: Vec<Seen>,
+    /// The value in JSON of which the page called a member that is no function, as no JSON holds one: its place, for who takes this.
+    pub no_function: Option<Ref<spot::Spot>>,
     /// The shapes of the first values of which each site read a property that they had not: see [`Interpreter::probes`].
     lacked: Vec<[ShapeId; PROBED]>,
     pub ways: Ways,
@@ -238,6 +240,7 @@ impl<'s> Interpreter<'s> {
         Interpreter {
             store,
             seen: Vec::new(),
+            no_function: None,
             lacked: Vec::new(),
             roots: [
                 ordinary,

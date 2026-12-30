@@ -1796,6 +1796,7 @@ impl<'s> Explorer<'s> {
                 Poll::Ready(()) => self.pages.run(&mut self.world, work),
             };
             self.has_made(&mut here);
+            self.hands_over(&mut here);
             let threw = self.pages.threw().into_iter();
             self.threw.extend(threw.map(|what| (what, is_visit)));
             if is_visit {
@@ -2492,8 +2493,9 @@ impl<'s> Explorer<'s> {
         }
         let member = other.as_ref().and_then(Learned::member);
         if number >= here.from
-            && let Some(visitor) = beside.filter(|_| self.kept.parts(place, member, !answer))
+            && let Some(mut visitor) = beside.filter(|_| self.kept.parts(place, member, !answer))
         {
+            self.kept.numbers(&mut visitor, member);
             let rank = Rank::of_visitor(visitor, &arm);
             let mut way = (*arm).clone();
             // One that is another text than this is there all the same.
