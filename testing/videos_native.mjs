@@ -33,6 +33,8 @@ ${videos.map(([name, left, top, width, height, has = '', style = '']) => `<video
 onerror = (what) => tells(what); onunhandledrejection = (e) => tells(e.reason);
 const all = [...document.querySelectorAll('video')];
 const on = (of, kind) => new Promise((r) => of.addEventListener(kind, r, { once: true }));
+// Chrome 159 may go on to show what it had before a place that it goes to at once.
+const rests = () => new Promise((r) => setTimeout(r, 500));
 const there = (of) => of.readyState > 1 || on(of, 'loadeddata');
 const at = (of, time) => { const is = on(of, 'seeked'); of.currentTime = time; return is; };
 const bytes = (name) => fetch(name).then((r) => r.arrayBuffer());
@@ -59,16 +61,15 @@ const PAGES = {
     ['played', 10, 170, 196, 140, 'src=cabac.mp4'], ['stopped', 220, 170, 196, 140, 'src=cavlc.mp4'],
   ], `await Promise.all(all.map(there)); const [between, last, back, played, stopped] = all;
     await Promise.all([at(between, 0.75), at(last, 9), at(back, 1.3)]);
-    // Chrome 159 may go on to show the first of two places that follow each other at once.
-    await new Promise((r) => setTimeout(r, 500)); await at(back, 0.45);
+    await rests(); await at(back, 0.45);
     const ends = on(played, 'ended'); await Promise.all([played.play(), stopped.play()]); await ends; stopped.pause(); await at(stopped, 0.35)`),
   own: page([
     ['blob', 10, 10, 196, 140], ['address', 220, 10, 196, 140], ['stream', 430, 10, 256, 192], ['cut', 10, 170, 256, 192],
   ], `const [blob, address, whole, cut] = all, film = await bytes('cabac.mp4'), parts = await bytes('parts.mp4');
     blob.src = URL.createObjectURL(new Blob([film], { type: 'video/mp4' })); await there(blob); await at(blob, 0.6);
     address.src = 'data:video/mp4;base64,' + btoa(String.fromCharCode(...new Uint8Array(film))); await there(address);
-    const [one, to] = await stream(whole); for (let i = 0; i < parts.byteLength; i += 1000) await put(to, parts.slice(i, i + 1000)); one.endOfStream(); await at(whole, 0.7);
-    const [other, into] = await stream(cut); await put(into, parts); into.timestampOffset = whole.duration; await put(into, parts); other.endOfStream(); await at(cut, whole.duration + 0.5)`),
+    const [one, to] = await stream(whole); for (let i = 0; i < parts.byteLength; i += 1000) await put(to, parts.slice(i, i + 1000)); one.endOfStream(); await rests(); await at(whole, 0.7);
+    const [other, into] = await stream(cut); await put(into, parts); into.timestampOffset = whole.duration; await put(into, parts); other.endOfStream(); await rests(); await at(cut, whole.duration + 0.5)`),
   canvases: page([
     ['whole', 10, 10, 98, 70], ['large', 120, 10, 300, 200], ['part', 430, 10, 100, 100], ['later', 540, 10, 196, 140],
     ['played', 540, 160, 98, 70], ['gone', 10, 90, 98, 70], ['bitmap', 10, 220, 196, 140], ['ground', 220, 220, 196, 140], ['turned', 430, 220, 196, 140],
