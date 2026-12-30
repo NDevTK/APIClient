@@ -41,7 +41,7 @@ use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{Holds, Question};
 use renderer_js::{Reading, interpret, machine, pattern, text};
 use renderer_page::source::{
-    Class, OPENER, STATUS, TYPED, is_beside, replied_to, source as source_of,
+    Class, OPENER, STATUS, TYPED, is_beside, is_path, replied_to, source as source_of, wishes,
 };
 use renderer_page::{Faces, Noted, Offers, Pages, ReadsImage, Rest, Says, Visit};
 use renderer_regexp::{Match, Outcome, Program};
@@ -2290,9 +2290,8 @@ impl<'s> Explorer<'s> {
 
     /// The plan, behind the same for each wish that somebody has for its source.
     fn wished(&self, plan: Plan) -> Vec<Plan> {
-        let wishes = source_of(&self.store.text(plan.source).to_string()).wishes;
-        let with =
-            |wish: &&'static str| plan.wishing(Self::is_of(plan.source, self.program(wish, "")));
+        let wishes = wishes(&self.store.text(plan.source).to_string(), &self.address);
+        let with = |wish: &String| plan.wishing(Self::is_of(plan.source, self.program(wish, "")));
         let mut all: Vec<Plan> = wishes.iter().map(with).collect();
         all.push(plan);
         all
@@ -2666,6 +2665,22 @@ impl<'s> Explorer<'s> {
         self.puts(item);
     }
 
+    pub(crate) fn is_attackers(&self, way: &Way, source: Name) -> bool {
+        way.source(source).is_some_and(|of| of.class.is_attackers())
+    }
+
+    /// The sources of the fact, the one that is sought first last: an attacker's before any other, and of `location.href` the query before the path,
+    /// of which only the server says whether it has this page.
+    pub(crate) fn sources_of(&self, way: &Way, fact: &Fact) -> Vec<Name> {
+        let mut sources = fact.each_source();
+        sources.reverse();
+        sources.sort_by_key(|source| {
+            let is_path = is_path(&self.store.text(*source).to_string());
+            (self.is_attackers(way, *source), !is_path)
+        });
+        sources
+    }
+
     fn sought(
         &mut self,
         from: &Rc<Way>,
@@ -2688,15 +2703,10 @@ impl<'s> Explorer<'s> {
             Some(Learned::Text(last)) => Some(last),
             None => None,
         };
-        let mut sources = last.map(Fact::each_source).unwrap_or_default();
-        let is_set = |of: &Source| of.class.is_attackers();
-        let is_set = |source: &Name| from.source(*source).is_some_and(is_set);
+        let mut sources = last.map_or_else(Vec::new, |last| self.sources_of(from, last));
         if aim.attack.is_some() || aim.fills.is_some() {
-            sources.retain(is_set);
+            sources.retain(|source| self.is_attackers(from, *source));
         }
-        // The last one first: of `location.href` the query before the path, of which only the server says whether it has this page.
-        sources.reverse();
-        sources.sort_by_key(is_set);
         let mut otherwise = Otherwise {
             plans: Vec::new(),
             sources,
