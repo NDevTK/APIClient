@@ -419,11 +419,12 @@ fn place(store: &Store, mem: &Mem, of: Value, v: Value, negative: Negative) -> O
                     && known(mem, sought).is_some()
                     && plus <= text::len(store, mem, sought) =>
             {
-                let at = example(mem, v)?.as_number()?;
+                // A path that was given an answer may have a text at hand without it.
+                let at = example(mem, v)?.as_number()? as u32;
                 return Some(Place::BehindText {
                     sought,
                     by: plus,
-                    at: at as u32,
+                    at: at.min(text::len(store, mem, example(mem, of)?)),
                 });
             }
             _ => {}
@@ -588,9 +589,10 @@ pub fn cut(
                 }
                 Place::BehindText { sought, by, at } => {
                     let [first, last] = halves(store, mem, sought, by);
-                    let count = to.before(&units).saturating_sub(at);
+                    let end = to.before(&units);
                     let source = format!("^[^]*?{first}({last}[^]*)$");
-                    cuts.push(group(store, &source, at, count));
+                    let from = at.min(end);
+                    cuts.push(group(store, &source, from, end - from));
                 }
                 Place::Behind { unit, by } => {
                     let from = by.min(1) + 1;
