@@ -20,7 +20,7 @@ use crate::trail::Trail;
 use crate::way::{Answered, Later, Way};
 use renderer_base::{Text, json};
 use renderer_js::store::Name;
-use renderer_page::source::{STATUS, replied_to};
+use renderer_page::source::{STATUS, header, replied_to};
 use renderer_page::{Asked, Reply};
 use std::rc::Rc;
 
@@ -268,10 +268,16 @@ impl Explorer<'_> {
             let Some((_, reply)) = replies.iter().find(|of| of.0 == *id) else {
                 continue;
             };
-            let text = match name.starts_with(STATUS) {
-                true => reply.status.to_string(),
+            let text = match header(name) {
+                _ if name.starts_with(STATUS) => reply.status.to_string(),
+                Some((of, _)) => {
+                    let all = reply.headers.iter();
+                    let all = all.filter(|(name, _)| name.eq_ignore_ascii_case(of));
+                    let all: Vec<&str> = all.map(|(_, value)| &value[..]).collect();
+                    all.join(", ")
+                }
                 // Encoding §6 "UTF-8 decode", as a script reads a body.
-                false => {
+                None => {
                     let body = reply.body.strip_prefix(b"\xEF\xBB\xBF");
                     String::from_utf8_lossy(body.unwrap_or(&reply.body)).into_owned()
                 }

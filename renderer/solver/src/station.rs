@@ -135,11 +135,11 @@ impl Explorer<'_> {
     /// be done to it from there, and that world.
     pub(crate) fn at_station(&mut self, way: &Way, last: &Rc<Station>) -> Option<(Root, Way)> {
         let station = last.all().find(|of| of.stands())?;
-        let (kept, there) = station.stood.borrow_mut().take()?;
-        self.enter(kept);
-        let other = self.world.fork();
+        let (root, there) = station.stood.borrow_mut().take()?;
+        let mut stands = Some(root);
+        let other = self.other_of(&mut stands);
         let way = way.starts_at(&there, station.clone());
-        *station.stood.borrow_mut() = Some((self.leave(), there));
-        Some((other, way))
+        *station.stood.borrow_mut() = stands.map(|root| (root, there));
+        Some((other?, way))
     }
 }

@@ -23,6 +23,31 @@ fn findings(markup: &str) -> Vec<Finding> {
     explore(markup).0
 }
 
+/// Each as it was stated last: one that fired with escapes is stated once more with its signs as they are, where it fires so.
+fn stated(all: Vec<Finding>) -> Vec<Finding> {
+    let plain = |of: &Finding| {
+        let signs = [
+            ("%28", "("),
+            ("%29", ")"),
+            ("%2F", "/"),
+            ("%3D", "="),
+            ("%3A", ":"),
+        ];
+        let text = format!("{:?} {:?}", of.sink, of.steps);
+        signs
+            .iter()
+            .fold(text, |text, (from, to)| text.replace(from, to))
+    };
+    let mut last: Vec<Finding> = Vec::new();
+    for of in all {
+        match last.iter_mut().find(|before| plain(before) == plain(&of)) {
+            Some(before) => *before = of,
+            None => last.push(of),
+        }
+    }
+    last
+}
+
 /// The findings, and how many attacks were made.
 fn explore(markup: &str) -> (Vec<Finding>, i32) {
     let store = renderer_page::asked_store();
@@ -31,7 +56,7 @@ fn explore(markup: &str) -> (Vec<Finding>, i32) {
     while turns < 1000 && !matches!(explorer.turn(1000), Waits::Nothing | Waits::Again(4..)) {
         turns += 1;
     }
-    (explorer.findings, explorer.attacks)
+    (stated(explorer.findings), explorer.attacks)
 }
 
 /// Whether a page whose sources hold these texts calls `alert`.
@@ -242,7 +267,7 @@ fn an_address_that_becomes_inner_html_is_a_finding() {
             "<div id=d></div><script>var d = document.getElementById('d'),
              text = decodeURIComponent(location.hash.slice(1)); {member}</script>"
         );
-        let hash = "#%3Cimg%20src=x%3A%20onerror=alert(1)%3E";
+        let hash = "#%3Cimg%20src=x:%20onerror=alert(1)%3E";
         check_at(sink, &page, &[("location.hash", hash)]);
     }
     // Where the text stands in the markup, an attribute or a comment, it is left first.
@@ -429,6 +454,7 @@ fn solved<'s>(store: &'s Store, script: &str, visit: &[(&'static str, &str)]) ->
             break;
         }
     }
+    explorer.findings = stated(std::mem::take(&mut explorer.findings));
     explorer
 }
 
@@ -519,6 +545,7 @@ fn check_address(script: &str, sink: Sink, opened: &str, served: &str) {
         address: format!("https://a.test/p/x{opened}"),
         name: None,
         referrer: None,
+        is_opener: false,
     });
     let found: Vec<_> = explorer.findings.iter().collect();
     let [finding] = &found[..] else {
@@ -679,6 +706,27 @@ fn a_message_that_a_page_trusts_runs() {
             "if (e.origin.endsWith('a.test')) p.innerHTML = e.data",
             &[(r#""I""#, "https://attackera.test")],
         ),
+        // What a table of the page's own has under a member of the message, which names one of its keys and none that it has not.
+        (
+            "var of = { edit: d => p.innerHTML = d }; if (of[e.data.do]) of[e.data.do](e.data.with)",
+            &[(r#"{"do":"edit","with":"I"}"#, PLAIN)],
+        ),
+        (
+            "var of = { edit: d => p.innerHTML = d }; if (e.data.do in of) of[e.data.do](e.data.with)",
+            &[(r#"{"do":"edit","with":"I"}"#, PLAIN)],
+        ),
+        (
+            "var of = { edit: d => p.innerHTML = d }; if (of.hasOwnProperty(e.data.do)) of[e.data.do](e.data.with)",
+            &[(r#"{"do":"edit","with":"I"}"#, PLAIN)],
+        ),
+        (
+            "var of = { 7: p }, at = of[e.data.id]; if (at) at.innerHTML = e.data.with",
+            &[(r#"{"id":7,"with":"I"}"#, PLAIN)],
+        ),
+        (
+            "var of = [p, {}]; if (of[e.data.id]) of[e.data.id].innerHTML = e.data.with",
+            &[(r#"{"id":0,"with":"I"}"#, PLAIN)],
+        ),
         // Nobody but b.test posts as that.
         (
             "if (e.origin === 'https://b.test') p.innerHTML = e.data",
@@ -715,6 +763,69 @@ fn a_message_that_a_page_trusts_runs() {
                 "{script}: {found:?} {:?} {gaps:?}",
                 explorer.unsought()
             ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What a group of a match holds, whatever stands where it lies in the text at hand: compared with a text, one of a table's, by itself in another
+/// match, and the reader of a query that is copied from page to page, of which `results[2]` takes no part, is empty or has the value.
+#[test]
+fn a_group_of_a_match_leads_there() {
+    const READER: &str = r#"const of = name => {
+        const at = new RegExp('[?&]' + name.replace(/[\[\]]/g, '\\$&') + '(=([^&#]*)|&|#|$)').exec(location.href);
+        if (!at) return null;
+        if (!at[2]) return '';
+        return decodeURIComponent(at[2].replace(/\+/g, ' '));
+    };"#;
+    const EVERY: &str = r"const all = {}, at = location.hash.replace(/^[#?]/, '').match(/([^=\/&]+)=([^&]+)/g);
+        for (const one of at || []) { const b = one.match(/([^=]+)=(.*)/); all[b[1]] = decodeURIComponent(b[2]); }";
+    const HASH: &str = r"const m = location.hash.match(/^#(\w+)=(.*)$/);";
+    let store = renderer_page::asked_store();
+    let mut wrong = Vec::new();
+    for (script, set) in [
+        (
+            format!("{HASH} if (m && m[1] === 'go') eval(m[2])"),
+            "#go=alert(1)",
+        ),
+        (
+            format!("{HASH} if (m && m[1] === 'goto') eval(m[2])"),
+            "#goto=alert(1)",
+        ),
+        (
+            format!(
+                "{HASH} const run = {{ go: eval, stop: print }}; if (m && m[1] in run) run[m[1]](m[2])"
+            ),
+            "#go=alert(1)",
+        ),
+        (format!("{EVERY} if (all.go) eval(all.go)"), "#go=alert(1)"),
+        (
+            format!("{EVERY} if (all.go) eval(decodeURIComponent(all.go))"),
+            "#go=alert(1)",
+        ),
+        (
+            format!("{READER} if (of('go')) eval(of('go'))"),
+            "?go=alert(1)",
+        ),
+        // A text in the place of a pattern.
+        (
+            "const at = location.hash.replace('#', ''); if (at.startsWith('go')) eval(at.slice(2))"
+                .to_owned(),
+            "#goalert(1)",
+        ),
+    ] {
+        let explorer = solved(&store, &script, VISIT);
+        let found = explorer.findings.first();
+        let found = found.map(|of| (of.sink, &of.set[..]));
+        // Which of the attacks it was is no matter.
+        let is_it = |text: &str| {
+            let text = text.replace("%28", "(").replace("%29", ")");
+            let number = text.split("alert(").nth(1)?.split(')').next()?;
+            let text = text.replace(&format!("alert({number})"), "alert(1)");
+            Some(text.trim_end_matches("//") == set)
+        };
+        if !matches!(found, Some((Sink::Eval, [(_, text)])) if is_it(text) == Some(true)) {
+            wrong.push(format!("{script}: {found:?} {:?}", explorer.unsought()));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -903,7 +1014,7 @@ fn an_address_that_a_page_came_from_runs() {
     let [[Step::Open { referrer, .. }]] = steps[..] else {
         panic!("one finding: {steps:?} {:?}", explorer.unsought());
     };
-    let opened_from = "https://attacker.test/%3Cimg%20src=x%3A%20onerror=alert(2)%3E";
+    let opened_from = "https://attacker.test/%3Cimg%20src=x:%20onerror=alert(2)%3E";
     assert_eq!(referrer.as_deref(), Some(opened_from));
 }
 
@@ -1012,4 +1123,105 @@ fn what_is_not_sought_is_said() {
     let hears = "the page hears what only a person does, and the solver cannot do it";
     let found = of("p.onkeydown = print; p.onclick = print");
     assert_eq!(found, one(hears, "keydown"));
+}
+
+/// Who posts to a page opened it: the page has an opener and hears of who the message is. One that listens without an opener alone hears none of that.
+#[test]
+fn who_posts_to_a_page_opened_it() {
+    let store = renderer_page::asked_store();
+    let own = "const own = document.createElement('iframe'); document.documentElement.append(own);";
+    for (script, count) in [
+        (
+            "if (window.opener) onmessage = e => eval(e.data)".to_owned(),
+            1,
+        ),
+        (
+            "if (!window.opener) onmessage = e => eval(e.data)".to_owned(),
+            0,
+        ),
+        (
+            "onmessage = e => { if (opener) eval(e.data) }".to_owned(),
+            1,
+        ),
+        (
+            "onmessage = e => { if (!opener) eval(e.data) }".to_owned(),
+            0,
+        ),
+        (
+            "onmessage = e => { e.source.postMessage('ready', '*'); eval(e.data) }".to_owned(),
+            1,
+        ),
+        (
+            "onmessage = e => { if (e.source === opener) eval(e.data) }".to_owned(),
+            1,
+        ),
+        (
+            format!(
+                "{own} onmessage = e => {{ if (e.source === own.contentWindow) eval(e.data) }}"
+            ),
+            0,
+        ),
+    ] {
+        let explorer = solved(&store, &script, VISIT);
+        assert_eq!(
+            explorer.findings.len(),
+            count,
+            "{script}: {:?}",
+            explorer.findings
+        );
+    }
+    // Without a message the steps say that the attacker's page opens it, since a person who comes by themself has no opener.
+    let explorer = solved(
+        &store,
+        "if (opener) eval(decodeURIComponent(location.hash.slice(1)))",
+        VISIT,
+    );
+    let steps: Vec<_> = explorer.findings.iter().map(|of| &of.steps[..]).collect();
+    let [[Step::Open { is_opener, .. }]] = steps[..] else {
+        panic!("{steps:?}")
+    };
+    assert!(is_opener);
+}
+
+/// What a page does with a text before it comes to a sink, each beside one that differs in a single fact and is none: the pages of testing/findings.
+#[test]
+fn what_a_page_does_with_a_text_before_a_sink() {
+    for (markup, count) in [
+        (
+            include_str!("../../../testing/findings/pages/query-split.html"),
+            1,
+        ),
+        (
+            include_str!("../../../testing/findings/pages/query-split-raw.html"),
+            0,
+        ),
+        (
+            include_str!("../../../testing/findings/pages/name-twice.html"),
+            1,
+        ),
+        (
+            include_str!("../../../testing/findings/pages/name-twice-encoded.html"),
+            0,
+        ),
+        (
+            include_str!("../../../testing/findings/pages/hash-compared.html"),
+            1,
+        ),
+        (
+            include_str!("../../../testing/findings/pages/hash-compared-kept.html"),
+            0,
+        ),
+        // It parts the text at a letter of the attack's.
+        (
+            "<p id=p></p><script>p.innerHTML = decodeURIComponent(location.hash.split('r')[0].slice(1))</script>",
+            1,
+        ),
+    ] {
+        let found = findings(markup);
+        assert_eq!(found.len(), count, "{markup}: {found:?}");
+        assert!(
+            found.iter().all(|of| fires(markup, of)),
+            "{markup}: {found:?}"
+        );
+    }
 }

@@ -33,6 +33,8 @@ pub enum Step {
 pub enum Place {
     /// A new window, of this name where the target reads it.
     Window(Option<String>),
+    /// The same, where the target asks whether it has an opener.
+    Opened,
     /// A frame of the attacker's page.
     Frame,
     /// The window that was opened before.

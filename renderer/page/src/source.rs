@@ -1,5 +1,6 @@
 //! What a script reads from outside of its page: who says what it holds, and which texts it can hold.
 
+pub use renderer_web::auxiliary::OPENER;
 pub use renderer_web::filling::{CHOSEN, TYPED};
 use renderer_web::{media, notification, push};
 
@@ -46,6 +47,9 @@ const ORIGIN: &str = "^https?:\\/\\/(?:[a-z0-9_\\-]+\\.)*attacker[a-z0-9\\-]*\\.
 const REFERRER: &str = "^(?:https?:\\/\\/(?:[a-z0-9_\\-]+\\.)*attacker[a-z0-9\\-]*\\.[a-z]{2,}\\/\
 (?:(?:[!$&-\\-0-;=@A-\\[\\]_a-z~]|%[\\da-fA-F]{2})(?:[!$&-;=@A-\\[\\]_a-z~]|%[\\da-fA-F]{2})*)?(?:\\?[!$-&(-;=?-~]*)?)?$";
 
+/// What `OPENER` holds: nothing, or the origin of the page that opened this one, which says no more of it.
+const OPENED: &str = "^(?:https:\\/\\/attacker\\.test)?$";
+
 /// Whoever repeats an attack has a site of one name, which `ATTACKER` stands for: another is taken only where the page asks for a host that
 /// ends as that does not, and `http` where it asks for that.
 const ORIGINS: [&str; 2] = [
@@ -75,9 +79,10 @@ pub fn replied(name: &str) -> Option<(&str, &str)> {
     request.split_once(' ')
 }
 
-/// The number of that request in its page, and what it was. Also of its status, which is a source of its own.
+/// The number of that request in its page, and what it was. Also of its status and of its headers, which are sources of their own.
 pub fn replied_to(name: &str) -> Option<(u32, &str)> {
-    let name = name.strip_prefix(STATUS).unwrap_or(name);
+    let of_header = || header(name).map(|(_, reply)| reply);
+    let name = name.strip_prefix(STATUS).or_else(of_header).unwrap_or(name);
     let (number, request) = name.strip_prefix("reply ")?.split_once(" to ")?;
     Some((number.parse().ok()?, request))
 }
@@ -99,11 +104,23 @@ pub use renderer_js::spot::is_item;
 /// What the name of the status of a reply has before that of its text.
 pub const STATUS: &str = "status of ";
 
+/// Of a source that is a header of a reply, the name of that header and the source that the text of the reply is: see `Headers::read`.
+pub fn header(name: &str) -> Option<(&str, &str)> {
+    name.strip_prefix("header ")?.split_once(" of ")
+}
+
+/// Whether the source is what a server says beside the text of its reply.
+pub fn is_beside(name: &str) -> bool {
+    name.starts_with(STATUS) || header(name).is_some()
+}
+
 /// The source of this name, as `Rest::Source` says it.
 pub fn source(name: &str) -> Source {
     let (class, texts) = match name {
         // HTML §7.3.1 a navigable's target name: any text, set by who opens the window.
         "window.name" => (Class::Attacker, None),
+        // §7.2.2.2 `opener`: an attacker's page opens this one by `window.open()`, or by a link that leaves it none.
+        OPENER => (Class::Attacker, Some(OPENED)),
         // URL §1.3 "fragment percent-encode set", §4.4 "fragment state": what a person or a link writes there comes back with
         // these units and all beyond ASCII as `%XX`, and an empty fragment is no text at all. Asked of Chrome 159.
         "location.hash" => (Class::Attacker, Some("^(?:#[!#-;=?-_a-~]+)?$")),
@@ -143,6 +160,8 @@ pub fn source(name: &str) -> Source {
         name if name.starts_with(TYPED) || name.starts_with(CHOSEN) => (Class::Person, None),
         // RFC 9110 §15 Status Codes, and none below 200, which end no exchange.
         name if name.starts_with(STATUS) => (Class::Other, Some("^[2-5][0-9][0-9]$")),
+        // Fetch §2.2.2 Headers, "header value": any bytes but some, and no space at either end.
+        name if header(name).is_some() => (Class::Other, Some("^(?:[!-~]+(?: [!-~]+)*)?$")),
         // What a server answers is the attacker's where the server is.
         name => match replied(name) {
             Some((_, address)) if is_attackers(address) => (Class::Attacker, None),

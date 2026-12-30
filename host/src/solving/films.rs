@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use apiclient_films::{Films, Gone, Heard as Said};
 use apiclient_loudspeaker::{Heard, Loudspeaker};
-use apiclient_messages::films::{Break, Clock, Does, Film, Kind, tiles_of};
+use apiclient_messages::films::{Break, Clock, Does, Film, Kind, Times, tiles_of};
 use apiclient_messages::picture::{Frame, Number, Whose};
 use apiclient_messages::visit::{Input, Size};
 use apiclient_messages::{Destination, Document, Request};
@@ -59,7 +59,7 @@ pub struct Reels {
     /// The pictures that the window did not get yet.
     frames: VecDeque<(Film, Frame)>,
     /// Those that canvases are to have, each with where its tiles are, and when the next of them is copied at the earliest.
-    shows: VecDeque<(Film, u64, Size, Vec<u32>)>,
+    shows: VecDeque<(Film, u64, Size, Vec<u32>, Times)>,
     rests: Option<Instant>,
 }
 
@@ -406,9 +406,9 @@ impl Solving {
                 continue;
             }
             let before = own.weight;
-            // A size that nobody makes would weigh what it likes.
+            // A size that nobody makes would weigh what it likes. For one more than there is room for its film does not end.
             if let Does::Shows { at, size } = &does
-                && tiles_of(size).is_none()
+                && (tiles_of(size).is_none() || reels.weight + weight_of(size) > may)
             {
                 unseen.push((document, film, *at, size.clone()));
                 continue;
@@ -514,12 +514,12 @@ impl Solving {
         &mut self,
         id: PageId,
         (document, film, at, size): (Document, Film, u64, Size),
-        pixels: Option<&[u8]>,
+        shown: Option<(Times, &[u8])>,
     ) {
         let page = self.pages.get_mut(&id).expect("just seen");
         if let Some(visit) = page.visit.as_mut().filter(|of| of.state != State::Ends) {
             let renderer = &mut visit.renderer;
-            renderer.film_picture((document, film), (at, size), pixels);
+            renderer.film_picture((document, film), (at, size), shown);
             visit.goes_on();
         }
     }
@@ -533,7 +533,7 @@ impl Solving {
             {
                 return Some(rests);
             }
-            let (film, at, size, places) = reels.shows.pop_front()?;
+            let (film, at, size, places, times) = reels.shows.pop_front()?;
             let (own, process) = reels.films.get_mut(&film).zip(reels.process.as_mut())?;
             let weight = weight_of(&size);
             own.asked.pop_front();
@@ -547,8 +547,8 @@ impl Solving {
             if is_over && reels.ends(film).is_some() {
                 self.lost.extend(reels.name.map(|name| root(name, film)));
             }
-            let pixels = (!places.is_empty()).then_some(&pixels[..]);
-            self.gives_picture(id, (document, film, at, size), pixels);
+            let shown = (!places.is_empty()).then_some((times, &pixels[..]));
+            self.gives_picture(id, (document, film, at, size), shown);
         }
     }
 
@@ -575,8 +575,8 @@ impl Solving {
                 for heard in all {
                     match heard {
                         Said::Drawn(film, frame) => reels.frames.push_back((film, frame)),
-                        Said::Shows(film, at, size, places) => {
-                            reels.shows.push_back((film, at, size, places));
+                        Said::Shows(film, at, size, places, times) => {
+                            reels.shows.push_back((film, at, size, places, times));
                         }
                         Said::Breaks(film, at) => {
                             let of = reels.films.get(&film);

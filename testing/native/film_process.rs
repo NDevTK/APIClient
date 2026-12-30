@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use apiclient_films::film_process::{self, EXIT_REFUSED, OPEN_CONTROL, SWITCH};
 use apiclient_films::{Films, Gone, Heard};
-use apiclient_messages::films::{Break, Clock, Does, Film, FromFilms};
+use apiclient_messages::films::{Break, Clock, Does, Film, FromFilms, Times};
 use apiclient_messages::picture::{
     Area, Frame, Ground, Layer, Number, TILE, TILE_BYTES, TILES, Tile, Wanted, Writes,
 };
@@ -115,6 +115,7 @@ fn stand_in(mode: &str) -> ! {
             all.flat_map(|of| say(&of)).collect()
         }
         "shows-unasked" => say(&FromFilms::Shows {
+            times: Times { begins: 0, ends: 1 },
             film,
             places: List::default(),
         }),
@@ -283,7 +284,7 @@ fn a_canvas_has_pictures(pump: &Pump) {
     let mut wanted = all.into_iter();
     while wanted.len() > 0 {
         for heard in hears(pump, &mut films).expect("its words") {
-            let Heard::Shows(of, at, size, places) = heard else {
+            let Heard::Shows(of, at, size, places, times) = heard else {
                 assert!(matches!(heard, Heard::Drawn(..)), "{heard:?}");
                 continue;
             };
@@ -297,6 +298,15 @@ fn a_canvas_has_pictures(pump: &Pump) {
                 // The first of its columns is red, down to the last row.
                 let last = &pixels[4 * width * (height - 1)..][..4];
                 assert!(last[0] > 200 && last[1] < 60 && last[2] < 60, "{last:?}");
+                assert_eq!(times.begins, at.min(1_500_000));
+                assert_eq!(
+                    times.ends,
+                    if at > 1_500_000 {
+                        u64::MAX
+                    } else {
+                        at + 100_000
+                    }
+                );
             }
         }
     }

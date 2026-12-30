@@ -2,8 +2,8 @@
 
 use super::tables::Samples;
 use super::{Boxes, find, length};
-use crate::number;
 use crate::track::{Codec, Track};
+use crate::{flac, number};
 
 /// One of a movie, whose bytes it reads as they are asked for.
 pub struct Trak<'a> {
@@ -102,7 +102,8 @@ fn described(name: &[u8], entry: &[u8]) -> Option<Described> {
         b"vp09" => Codec::Vp9,
         b"av01" => Codec::Av1(own(b"av1C")?),
         b"Opus" => Codec::Opus(headed(find(more, &[b"dOps"])?)?),
-        b"fLaC" => Codec::Flac(own(b"dfLa")?),
+        // Encapsulation of FLAC in ISOBMFF §3.3.2 FLAC Specific Box.
+        b"fLaC" => Codec::Flac(flac::info(find(more, &[b"dfLa"])?.get(4..)?)?),
         b".mp3" => Codec::Mp3,
         // Of QuickTime's version 1 the box lies in another one.
         b"mp4a" => of_mpeg(find(more, &[b"esds"]).or_else(|| find(more, &[b"wave", b"esds"]))?)?,

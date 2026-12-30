@@ -165,7 +165,9 @@ pub fn write(s: &mut Step<'_, '_>) -> Next {
             let key = s.interpreter.key(s.mem, item);
             let own = s.interpreter.own(s.mem, r, key);
             let own = own.expect("a clone's own property").value;
-            let (key, out) = (key.value(s.mem), s.row(OUT));
+            let key = key.value(s.mem);
+            let key = example(s.mem, key).unwrap_or(Value::name(Name::EMPTY.0));
+            let out = s.row(OUT);
             Row::push(s.mem, out, key);
             begin(s, [OUT, SEEN, OPEN], own);
             Next::More
@@ -329,6 +331,8 @@ fn begin(s: &mut Step<'_, '_>, [out, seen, open]: [usize; 3], v: Value) {
     };
     mark(s.mem, out, kind);
     for part in parts {
+        // The time of a Date, the message of an Error and the length of an array may be unknown on a path of the solver.
+        let part = example(s.mem, part).unwrap_or(Value::UNDEFINED);
         Row::push(s.mem, out, part);
     }
     if kind.opens() {

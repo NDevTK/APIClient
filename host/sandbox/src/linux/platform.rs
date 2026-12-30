@@ -18,7 +18,7 @@ pub(crate) fn monotonic_ns() -> u64 {
     (ts.tv_sec as u64) * 1_000_000_000 + ts.tv_nsec as u64
 }
 
-/// sched(7): in turn before all that are not so, which RLIMIT_RTPRIO has to allow, or by a nice value, for which there is RLIMIT_NICE.
+/// sched(7): in turn before all that are not so, which RLIMIT_RTPRIO has to allow, or by a nice value, for which there is RLIMIT_NICE. What it starts is as others are.
 pub(crate) fn goes_first() {
     const FIRST: libc::c_int = 8;
     const NICE: libc::c_int = -10;
@@ -26,8 +26,12 @@ pub(crate) fn goes_first() {
     let mut turn: libc::sched_param = unsafe { std::mem::zeroed() };
     turn.sched_priority = FIRST;
     // SAFETY: it is this thread, by the number 0, and `turn` is read before the call returns.
-    let is_first = unsafe { libc::sched_setscheduler(0, libc::SCHED_RR, &turn) } == 0;
-    if !is_first {
+    let is = |policy: libc::c_int, turn: &libc::sched_param| unsafe {
+        libc::sched_setscheduler(0, policy | libc::SCHED_RESET_ON_FORK, turn) == 0
+    };
+    if !is(libc::SCHED_RR, &turn) {
+        turn.sched_priority = 0;
+        is(libc::SCHED_OTHER, &turn);
         // SAFETY: Linux has a nice value for each thread, and 0 is this one.
         unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, NICE) };
     }

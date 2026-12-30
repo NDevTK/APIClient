@@ -6,7 +6,7 @@
 
 use crate::act::{self, Act};
 use crate::breakout::breakouts;
-use crate::explorer::{Aim, Explorer, Here};
+use crate::explorer::{Aim, Explorer, Here, Put};
 use crate::fact::{Fact, Learned, Step, steps};
 use crate::program;
 use crate::queue::{Rank, To};
@@ -19,11 +19,11 @@ use crate::way::{Unforced, Way};
 use renderer_base::{Text, decode};
 use renderer_content::source::Entry;
 use renderer_heap::Value;
-use renderer_js::origin::Bound;
+use renderer_js::origin::{Bound, Cutting};
 use renderer_js::store::Name;
 use renderer_js::unknown;
 use renderer_js::{interpret, text};
-use renderer_page::source::{Class, is_item};
+use renderer_page::source::{Class, OPENER, is_item};
 use renderer_page::{Behind, Flags, Gives, Reads, Sent};
 use renderer_string_domain::Place;
 use std::collections::{HashMap, HashSet};
@@ -41,8 +41,14 @@ pub(crate) struct Attack {
     turn: usize,
     /// Whether one of them before was given up without a proof that no text brings it there.
     is_open: bool,
+    /// No text brings it there with every answer that the path took, and it is to come there with none of them asked for: which of them the page needs
+    /// on the way only the page shows.
+    is_alone: bool,
     /// It fired already with so many steps, and is to with fewer: see `shorter`.
     pub shorter: Option<usize>,
+    /// Its signs stand as they are where they were escapes, and whether this run is to see that it fires so, with as many steps.
+    pub is_plain: bool,
+    pub is_respelled: bool,
     pub rank: Rank,
 }
 
@@ -55,7 +61,10 @@ impl Attack {
             of: self.of.clone(),
             turn: self.turn,
             is_open: self.is_open,
+            is_alone: self.is_alone,
             shorter: Some(shorter),
+            is_plain: self.is_plain,
+            is_respelled: false,
             rank: self.rank.clone(),
         }
     }
@@ -69,13 +78,18 @@ impl Attack {
         self.of.way.let_go();
     }
 
-    /// With the next text for the place, this one having run nothing. `proven`: no text of the page's sources brings it there.
+    /// This one having run nothing, the same without what the path was asked, and then the next text for the place. `proven`: no text of the page's
+    /// sources brings it there with the answers of the path.
     pub fn next(self, proven: bool) -> Attack {
-        let turn = self.turn + 1;
-        let is_open = self.is_open || !proven;
+        let is_open = self.is_open || !proven && !self.is_alone;
+        let (turn, is_alone) = match self.is_alone {
+            true => (self.turn + 1, false),
+            false => (self.turn, true),
+        };
         Attack {
             turn,
             is_open,
+            is_alone,
             ..self
         }
     }
@@ -236,6 +250,8 @@ pub(crate) struct Sites {
     aimed: HashSet<(String, (String, u32))>,
     /// Those that a path came to with nothing in what the attacker sets.
     filled: HashSet<Rc<Site>>,
+    /// The texts for a place, by their numbers, that were sought there without what a path was asked. Another path to the place has other answers alone.
+    alone: HashSet<(Rc<Site>, usize)>,
     /// Those where no program was found to run and nothing proves that none does, with the sink of each.
     open: HashMap<Rc<Site>, Sink>,
     /// The questions that the sources were asked on each path that came with these digests of them.
@@ -475,7 +491,10 @@ impl Explorer<'_> {
             }),
             turn: 0,
             is_open: false,
+            is_alone: false,
             shorter: None,
+            is_plain: false,
+            is_respelled: false,
             rank,
         });
     }
@@ -560,9 +579,21 @@ impl Explorer<'_> {
         };
         let fact = Fact::holding(payload.clone(), place, of.steps.clone());
         let payload = spelled(&payload, &of.steps);
-        let aim = Aim::attack(Attack { payload, ..attack });
         let sought = Rc::new(of.way.seeking(fact.clone()));
-        self.seek(&of.way, &sought, Some(&Learned::Text(fact)), aim);
+        if !attack.is_alone {
+            let aim = Aim::attack(Attack { payload, ..attack });
+            return self.seek(&of.way, &sought, Some(&Learned::Text(fact)), aim);
+        }
+        // What the path was asked of these units goes, and nothing else: all other texts, the sender of a message and what the person does stay.
+        let is_set = |of: &Source| of.class.is_attackers();
+        let mut sources = fact.each_source().into_iter();
+        let source = sources.find(|name| of.way.source(*name).is_some_and(is_set));
+        let is_new = (self.sites.alone).insert((of.site.clone(), attack.turn));
+        let put = source.filter(|_| is_new);
+        let put = put.map(|source| Put::Part(source, fact));
+        let aim = Aim::attack(Attack { payload, ..attack });
+        let item = self.puts_in(put, of.way.clone(), sought, aim);
+        self.puts(item);
     }
 
     /// `None` where a text of the path is none that an attacker sets, or nothing was set at all.
@@ -597,6 +628,7 @@ impl Explorer<'_> {
             address: opened(&self.address, &set),
             name: held("window.name"),
             referrer: held("document.referrer"),
+            is_opener: held(OPENER).is_some_and(|of| !of.is_empty()),
         });
         steps.extend(path.acts(self.store));
         (set, steps)
@@ -654,7 +686,8 @@ impl Explorer<'_> {
         }
         if let Some(finding) = finding {
             let count = finding.steps.len();
-            if attack.shorter.is_some_and(|than| count >= than) {
+            let is_no_better = |than| count > than || count == than && !attack.is_respelled;
+            if attack.shorter.is_some_and(is_no_better) {
                 return true;
             }
             self.sites.fired.insert(attack.of.site.clone(), count);
@@ -665,24 +698,57 @@ impl Explorer<'_> {
                     ..attack.again(count)
                 })
             });
+            self.tries_plain(here, attack, count);
             return true;
         }
         false
     }
 }
 
-/// The payload in the text of a source that the page decodes: every unit that a part of an address does not keep, and those
-/// that pages part one at, by its escapes.
+/// The payload in the text of a source that the page decodes. What the page parts, tests or refuses the text by before that is not known of a sign, so
+/// each is there by its escapes, and so is a letter that the page parts the text at. The decoding gives it back whatever it is.
 fn spelled(payload: &Text, steps: &[Step]) -> Text {
     if !steps.iter().any(|step| matches!(step, Step::Decode { .. })) {
         return payload.clone();
     }
-    let characters = char::decode_utf16(payload.units()).map(|c| c.expect("a program's markup"));
+    with_plain(payload.units(), steps, "")
+}
+
+/// The same with these signs as they are, but for those that the page parts the text at.
+fn with_plain(payload: impl Iterator<Item = u16>, steps: &[Step], signs: &str) -> Text {
+    let parts_at = |c: char| {
+        let mut splits = steps.iter().filter_map(|step| match step {
+            Step::Cut(Cutting::Split(split)) => Some(split.unit),
+            _ => None,
+        });
+        splits.any(|unit| u32::from(unit) == u32::from(c))
+    };
+    let characters = char::decode_utf16(payload).map(|c| c.expect("a program's markup"));
     let spelled = characters.map(|c| match c {
-        c if c.is_ascii_alphanumeric() || "()/.=!*-_".contains(c) => c.to_string(),
+        c if (c.is_ascii_alphanumeric() || signs.contains(c)) && !parts_at(c) => c.to_string(),
         c => decode::escapes(c).to_string(),
     });
     Text::from(&spelled.collect::<String>()[..])
+}
+
+impl Attack {
+    /// The same as a person reads it, which fired with so many steps: the signs that every part of an address may have stand as they are. `None` where they
+    /// do already.
+    pub fn plain(&self, count: usize) -> Option<Attack> {
+        const SIGNS: &str = "()/.=:,;!*-_";
+        let steps = &self.of.steps;
+        let is_escaped = steps.iter().any(|step| matches!(step, Step::Decode { .. }));
+        let own = is_escaped
+            .then(|| decode::decoded(self.payload.units(), false))
+            .flatten()?;
+        let plain = with_plain(own.into_iter(), steps, SIGNS);
+        (!self.is_plain && plain != self.payload).then(|| Attack {
+            payload: plain,
+            is_plain: true,
+            is_respelled: true,
+            ..self.again(count)
+        })
+    }
 }
 
 /// Whether the request holds something that only the page has.
@@ -706,5 +772,5 @@ fn without_text(step: &Step) -> Step {
 }
 
 fn is_cut(step: &Step) -> bool {
-    matches!(step, Step::Cut(_))
+    matches!(step, Step::Cut(_) | Step::Group(_))
 }

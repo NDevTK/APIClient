@@ -2,7 +2,7 @@
 //! origin, which the host takes from its own record of the document.
 
 use crate::field::choice;
-use crate::films::{self, Film};
+use crate::films::{self, Film, Times};
 use crate::fonts::{File, Font, Question, Shared as SharedFont};
 use crate::picture::{Frame, Wanted};
 use crate::requests::{
@@ -117,12 +117,13 @@ choice! {
             file: File,
             bytes: Option<SharedFont>,
         } = 10,
-        /// What a film shows at a time that `films::Does::Shows` named, in that size: its pixels come beside this, row by row, or it is none.
+        /// What a film shows at a time that `films::Does::Shows` named, in that size, and how long: its pixels come beside this, row by row, or it is none.
         FilmPicture {
             document: Document,
             film: Film,
             at: u64,
             size: Size,
+            times: Times,
             pixels: Option<SharedFont>,
         } = 49,
         /// The window shows this frame, and this part of the page is to be drawn from now on. Where that is nothing, it shows none of the frames so

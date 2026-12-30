@@ -20,7 +20,7 @@ use crate::{
 use media::Facts;
 use raster::image::Pixels;
 use renderer_base::Text;
-use renderer_base::hash::Seeded;
+use renderer_base::hash::{Numbered, Seeded};
 use renderer_css::easing::Curve;
 use renderer_dom::custom::Agent;
 use renderer_dom::node::{constructor_home, prototype_home};
@@ -39,7 +39,7 @@ use renderer_js::store::{CONFIGURABLE, ENUMERABLE, HIDDEN, Name, PLAIN, Store};
 pub use renderer_layout::lines::Faces;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::task::Poll;
 
 /// The algorithm of a member, given `this` and its arguments converted.
@@ -320,6 +320,8 @@ pub struct Web {
     pub lock_settles: Machine,
     /// Those of `fonts`.
     pub font_ended: Machine,
+    /// The number of each font among the contents of the store, made once: see `fonts::number`.
+    pub(crate) fonts: Mutex<Numbered<Name, [u32; 2]>>,
     pub fonts_loaded: Machine,
     /// Those of `indexed_db`.
     pub to_key: Machine,
@@ -601,10 +603,14 @@ pub trait Images {
     fn played(&self, _file: &[u8]) -> Option<Facts> {
         None
     }
-    /// What a film shows, for whoever asks for it first, or that it comes yet, and is asked for where it was not; or none where nobody here makes it. A film
+    /// When the picture begins that a film shows at a time, or that it comes yet, and is asked for where it was not; or none where nobody here makes it. A film
     /// without a picture at that time has none.
-    fn film(&self, _of: FilmPicture) -> Option<Poll<Option<Pixels>>> {
+    fn film(&self, _of: FilmPicture) -> Option<Poll<Option<u64>>> {
         None
+    }
+    /// What it shows then, for whoever asks for it first: it is asked for once more behind that.
+    fn film_pixels(&self, _of: FilmPicture) -> Poll<Option<Pixels>> {
+        Poll::Ready(None)
     }
 }
 
@@ -1804,6 +1810,7 @@ pub fn tables(is_asked: bool) -> Tables {
         lock_released,
         lock_settles,
         font_ended,
+        fonts: Mutex::default(),
         fonts_loaded,
         to_key,
         operate,
