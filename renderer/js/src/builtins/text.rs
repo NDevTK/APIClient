@@ -65,7 +65,13 @@ pub const NATIVES: &[Native] = &[
         Ok(text::of_units(call.mem, &units))
     })
     .rest(To::Number)
-    .gives(Sort::Text),
+    .gives(Sort::Text)
+    .short(|_, _, _, given| match given {
+        [unit] => Some(Value::name(
+            Name::of_unit(u8::try_from(unit.as_int()?).ok()?).0,
+        )),
+        _ => None,
+    }),
     // §22.1.2.2 String.fromCodePoint ( ...codePoints ).
     now(OF, "fromCodePoint", 1, |call| {
         let mut units = Vec::new();
@@ -96,6 +102,10 @@ pub const NATIVES: &[Native] = &[
             return Ok(Value::name(Name::EMPTY.0));
         }
         Ok(call.cut(at, at + 1.0))
+    })
+    .short(|store, mem, this, given| {
+        let unit = u8::try_from(unit_of(store, mem, this, given)?).ok()?;
+        Some(Value::name(Name::of_unit(unit).0))
     }),
     counted("charCodeAt", 1, &[To::Integer], |call| {
         let at = call.number(0);
@@ -111,7 +121,8 @@ pub const NATIVES: &[Native] = &[
             &mut unit,
         );
         Ok(Value::int(i32::from(unit[0])))
-    }),
+    })
+    .short(|store, mem, this, given| Some(Value::int(unit_of(store, mem, this, given)?.into()))),
     method("codePointAt", 1, &[To::Integer], |call| {
         let at = call.number(0);
         if at < 0.0 || at >= call.length() {
@@ -385,6 +396,16 @@ impl Call<'_, '_> {
     fn cut(&mut self, from: f64, to: f64) -> Value {
         let (from, count) = (from as u32, (to - from) as u32);
         text::cut(self.interpreter.store, self.mem, self.this, from, count)
+    }
+}
+
+/// The unit that a text has at the place that is the only argument.
+fn unit_of(store: &Store, mem: &Mem, this: Value, given: &[Value]) -> Option<u16> {
+    match given {
+        [at] if text::is_text(this) => {
+            text::unit(store, mem, this, u32::try_from(at.as_int()?).ok()?)
+        }
+        _ => None,
     }
 }
 

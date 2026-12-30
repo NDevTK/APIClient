@@ -112,9 +112,14 @@ pub struct Native {
     /// What the function reads with [`Call::data`] or [`Step::data`], where many share one `run`.
     pub data: u16,
     pub run: Run,
+    /// What it gives for what is of the right sort already, the same that `run` does, or none where that has to be asked.
+    pub short: Option<Short>,
     /// The kinds of realm that have it, as bits: see `Realm::kind`.
     pub kinds: u8,
 }
+
+/// Of `this` and the arguments.
+pub type Short = fn(&Store, &Mem, Value, &[Value]) -> Option<Value>;
 
 /// Arguments that a built-in has converted before it runs.
 pub const CONVERTED: usize = 4;
@@ -172,12 +177,18 @@ impl Native {
             gives: None,
             data: 0,
             run,
+            short: None,
             kinds: u8::MAX,
         }
     }
 
     pub const fn only_in(mut self, kinds: u8) -> Native {
         self.kinds = kinds;
+        self
+    }
+
+    pub const fn short(mut self, short: Short) -> Native {
+        self.short = Some(short);
         self
     }
 
