@@ -252,6 +252,9 @@ choice! {
             done: u64,
             /// How much of that went into making paths again whose worlds had gone.
             again: u64,
+            /// How much of it went into paths that had come to their end and heard then what the visit heard of other renderers, and how often one did.
+            heard: u64,
+            woken: u64,
         } = 3,
         /// The renderer ends at a check of its own, which it states with its place.
         Crashed {
