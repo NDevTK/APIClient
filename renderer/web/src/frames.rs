@@ -1181,6 +1181,11 @@ pub fn shows(s: &mut Step<'_, '_>) -> Next {
         loading::takes(s.interpreter, s.mem, frame, text);
         return Next::Return(Value::UNDEFINED);
     }
+    if s.mem.get(frame).element.is_none() {
+        // The window of a tab has no container, which would say how large it is and hear that it is loaded.
+        goes_far(s.interpreter, s.mem, frame);
+        return Next::Return(Value::UNDEFINED);
+    }
     let is_there = s.mem.get(frame).comes != 0;
     let size = if is_there {
         need!(far_size(s, frame))
@@ -1192,10 +1197,6 @@ pub fn shows(s: &mut Step<'_, '_>) -> Next {
     let frames = rendering::of(s.interpreter, s.mem);
     s.mem.edit(frames).pictured += 1;
     let number = s.mem.get(frame).shown;
-    if s.mem.get(frame).element.is_none() {
-        // No container is to hear that it is loaded.
-        return Next::Return(Value::UNDEFINED);
-    }
     if number == 0 {
         // Nothing came, and no one says when that is loaded.
         return s.run_last(web(s.interpreter.store).frame_loads, [value(frame)]);

@@ -183,15 +183,22 @@ fn a_person_does_something_in_a_frame_and_in_a_window() {
     );
 }
 
-/// One of another origin is another renderer's: it is no longer the opener's to look into, and stays open.
+/// One of another origin is another renderer's: it is no longer the opener's to look into, and stays open until that closes it, which a second click sees.
 #[test]
 fn a_window_of_another_origin_is_far() {
-    let script = "const link = (id, rel) => { const a = document.createElement('a'); a.href = 'https://b.test/' + id; a.target = '_blank'; a.id = id; a.rel = rel; document.body.append(a); a.textContent = 'go'; };
+    let script = "const link = (id, rel) => { const a = document.createElement('a'); a.href = 'https://b.test/' + id; a.target = '_blank'; a.id = id; a.rel = rel; document.body.append(a); a.textContent = 'go'; a.onclick = () => {}; };
         link('one', ''); link('two', 'opener'); link('three', 'noopener noreferrer');
         b.onclick = () => { const w = open('https://b.test/four', 'w'); setTimeout(() => { let of; try { of = w.document; } catch (e) { of = e.name; } fetch('/seen/' + of + w.closed + w.length); w.postMessage('hello', '*'); w.close(); }, 100); };";
     check(
         script,
         &[],
-        &["GET /seen/SecurityErrorfalse0", "https://b.test/four"],
+        &[
+            "GET /seen/SecurityErrorfalse0",
+            "GET /seen/SecurityErrortrue0",
+            "https://b.test/four",
+            "https://b.test/one",
+            "https://b.test/three",
+            "https://b.test/two",
+        ],
     );
 }
