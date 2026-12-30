@@ -146,6 +146,22 @@ impl Explorer<'_> {
     /// A path of another document's solver said this.
     pub fn is_proposed(&mut self, of: Proposal) {
         let (at, windows) = (self.talks.come.len(), of.windows);
+        let texts: Vec<String> = renderer_page::texts_of(&of.value)
+            .into_iter()
+            .take(12)
+            .map(|(_, of)| String::from_utf16_lossy(&of).chars().take(12).collect())
+            .collect();
+        self.threw.push((
+            format!(
+                "TALK come {at} {:?} b{:?} h{:?} f{} {}",
+                of.windows,
+                (of.before.place, of.before.digest.is_some()),
+                (of.heard.place, of.heard.digest.is_some()),
+                of.is_forced,
+                texts.join("|")
+            ),
+            false,
+        ));
         let talks = &mut self.talks;
         match of.before.digest {
             Some(_) => {
@@ -211,6 +227,13 @@ impl Explorer<'_> {
             return;
         }
         self.talks.last.insert(message, at);
+        self.threw.push((
+            format!(
+                "TALK went {message} to {at} v{}",
+                self.talks.stood[at].is_visits
+            ),
+            false,
+        ));
         let mut all = std::mem::take(&mut self.talks.stood);
         let base = &mut all[at].base;
         let mut stand = self.beside(&mut base.stand);
@@ -340,6 +363,15 @@ impl Explorer<'_> {
             return;
         }
         self.talks.is_said.insert((is, heard), is_forced);
+        self.threw.push((
+            format!(
+                "TALK says {windows:?} b{:?} h{:?} f{is_forced} w{}",
+                (before.place, before.digest.is_some()),
+                (heard.place, heard.digest.is_some()),
+                here.way.heard().count()
+            ),
+            false,
+        ));
         self.talks.says.push(Proposal {
             windows,
             origin: target,

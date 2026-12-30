@@ -294,6 +294,8 @@ impl Explorer<'_> {
             }
             Does::Hears(of) => {
                 let number = here.way.heard().count() + 1;
+                self.threw
+                    .push((format!("TALK ran {:?} {number}", of.is.place), false));
                 let name = format!("said {number} by {}", of.origin);
                 if of.is_forced {
                     here.way.force();
