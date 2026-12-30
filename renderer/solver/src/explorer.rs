@@ -2648,11 +2648,7 @@ impl<'s> Explorer<'s> {
             Some(Learned::Value(wanted)) => {
                 let literal = match wanted.held.is_of(|source| self.is_status(source)) {
                     true => wanted.status(),
-                    false => {
-                        let open = wanted.open_literal(from.values.iter().map(|of| &**of));
-                        let open = open.map(|text| Some(Text::from(text)));
-                        open.or_else(|| wanted.literal(aim.is_far))
-                    }
+                    false => wanted.literal(aim.is_far),
                 };
                 let put = literal.and_then(|is| within(from, &wanted.held, is.as_ref()));
                 if let Some(Put::Source(_, text)) = &put {

@@ -1061,7 +1061,7 @@ fn a_text_that_answers_unasked_is_a_path() {
     leads(
         "var v = JSON.parse(unknown('h', '{}')).a;
         if (v === undefined) print('none'); else if (v === null) print('null'); else print('some');",
-        &[("", ""), (r#"{"a":null}"#, "null"), (r#"{"a":{}}"#, "some"), ("{}", "none")],
+        &[("", ""), (r#"{"a":1}"#, "some"), (r#"{"a":null}"#, "null"), ("{}", "none")],
     );
     leads(
         "var v = JSON.parse(unknown('h', '{}')); print(Array.isArray(v.a) ? 'list' : 'other');",
