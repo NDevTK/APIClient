@@ -849,12 +849,12 @@ impl Explorer<'_> {
     fn is_as_of_a_list(&self) -> bool {
         let at = interpret::asks_at(&self.world.mem, &self.world.stack);
         let op = at.map(|(code, at)| (self.store.code(code), at as usize));
-        let Some((code, Op::GetProperty { to, object, site })) =
-            op.map(|(code, at)| (code, code.ops[at]))
-        else {
-            return true;
-        };
-        object == to + 1 || code.sites[site as usize].name == Name::LENGTH
+        match op.map(|(code, at)| (code, code.ops[at])) {
+            Some((code, Op::GetProperty { to, object, site })) => {
+                object == to + 1 || code.sites[site as usize].name == Name::LENGTH
+            }
+            _ => true,
+        }
     }
 
     /// The answer for an argument of such a call, or a member of one, of which nothing is known: that it is there. Whoever calls the function gives it
