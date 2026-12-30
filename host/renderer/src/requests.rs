@@ -245,6 +245,7 @@ impl Answer {
             body,
             violates: Vec::new(),
             referrer: String::new(),
+            is_apart: false,
             load: Box::new(Load::none()),
             served: None,
         })
@@ -265,6 +266,8 @@ pub struct Reply {
     pub violates: Vec<u32>,
     /// The `document.referrer` of a document that it brings.
     pub referrer: String,
+    /// See `ToRenderer::FrameIs`.
+    pub is_apart: bool,
     pub load: Box<Load>,
     /// The registration whose service worker serves a document or a worker that it brings.
     pub served: Option<Box<Registration>>,

@@ -1058,6 +1058,9 @@ impl<'s> Pages<'s> {
         if let Answer::Reply(Reply { violates, .. }) | Answer::Forbidden(violates) = &answer {
             request::violated(&mut self.interpreter, mem, id, violates);
         }
+        if matches!(&answer, Answer::Reply(reply) if reply.is_apart) {
+            request::is_apart(&self.interpreter, mem, id);
+        }
         let referrer = match &answer {
             Answer::Reply(reply) => reply.referrer.clone(),
             _ => None,
