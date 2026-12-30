@@ -162,7 +162,7 @@ fn a_page_that_refuses_markup_is_no_finding() {
 fn a_decoded_fragment_is_markup() {
     check(
         include_str!("../../../testing/findings/pages/hash-decoded.html"),
-        &[("location.hash", "#%3Cscript%3Ealert(1)%3C/script%3E")],
+        &[("location.hash", "#%3Cscript%3Ealert%281%29%3C%2Fscript%3E")],
     );
 }
 
@@ -173,7 +173,10 @@ fn a_parameter_is_written_decoded() {
     let page = include_str!("../../../testing/findings/pages/query-decoded.html");
     check(
         page,
-        &[("location.search", "?q=%3Cscript%3Ealert(1)%3C/script%3E")],
+        &[(
+            "location.search",
+            "?q=%3Cscript%3Ealert%281%29%3C%2Fscript%3E",
+        )],
     );
     assert!(findings(page)[0].not_asked);
 }
@@ -182,7 +185,7 @@ fn a_parameter_is_written_decoded() {
 #[test]
 fn callers_of_one_function_are_told_apart() {
     let program = |n| format!("<script>alert({n})</script>");
-    let (name, hash) = (program(1), "#%3Cscript%3Ealert(2)%3C/script%3E");
+    let (name, hash) = (program(1), "#%3Cscript%3Ealert%282%29%3C%2Fscript%3E");
     check(
         include_str!("../../../testing/findings/pages/helper-sources.html"),
         &[("window.name", &name), ("location.hash", hash)],
@@ -242,7 +245,7 @@ fn an_address_that_becomes_inner_html_is_a_finding() {
             "<div id=d></div><script>var d = document.getElementById('d'),
              text = decodeURIComponent(location.hash.slice(1)); {member}</script>"
         );
-        let hash = "#%3Cimg%20src=x%3A%20onerror=alert(1)%3E";
+        let hash = "#%3Cimg%20src%3Dx%3A%20onerror%3Dalert%281%29%3E";
         check_at(sink, &page, &[("location.hash", hash)]);
     }
     // Where the text stands in the markup, an attribute or a comment, it is left first.
@@ -276,7 +279,7 @@ fn an_address_that_becomes_a_frames_document_is_a_finding() {
         let page = format!(
             "<iframe id=f></iframe><script>var text = decodeURIComponent(location.hash.slice(1)), g; {member}</script>"
         );
-        let hash = "#%3Cscript%3Ealert(1)%3C/script%3E";
+        let hash = "#%3Cscript%3Ealert%281%29%3C%2Fscript%3E";
         check_at(Sink::Srcdoc, &page, &[("location.hash", hash)]);
     }
     // One of an origin of its own is nobody's.
@@ -625,7 +628,7 @@ fn a_text_that_is_compiled_runs() {
         (
             "location = 'javascript:f(' + text + ')'",
             Sink::Location,
-            "alert(2)",
+            "alert%282%29",
         ),
         (
             "var s = document.createElement('script'); s.text = 'var x = ' + text; p.append(s)",
@@ -925,7 +928,7 @@ fn an_address_that_a_page_came_from_runs() {
     let [[Step::Open { referrer, .. }]] = steps[..] else {
         panic!("one finding: {steps:?} {:?}", explorer.unsought());
     };
-    let opened_from = "https://attacker.test/%3Cimg%20src=x%3A%20onerror=alert(2)%3E";
+    let opened_from = "https://attacker.test/%3Cimg%20src%3Dx%3A%20onerror%3Dalert%282%29%3E";
     assert_eq!(referrer.as_deref(), Some(opened_from));
 }
 
@@ -1009,7 +1012,7 @@ fn a_program_stands_behind_what_the_text_begins_with() {
     let [[Step::Open { referrer, .. }]] = steps[..] else {
         panic!("one finding: {steps:?} {:?}", explorer.unsought());
     };
-    let opened_from = "https://attacker.test/%0Aalert(2)//";
+    let opened_from = "https://attacker.test/%0Aalert%282%29%2F%2F";
     assert_eq!(referrer.as_deref(), Some(opened_from));
 }
 
@@ -1092,4 +1095,31 @@ fn who_posts_to_a_page_opened_it() {
         panic!("{steps:?}")
     };
     assert!(is_opener);
+}
+
+/// What a page does with a text before it comes to a sink, each beside one that differs in a single fact and is none: the pages of testing/findings.
+#[test]
+fn what_a_page_does_with_a_text_before_a_sink() {
+    for (markup, count) in [
+        (
+            include_str!("../../../testing/findings/pages/query-split.html"),
+            1,
+        ),
+        (
+            include_str!("../../../testing/findings/pages/query-split-raw.html"),
+            0,
+        ),
+        // It parts the text at a letter of the attack's.
+        (
+            "<p id=p></p><script>p.innerHTML = decodeURIComponent(location.hash.split('r')[0].slice(1))</script>",
+            1,
+        ),
+    ] {
+        let found = findings(markup);
+        assert_eq!(found.len(), count, "{markup}: {found:?}");
+        assert!(
+            found.iter().all(|of| fires(markup, of)),
+            "{markup}: {found:?}"
+        );
+    }
 }
