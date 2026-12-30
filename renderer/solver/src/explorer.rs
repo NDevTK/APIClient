@@ -2448,6 +2448,55 @@ impl<'s> Explorer<'s> {
             Some(leap) if given.is_none() => leap.round(place, likely),
             _ => Round::None,
         };
+        if here.is_visits()
+            && (likely.is_none()
+                || given.is_some_and(|given| Some(given) != likely)
+                || matches!(round, Round::Given(answer) if Some(answer) != likely))
+        {
+            let of = match question {
+                Question::Truth(v)
+                | Question::Nullish(v)
+                | Question::Match(_, v, _)
+                | Question::Json(v)
+                | Question::Is(v, _)
+                | Question::Compare(_, v, _) => v,
+            };
+            let held = renderer_js::unknown::example(&self.world.mem, of);
+            let steps = said(
+                self.store,
+                &self.world.mem,
+                question,
+                true,
+                &mut Outside::default(),
+            );
+            let how = match &steps {
+                Said::Fact(fact) => format!("fact {:?}", fact.steps),
+                Said::Value(of) => format!(
+                    "value {} {}",
+                    self.store.text(of.held.name),
+                    of.held.pointer
+                ),
+                Said::Nothing => "nothing".to_owned(),
+                Said::Untold => "untold".to_owned(),
+            };
+            let calls: Vec<_> = interpret::calls(&self.world.mem, &self.world.stack)
+                .take(3)
+                .collect();
+            let calls: Vec<_> = calls
+                .into_iter()
+                .map(|(code, at)| (self.store.text(self.source_of("", code)).to_string(), at))
+                .collect();
+            self.threw.push((
+                format!(
+                    "VISIT given {given:?} likely {likely:?} {calls:?} {:?} held {held:?} {how}",
+                    std::mem::discriminant(&question)
+                )
+                .chars()
+                .take(250)
+                .collect(),
+                false,
+            ));
+        }
         let answer = match round {
             Round::Given(answer) => Some(answer),
             Round::Has | Round::None => given.or(likely),
