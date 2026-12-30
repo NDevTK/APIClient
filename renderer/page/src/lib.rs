@@ -96,7 +96,8 @@ record! {
         waited: u8,
         /// What the stack is for, a `Runs`.
         runs: u16,
-        gap: u16,
+        /// 1 where the person did something whose task did not begin yet.
+        acted: u16,
         path: Ref<Path>,
         /// The outermost of its documents whose container, if it has one, is in another renderer: the first of those that are there. Its window's
         /// realm is that of the last where none is.
@@ -896,6 +897,7 @@ impl<'s> Pages<'s> {
         self.at(world, realm, |interpreter, mem| {
             tasks::queue_of_person(interpreter, mem, machine, [Value::object(r)])
         });
+        world.mem.edit(world.anchor::<Page>()).acted = 1;
         self.waits_again(world);
         true
     }
@@ -966,6 +968,7 @@ impl<'s> Pages<'s> {
             let fields = filling::given(mem, &fields);
             tasks::queue_of_person(interpreter, mem, machine, [fields, button])
         });
+        world.mem.edit(world.anchor::<Page>()).acted = 1;
         self.waits_again(world);
         true
     }
@@ -1525,6 +1528,12 @@ impl<'s> Pages<'s> {
         all.extend(frames::all(&self.interpreter, &world.mem));
         // One without a realm is a window that nothing asked for.
         all.retain(|frame| !world.mem.get(*frame).realm.is_none());
+        let is_first =
+            |of: &mut Self, world: &mut World| of.first(world, &all).is_some_and(tasks::is_first);
+        if std::mem::take(&mut world.mem.edit(page).acted) != 0 && is_first(self, world) {
+            // It goes before what the documents that are still read have next.
+            return self.task(world, &all, false);
+        }
         let mut wants = false;
         for frame in &all {
             self.enter(world, *frame);

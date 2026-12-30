@@ -3506,7 +3506,8 @@ pub(crate) mod tests {
             (Destination::Image, "GET", true),
             (Destination::None, "POST", false),
             (Destination::None, "PURGE", false),
-            (Destination::IFrame, "GET", false),
+            (Destination::IFrame, "GET", true),
+            (Destination::IFrame, "POST", false),
         ] {
             f.r.destination = destination;
             f.method = method.to_owned();

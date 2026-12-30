@@ -202,3 +202,17 @@ fn a_window_of_another_origin_is_far() {
         ],
     );
 }
+
+/// What the person does has its turn before the next script of a document that is still read, so it is done once they do something else.
+#[test]
+fn a_person_does_something_while_a_frame_is_read() {
+    let script = "document.body.insertAdjacentHTML('beforeend', '<form><input name=q></form><iframe src=/long></iframe>');
+        document.forms[0].onsubmit = e => { e.preventDefault(); fetch('/sent'); }; b.onclick = () => fetch('/clicked');";
+    let long = "<script>for (let i = 0; i < 500; i++);</script>".repeat(40);
+    let long = format!("<!doctype html>{long}");
+    check(
+        script,
+        &[("/long", &long)],
+        &["GET /clicked", "GET /long", "GET /sent"],
+    );
+}
