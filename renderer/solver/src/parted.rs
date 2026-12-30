@@ -87,7 +87,7 @@ fn parts(steps: &[Step]) -> Option<Vec<Vec<Step>>> {
                 made.last_mut()?.extend(right);
             }
             // Of what was put together before it is one text.
-            Step::Cut(_) | Step::Group(_) | Step::Decode { .. } => {
+            Step::Cut(_) | Step::Group(_) | Step::Decode { .. } | Step::Case { .. } => {
                 let of = made.last_mut()?;
                 let joins = std::iter::repeat_n(Step::Join, of.len() - 1);
                 let mut one: Vec<Step> = of.drain(..).flatten().collect();

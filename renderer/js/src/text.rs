@@ -80,10 +80,9 @@ record! {
 }
 
 record! {
-    /// The text that another with a part in it spells with escapes.
+    /// The text that another with a part in it is read as: see [`Reading`].
     pub struct Decoded = 43 {
-        /// Whether a `+` there is a space.
-        plus: u16,
+        reading: u16,
         len: u32,
         /// An unknown that has a part in it.
         of: Ref<Unknown>,
@@ -401,6 +400,24 @@ pub fn join(store: &Store, mem: &mut Mem, left: Value, right: Value) -> Result<V
     Ok(handle(r))
 }
 
+/// How a text is read as another, unit by unit.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Reading {
+    /// It is spelled with escapes, where a `+` is a space if so.
+    Escapes { plus: bool },
+    /// In capitals, or in small letters.
+    Case { upper: bool },
+}
+
+impl Reading {
+    const ALL: [Reading; 4] = [
+        Reading::Escapes { plus: false },
+        Reading::Escapes { plus: true },
+        Reading::Case { upper: false },
+        Reading::Case { upper: true },
+    ];
+}
+
 /// The text that `v` spells with escapes, or `None` where it spells none: see `renderer_base::decode`.
 ///
 /// Residual: it is read in one go. The diff that gives the solver's own work a machine does so at the quantum; until then a
@@ -408,15 +425,22 @@ pub fn join(store: &Store, mem: &mut Mem, left: Value, right: Value) -> Result<V
 pub fn decode(store: &Store, mem: &mut Mem, v: Value, plus: bool) -> Option<Value> {
     let units = decode::decoded(whole(store, mem, v).units(), plus)?;
     let units = of_units(mem, &units);
+    Some(read_as(store, mem, v, units, Reading::Escapes { plus }))
+}
+
+/// `units`, which say that they are what `v` is read as, where an unknown has a part in that.
+pub fn read_as(store: &Store, mem: &mut Mem, v: Value, units: Value, reading: Reading) -> Value {
     let all = len(store, mem, v);
     let of = runs(store, mem, v, 0, all).first().map(|run| run.of);
     let Some(of) = of else {
-        return Some(units);
+        return units;
     };
     let len = len(store, mem, units);
+    let number = Reading::ALL.iter().position(|of| *of == reading);
     let (r, new) = mem.make::<Decoded>(0);
-    (new.plus, new.len, new.of, new.from, new.units) = (plus.into(), len, of, v, units);
-    Some(handle(r))
+    new.reading = number.expect("one of all") as u16;
+    (new.len, new.of, new.from, new.units) = (len, of, v, units);
+    handle(r)
 }
 
 /// The units of `v` between two places.
@@ -1035,8 +1059,8 @@ pub enum Made {
     Other(Ref<Unknown>),
     Join(Value, Value),
     Cut(Value, Cutting),
-    /// What the text spells, and whether a `+` there is a space.
-    Decoded(Value, bool),
+    /// What the text is read as.
+    Decoded(Value, Reading),
 }
 
 #[track_caller]
@@ -1059,7 +1083,10 @@ pub fn pieces(store: &Store, mem: &Mem, v: Value) -> Made {
             }
         }
         Form::Join(left, right) => Made::Join(left, right),
-        Form::Decoded(r) => Made::Decoded(mem.get(r).from, mem.get(r).plus != 0),
+        Form::Decoded(r) => {
+            let of = mem.get(r);
+            Made::Decoded(of.from, Reading::ALL[usize::from(of.reading)])
+        }
         Form::Laid(_, pieces) => {
             let pieces = pieces
                 .as_handle::<{ tag::STATE }, Pieces>()

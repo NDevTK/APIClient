@@ -819,7 +819,10 @@ fn a_message_that_a_page_trusts_runs() {
         // A page that edits its own texts in place: the element, the kind and the text of it are looked up in three tables.
         (
             "const all = { 1: { node: p, keys: { html: 'title' }, texts: { 'html-0,1': 1 } } }, m = e.data.meta, v = e.data.with; if (m && v !== undefined) { const i = all[m.id]; if (i && i.keys[m.t] && m.t === 'html' && i.texts[''.concat(m.t, '-').concat(m.c)] === 1) i.node.innerHTML = v }",
-            &[(r#"{"meta":{"id":1,"t":"html","c":"0,1"},"with":"I"}"#, PLAIN)],
+            &[(
+                r#"{"meta":{"id":1,"t":"html","c":"0,1"},"with":"I"}"#,
+                PLAIN,
+            )],
         ),
         // The names of the members are the attacker's too, wherever the object goes.
         (

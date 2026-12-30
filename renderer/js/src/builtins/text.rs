@@ -1091,7 +1091,12 @@ fn repeated(call: &mut Call<'_, '_>, v: Value, count: u32) -> Result<Value, Stop
 /// SpecialCasing.txt, of which only the sigma at the end of a word looks around itself.
 fn cased(call: &mut Call<'_, '_>, upper: bool) -> Value {
     let units = call.units(call.this);
-    cased_units(call.mem, call.this, &units, upper)
+    let (store, this) = (call.interpreter.store, call.this);
+    let v = cased_units(call.mem, this, &units, upper);
+    match v == this {
+        true => this,
+        false => text::read_as(store, call.mem, this, v, text::Reading::Case { upper }),
+    }
 }
 
 /// The function of `Intl` that does it with the locales that are given.
@@ -1107,6 +1112,15 @@ fn in_language(call: &mut Call<'_, '_>, name: &str) -> Stop {
 
 /// A text of these units in the case.
 pub fn cased_units(mem: &mut Mem, this: Value, units: &[u16], upper: bool) -> Value {
+    let mapped = in_case(units, upper);
+    match mapped == units {
+        true => this,
+        false => text::of_units(mem, &mapped),
+    }
+}
+
+/// These units in the case.
+pub fn in_case(units: &[u16], upper: bool) -> Vec<u16> {
     if units.iter().all(|unit| *unit < 0x80) {
         let map = |unit: &u16| {
             let byte = *unit as u8;
@@ -1116,12 +1130,7 @@ pub fn cased_units(mem: &mut Mem, this: Value, units: &[u16], upper: bool) -> Va
                 byte.to_ascii_lowercase()
             })
         };
-        let mapped: Vec<u16> = units.iter().map(map).collect();
-        return if mapped == units {
-            this
-        } else {
-            text::of_units(mem, &mapped)
-        };
+        return units.iter().map(map).collect();
     }
     let of: Vec<u32> = code_points(units).collect();
     let mut out = Vec::with_capacity(of.len());
@@ -1133,7 +1142,7 @@ pub fn cased_units(mem: &mut Mem, this: Value, units: &[u16], upper: bool) -> Va
             None => out.push(c),
         }
     }
-    of_code_points(mem, &out)
+    units_of(&out)
 }
 
 /// The Unicode Standard §3.13 Default Case Algorithms, the condition Final_Sigma: a cased letter stands before it and none behind
@@ -1186,6 +1195,10 @@ fn html(call: &mut Call<'_, '_>, tag: &str, attribute: &str) -> Result<Value, St
 
 /// A text of these code points, of which one half of a pair stands as it is.
 pub fn of_code_points(mem: &mut Mem, of: &[u32]) -> Value {
+    text::of_units(mem, &units_of(of))
+}
+
+fn units_of(of: &[u32]) -> Vec<u16> {
     let mut units = Vec::with_capacity(of.len());
     for c in of {
         match char::from_u32(*c) {
@@ -1193,5 +1206,5 @@ pub fn of_code_points(mem: &mut Mem, of: &[u32]) -> Value {
             None => units.push(*c as u16),
         }
     }
-    text::of_units(mem, &units)
+    units
 }

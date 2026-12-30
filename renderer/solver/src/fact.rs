@@ -34,6 +34,10 @@ pub(crate) enum Step {
     Decode {
         plus: bool,
     },
+    /// The same in capitals, or in small letters.
+    Case {
+        upper: bool,
+    },
 }
 
 /// What stands behind the place of a member in the name of a source that is the member's name.
@@ -387,7 +391,7 @@ fn edges(steps: &[Step]) -> Option<Edges> {
                 made.pop()?.join(right)
             }
             Step::Cut(cutting) => made.pop()?.cut(*cutting),
-            Step::Decode { .. } | Step::Group(_) => {
+            Step::Decode { .. } | Step::Case { .. } | Step::Group(_) => {
                 made.pop()?;
                 Edges::default()
             }
@@ -808,6 +812,7 @@ impl Named {
                 }
                 origin::Step::Cut(places) => Step::Cut(places),
                 origin::Step::Decode { plus } => Step::Decode { plus },
+                origin::Step::Case { upper } => Step::Case { upper },
             };
             all.push(Made::Other(step));
         }
