@@ -73,6 +73,14 @@ impl Attack {
         self.of.way.count_acts()
     }
 
+    /// How often the share of its lane is halved. One that is alone runs the page anew for each text and place, and a page may have as many places as it
+    /// likes, most of which its answers rightly close: those have a quarter of what the paths have.
+    ///
+    /// The quarter is a placeholder: docs/scheduler-policy.md says what it was measured by.
+    pub fn halves(&self) -> u32 {
+        if self.is_alone { 2 } else { 0 }
+    }
+
     /// Lets the worlds go that are kept for it.
     pub fn let_go(&self) {
         self.of.way.let_go();

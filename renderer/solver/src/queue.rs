@@ -301,7 +301,8 @@ pub(crate) type Place = (u32, u64);
 /// Those of a function: how far each is from the first, when it came, the last first, and its number.
 type Paths = BTreeSet<(u32, Reverse<u64>, u64)>;
 
-/// How many acts, what for, and how often a page took the same before the last of them, or how often the count of a timer's turns was doubled.
+/// How many acts, what for, and how often the share is halved beside that: once for each time that a page took the same before the last of them, or that
+/// the count of a timer's turns was doubled, and as an attack says of itself.
 pub(crate) type Of = (usize, Kind, u32);
 
 /// Who has the next turn.
@@ -720,8 +721,10 @@ impl Queue {
 
     fn lane_of(&self, item: &Item) -> Of {
         let (call, of) = (item.rank().call, item.lane());
+        if let Some(attack) = item.attack() {
+            return (of.steps, Kind::Attack, of.repeats + attack.halves());
+        }
         let kind = match call {
-            _ if item.is_attack() => Kind::Attack,
             _ if item.rank().only_ticks() => return (0, Kind::Timer, item.rank().ticks.ilog2()),
             Some(arm) if self.calls.contains_key(&arm) => Kind::Call,
             Some(_) => Kind::Called,

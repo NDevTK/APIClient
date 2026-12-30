@@ -300,15 +300,19 @@ impl Item {
 
     /// Whether it is on the way to a proof.
     pub fn is_attack(&self) -> bool {
+        self.attack().is_some()
+    }
+
+    pub fn attack(&self) -> Option<&Attack> {
         let aim = match self {
             Item::World(path) => path.aim.as_ref(),
-            Item::Side(_) | Item::Rounds(_) => return false,
+            Item::Side(_) | Item::Rounds(_) => None,
             Item::Gone(gone) => gone.aim.as_deref(),
             Item::None => unreachable!("it is there but while it goes"),
             Item::Seek(seek) => Some(&seek.aim),
-            Item::Attack(_) => return true,
+            Item::Attack(attack) => return Some(attack),
         };
-        aim.is_some_and(|aim| aim.attack.is_some())
+        aim?.attack.as_ref()
     }
 
     pub fn rank(&self) -> &Rank {
