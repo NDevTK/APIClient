@@ -388,7 +388,7 @@ fn filler_value(name: Option<&str>, sort: Option<Sort>) -> (Kind, String) {
     let first = words.first().map_or("", |word| &word[..]);
     let text = match last {
         "id" => "1",
-        "url" | "uri" | "href" | "link" | "origin" | "website" | "referrer" | "referer" => {
+        "url" | "uri" | "href" | "src" | "link" | "origin" | "website" | "referrer" | "referer" => {
             "https://example.com/"
         }
         "email" | "mail" => "name@example.com",
@@ -1238,7 +1238,7 @@ impl Examples {
         better
     }
 
-    /// Where an address begins with what no path had, and the run knows an address for that: the base of the page stands before it only since it is
+    /// Where an address begins with what no path had, and the run knows an address for that, or the page's code calls it one: the base of the page stands before it only since it is
     /// not known. That goes from the record, and this stands in the place of what is not known.
     ///
     /// Residual. Not covered: an address that the run knows only behind the record. The next diff builds: a `Better` that says the origin too. Absence
@@ -1266,7 +1266,9 @@ impl Examples {
             Some((text, Why::Elsewhere(of.said.to_string())))
         });
         let asked = of.asked.clone().map(|(_, text, why)| (text, why));
-        let mut all = known.chain(asked);
+        // The page's code calls it one, and the run has none.
+        let made = called.map(|name| (filler_value(Some(name), Some(Sort::Text)).1, Why::Made));
+        let mut all = known.chain(asked).chain(made);
         let (text, why) = all.find(|(text, _)| filled::is_address(text))?;
         record.address.remove(0);
         Some(Stands { text, why })

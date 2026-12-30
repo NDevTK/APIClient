@@ -509,6 +509,7 @@ fn a_hole_has_what_may_stand_there() {
             apiBase: 'https://api.test/v1', site: { site_tag: 't9', repoName: 'tool' } };
         window.api.topics = repo => fetch('topics/' + repo);
         window.api.first = apiBase => fetch(`${apiBase}/hello?site_tag=${page.siteTag}&lang=`);
+        window.api.policy = policyUrl => fetch(policyUrl, { method: 'PUT', body: JSON.stringify({ kind: 'policy' }) });
         window.api.stars = (owner, size) => fetch(`stars?owner_name=${owner}&size=${size}`);
         window.client = { push: (id, options) => fetch('push/' + id, { method: options.method }) };";
     let store = renderer_page::store();
@@ -575,6 +576,7 @@ fn a_hole_has_what_may_stand_there() {
         "{}/hello?site_tag={}&lang={}:  (made up)",
         "{}/hello?site_tag={}&lang={}: https://api.test/v1 (as in the page's own state)",
         "{}/hello?site_tag={}&lang={}: t9 (as in the page's own state)",
+        "{}: https://example.com/ (made up)",
         "topics/{}: tool (as in the page's own state)",
         "track?aid={}&n={}: a7 (as in GET log)",
         "track?aid={}&n={}: k7 (as in GET log)",
