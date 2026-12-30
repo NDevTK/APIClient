@@ -2497,9 +2497,17 @@ fn going_on<'a>(mem: &'a Mem, stack: &'a Stack) -> impl Iterator<Item = (u32, u3
 pub fn asks_at(mem: &Mem, stack: &Stack) -> Option<(u32, u32)> {
     let (code, next) = going_on(mem, stack).next()?;
     // An instruction that asks is run again, and one that a machine works for is behind it.
-    let cell = stack.cell(mem, stack.running(), machine::cell::MACHINE as usize);
-    let is_machine = cell.as_int().is_some();
+    let is_machine = is_asked_inside(mem, stack);
     Some((code, next.saturating_sub(is_machine.into())))
+}
+
+/// Whether a path that rests with a question does so inside a built-in, and not at an instruction of the page's code.
+pub fn is_asked_inside(mem: &Mem, stack: &Stack) -> bool {
+    let is_there = stack.size() > 0;
+    is_there
+        && (stack.cell(mem, stack.running(), machine::cell::MACHINE as usize))
+            .as_int()
+            .is_some()
 }
 
 /// Where a function's frame goes on.
