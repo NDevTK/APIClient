@@ -3,7 +3,7 @@
 
 use crate::arena::{Arena, CONTENT, RECORDS};
 use crate::block;
-use crate::collect::{collect, each};
+use crate::collect::{self, Reached, collect};
 use crate::list::{Plain, Row};
 use crate::mem::{Era, Mem, PLACES, RUN_PLAIN, Shared, YOUNG};
 use crate::park;
@@ -342,36 +342,28 @@ impl World {
 
     /// Shows every record of the type `T` that the world can reach, in the order in which they were made. How many it reached of any type.
     pub fn each<T: Record + ?Sized>(&self, show: &mut dyn FnMut(Ref<T>, &T)) -> usize {
-        each(
-            &self.mem,
-            &self.stack,
-            &self.roots(Vec::new()),
-            0,
-            None,
-            show,
-        )
+        self.each_of(&self.reached(0, None), show)
     }
 
-    /// The same of those made since the world gave this for [`World::now`], where `before` is what was forked from it then. Without that what the
-    /// world wrote before it was forked again into a record that is older is not looked at.
-    pub fn each_since<T: Record + ?Sized>(
+    /// Those records of the world that it can reach which were made since it gave this for [`World::now`], where `before` is what was forked from it then.
+    /// Without that what the world wrote before it was forked again into a record that is older is not looked at.
+    #[must_use]
+    pub fn reached(&self, from: u64, before: Option<&Root>) -> Reached {
+        let before = before.map(|before| &before.records);
+        let roots = self.roots(Vec::new());
+        collect::reached(&self.mem, &self.stack, &roots, from, before)
+    }
+
+    /// The same as `each`, of what this world reached as it is now.
+    pub fn each_of<T: Record + ?Sized>(
         &self,
-        from: u64,
-        before: Option<&Root>,
+        reached: &Reached,
         show: &mut dyn FnMut(Ref<T>, &T),
     ) -> usize {
-        let before = before.map(|before| &before.records);
-        each(
-            &self.mem,
-            &self.stack,
-            &self.roots(Vec::new()),
-            from,
-            before,
-            show,
-        )
+        collect::each(&self.mem, reached, show)
     }
 
-    /// Whether such a record of the type `T` was made since then, alive or not: what is cheap to ask before `each_since`. And how many blocks were
+    /// Whether such a record of the type `T` was made since then, alive or not: what is cheap to ask before `reached`. And how many blocks were
     /// looked at for that.
     pub fn may_have_since<T: Record + ?Sized>(
         &self,

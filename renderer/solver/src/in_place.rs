@@ -400,7 +400,7 @@ impl Explorer<'_> {
         }
         let is_wanted = |code: u32| self.is_unknown(code);
         let before = here.way.before.borrow();
-        let (found, looked) = closures(&self.world, here.way.placed, before.as_ref(), is_wanted);
+        let (found, looked, _) = closures(&self.world, here.way.placed, before.as_ref(), is_wanted);
         drop(before);
         self.walked += looked as u64;
         if found.is_empty() {

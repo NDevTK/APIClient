@@ -8,7 +8,7 @@ use crate::store::{DICTIONARY, Name, Store};
 use renderer_base::hash::Numbered;
 use renderer_content::code::{self, Op};
 use renderer_content::tree::FunctionKind;
-use renderer_heap::{Mem, Ref, Root, Stack, Value, World};
+use renderer_heap::{Mem, Reached, Ref, Root, Stack, Value, World};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -72,7 +72,7 @@ impl Walks {
             self.0.swap(0, at);
             return Some(found);
         }
-        let (all, _) = closures(world, 0, None, |_| true);
+        let (all, ..) = closures(world, 0, None, |_| true);
         let all = all.into_iter().map(|found| (found.code, found));
         self.0.push_front(all.collect());
         self.0.truncate(WALKS);
@@ -80,14 +80,15 @@ impl Walks {
     }
 }
 
-/// The first function of each code that is wanted, in the order in which they were made, and how many records were looked at. `from`: of those
-/// made since the world gave this for `World::now`, or 0. `before`: what was forked from it then, as `World::each_since` has it.
+/// The first function of each code that is wanted, in the order in which they were made, how many records were looked at, and what the world
+/// reached where that was asked. `from`: of those made since the world gave this for `World::now`, or 0. `before`: what was forked from it then, as
+/// `World::reached` has it.
 pub fn closures(
     world: &World,
     from: u64,
     before: Option<&Root>,
     is_wanted: impl Fn(u32) -> bool,
-) -> (Vec<Closure>, usize) {
+) -> (Vec<Closure>, usize, Option<Reached>) {
     let (mut all, mut met) = (Vec::new(), HashSet::new());
     let is_one = |object: &Object| {
         let code = object
@@ -99,11 +100,12 @@ pub fn closures(
     if from > 0 {
         let (may_have, looked) = world.may_have_since(from, &is_one);
         if !may_have {
-            return (all, looked);
+            return (all, looked, None);
         }
     }
+    let reached = world.reached(from, before);
     let mut places: Numbered<Value, usize> = Numbered::default();
-    let mut looked = world.each_since::<Object>(from, before, &mut |r, object| {
+    let mut looked = world.each_of::<Object>(&reached, &mut |r, object| {
         // Residual. Not covered: the functions of a frame and of a worker. The next diff builds: a call in the realm and on the stack of the
         // agent whose function it is. Absence shows as: a worker's script of which nothing is called that it does not call itself.
         if !object.is(Class::Function) || object.has(flag::INNER) {
@@ -121,12 +123,12 @@ pub fn closures(
         }
     });
     if all.is_empty() {
-        return (all, looked);
+        return (all, looked, Some(reached));
     }
     let mem = &world.mem;
     // The first object under each other.
     let mut heirs: Numbered<u64, Ref<Object>> = Numbered::default();
-    looked += world.each_since::<Object>(from, before, &mut |r, object| {
+    looked += world.each_of::<Object>(&reached, &mut |r, object| {
         if let Some(above) = object.prototype.some() {
             heirs.entry(above.number()).or_insert(r);
         }
@@ -149,7 +151,7 @@ pub fn closures(
             of.this = Value::object(*heir);
         }
     }
-    (all, looked)
+    (all, looked, Some(reached))
 }
 
 /// Where an object has a function: under this name.
