@@ -201,8 +201,9 @@ const METHODS: [&str; 9] = [
     "valueOf",
 ];
 
-/// How much work of others lies between two walks through a world, in quarters of a unit for each record that the first one came to.
-const WALK: u64 = 6;
+/// How many units of the work of others lie between two walks through a world, for each record that the first of them came to:
+/// docs/scheduler-policy.md.
+const WALK: u64 = 4;
 
 impl Uncalled {
     /// The next: of one that is far from all that were called, and of one beside a function that led to a request, that of which more is said.
@@ -479,7 +480,7 @@ impl Explorer<'_> {
         self.looked += looked as u64;
         // What one of a call made it paid for itself.
         match from {
-            0 => self.walks_at = self.worked + looked as u64 * WALK / 4,
+            0 => self.walks_at = self.worked + looked as u64 * WALK,
             _ => self.walked += looked as u64,
         }
         if found.is_empty() {
