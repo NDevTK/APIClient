@@ -1,5 +1,5 @@
 //! Windows with no screen, for a test: `run` at the `Shell` boundary by what a person does, by a script that only who starts the process names. A line is an act:
-//!   window <number> | resize <width> <height>   what follows is for the one opened as that, from 1, once it is there | its inner area, in pixels
+//!   window <number> | resize <width> <height> | dark | light   what follows is for the one opened as that, from 1 | its inner area | the system is so
 //!   fills <width> <height> <ms> | wait <ms>   one that gets the whole screen is so large, and takes so long to and from that | nothing
 //!   move <x> <y> | carries [<form> <data>]... | fall   the pointer, in window pixels, be it outside with a button held | has these from outside, or none | lets go
 //!   outside [nothing | copy | link | move]   what the page has dragged is over another program that would do this, or over none any more
@@ -11,7 +11,6 @@
 //!   look <x> <y> <width> <height> | changed   from now on, state each change of the picture there | until one came: `@CAME <ms>` from the `look` on
 //!   picture <file>                       the window as it is now, kept as a binary PPM
 //!   clipboard | copied <text> | unframed   from now on, the system's in place of its own | another program puts this there | no frame is the system's
-//!   dark | light                         the system is so from now on, which it is not before
 //!   permits <origin> <name> granted | denied | prompt | away   what they allow that site from now on | the screen locks, or the machine sleeps
 //!   drawn | says <word> | close   until the page is there as it is now, with images and frames | `@SAYS <word>` on stderr, behind all above | its close button
 
