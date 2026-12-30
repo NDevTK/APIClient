@@ -454,11 +454,6 @@ impl<'s> Pages<'s> {
         others::has_others(&self.interpreter, &world.mem)
     }
 
-    /// See [`others::listens`].
-    pub fn listens_to_others(&mut self, world: &mut World) -> bool {
-        self.at_top(world, others::listens)
-    }
-
     /// See [`others::posted_first`].
     pub fn posted_first(&self, world: &World, count: u32) -> Option<u32> {
         others::posted_first(&self.interpreter, &world.mem, count)

@@ -943,9 +943,12 @@ fn replace(s: &mut Step<'_, '_>, all: bool) -> Next {
             else {
                 return s.to(10);
             };
-            let before = text::cut(store, s.mem, s.frame[THIS], done, found - done);
-            let text = need!(s.join(s.frame[OWN], before));
-            s.set(OWN, text);
+            // Where nothing lies between, no text has a place there: what stands there is the match.
+            if found > done {
+                let before = text::cut(store, s.mem, s.frame[THIS], done, found - done);
+                let text = need!(s.join(s.frame[OWN], before));
+                s.set(OWN, text);
+            }
             let count = text::len(store, s.mem, what);
             s.set_number(DONE, f64::from(found + count));
             s.set_number(AT, f64::from(found + count.max(1)));

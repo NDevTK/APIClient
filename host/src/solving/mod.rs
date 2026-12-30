@@ -299,7 +299,8 @@ pub enum Standing {
 /// What a page said, as the rows of who keeps the records.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Said {
-    Found(Box<FindingRow>),
+    /// With how much work the solver was at, but for the slice that it is in.
+    Found(Box<FindingRow>, u64),
     Record(Box<ApiRow>),
     /// The page asks for that of a record with nothing of an attacker's: as it is opened, or, where that is said, as the person does something there.
     Unled(Identity, bool),
@@ -413,8 +414,6 @@ struct Worker {
     beside: HashMap<Document, Document>,
     /// How much work it did until it rested last, and how many inputs of the person it had.
     done: u64,
-    /// See `ToHost::Resting`: how much of it was behind what other renderers said to paths at their end, and how often one heard that.
-    heard: [u64; 2],
     inputs: u32,
     /// How many of these it had when it rested last.
     taken: u32,
@@ -785,6 +784,8 @@ pub struct Solving {
     paused: Option<PageId>,
     /// `--disable-popup-blocking`: a window needs no act of the person.
     pub opens_freely: bool,
+    /// `--solver-work`: how much work the solver of a page does at most, for who measures it.
+    pub most: Option<u64>,
     /// Whether a page may open a tab.
     pub has_tabs: bool,
     windows: Windows,
@@ -1018,7 +1019,6 @@ impl Worker {
             frames: BTreeMap::new(),
             beside: HashMap::new(),
             done: 0,
-            heard: [0; 2],
             room: Room::default(),
             holds: 0,
             at: 0,
@@ -2694,7 +2694,8 @@ impl Solving {
         }
         let page = self.pages.get_mut(&who.page).expect("just seen");
         let solver = page.solver.as_ref();
-        let is_done = solver.is_some_and(Worker::is_done);
+        let is_all = |solver: &Worker| self.most.is_some_and(|most| solver.done >= most);
+        let is_done = solver.is_some_and(|solver| solver.is_done() || is_all(solver));
         let done = solver.map(|solver| solver.done);
         heard.done = done.filter(|_| is_done && !page.is_told);
         let is_ended = solver.is_none_or(|solver| solver.state == State::Ends);
@@ -3839,7 +3840,8 @@ impl Solving {
         };
         self.pages.iter().filter_map(move |(id, page)| {
             let solver = page.solver.as_ref()?;
-            let is_there = matches!(solver.state, State::Rests(_));
+            let is_there = matches!(solver.state, State::Rests(_))
+                && self.most.is_none_or(|most| solver.done < most);
             (is_there && is_due(*id, page, solver)).then_some((*id, solver.done))
         })
     }
@@ -4016,6 +4018,11 @@ impl Solving {
             self.paused = shown;
         }
         let page = self.pages.get_mut(&id).expect("it is one of them");
+        let units = page.solver.as_ref().map_or(0, |solver| solver.done);
+        eprintln!(
+            "[host] @SOLVERROOM {}",
+            json_object!("url": page.document.url(), "units": units)
+        );
         page.solver.iter_mut().for_each(Worker::end);
         says_paused(page.document.url(), Some(id) == shown);
         true
@@ -4046,8 +4053,7 @@ impl Solving {
                 eprintln!(
                     "[host] @SOLVERWORK {}",
                     json_object!("url": page.document.url(), "units": solver.done, "memory": solver.holds,
-                        "at": solver.at, "heard": solver.heard[0], "woken": solver.heard[1],
-                        "state": format!("{:?}", solver.state), "waits_for": open.join(" "))
+                        "at": solver.at, "state": format!("{:?}", solver.state), "waits_for": open.join(" "))
                 );
             }
             let workers = page.visit.iter_mut().chain(&mut page.solver);
@@ -4503,14 +4509,11 @@ impl Visited {
                 memory,
                 done,
                 again,
-                heard,
-                woken,
                 ..
             }) => {
                 let worker = self.worker(is_visits).as_mut().expect("just seen");
                 worker.room.did(waits == Waits::Memory, done, again);
                 worker.done = done;
-                worker.heard = [heard, woken];
                 worker.taken = inputs;
                 worker.settled.rests(&waits, (inputs, is_awaited), at);
                 let has_all = inputs == worker.inputs;
@@ -4708,6 +4711,7 @@ impl Visited {
                     return done.err().and_then(|why| self.breaks(is_visits, &why));
                 }
                 Long::Finding { finding } => {
+                    let done = worker.done;
                     let Some(row) = self.solved(|of| rows::finding(of, &finding)) else {
                         eprintln!(
                             "[host] @FINDINGREFUSED {}",
@@ -4715,7 +4719,7 @@ impl Visited {
                         );
                         return None;
                     };
-                    Said::Found(Box::new(row))
+                    Said::Found(Box::new(row), done)
                 }
             },
             Event::Broke(broken) => return self.breaks(is_visits, &format!("{broken:?}")),

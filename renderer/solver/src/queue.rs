@@ -116,8 +116,6 @@ pub(crate) struct Rank {
     pub goes_on: bool,
     began: Option<u64>,
     acted: u32,
-    /// It had come to its end, and goes on for what another renderer said, until it comes to rest behind that.
-    pub hears: bool,
     /// It is one of [`Kept`](crate::kept::Kept).
     pub visitors: Option<Visitor>,
 }

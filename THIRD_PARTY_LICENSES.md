@@ -59,6 +59,10 @@ behaves as Chrome 159.0.8154.112 does. The test data those projects publish is c
 | JAAD (as DV8FromTheWorld/JAADec carries it) | master, fetched 2026-12-30 | the digits of the window and of the noise in `sound/src/aac/sbr/tables.rs`, and the codes of the phases in `sound/src/aac/ps/tables.rs`: the numbers of ISO/IEC 14496-3, the first two compared with those that PacketVideo's decoder rounds; no code | public domain, by its own words |
 | minimp3 (lieff) | master, fetched 2026-12-30 | `sound/src/mp3`, written after it, and the numbers of its tables | CC0-1.0 |
 | PulseAudio | master, fetched 2026-12-30 | `host/loudspeaker/src/pulse.rs`, written from what `src/pulsecore/{native-common.h,protocol-native.c,tagstruct.c}` and `src/pulse/stream.c` say of its protocol: the numbers of the commands and the order of their values; no code | LGPL-2.1-or-later |
+| The reference code of IETF RFC 6716, Definition of the Opus Audio Codec | RFC 6716, September 2012 | `sound/src/opus`, written from the RFC, whose decoder is that code, with RFC 8251's changes: the arithmetic of `silk` and `celt`, and the numbers of their `tables.rs` | BSD-3-Clause |
+| Vorbis I specification (Xiph.Org Foundation) | 4 July 2020 | `sound/src/vorbis`, written from it, with the numbers of its floor1_inverse_dB_table | Xiph.Org's terms, below |
+| libvpx | v1.15.0 | `video/src/vp9/tables.rs`: the numbers of the VP9 Bitstream & Decoding Process Specification (Google), version 0.7, from which `video/src/vp9` is written, as `vp9/common/vp9_{entropy,entropymode,entropymv,filter,mvref_common,quant_common,scan}` and `vp9/decoder/vp9_dsubexp.c` have them; no code | BSD-3-Clause, with its patent grant |
+| Chromium | 159.0.8154.112 | `media/src/matroska/stream.rs` and the durations of WebM in `renderer/web/src/media_source/buffer.rs`, from `media/formats/webm/{webm_stream_parser,webm_cluster_parser,webm_tracks_parser}.cc` | BSD-3-Clause |
 | libyuv | 1e2e3a35993609da1d89ac170b907719d555f4b3, at Chromium 159.0.8154.112 | `host/images/src/avif/rgb.rs`'s constants and arithmetic of whole numbers, from `source/{row_common,scale_common}.cc` | BSD-3-Clause |
 | libavif | as CrabbyAvif c6cd4481e0da25645fdaa5cfa8c76ebfbd7c3b66 at Chromium 159.0.8154.112 follows it | `host/images/src/avif/rgb.rs`'s arithmetic of floats and its choice between the two, after `src/{reformat,reformat_libyuv}.c` | BSD-2-Clause |
 | image (image-rs) | 0.25.10, as Chromium 159.0.8154.112 carries it | `host/images/src/bmp.rs` and `bmp/field.rs`, whose reading of headers, masks, runs and damaged files follows `src/codecs/bmp/decoder.rs` | MIT OR Apache-2.0; used under MIT |
@@ -1623,6 +1627,120 @@ LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
 ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### IETF RFC 6716
+
+```text
+Copyright 1994-2011 IETF Trust, Xiph.Org, Skype Limited, Octasic,
+                    Jean-Marc Valin, Timothy B. Terriberry,
+                    CSIRO, Gregory Maxwell, Mark Borgerding,
+                    Erik de Castro Lopo. All rights reserved.
+
+This file is extracted from RFC6716. Please see that RFC for additional
+information.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+- Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+
+- Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in the
+documentation and/or other materials provided with the distribution.
+
+- Neither the name of Internet Society, IETF or IETF Trust, nor the
+names of specific contributors, may be used to endorse or promote
+products derived from this software without specific prior written
+permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER
+OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### Vorbis I specification
+
+```text
+Ogg Vorbis is the first Ogg audio CODEC. Anyone may freely use and distribute the Ogg and
+Vorbis specification, whether in a private, public or corporate capacity. However, the Xiph.Org
+Foundation and the Ogg project (xiph.org) reserve the right to set the Ogg Vorbis specification
+and certify specification compliance.
+
+Ogg, Vorbis, Xiph.Org Foundation and their logos are trademarks (tm) of the Xiph.Org
+Foundation. These pages are copyright (C) 1994-2015 Xiph.Org Foundation. All rights
+reserved.
+```
+
+### libvpx
+
+```text
+Copyright (c) 2010, The WebM Project authors. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+
+  * Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in
+    the documentation and/or other materials provided with the
+    distribution.
+
+  * Neither the name of Google, nor the WebM Project, nor the names
+    of its contributors may be used to endorse or promote products
+    derived from this software without specific prior written
+    permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+```text
+Additional IP Rights Grant (Patents)
+------------------------------------
+
+"These implementations" means the copyrightable works that implement the WebM
+codecs distributed by Google as part of the WebM Project.
+
+Google hereby grants to you a perpetual, worldwide, non-exclusive, no-charge,
+royalty-free, irrevocable (except as stated in this section) patent license to
+make, have made, use, offer to sell, sell, import, transfer, and otherwise
+run, modify and propagate the contents of these implementations of WebM, where
+such license applies only to those patent claims, both currently owned by
+Google and acquired in the future, licensable by Google that are necessarily
+infringed by these implementations of WebM. This grant does not include claims
+that would be infringed only as a consequence of further modification of these
+implementations. If you or your agent or exclusive licensee institute or order
+or agree to the institution of patent litigation or any other patent
+enforcement activity against any entity (including a cross-claim or
+counterclaim in a lawsuit) alleging that any of these implementations of WebM
+or any code incorporated within any of these implementations of WebM
+constitute direct or contributory patent infringement, or inducement of
+patent infringement, then any patent rights granted to you under this License
+for these implementations of WebM shall terminate as of the date such
+litigation is filed.
 ```
 
 ### libyuv

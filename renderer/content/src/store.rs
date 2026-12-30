@@ -244,6 +244,7 @@ known! {
     STARTS_WITH = "startsWith",
     ENDS_WITH = "endsWith",
     SPLIT = "split",
+    REPLACE_TEXT = "replace",
     UNDEFINED = "undefined",
     OBJECT = "object",
     NUMBER = "number",

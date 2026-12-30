@@ -8,7 +8,7 @@ use crate::member::{thread, web};
 use crate::service_workers::does::{Client, Worker};
 use crate::service_workers::{self, scope};
 use crate::visit::{self, Bounds, Happened};
-use crate::{boxes, broadcast, channel, kept, target, tasks, window, worker};
+use crate::{boxes, broadcast, channel, kept, tasks, window, worker};
 use renderer_dom::Tree;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_js::interpret::Interpreter;
@@ -492,28 +492,6 @@ pub fn has_others(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     mem.get(posting(interpreter, mem)).numbered > 0
         || all(interpreter, mem).iter().any(is_far)
         || frames::all(interpreter, mem).iter().any(is_far)
-}
-
-/// Whether a script of the page hears of what another renderer does: it has a port whose other end is there, a channel, or a listener for a message or for an item of
-/// the storage.
-pub fn listens(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> bool {
-    if mem.get(posting(interpreter, mem)).numbered > 0 {
-        return true;
-    }
-    let own = frames::current(interpreter, mem);
-    let kinds = ["message", "storage"].map(|of| interpreter.store.name(of));
-    frames::shown_here(interpreter, mem, own)
-        .into_iter()
-        .any(|frame| {
-            let realm = frames::realm_here(mem, frame).expect("its document is here");
-            frames::within(interpreter, mem, realm, |interpreter, mem| {
-                let global = interpreter.intrinsic(mem, Intrinsic::Global);
-                let mut kinds = kinds.into_iter();
-                kinds.any(|kind| target::has(interpreter, mem, global, kind))
-                    || broadcast::is_there(interpreter, mem)
-                    || service_workers::listens(interpreter, mem)
-            })
-        })
 }
 
 /// Something of a port is said, behind the messages that wait.

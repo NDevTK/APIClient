@@ -396,11 +396,6 @@ impl<'s> Document<'s> {
         self.explorer.as_ref().map_or(0, |of| of.counts.again)
     }
 
-    /// See `ToHost::Resting`: how much of what it did was of paths that heard another renderer at their end, and how many times one did.
-    pub fn at_end(&self) -> [u64; 2] {
-        self.explorer.as_ref().map_or([0; 2], |of| of.counts.heard)
-    }
-
     pub fn is_visits(&self) -> bool {
         self.paths == Paths::Visit
     }

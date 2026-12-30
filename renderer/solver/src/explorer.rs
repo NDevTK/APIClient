@@ -40,7 +40,9 @@ use renderer_js::spot::is_of_code;
 use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{Holds, Question};
 use renderer_js::{Reading, interpret, machine, pattern, text};
-use renderer_page::source::{Class, OPENER, STATUS, TYPED, replied_to, source as source_of};
+use renderer_page::source::{
+    Class, OPENER, STATUS, TYPED, is_beside, replied_to, source as source_of,
+};
 use renderer_page::{Faces, Noted, Offers, Pages, ReadsImage, Rest, Says, Visit};
 use renderer_regexp::{Match, Outcome, Program};
 use renderer_string_domain::{Alphabet, Answer, Search, Test};
@@ -469,8 +471,6 @@ pub struct Counts {
     pub given: u32,
     /// How many units of the work were those of paths whose worlds had gone, on their way to where they had stood.
     pub again: u64,
-    /// How many were those of paths that heard at their end what the visit heard of other renderers, and how many times one did: see told.rs.
-    pub heard: [u64; 2],
 }
 
 /// What still waits.
@@ -570,6 +570,8 @@ pub struct Explorer<'s> {
     /// Units of work beside the steps of the page, for the texts that were copied for a side of a question.
     copied: u64,
     pub counts: Counts,
+    /// How many units of the work went into searches for texts, and of these into those for a program's.
+    pub sought: (u64, u64),
     /// The functions of the page that some path called, by the numbers of their codes.
     pub called: HashSet<u32>,
     /// Those of which a world was seen to have them while nothing had called them, those of them that wait to be called, and whether the next has
@@ -607,8 +609,6 @@ pub struct Explorer<'s> {
     pub(crate) stations: Stations,
     /// The path that has its turn is on its way to where it stood.
     is_way_back: bool,
-    /// It was of a path that heard another renderer at its end.
-    is_hearing: bool,
     pub(crate) network: Network,
     /// The requests that the paths made, whether they left or not, each once. Who reads them takes them out.
     pub records: Vec<Record>,
@@ -753,6 +753,7 @@ impl<'s> Explorer<'s> {
             tells_held: false,
             copied: 0,
             counts: Counts::default(),
+            sought: (0, 0),
             called: HashSet::new(),
             known: HashSet::new(),
             uncalled: Uncalled::default(),
@@ -773,7 +774,6 @@ impl<'s> Explorer<'s> {
             kept: Kept::default(),
             stations: Stations::default(),
             is_way_back: false,
-            is_hearing: false,
             network,
             records: Vec::new(),
             offers: HashMap::new(),
@@ -953,7 +953,12 @@ impl<'s> Explorer<'s> {
             Some(Turn::Of(Item::Seek(seek)))
                 if seek.of.is_replaced(self.marked) || self.is_done(Some(&seek.aim)) => {}
             Some(Turn::Of(Item::World(waiting))) => self.run(waiting, &mut work),
-            Some(Turn::Of(Item::Seek(seek))) => self.search(seek, &mut work),
+            Some(Turn::Of(Item::Seek(seek))) => {
+                let is_program = seek.aim.attack.is_some();
+                self.search(seek, &mut work);
+                self.sought.0 += work.charged();
+                self.sought.1 += u64::from(is_program) * work.charged();
+            }
             Some(Turn::Of(Item::Attack(attack))) => self.seek_attack(*attack),
             Some(Turn::Call) => {
                 if let Some(path) = self.calls_next() {
@@ -971,7 +976,6 @@ impl<'s> Explorer<'s> {
         }
         let spent = std::mem::take(&mut self.begun).spent + self.spent;
         let asked = std::mem::take(&mut self.asked_new);
-        self.counts.heard[0] += u64::from(std::mem::take(&mut self.is_hearing)) * spent;
         if std::mem::take(&mut self.is_way_back) {
             // It is nobody's turn: the one that comes back has that behind it.
             self.counts.again += spent;
@@ -1307,7 +1311,7 @@ impl<'s> Explorer<'s> {
         way.later = Later::behind(&way, of, source, held.clone());
         way.due = of.all_acts(way.acts.len());
         let known = of.source(source).expect("a plan is for a source");
-        if held != known.visit && self.is_status(source) {
+        if held != known.visit && self.is_beside(source) {
             way.force();
         }
         way.reads(Source {
@@ -1676,7 +1680,6 @@ impl<'s> Explorer<'s> {
             self.leaves_station(&mut here);
         }
         self.is_way_back = here.is_made_again();
-        self.is_hearing = here.rank.hears;
         self.pages.interpreter.printed = std::mem::take(&mut here.way.printed);
         #[cfg(debug_assertions)]
         if self.forgets && !self.begun.is_on {
@@ -2049,7 +2052,6 @@ impl<'s> Explorer<'s> {
         here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
         let is_unsent = self.is_unsent(entry);
         let is_over = is_unsent || entry == TOLD_AT;
-        here.rank.hears = false;
         let stands = if is_over {
             Stands::Over
         } else {
@@ -2130,7 +2132,7 @@ impl<'s> Explorer<'s> {
             self.find(text.clone());
         }
         let held = held.unwrap_or_else(|| visit.clone());
-        if held != visit && self.is_status(source) {
+        if held != visit && self.is_beside(source) {
             here.way.force();
         }
         let class = self.class_of(source);
@@ -2149,7 +2151,12 @@ impl<'s> Explorer<'s> {
         });
     }
 
-    /// Whether the source is the status of a reply. A path that finds another than the visit is forced: what the server said it said with that.
+    /// Whether the source is the status or a header of a reply. A path that finds another than the visit is forced: what the server said it said with
+    /// that.
+    fn is_beside(&self, source: Name) -> bool {
+        is_beside(&self.store.text(source).to_string())
+    }
+
     fn is_status(&self, source: Name) -> bool {
         self.store.text(source).to_string().starts_with(STATUS)
     }
@@ -2158,7 +2165,7 @@ impl<'s> Explorer<'s> {
     /// text is made up from there on.
     fn is_made(&self, way: &mut Way, source: Name) -> bool {
         let name = self.store.text(source).to_string();
-        let Some((id, to)) = replied_to(&name).filter(|_| !name.starts_with(STATUS)) else {
+        let Some((id, to)) = replied_to(&name).filter(|_| !is_beside(&name)) else {
             return is_of_code(&name);
         };
         if way.made.iter().any(|made| made.id == id) {
@@ -2673,11 +2680,14 @@ impl<'s> Explorer<'s> {
             None => None,
         };
         let mut sources = last.map(Fact::each_source).unwrap_or_default();
+        let is_set = |of: &Source| of.class.is_attackers();
+        let is_set = |source: &Name| from.source(*source).is_some_and(is_set);
         if aim.attack.is_some() || aim.fills.is_some() {
-            let is_set = |of: &Source| of.class.is_attackers();
-            sources.retain(|source| from.source(*source).is_some_and(is_set));
+            sources.retain(is_set);
         }
+        // The last one first: of `location.href` the query before the path, of which only the server says whether it has this page.
         sources.reverse();
+        sources.sort_by_key(is_set);
         let mut otherwise = Otherwise {
             plans: Vec::new(),
             sources,
@@ -2704,6 +2714,8 @@ impl<'s> Explorer<'s> {
 pub(crate) enum Put {
     Source(Name, Text),
     Made(Fact),
+    /// The source, by the units of it that the fact is about and no others.
+    Part(Name, Fact),
 }
 
 impl Put {
@@ -2715,6 +2727,10 @@ impl Put {
                 let plan = Plan::only(fact, &from.sources)?;
                 let held = from.source(plan.source)?.held.clone();
                 Some((plan, held))
+            }
+            Put::Part(source, fact) => {
+                let held = from.source(source)?.held.clone();
+                Some((Plan::alone(source, fact, &from.sources)?, held))
             }
         }
     }
@@ -2753,9 +2769,14 @@ fn search(plan: &Plan, held: &Text, arm: &Way, aim: &Aim, work: &mut Work) -> Se
     // Each has the text once.
     work.charge((questions.len() * (1 + held.len() / COPIED)) as u64);
     let search = Search::new(Alphabet::any(), questions);
+    // The part that is found first has it, and the others are to lead there.
+    let has = |payload: &Text| {
+        let [held, payload] = [held, payload].map(|of| of.units().collect::<Vec<u16>>());
+        held.windows(payload.len().max(1)).any(|of| of == payload)
+    };
     match &aim.attack {
-        Some(attack) => search.with_payload(attack.payload.clone()),
-        None => search,
+        Some(attack) if !has(&attack.payload) => search.with_payload(attack.payload.clone()),
+        _ => search,
     }
 }
 
