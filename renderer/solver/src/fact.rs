@@ -354,7 +354,19 @@ impl Fact {
 
     /// Whether both ask the same and have the same answer.
     pub fn is_same(&self, other: &Fact) -> bool {
-        self.yes == other.yes && self.test == other.test && self.steps == other.steps
+        self.yes == other.yes && self.asks_as(other)
+    }
+
+    /// Whether both ask the same.
+    pub fn asks_as(&self, other: &Fact) -> bool {
+        self.test == other.test && self.steps == other.steps
+    }
+
+    /// A number for what it asks, whatever the answer is. Two that differ may have the same.
+    pub fn question(&self) -> u32 {
+        let mut hasher = DefaultHasher::new();
+        (&self.test, &self.pattern, &self.steps).hash(&mut hasher);
+        hasher.finish() as u32
     }
 
     /// Those each once, in their order.

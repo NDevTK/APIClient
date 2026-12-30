@@ -2426,6 +2426,15 @@ impl<'s> Explorer<'s> {
                 return Forked::Anew;
             }
         }
+        let before = match fact(true) {
+            Some(Learned::Text(fact)) => here.way.answered_before(&fact),
+            _ => None,
+        };
+        if let Some(answer) = before {
+            here.way = here.way.with(answer, likely, None);
+            self.tells(answer);
+            return Forked::Settled;
+        }
         let given = self.is_given(here, question);
         let beside = (here.rank.visitors.map(Visitor::beside))
             .filter(|_| here.way.called().is_none() && given.is_some() && given != likely)

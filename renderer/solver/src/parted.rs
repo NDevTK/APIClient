@@ -43,7 +43,7 @@ impl Fact {
             None => "[^]*?".to_owned(),
         });
         let source = format!("^{}$", written.collect::<String>());
-        let program = program(&source, &Text::from(""), None)?;
+        let program = program(&source)?;
         let of_it = facts.map(|fact| &**fact);
         let of_it = of_it.filter(|fact| fact.steps == self.steps);
         let said: Vec<(&[Text], bool)> = std::iter::once(self)

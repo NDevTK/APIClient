@@ -2,7 +2,7 @@
 //!
 //! A thread is one way through the program: where it stands, the counts and marks of the loops it is in, and what it owes.
 //! What it owes are looks: each a set of threads of its own, one of which has to match, or for an inverted look none. All ways
-//! stand side by side in a set, so nothing is tried twice, and captures, which no yes or no depends on, are left out. A look
+//! stand side by side in a set, so nothing is tried twice, and captures, which no yes or no depends on, are left out: capture.rs has them. A look
 //! behind runs beside the pattern from the text's beginning on, forwards, and is asked wherever the pattern asks it.
 //!
 //! Sets are kept once and named by number, and so is what stands behind a text, so an automaton's state is one number.
@@ -18,11 +18,38 @@ const ENDLESS: u32 = 1 << 30;
 const HELD: u32 = u32::MAX;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-struct Thread {
+pub(crate) struct Thread {
     at: u32,
     /// The registers of the loops it is in, each with its value, in order. A mark holds 0 until a character is read.
     registers: Vec<(u32, u32)>,
     owes: Vec<Owed>,
+}
+
+impl Thread {
+    /// At the beginning of the pattern.
+    pub fn begin() -> Thread {
+        Thread {
+            at: 0,
+            registers: Vec::new(),
+            owes: Vec::new(),
+        }
+    }
+
+    /// Whether it is at the end of the pattern, and only owes.
+    pub fn is_held(&self) -> bool {
+        self.at == HELD
+    }
+
+    pub fn has_matched(&self) -> bool {
+        self.is_held() && self.owes.is_empty()
+    }
+}
+
+/// Where a thread goes on that has read nothing more.
+pub(crate) enum On {
+    /// It reads the next character where it stands.
+    Reads,
+    To(Thread),
 }
 
 /// A look: one thread of the set has to match, or with `inverted` none.
@@ -34,7 +61,7 @@ struct Owed {
 
 /// What a set of threads comes to when a character is read or the text ends.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Came {
+pub(crate) enum Came {
     /// One matched and owes nothing.
     Matched,
     /// None can match.
@@ -71,9 +98,16 @@ pub(crate) struct Automaton {
 
 /// One place of the text: what was read before it, and the character read next, `None` at the end.
 #[derive(Clone, Copy)]
-struct Here {
+pub(crate) struct Here {
     before: u32,
     next: Option<u32>,
+}
+
+impl Here {
+    /// `before`: the first number of what [`Automaton::head`] gives.
+    pub fn new(before: u32, next: Option<u32>) -> Here {
+        Here { before, next }
+    }
 }
 
 impl Automaton {
@@ -116,8 +150,7 @@ impl Automaton {
         for at in starts {
             let begin = automaton.number(vec![Thread {
                 at,
-                registers: Vec::new(),
-                owes: Vec::new(),
+                ..Thread::begin()
             }]);
             automaton.begins.push(begin);
         }
@@ -125,9 +158,14 @@ impl Automaton {
     }
 
     pub fn begin(&mut self) -> u32 {
-        let first = [BEGINNING | LINE].into_iter();
-        let state = first.chain(self.begins.iter().copied()).collect();
+        let state = self.head();
         self.state(state)
+    }
+
+    /// What the text's beginning says and the sets that each part begins with, the pattern's first.
+    pub fn head(&self) -> Box<[u32]> {
+        let first = [BEGINNING | LINE].into_iter();
+        first.chain(self.begins.iter().copied()).collect()
     }
 
     fn state(&mut self, state: Box<[u32]>) -> u32 {
@@ -201,10 +239,27 @@ impl Automaton {
             Came::Failed if !self.begins_later() => return state.fill(NEVER),
             _ => {}
         }
-        for (part, came) in [came].into_iter().chain(on).enumerate() {
+        state[1] = self.with_begin(came, 0);
+        self.behinds_go_on(state, on, c);
+    }
+
+    fn behinds_go_on(&mut self, state: &mut [u32], on: Vec<Came>, c: u32) {
+        for (part, came) in (1..).zip(on) {
             state[part + 1] = self.with_begin(came, part);
         }
         state[0] = self.said(c);
+    }
+
+    /// Reads a character with the looks behind alone, and says what each said before it.
+    pub fn reads(&mut self, head: &mut [u32], c: u32) -> Vec<Came> {
+        let (asked, on) = self.behinds(head, Some(c));
+        self.behinds_go_on(head, on, c);
+        asked
+    }
+
+    /// What each look behind says where the text ends.
+    pub fn asked(&mut self, head: &[u32]) -> Vec<Came> {
+        self.behinds(head, None).0
     }
 
     /// Whether the pattern matches, where no character can change that any more.
@@ -234,7 +289,7 @@ impl Automaton {
     }
 
     /// Whether a match may begin behind the text's beginning.
-    fn begins_later(&self) -> bool {
+    pub fn begins_later(&self) -> bool {
         !self.program.anchored && !self.program.flags.has(Flags::STICKY)
     }
 
@@ -290,9 +345,29 @@ impl Automaton {
     ///
     /// With `on`, the set's own threads that have matched are left out: a look behind may match here and again further on.
     fn came(&mut self, set: u32, here: Here, behinds: &[Came], on: bool) -> Came {
+        self.sets_come([set].into(), here, behinds, on)[&set]
+    }
+
+    /// The same of all that these threads owe.
+    pub fn owed<'a>(
+        &mut self,
+        threads: impl Iterator<Item = &'a Thread>,
+        here: Here,
+        behinds: &[Came],
+    ) -> HashMap<u32, Came> {
+        let sets = threads.flat_map(|thread| thread.owes.iter().map(|owed| owed.set));
+        self.sets_come(sets.collect(), here, behinds, false)
+    }
+
+    fn sets_come(
+        &mut self,
+        mut open: Vec<u32>,
+        here: Here,
+        behinds: &[Came],
+        on: bool,
+    ) -> HashMap<u32, Came> {
         let mut known: HashMap<u32, Came> = HashMap::new();
         let mut ways: HashMap<u32, Vec<Thread>> = HashMap::new();
-        let mut open = vec![set];
         while let Some(&set) = open.last() {
             if known.contains_key(&set) {
                 open.pop();
@@ -314,43 +389,18 @@ impl Automaton {
             open.extend(owed.filter(|set| !known.contains_key(set)));
             ways.insert(set, all);
         }
-        known[&set]
+        known
     }
 
     /// The ways of a set taken one character on, every look they owe being known.
     fn over(&mut self, ways: Vec<Thread>, here: Here, known: &HashMap<u32, Came>) -> Came {
         let mut threads = Vec::new();
-        'ways: for mut thread in ways {
-            if thread.at != HELD {
-                let reads =
-                    here.next
-                        .is_some_and(|c| match self.program.code[thread.at as usize] {
-                            Instruction::Character { character, .. } => c == character,
-                            Instruction::Set { set, .. } | Instruction::Run { set, .. } => {
-                                self.program.sets[set as usize].has(c)
-                            }
-                            instruction => unreachable!("a thread rests at {instruction:?}"),
-                        });
-                if !reads {
-                    continue;
-                }
-            }
-            let mut owes = Vec::new();
-            for owed in &thread.owes {
-                match (known[&owed.set], owed.inverted) {
-                    (Came::Matched, false) | (Came::Failed, true) => {}
-                    (Came::Matched, true) | (Came::Failed, false) => continue 'ways,
-                    (Came::On(set), inverted) => owes.push(Owed { set, inverted }),
-                }
-            }
-            owes.sort_unstable();
-            owes.dedup();
-            if thread.at == HELD && owes.is_empty() {
+        for thread in ways {
+            let Some(thread) = self.goes(thread, here, known) else {
+                continue;
+            };
+            if thread.has_matched() {
                 return Came::Matched;
-            }
-            thread.owes = owes;
-            if thread.at != HELD {
-                self.read(&mut thread);
             }
             threads.push(thread);
         }
@@ -358,6 +408,43 @@ impl Automaton {
             return Came::Failed;
         }
         Came::On(self.number(threads))
+    }
+
+    /// A thread that reads the next character or is at its end, behind that character, or `None` where it cannot match any more.
+    pub fn goes(
+        &self,
+        mut thread: Thread,
+        here: Here,
+        known: &HashMap<u32, Came>,
+    ) -> Option<Thread> {
+        if !thread.is_held() {
+            let c = here.next?;
+            let reads = match self.program.code[thread.at as usize] {
+                Instruction::Character { character, .. } => c == character,
+                Instruction::Set { set, .. } | Instruction::Run { set, .. } => {
+                    self.program.sets[set as usize].has(c)
+                }
+                instruction => unreachable!("a thread rests at {instruction:?}"),
+            };
+            if !reads {
+                return None;
+            }
+        }
+        let mut owes = Vec::new();
+        for owed in &thread.owes {
+            match (known[&owed.set], owed.inverted) {
+                (Came::Matched, false) | (Came::Failed, true) => {}
+                (Came::Matched, true) | (Came::Failed, false) => return None,
+                (Came::On(set), inverted) => owes.push(Owed { set, inverted }),
+            }
+        }
+        owes.sort_unstable();
+        owes.dedup();
+        thread.owes = owes;
+        if !thread.is_held() {
+            self.read(&mut thread);
+        }
+        Some(thread)
     }
 
     /// The thread has read a character: every mark it holds lies behind it.
@@ -385,164 +472,177 @@ impl Automaton {
         let mut seen: HashSet<Thread> = open.iter().cloned().collect();
         let mut ways = Vec::new();
         while let Some(thread) = open.pop() {
-            self.visited += 1;
-            let mut on = |thread: Thread| {
-                if !seen.contains(&thread) {
-                    seen.insert(thread.clone());
-                    open.push(thread);
-                }
-            };
-            if thread.at == HELD {
+            if thread.is_held() {
+                self.visited += 1;
                 ways.push(thread);
                 continue;
             }
-            let at = |at: u32| Thread {
-                at,
-                ..thread.clone()
-            };
-            let next = thread.at + 1;
-            match self.program.code[thread.at as usize] {
-                Instruction::Character { .. } | Instruction::Set { .. } => ways.push(thread),
-                Instruction::Run { min, max, .. } => {
-                    let name = u32::MAX - thread.at;
-                    let count = value_of(&thread.registers, name);
-                    if count >= min {
-                        let mut out = at(next);
-                        out.registers.retain(|pair| pair.0 != name);
-                        on(out);
-                    }
-                    if count < max {
-                        ways.push(thread);
-                    }
-                }
-                Instruction::Start { lines } => {
-                    if here.before & BEGINNING != 0 || lines && here.before & LINE != 0 {
-                        on(at(next));
-                    }
-                }
-                Instruction::End { lines } => {
-                    let line = here.next.is_none_or(|c| lines && self.said(c) & LINE != 0);
-                    if line {
-                        on(at(next));
-                    }
-                }
-                Instruction::Boundary { set, inverted } => {
-                    let bit = self
-                        .boundaries
-                        .iter()
-                        .position(|&s| s == set)
-                        .expect("every boundary's set was listed")
-                        + 2;
-                    let before = here.before >> bit & 1 != 0;
-                    let behind = here
-                        .next
-                        .is_some_and(|c| self.program.sets[set as usize].has(c));
-                    if (before != behind) != inverted {
-                        on(at(next));
-                    }
-                }
-                Instruction::Jump { to } => on(at(to)),
-                Instruction::Split { later } => {
-                    on(at(next));
-                    on(at(later));
-                }
-                Instruction::Mark { register } => {
-                    let mut out = at(next);
-                    if self.marks.contains(&register) {
-                        put(&mut out.registers, register, 0);
-                    }
-                    on(out);
-                }
-                Instruction::Zero { register } => {
-                    let mut out = at(next);
-                    put(&mut out.registers, register, 0);
-                    on(out);
-                }
-                Instruction::Capture { .. } | Instruction::Clear { .. } => on(at(next)),
-                Instruction::Loop {
-                    count,
-                    min,
-                    max,
-                    exit,
-                    ..
-                } => {
-                    let run = value_of(&thread.registers, count);
-                    if run >= min {
-                        let mut out = at(exit);
-                        out.registers.retain(|pair| pair.0 != count);
-                        on(out);
-                    }
-                    if run < max {
-                        on(at(next));
-                    }
-                }
-                Instruction::Repeat { exit, .. } => {
-                    on(at(exit));
-                    on(at(next));
-                }
-                Instruction::Next {
-                    count,
-                    min,
-                    most,
-                    mark,
-                    head,
-                } => {
-                    let run = count.map_or(0, |count| value_of(&thread.registers, count));
-                    if run >= min && value_of(&thread.registers, mark) == 0 {
-                        continue;
-                    }
-                    let mut out = at(head);
-                    out.registers.retain(|pair| pair.0 != mark);
-                    if let Some(count) = count {
-                        let most = if most >= ENDLESS { min } else { most };
-                        put(&mut out.registers, count, (run + 1).min(most));
-                    }
-                    on(out);
-                }
-                Instruction::Look {
-                    inverted,
-                    after,
-                    behind,
-                    ..
-                } => {
-                    let owed = match behind {
-                        None => {
-                            let body = Thread {
-                                at: next,
-                                registers: Vec::new(),
-                                owes: Vec::new(),
-                            };
-                            Came::On(self.number(vec![body]))
-                        }
-                        Some(part) => behinds[part as usize],
-                    };
-                    let mut out = at(after);
-                    match owed {
-                        Came::Matched if inverted => continue,
-                        Came::Failed if !inverted => continue,
-                        Came::Matched | Came::Failed => {}
-                        Came::On(set) => {
-                            let owed = Owed { set, inverted };
-                            if let Err(place) = out.owes.binary_search(&owed) {
-                                out.owes.insert(place, owed);
-                            }
+            for on in self.follow(&thread, here, behinds) {
+                match on {
+                    On::Reads => ways.push(thread.clone()),
+                    On::To(thread) => {
+                        if seen.insert(thread.clone()) {
+                            open.push(thread);
                         }
                     }
-                    on(out);
-                }
-                Instruction::Held | Instruction::Match => {
-                    on(Thread {
-                        at: HELD,
-                        registers: Vec::new(),
-                        owes: thread.owes,
-                    });
-                }
-                Instruction::Reference { .. } => {
-                    unreachable!("a pattern with a reference has no automaton")
                 }
             }
         }
         ways
+    }
+
+    /// What a thread that is not at its end stands at.
+    pub fn instruction(&self, thread: &Thread) -> Instruction {
+        self.program.code[thread.at as usize]
+    }
+
+    /// Where such a thread goes on, the way first that the matcher tries first.
+    pub fn follow(&mut self, thread: &Thread, here: Here, behinds: &[Came]) -> Vec<On> {
+        self.visited += 1;
+        let at = |at: u32| Thread {
+            at,
+            ..thread.clone()
+        };
+        let next = thread.at + 1;
+        let one = |thread: Thread| vec![On::To(thread)];
+        // Two choices, the first of them where the pattern takes as much as it can.
+        let two = |first: Option<On>, other: Option<On>, is_greedy: bool| -> Vec<On> {
+            let all = if is_greedy {
+                [first, other]
+            } else {
+                [other, first]
+            };
+            all.into_iter().flatten().collect()
+        };
+        match self.instruction(thread) {
+            Instruction::Character { .. } | Instruction::Set { .. } => vec![On::Reads],
+            Instruction::Run {
+                min, max, greedy, ..
+            } => {
+                let name = u32::MAX - thread.at;
+                let count = value_of(&thread.registers, name);
+                let out = || {
+                    let mut out = at(next);
+                    out.registers.retain(|pair| pair.0 != name);
+                    On::To(out)
+                };
+                let reads = (count < max).then_some(On::Reads);
+                two(reads, (count >= min).then(out), greedy)
+            }
+            Instruction::Start { lines } => {
+                let is_start = here.before & BEGINNING != 0 || lines && here.before & LINE != 0;
+                is_start.then(|| On::To(at(next))).into_iter().collect()
+            }
+            Instruction::End { lines } => {
+                let is_end = here.next.is_none_or(|c| lines && self.said(c) & LINE != 0);
+                is_end.then(|| On::To(at(next))).into_iter().collect()
+            }
+            Instruction::Boundary { set, inverted } => {
+                let bit = self
+                    .boundaries
+                    .iter()
+                    .position(|&s| s == set)
+                    .expect("every boundary's set was listed")
+                    + 2;
+                let before = here.before >> bit & 1 != 0;
+                let behind = here
+                    .next
+                    .is_some_and(|c| self.program.sets[set as usize].has(c));
+                let is_one = (before != behind) != inverted;
+                is_one.then(|| On::To(at(next))).into_iter().collect()
+            }
+            Instruction::Jump { to } => one(at(to)),
+            Instruction::Split { later } => vec![On::To(at(next)), On::To(at(later))],
+            Instruction::Mark { register } => {
+                let mut out = at(next);
+                if self.marks.contains(&register) {
+                    put(&mut out.registers, register, 0);
+                }
+                one(out)
+            }
+            Instruction::Zero { register } => {
+                let mut out = at(next);
+                put(&mut out.registers, register, 0);
+                one(out)
+            }
+            Instruction::Capture { .. } | Instruction::Clear { .. } => one(at(next)),
+            Instruction::Loop {
+                count,
+                min,
+                max,
+                greedy,
+                exit,
+            } => {
+                let run = value_of(&thread.registers, count);
+                let out = || {
+                    let mut out = at(exit);
+                    out.registers.retain(|pair| pair.0 != count);
+                    On::To(out)
+                };
+                let on = (run < max).then(|| On::To(at(next)));
+                two(on, (run >= min).then(out), greedy)
+            }
+            Instruction::Repeat { greedy, exit } => {
+                two(Some(On::To(at(next))), Some(On::To(at(exit))), greedy)
+            }
+            Instruction::Next {
+                count,
+                min,
+                most,
+                mark,
+                head,
+            } => {
+                let run = count.map_or(0, |count| value_of(&thread.registers, count));
+                if run >= min && value_of(&thread.registers, mark) == 0 {
+                    return Vec::new();
+                }
+                let mut out = at(head);
+                out.registers.retain(|pair| pair.0 != mark);
+                if let Some(count) = count {
+                    let most = if most >= ENDLESS { min } else { most };
+                    put(&mut out.registers, count, (run + 1).min(most));
+                }
+                one(out)
+            }
+            Instruction::Look {
+                inverted,
+                after,
+                behind,
+                ..
+            } => {
+                let owed = match behind {
+                    None => {
+                        let body = Thread {
+                            at: next,
+                            ..Thread::begin()
+                        };
+                        Came::On(self.number(vec![body]))
+                    }
+                    Some(part) => behinds[part as usize],
+                };
+                let mut out = at(after);
+                match owed {
+                    Came::Matched if inverted => return Vec::new(),
+                    Came::Failed if !inverted => return Vec::new(),
+                    Came::Matched | Came::Failed => {}
+                    Came::On(set) => {
+                        let owed = Owed { set, inverted };
+                        if let Err(place) = out.owes.binary_search(&owed) {
+                            out.owes.insert(place, owed);
+                        }
+                    }
+                }
+                one(out)
+            }
+            Instruction::Held | Instruction::Match => one(Thread {
+                at: HELD,
+                registers: Vec::new(),
+                owes: thread.owes.clone(),
+            }),
+            Instruction::Reference { .. } => {
+                unreachable!("a pattern with a reference has no automaton")
+            }
+        }
     }
 }
 

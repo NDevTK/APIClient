@@ -4,7 +4,8 @@
 use renderer_base::{Text, Work, decode};
 use renderer_regexp::{Compiler, Match, Outcome, Program, Step};
 use renderer_string_domain::{
-    Alphabet, Answer, Cut, Interval, Place, Question, Search, Split, Stage, Test, is_counted,
+    Alphabet, Answer, Capture, Cut, Interval, Place, Question, Search, Split, Stage, Test,
+    is_counted,
 };
 use std::sync::Arc;
 
@@ -766,6 +767,15 @@ fn staged(text: &str, stages: &[Stage]) -> Option<Vec<u16>> {
                 text[from..to.max(from)].to_vec()
             }
             Stage::Decode { plus } => decode::decoded(text, *plus)?,
+            Stage::Capture(Capture { program, group }) => {
+                let (mut found, whole) = (Match::new(0), Text::from_units(&text));
+                let outcome = found.step(program, &whole, &mut Work::new(1 << 24));
+                assert_ne!(outcome, Outcome::More, "a short text is matched at once");
+                let (from, to) = Some(found)
+                    .filter(|_| outcome == Outcome::Found)?
+                    .group(*group)?;
+                text[from as usize..to as usize].to_vec()
+            }
             Stage::Case { upper } => {
                 let text = String::from_utf16(&text).expect("no half of a character");
                 let text = match upper {
@@ -908,6 +918,138 @@ fn ask_by_chance(letters: &[&str], most: usize, more: Option<fn(bool) -> Stage>,
         }
     }
     assert!(none > count / 10, "{found} {none}");
+}
+
+/// The first way through a pattern that matches says what its groups hold, however many others would: patterns by chance, against every text of up to four
+/// letters.
+#[test]
+fn a_question_about_a_group_is_answered_as_every_text_answers_it() {
+    let letters = ["a", "b", "-", "A", "\n"];
+    let mut texts = vec![String::new()];
+    let mut from = 0;
+    for _ in 0..4 {
+        let to = texts.len();
+        for i in from..to {
+            let longer: Vec<String> = letters.iter().map(|c| texts[i].clone() + c).collect();
+            texts.extend(longer);
+        }
+        from = to;
+    }
+    let mut random = Random(7);
+    let mut count = [0; 4];
+    while count.iter().sum::<u32>() < 3000 {
+        let mut ask = || {
+            let source = random.pattern(3);
+            let flags = random.pick(&["", "", "i", "m", "u", "y"]);
+            let program = pattern(&source, flags);
+            let group = random.below(program.groups as usize + 1) as u32;
+            let capture = Capture { program, group };
+            let is_held = capture.is_held();
+            let mut stages = vec![Stage::Capture(capture)];
+            match random.below(4) {
+                0 => stages.push(Stage::Around("a".into(), "b".into())),
+                1 => stages.push(Stage::Cut(Cut {
+                    skip: 1,
+                    ..Cut::default()
+                })),
+                _ => {}
+            }
+            let question = Question {
+                test: random.test(),
+                yes: random.below(3) > 0,
+                stages,
+            };
+            is_held.then_some((question, format!("/{source}/{flags} {group}")))
+        };
+        let all: Vec<_> = (0..1 + count[0] % 2).filter_map(|_| ask()).collect();
+        if all.is_empty() {
+            count[3] += 1;
+            continue;
+        }
+        let (questions, written): (Vec<Question>, Vec<String>) = all.into_iter().unzip();
+        let has = |text: &str| {
+            questions.iter().all(|question| {
+                let text = staged(text, &question.stages);
+                text.is_some_and(|text| real(&question.test, &text) == question.yes)
+            })
+        };
+        let shown = || {
+            let asked = questions.iter().map(|of| match &of.test {
+                Test::Pattern(program) => (of.yes, format!("{:?}", program.code)),
+                test => (of.yes, format!("{test:?}")),
+            });
+            format!("{written:?} {:?}", asked.collect::<Vec<_>>())
+        };
+        let shortest = texts.iter().find(|text| has(text));
+        let mut search = Search::new(Alphabet::any(), questions.iter().cloned());
+        match search.step(&mut Work::new(1 << 20)) {
+            Answer::Text(text) => {
+                let text = text.to_string();
+                assert!(has(&text), "{text:?} to {}", shown());
+                let least = shortest.map_or(usize::MAX, |text| text.len());
+                assert!(
+                    text.chars().count() <= least,
+                    "{text:?}, not {shortest:?}, to {}",
+                    shown()
+                );
+                count[0] += 1;
+            }
+            Answer::None => {
+                assert_eq!(shortest, None, "{}", shown());
+                count[1] += 1;
+            }
+            // Where one of the patterns reads the halves of a character and another the whole, those are left out.
+            Answer::More | Answer::Unproven => count[2] += 1,
+        }
+    }
+    println!("{count:?} with a text, without, without an answer in time, and not held");
+    assert!(
+        count[0] > 500 && count[1] > 400 && count[2] < 200,
+        "{count:?}: the questions show too little"
+    );
+}
+
+/// `/[?&]next=([^&]*)/.exec(search)`, and what is asked of the parameter, spelled or not, whatever the text at hand has there.
+#[test]
+fn a_parameter_is_sought_by_what_is_asked_of_it() {
+    let capture = |source: &str| {
+        let program = pattern(source, "");
+        Stage::Capture(Capture { program, group: 1 })
+    };
+    let ask = |all: &[(&str, bool, Test, bool)]| {
+        let questions = all.iter().map(|(source, decodes, test, yes)| Question {
+            test: test.clone(),
+            yes: *yes,
+            stages: [capture(source)]
+                .into_iter()
+                .chain(decodes.then_some(Stage::Decode { plus: true }))
+                .collect(),
+        });
+        match Search::new(Alphabet::any(), questions).step(&mut Work::new(1 << 24)) {
+            Answer::Text(text) => text.to_string(),
+            answer => format!("{answer:?}"),
+        }
+    };
+    let next = "[?&]next=([^&]*)";
+    let web = || matches("^https?:", "");
+    assert_eq!(ask(&[(next, false, web(), true)]), "&next=http:");
+    assert_eq!(ask(&[(next, true, web(), true)]), "&next=http:");
+    let equal = |text: &str| Test::Equal(text.into());
+    assert_eq!(ask(&[(next, true, equal("a&b"), true)]), "&next=a%26b");
+    assert_eq!(ask(&[(next, false, equal("a&b"), true)]), "None");
+    // The first of two that have the name.
+    let two = [
+        (next, false, equal("a"), true),
+        ("^(?:[^]*[?&])next=([^&]*)", false, equal("b"), true),
+    ];
+    assert_eq!(ask(&two), "&next=a&next=b");
+    // As much as it can, and as little.
+    assert_eq!(ask(&[("(a*)", false, equal("a"), true)]), "a");
+    assert_eq!(ask(&[("(a*?)", false, equal("a"), true)]), "None");
+    assert_eq!(ask(&[("(a*?)-", false, equal("aa"), true)]), "aa-");
+    // An empty one, and one that takes no part.
+    assert_eq!(ask(&[("a(b)?", false, equal(""), true)]), "None");
+    assert_eq!(ask(&[("a(b?)", false, equal(""), true)]), "a");
 }
 
 /// `decodeURIComponent(location.hash.slice(1))`: what the page tests is spelled with escapes in the text sought.

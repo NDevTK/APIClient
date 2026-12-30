@@ -2,7 +2,7 @@
 
 use crate::attack;
 use crate::fact::{Fact, Step};
-use crate::groups::{Content, Group};
+use crate::groups::Group;
 use crate::shorter::respelled;
 use crate::sources::{Source, Sources};
 use crate::trail::Trail;
@@ -13,6 +13,7 @@ use renderer_js::store::Name;
 use renderer_js::unknown::Holds;
 use renderer_string_domain::{Cut, Question, Split, Stage, Test, is_counted};
 use std::cell::Ref;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 /// Some units of what a source holds.
@@ -243,8 +244,16 @@ impl Plan {
         let is_of_address = begins('?') || begins('#');
         let is_match = |fact: &Fact| fact.yes && matches!(fact.test, Test::Pattern(_));
         let is_asked = |of: &Rc<Fact>| of.number.is_some() && is_match(of);
-        if is_of_address && is_match(fact) && parts == [whole] && source.facts.iter().any(is_asked)
-        {
+        // Where the page cut off the `?` or the `#`, another was asked for too.
+        let is_all = match parts[..] {
+            [part] if part == whole => source.facts.iter().any(is_asked),
+            [Part { from: 1, to }] if to == whole.to => {
+                let mut others = source.facts.iter().filter(|of| !of.asks_as(fact));
+                others.any(is_asked)
+            }
+            _ => false,
+        };
+        if is_of_address && is_match(fact) && is_all {
             let end = Part {
                 from: whole.to,
                 to: whole.to,
@@ -300,7 +309,6 @@ impl Plan {
         let source = source(of, self.source);
         let mut questions = Vec::new();
         let mut lengths: Vec<(Vec<Stage>, u32, u32)> = Vec::new();
-        let mut matches: Vec<Matched> = Vec::new();
         let is_of_another = |fact: &Fact, only: &Fact| !fact.steps.starts_with(&only.steps);
         let is_asked = |fact: &&Rc<Fact>| match &self.only {
             Some(only) => fact.number.is_none() || self.keeps_others && is_of_another(fact, only),
@@ -314,7 +322,14 @@ impl Plan {
         let facts = facts.enumerate();
         let facts = facts.filter(|(i, fact)| self.first.is_none() || is_first(*i, fact));
         let beside = [&self.only, &self.first, &self.wish].into_iter().flatten();
+        let mut asked: HashMap<u64, Vec<&Rc<Fact>>> = HashMap::new();
         for (i, fact) in facts.chain(beside.map(|fact| (0, fact))) {
+            // A page that reads a parameter each time that it has a use for it asks the same of it each time.
+            let same = asked.entry(fact.digest()).or_default();
+            if same.iter().any(|of| of.is_same(fact)) {
+                continue;
+            }
+            same.push(fact);
             let Some(sought) = Sought::of(fact, self.source, part, held, of) else {
                 continue;
             };
@@ -329,10 +344,9 @@ impl Plan {
             {
                 continue;
             }
-            // Of what was asked of a group before, and what no pattern says, only the page shows whether another text has it: taken to lie where it does in
+            // Of what was asked of a group before that no search follows, only the page shows whether another text has it: taken to lie where it does in
             // this one, it would keep the group as it is.
-            let is_kept = i > 0 && !sought.groups.0.is_empty();
-            if sought.is_of_match(fact, &mut matches) || is_kept || !is_counted(&sought.stages) {
+            if i > 0 && sought.is_as_at_hand || !is_counted(&sought.stages) {
                 continue;
             }
             let new = Question {
@@ -362,7 +376,6 @@ impl Plan {
                 None => lengths.push((new.stages, least, most)),
             }
         }
-        questions.extend(matches.iter().flat_map(Matched::questions));
         questions.extend(lengths.into_iter().map(|(stages, least, most)| {
             // None is in an interval that is empty.
             let test = Test::Length { least, most };
@@ -475,49 +488,8 @@ struct Sought {
     is_decoded: bool,
     at: u32,
     run: Part,
-    /// The groups of matches that it is made of, each a part of the one before, and how many of the stages come before the first.
-    groups: (Vec<Rc<Group>>, usize),
-}
-
-/// The groups of one match in a text that these stages make, each with what it holds as a part of the pattern, and whether that is the answer yes.
-struct Matched {
-    stages: Vec<Stage>,
-    /// Those that the match was looked for in.
-    chain: Vec<Rc<Group>>,
-    groups: Vec<(Rc<Group>, Content, bool)>,
-}
-
-impl Matched {
-    /// One about all that holds of the match, so that one text has it all in its place, and one about each that does not.
-    fn questions(&self) -> Vec<Question> {
-        let of = |yes, all: &[(&Group, String)]| {
-            Group::test(&self.chain, all).map(|test| Question {
-                test,
-                yes,
-                stages: self.stages.clone(),
-            })
-        };
-        let (yes, no): (Vec<_>, Vec<_>) = self.groups.iter().partition(|(.., yes)| *yes);
-        let [yes, no] = [yes, no].map(|all| {
-            let all = all
-                .into_iter()
-                .map(|(of, holds, _)| (&**of, of.part(holds)));
-            all.collect::<Vec<_>>()
-        });
-        let each = |all: &[(&Group, String)], yes| {
-            let all = all
-                .iter()
-                .filter_map(|one| of(yes, std::slice::from_ref(one)));
-            all.collect::<Vec<_>>()
-        };
-        let mut questions = match of(true, &yes) {
-            Some(all) => vec![all],
-            // Of one group more than one thing is asked, or one stands in the other.
-            None => each(&yes, true),
-        };
-        questions.extend(each(&no, false));
-        questions
-    }
+    /// Whether a group of a match is taken to lie as in the text at hand, since no search follows it.
+    is_as_at_hand: bool,
 }
 
 impl Sought {
@@ -558,7 +530,7 @@ impl Sought {
                             from: 0,
                             to: length,
                         },
-                        groups: Default::default(),
+                        is_as_at_hand: false,
                     };
                     sought.stage_around(units(0, part.from), units(part.to, length));
                     Made::Sought(sought)
@@ -628,70 +600,26 @@ impl Sought {
         }
     }
 
-    /// It is this group of the match in what it was. Where a question cannot be asked of the match, it is taken to lie as in the text at hand.
-    fn takes(&mut self, group: &Rc<Group>) {
+    /// It is this group of the match in what it was.
+    fn takes(&mut self, group: &Group) {
         self.settle();
         let (from, count) = group.place(&self.units).unwrap_or_default();
-        let before = self.stages.len();
-        // One that is looked for right in another.
-        let (all, first) = &self.groups;
-        let is_inner = !all.is_empty() && first + all.len() == before && group.at == 0;
-        let at_hand = Places::between(Bound::Start(from), Bound::Start(from + count));
-        self.cut(Cutting::Places(at_hand));
-        self.holds = Holds::AtHand;
-        match is_inner {
-            true => self.groups.0.push(group.clone()),
-            false => self.groups = (vec![group.clone()], before),
+        if !group.of.is_held() {
+            let at_hand = Places::between(Bound::Start(from), Bound::Start(from + count));
+            self.cut(Cutting::Places(at_hand));
+            (self.holds, self.is_as_at_hand) = (Holds::AtHand, true);
+            return;
         }
-    }
-
-    /// Puts what is asked of a group to the match that has it, if a pattern says that.
-    fn is_of_match(&self, fact: &Fact, matches: &mut Vec<Matched>) -> bool {
-        let (all, before) = (&self.groups.0, self.groups.1);
-        let Some((group, chain)) = all.split_last() else {
-            return false;
-        };
-        // No pattern says what is JSON: one that is there may stay as long as it is.
-        let may_say = match fact.test {
-            Test::Json => fact.yes && self.units.is_empty(),
-            _ => true,
-        };
-        let holds = may_say.then(|| group.holds(fact, &self.stages[before + all.len()..]));
-        let Some(holds) = holds.flatten() else {
-            return false;
-        };
-        let mut stages = self.stages[..before].to_vec();
-        if all[0].at > 0 {
-            let skip = all[0].at;
-            stages.push(Stage::Cut(Cut {
-                skip,
+        if group.at > 0 {
+            // The match before says where it is looked for.
+            self.holds = Holds::AtHand;
+            self.stages.push(Stage::Cut(Cut {
+                skip: group.at,
                 ..Cut::default()
             }));
         }
-        let is_same = |of: &&mut Matched| {
-            of.stages == stages && of.chain == chain && of.groups[0].0.is_beside(group)
-        };
-        let Some(of) = matches.iter_mut().find(is_same) else {
-            matches.push(Matched {
-                stages,
-                chain: chain.to_vec(),
-                groups: vec![(group.clone(), holds, fact.yes)],
-            });
-            return true;
-        };
-        // What is asked of the group again is one with what was before, if one says both.
-        let mut had = of.groups.iter_mut();
-        let both = had.find_map(|(had, of, yes)| {
-            let both = of
-                .with(&holds)
-                .filter(|_| *yes && fact.yes && had == group)?;
-            Some((of, both))
-        });
-        match both {
-            Some((of, both)) => *of = both,
-            None => of.groups.push((group.clone(), holds, fact.yes)),
-        }
-        true
+        self.stages.push(Stage::Capture(group.of.clone()));
+        self.lies(from, count);
     }
 
     fn stage_around(&mut self, before: Text, after: Text) {
@@ -720,14 +648,14 @@ impl Sought {
         (units.len() == self.units.len()).then_some(Sought { units, ..self })
     }
 
-    /// `None` where a search cannot count the stages and no match says what they lead to.
+    /// `None` where a search cannot count the stages.
     fn decoded(mut self, plus: bool) -> Option<Sought> {
         self.settle();
         self.stages.push(Stage::Decode { plus });
         // Where the text at hand spells none, nothing of it says where units would be.
         self.units = decode::decoded(self.units, plus).unwrap_or_default();
         self.is_decoded = true;
-        (is_counted(&self.stages) || !self.groups.0.is_empty()).then_some(self)
+        is_counted(&self.stages).then_some(self)
     }
 
     fn cut(&mut self, cutting: Cutting) {
@@ -741,6 +669,11 @@ impl Sought {
             self.stages.push(stage(Cutting::Places(at_hand)));
             self.holds = Holds::AtHand;
         }
+        self.lies(start, count);
+    }
+
+    /// Of the text at hand it is so many units from this one on.
+    fn lies(&mut self, start: u32, count: u32) {
         if self.is_decoded {
             // Which units spell those inside only the decoding knows, so all of them are sought.
             let from = start as usize;

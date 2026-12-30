@@ -987,6 +987,98 @@ fn a_group_of_a_match_leads_there() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// A parameter that a pattern asks for is the same to the search whether the address that was opened has none, a short one or a long one. Of two with one
+/// name the page takes the first or the last, and one that takes no part is none that is empty.
+#[test]
+fn a_parameter_is_sought_whatever_the_opened_address_has() {
+    const FORM: &str = "const of = name => new URLSearchParams(location.hash.slice(1)).get(name);";
+    const FIRST: &str = r"const m = /[#&]p=([^&]*)/.exec(location.hash), of = () => m && m[1];";
+    const LAST: &str =
+        r"let last = null; for (const m of location.hash.matchAll(/[#&]p=([^&]*)/g)) last = m[1];";
+    let store = renderer_page::asked_store();
+    let mut wrong = Vec::new();
+    for (script, is_found) in [
+        (format!("{FORM} if (/^go/.test(of('p'))) eval(of('v'))"), true),
+        (format!("{FORM} if (/^go:/.test(of('p'))) eval(of('p').slice(3))"), true),
+        (format!(r"{FORM} if (/^go:\w*$/.test(of('p'))) eval(of('p').slice(3))"), false),
+        (
+            format!("{FORM} const p = of('p'); if (p && p.split('.')[0] === 'go') eval(p.split('.')[1])"),
+            true,
+        ),
+        (format!("{FIRST} if (/^go:/.test(of())) eval(of().slice(3))"), true),
+        (format!("{FIRST} if (/^go:$/.test(of())) eval(of().slice(3))"), false),
+        (format!("{LAST} if (last && last.startsWith('go')) eval(last.slice(2))"), true),
+        (
+            r"const m = /^#go(=([^&]+))?$/.exec(location.hash); if (m && m[2] !== undefined) eval(m[2])".to_owned(),
+            true,
+        ),
+        (
+            r"const m = /^#go(=(\w*))?$/.exec(location.hash); if (m && !m[2]) eval(m[0].slice(3))".to_owned(),
+            false,
+        ),
+    ] {
+        for hash in ["", "#p", "#p=a", "#p=go:abcdef", "#p=a&v=b"] {
+            let visit = [("location.hash", hash)];
+            let explorer = solved(&store, &script, &visit);
+            if explorer.findings.is_empty() == is_found {
+                let found = &explorer.findings;
+                wrong.push(format!("{hash:?} {script}: {found:?} {:?}", explorer.unsought()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What a page asks again of the units that it asked before has the answer that they had: it is asked no more. Another address has other units, and another
+/// question of the same ones is another question.
+#[test]
+fn what_is_asked_of_other_units_is_asked_again() {
+    const OF: &str = "const of = name => new URLSearchParams(location.hash.slice(1)).get(name);";
+    let store = renderer_page::asked_store();
+    for (script, expected) in [
+        (
+            "of('p'); of('p'); if (of('p') === 'go') eval(of('v'))",
+            Some("#p=go&v="),
+        ),
+        (
+            "const v = of('v'), is = of('p') === 'go'; history.replaceState(null, '', '#p=b'); if (is && of('p') === 'b') eval(v)",
+            Some("p=go"),
+        ),
+        (
+            "const v = of('v'), is = of('p') === 'go'; history.replaceState(null, '', '#p=b'); if (is && of('p') === 'go') eval(v)",
+            None,
+        ),
+        (
+            "const v = of('v'), is = of('p') === 'go'; location.hash = '#p=b'; if (is && of('p') === 'b') eval(v)",
+            Some("p=go"),
+        ),
+        (
+            "const v = of('v'), is = of('p') === 'go'; location.hash = '#p=x' + of('q'); if (is && of('p') === 'xy') eval(v)",
+            Some("q=y"),
+        ),
+        (
+            "if (/^go/.test(of('p')) && !/^go$/.test(of('p')) && of('p') !== 'goa') eval(of('v'))",
+            Some("p=go"),
+        ),
+        (
+            "if (/^go/.test(of('p')) && !/^go/.test(of('p'))) eval(of('v'))",
+            None,
+        ),
+    ] {
+        let visit = [("location.href", "https://a.test/p"), ("location.hash", "")];
+        let explorer = solved(&store, &format!("{OF} {script}"), &visit);
+        let found: Vec<_> = explorer.findings.iter().map(|of| &of.set[0].1).collect();
+        match expected {
+            Some(expected) => assert!(
+                found.first().is_some_and(|of| of.contains(expected)),
+                "{script}: {found:?} {:?}",
+                explorer.unsought()
+            ),
+            None => assert!(found.is_empty(), "{script}: {found:?}"),
+        }
+    }
+}
+
 /// What runs where the person clicks: the listeners of what they click and of what that stands in, and what the element does by itself. What
 /// no pointer comes to is clicked by its key, if it has one.
 #[test]

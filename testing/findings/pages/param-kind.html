@@ -1,0 +1,10 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>param-kind</title>
+<div id="out"></div>
+<script>
+// Two parameters of one fragment, the first by a table.
+const views = { list: 1, grid: 1, table: 1 };
+const q = new URLSearchParams(location.hash.slice(1));
+if (views[q.get('kind')]) out.innerHTML = q.get('head');
+</script>

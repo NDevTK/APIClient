@@ -190,6 +190,24 @@
       "why": "the segment has to be the name of a custom element, which has no <" },
     { "id": "path-shown", "verdict": "none",
       "steps": [{ "open": "http://page.test/path-shown.html/%3Cimg%20src=x%20onerror=%22W%22%3E" }],
-      "why": "it shows it as the address spells it" }
+      "why": "it shows it as the address spells it" },
+    { "id": "param-prefix", "verdict": "finding", "sink": "innerHTML",
+      "steps": [{ "open": "http://page.test/param-prefix.html#view=panel-%3Cimg%20src=x%20onerror=%22W%22%3E" }],
+      "why": "a parameter that the page has none of begins as its pattern asks, and markup follows" },
+    { "id": "param-prefix-whole", "verdict": "none",
+      "steps": [{ "open": "http://page.test/param-prefix-whole.html#view=panel-%3Cimg%20src=x%20onerror=%22W%22%3E" }],
+      "why": "the pattern is about the whole of it, and has no <" },
+    { "id": "param-next", "verdict": "finding", "sink": "location",
+      "steps": [{ "open": "http://page.test/param-next.html#next=javascript:W//https://" }],
+      "why": "the pattern finds a web address in the comment of the program" },
+    { "id": "param-next-begins", "verdict": "none",
+      "steps": [{ "open": "http://page.test/param-next-begins.html#next=javascript:W//https://" }],
+      "why": "it has to begin with the scheme" },
+    { "id": "param-kind", "verdict": "finding", "sink": "innerHTML",
+      "steps": [{ "open": "http://page.test/param-kind.html#kind=list&head=%3Cimg%20src=x%20onerror=%22W%22%3E" }],
+      "why": "one parameter is a name of the page's table, and the other is shown as markup" },
+    { "id": "param-kind-both", "verdict": "none",
+      "steps": [{ "open": "http://page.test/param-kind-both.html#kind=list&head=%3Cimg%20src=x%20onerror=%22W%22%3E" }],
+      "why": "both have to be names of the table" }
   ]
 }
