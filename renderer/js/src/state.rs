@@ -5,8 +5,8 @@ use crate::object::{Class, Object, tag};
 use crate::operate::{self, Kind};
 use crate::store::{ACCESSOR, DICTIONARY, Name, Store};
 use crate::text;
+use renderer_base::hash::Numbered;
 use renderer_heap::{Mem, Reached, Value, World};
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
 /// The longest text that is looked at: what is longer is no value that a person writes, but a document.
@@ -22,8 +22,8 @@ fn is_same(store: &Store, mem: &Mem, a: Value, b: Value) -> bool {
             && text::units(store, mem, a) == text::units(store, mem, b)
 }
 
-/// The names under which every object of the world that has one has the same text, number, or true or false, each with that and with how many have it. And how many
-/// records were looked at. `reached`: what the world reached, all of it.
+/// The names under which every object of the world that has one has the same text, number, or true or false, in no order, each with that and with
+/// how many have it. And how many records were looked at. `reached`: what the world reached, all of it.
 pub fn of_one_value(
     store: &Store,
     world: &World,
@@ -34,7 +34,8 @@ pub fn of_one_value(
         "a name that a page has two values of has one among the last records"
     );
     let mem = &world.mem;
-    let mut all: HashMap<Name, Option<(Value, u32)>> = HashMap::new();
+    // None for one that has two values.
+    let mut all: Numbered<Name, Option<(Value, u32)>> = Numbered::default();
     let looked = world.each_of::<Object>(reached, &mut |r, object| {
         let is_plain = object.is(Class::Ordinary) || object.is(Class::Json);
         if !is_plain || object.shape() == DICTIONARY {
@@ -43,6 +44,10 @@ pub fn of_one_value(
         for (name, cell, attributes) in store.keys(object.shape()) {
             // What a function answers is asked of it alone, and a symbol is no name that a request has.
             if attributes & ACCESSOR != 0 || name.is_symbol() {
+                continue;
+            }
+            let entry = all.entry(name);
+            if matches!(&entry, Entry::Occupied(entry) if entry.get().is_none()) {
                 continue;
             }
             let v = Object::cell(mem, r, cell);
@@ -59,7 +64,7 @@ pub fn of_one_value(
                 Kind::Undefined | Kind::Null | Kind::Unknown(_) | Kind::Object(_) => continue,
                 Kind::BigInt(_) | Kind::Symbol(_) => false,
             };
-            match all.entry(name) {
+            match entry {
                 Entry::Vacant(entry) => _ = entry.insert(is_one.then_some((v, 1))),
                 Entry::Occupied(mut entry) => {
                     let of = entry.get_mut();
