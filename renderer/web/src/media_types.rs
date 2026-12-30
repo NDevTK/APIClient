@@ -4,6 +4,8 @@
 //! Residual. Not covered: the playlists of HTTP Live Streaming, which Chrome plays by an element alone. The next diff builds: their reading, for a
 //! path of the element. Absence shows as: `canPlayType` that says no to them, and a page that fills a MediaSource by a script of its own.
 
+use media::Pictures;
+
 /// What a codec's name says, without how it was made.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Family {
@@ -19,8 +21,16 @@ pub enum Family {
     Pcm,
 }
 
-/// Those that are decoded in this browser, or whose sound at least has its time: none of the pictures yet. It has a line more with each decoder.
-pub const DECODED: &[Family] = &SOUNDS;
+/// Those that are decoded in this browser, or whose sound at least has its time. It has a line more with each decoder.
+pub const DECODED: &[Family] = &[
+    Family::H264,
+    Family::Aac,
+    Family::Mp3,
+    Family::Opus,
+    Family::Flac,
+    Family::Vorbis,
+    Family::Pcm,
+];
 
 const SOUNDS: [Family; 6] = [
     Family::Aac,
@@ -44,6 +54,17 @@ pub const ALL: &[Family] = &[
     Family::Vorbis,
     Family::Pcm,
 ];
+
+impl From<Pictures> for Family {
+    fn from(of: Pictures) -> Family {
+        match of {
+            Pictures::H264 => Family::H264,
+            Pictures::Vp8 => Family::Vp8,
+            Pictures::Vp9 => Family::Vp9,
+            Pictures::Av1 => Family::Av1,
+        }
+    }
+}
 
 impl Family {
     pub fn is_video(self) -> bool {

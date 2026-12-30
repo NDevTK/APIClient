@@ -54,7 +54,7 @@ the victim has to do, such as a click, is written out for you to do by hand, and
 test. Its first lines say whether the attack has fired, what no run asked the server and where the file has to be hosted.
 
 Not built yet: a value for each field of a request that the page never sent (many say "no value known"), lists in a
-page's editors, dragging out of the browser into another program, and a text or a link from one, sound, the pictures of videos (their posters show), printing, the system's own choice of files on Windows and macOS, the places that attacker input reached without a proof, the events that others can cause, and a view of the worlds a run forked.
+page's editors, dragging out of the browser into another program, and a text or a link from one, sound, the pictures of videos in VP8, VP9 and AV1, printing, the system's own choice of files on Windows and macOS, the places that attacker input reached without a proof, the events that others can cause, and a view of the worlds a run forked.
 
 ## Running a downloaded build
 
@@ -134,8 +134,9 @@ solves what was proven (`@FOUND`), the requests their code composes (`@RECORD`) 
 | `renderer/` | The engine: JavaScript, DOM, HTML, CSS, the event loop and the solver, in Rust, built so that a page's whole state can be forked, parked and resumed (`docs/renderer-design.md`). |
 | `renderer_process/`, `messages/` | The engine as a program that seals itself in the sandbox, and the typed messages between it and the host. |
 | `audio/` | What Web Audio renders, for the engine: each kind of node, as Blink computes it. |
+| `media/`, `video/` | What is in a file of sound or video, and the decoders of its pictures. |
 | `raster/`, `fonts/`, `url/`, `unicode/`, `cookies/`, `csp/`, `mime_sniff/`, `request_headers/`, `encoding/`, `crypto/`, `math/` | What the engine and the host both build with: the rasterizer, the reader of fonts, the one parser of addresses, Unicode's tables, the rules of cookies, what a content security policy blocks, the types of files, the encodings of texts, cryptography ported from BoringSSL, and Math's functions. |
-| `host/` | The program itself: the window and session (`src/`, `window`), the trusted zone that decides every request (`zone`), the network process (`net_process`) with its own TLS, HTTP and QUIC stack ported from Chromium (`net_stack`), the process that has the cookies (`cookies`), and the sandbox for Linux, Windows and macOS (`sandbox`). |
+| `host/` | The program itself: the window and session (`src/`, `window`), the trusted zone that decides every request (`zone`), the network process (`net_process`) with its own TLS, HTTP and QUIC stack ported from Chromium (`net_stack`), the process that has the cookies (`cookies`), the one that makes the pictures of a page's videos (`films`), and the sandbox for Linux, Windows and macOS (`sandbox`). |
 | `testing/` | Real-site runs, comparisons against real Chrome, and the CI scripts. `testing/README.md` is the guide. |
 | `tools/` | Build, check and publish tools (Node). None of it ships. |
 

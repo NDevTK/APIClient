@@ -6,9 +6,11 @@ use crate::hands::Hands;
 use crate::images::Files;
 use crate::layers::{Layer, Layers, Moving, area, layers};
 use crate::vectors::Vectors;
+use apiclient_messages::films::Film;
 use apiclient_messages::picture::{
     Area, Backdrop, Cut, Embed, Frame, Ground, Group, HOLDS, LETTERS, LINES, Layer as LayerOf,
-    Letter, Line, Number, Scroller, Step, TILE, TILE_BYTES, Tile as Place, UNSHOWN, Wanted, Writes,
+    Letter, Line, Number, Scroller, Step, TILE, TILE_BYTES, Tile as Place, UNSHOWN, Wanted, Whose,
+    Writes,
 };
 use apiclient_messages::windows::Navigable;
 use apiclient_messages::{Document, List, ToHost};
@@ -16,8 +18,8 @@ use apiclient_sandbox::region::Region;
 use raster::filter::Filter;
 use raster::image::Album;
 use raster::list::{
-    Below, Clip, Item, List as Items, Paint, Picture, Place as Within, Run, Shape, Transform,
-    all_bounds,
+    Below, Clip, Elsewhere, Item, List as Items, Paint, Picture, Place as Within, Run, Shape,
+    Transform, all_bounds,
 };
 use raster::matrix::Matrix;
 use raster::mode::Mode;
@@ -861,10 +863,15 @@ fn opacities(layers: &Layers, faded: &[f32]) -> [Vec<f32>; 2] {
     [own.collect(), groups.collect()]
 }
 
-/// Where the pictures of other renderers are that a picture shows, by its layers: none that has no size.
+/// Where the pictures of other processes are that a picture shows, by its layers: none that has no size.
 fn embeds(list: &Items, layers: &Layers, scrolled: [u32; 2]) -> Vec<Option<Embed>> {
     let of = |(at, layer): (u32, &Layer)| {
-        let window = Navigable(layer.shows?);
+        let whose = match layer.shows? {
+            Elsewhere::Window(window) => Whose::Window {
+                window: Navigable(window),
+            },
+            Elsewhere::Film(film) => Whose::Film { film: Film(film) },
+        };
         let Run {
             place: around,
             part,
@@ -930,7 +937,7 @@ fn embeds(list: &Items, layers: &Layers, scrolled: [u32; 2]) -> Vec<Option<Embed
         }
         Some(Embed {
             layer: at,
-            window,
+            of: whose,
             width,
             height,
             map: [map.a, map.b, map.c, map.d, map.e, map.f].map(number),

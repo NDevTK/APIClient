@@ -5,6 +5,7 @@ mod caches;
 mod databases;
 mod document;
 mod faces;
+mod films;
 mod hands;
 mod heard;
 mod images;
@@ -150,6 +151,17 @@ fn say_did(requests: &mut Requests, page: Number, of: &mut Document<'_>, told: T
                 did: Did::Service { says },
             });
             records::said(document, did).iter().for_each(say);
+        }
+        Told::Film(document, film, does) => {
+            let document = requests.document(page, document);
+            let request = |number| requests.number(page, number);
+            films::does(does, request, |does| {
+                say(&ToHost::Film {
+                    document,
+                    film,
+                    does,
+                });
+            });
         }
         Told::Took { number, bytes } => requests.takes(page, number, bytes, &say),
         Told::Gone(number) => requests.gone(page, number).iter().for_each(say),

@@ -420,7 +420,8 @@ impl Conversation {
             | ToHost::Moves { .. }
             | ToHost::IsDrawn { .. }
             | ToHost::FrameGone { .. }
-            | ToHost::FrameSized { .. } => 0,
+            | ToHost::FrameSized { .. }
+            | ToHost::Film { .. } => 0,
             ToHost::Part { bytes, .. } => bytes.len(),
             message => ENTRY + frame(message).len(),
         };
@@ -523,6 +524,11 @@ impl Conversation {
                     if self.far.get(&request) != Some(&document) {
                         return Err(Broken::Request(request));
                     }
+                    return Ok(Some(Heard::Said(Box::new(message))));
+                }
+                ToHost::Film { document, .. } => {
+                    self.judge(document, &message)?;
+                    self.judge_paths(document, Paths::Visit)?;
                     return Ok(Some(Heard::Said(Box::new(message))));
                 }
                 // At rest as well: a message that waited for room goes on.

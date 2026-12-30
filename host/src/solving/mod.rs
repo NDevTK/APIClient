@@ -13,6 +13,7 @@ mod again;
 mod composing;
 mod dragging;
 mod exchange;
+mod films;
 mod fit;
 mod frames;
 mod full_screen;
@@ -48,7 +49,7 @@ use apiclient_messages::caches::{self, Does, Of};
 use apiclient_messages::databases;
 use apiclient_messages::locks;
 use apiclient_messages::own::{Own, Weighs};
-use apiclient_messages::picture::{Frame, Wanted};
+use apiclient_messages::picture::{Frame, Wanted, Whose};
 use apiclient_messages::ports::Does as PortDoes;
 use apiclient_messages::records::Long;
 use apiclient_messages::service_workers;
@@ -572,6 +573,7 @@ struct Visited {
     is_left_so: bool,
     /// Where nobody has any document of it before them any more, while the last hears that it goes.
     hides: Option<Hides>,
+    reels: films::Reels,
     /// The pictures of the visit that the window did not get yet, no more than its renderer may have unseen.
     frames: VecDeque<(Document, Frame)>,
     /// What it said to `Input::Draws`: the number of the asking, and that of the frame.
@@ -1819,6 +1821,7 @@ impl Solving {
             goes_itself: false,
             is_left_so: false,
             hides: None,
+            reels: films::Reels::default(),
             frames: VecDeque::new(),
             drawn: Vec::new(),
             asked: BTreeMap::new(),
@@ -1998,6 +2001,7 @@ impl Solving {
             self.windows.is_near((id, of.window), container);
         }
         self.windows.forgets(id);
+        self.loses_films(id);
     }
 
     /// The frame or the tab shows this document no more. Its page ends with the last.
@@ -2082,9 +2086,12 @@ impl Solving {
         let Some(picture) = picture else {
             let pages = self.pages.values();
             let next = pages.filter_map(|page| Some(page.moment(page.frames.front()?.1.at)));
-            return Err(next.min());
+            let next = next.min();
+            return self
+                .next_film(now)
+                .map_err(|film| film.into_iter().chain(next).min());
         };
-        if let Some((container, window)) = picture.within {
+        if let Some((container, Whose::Window { window })) = picture.within {
             // A turn over a document that has no use for any is for the page around it at once.
             let frame = &picture.frame;
             let is_held = !frame.holds.is_empty()
@@ -2124,7 +2131,7 @@ impl Solving {
                         let Some(window) = window else {
                             continue;
                         };
-                        Some((around.page, window))
+                        Some((around.page, Whose::Window { window }))
                     }
                 },
             };
@@ -2147,7 +2154,7 @@ impl Solving {
     pub fn sees(&mut self, sees: &Sees) {
         let (page, document) = sees.of;
         let Some(page) = self.pages.get_mut(&page) else {
-            return;
+            return self.sees_film(sees);
         };
         let wants = sees.wants();
         if let Some(shown) = page.roots.get_mut(&document) {
@@ -4193,6 +4200,9 @@ impl Visited {
             }
         };
         let stays = matches!(&answer, Answer::Reply(reply) if reply.stays());
+        if is_visits {
+            self.reels.came(asked, &answer);
+        }
         let worker = self.worker(is_visits).as_mut();
         let document = worker.and_then(|worker| worker.answer(asked, answer, took, (&page, root)));
         if !is_visits {
@@ -4488,6 +4498,14 @@ impl Visited {
             }
             Event::Said(ToHost::Drawn { document, frame }) => {
                 self.frames.push_back((document, frame));
+                return None;
+            }
+            Event::Said(ToHost::Film {
+                document,
+                film,
+                does,
+            }) => {
+                self.reels.does(document, film, does);
                 return None;
             }
             Event::Said(ToHost::IsDrawn {

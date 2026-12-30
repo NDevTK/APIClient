@@ -6,8 +6,9 @@ use crate::encoding;
 use crate::exception;
 use crate::given::Given;
 use crate::media_types::{ALL, Family};
-use crate::member::{Built, attribute, does, type_error, web};
-use crate::{platform, player, tasks};
+use crate::member::{Built, attribute, does, thread, type_error, web};
+use crate::player::{self, Does, Shot};
+use crate::{platform, tasks};
 use media::isobmff::{self, fragment, movie};
 use media::track::{Codec, micros};
 use renderer_heap::{List, Mem, Ref, Value, record};
@@ -26,7 +27,8 @@ record! {
         turn: u32,
         /// The number of the next piece of frames.
         pieces: u32,
-        gap: u32,
+        /// What `pieces` was as its last initialization segment came: see `Does::Head`.
+        first: u32,
         /// The MediaSource that has it, or none once it was removed.
         parent: Ref<Object>,
         /// `timestampOffset`, `appendWindowStart` and `appendWindowEnd`, in seconds.
@@ -34,7 +36,7 @@ record! {
         window: [f64; 2],
         /// "Group start timestamp" and "group end timestamp", in microseconds.
         group: [i64; 2],
-        /// "Input buffer": what is left of it, and how many bytes came before that. The next box begins at `next`.
+        /// "Input buffer": what is left of it, from the first sample on that waits, and how many bytes came before that. The next box begins at `next`.
         rest: List<u8>,
         before: u64,
         next: u64,
@@ -256,6 +258,38 @@ pub fn stops(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Object>) {
     }
 }
 
+/// What the film of its MediaSource is told, where somebody hears that.
+struct Tells(Option<Vec<Does>>);
+
+impl Tells {
+    fn new(interpreter: &mut Interpreter<'_>) -> Tells {
+        Tells(thread(interpreter).notes.then(Vec::new))
+    }
+
+    fn has(&mut self, does: impl FnOnce() -> Does) {
+        if let Some(all) = &mut self.0 {
+            all.push(does());
+        }
+    }
+}
+
+/// The pictures that it has from now on.
+fn tells_line(mem: &Mem, r: Ref<Buffer>, tells: &mut Tells) {
+    let mut all = tracks_of(mem, &track_buffers(mem, r)).into_iter();
+    if let Some((_, track)) = all.find(|(is_video, _)| *is_video) {
+        let all = track.stretches.iter();
+        let all = all.map(|of| [of.piece, of.from, of.to]);
+        tells.has(|| Does::Line(all.collect()));
+    }
+}
+
+/// Whether its pictures are those that are shown: it is the first one of its MediaSource that has any.
+fn is_shown(mem: &Mem, r: Ref<Object>) -> bool {
+    let source = super::now(mem, source(mem, of(mem, r)));
+    let mut all = super::members(mem, source.all).into_iter();
+    all.find(|of| size(mem, *of).is_some()) == Some(r)
+}
+
 /// Works on all of its track buffers, with the frames of their pieces.
 fn edits(mem: &mut Mem, r: Ref<Buffer>, mut does: impl FnMut(&mut Track, bool, Pieces<'_>)) {
     let all = track_buffers(mem, r);
@@ -379,7 +413,7 @@ struct Came {
 }
 
 /// §3.5.1 Segment Parser Loop, over what was left of the input buffer and what came to it.
-fn parses(mem: &mut Mem, r: Ref<Buffer>, bytes: &[u8]) -> Result<Came, String> {
+fn parses(mem: &mut Mem, r: Ref<Buffer>, bytes: &[u8], tells: &mut Tells) -> Result<Came, String> {
     let mut came = Came::default();
     let of = mem.get(r);
     let (before, mut next) = (of.before, of.next);
@@ -390,7 +424,8 @@ fn parses(mem: &mut Mem, r: Ref<Buffer>, bytes: &[u8]) -> Result<Came, String> {
     loop {
         let count = waits.iter().take_while(|of| of[1] <= end).count();
         if count > 0 {
-            enters(mem, r, waits.drain(..count).map(waited).collect())?;
+            let given = waits.drain(..count).map(|of| (of[1], waited(of)));
+            enters(mem, r, given.collect(), (bytes, before), tells)?;
             came.has_frames = true;
         }
         let rest = next
@@ -419,6 +454,14 @@ fn parses(mem: &mut Mem, r: Ref<Buffer>, bytes: &[u8]) -> Result<Came, String> {
                     return Err(unparsed(mem.get(r)));
                 }
                 initialized(mem, r, &all)?;
+                for of in &all {
+                    if let Codec::Avc(record) = &of.codec {
+                        let new = mem.edit(r);
+                        new.first = new.pieces;
+                        let (head, record) = (new.first, record.to_vec());
+                        tells.has(|| Does::Head { head, record });
+                    }
+                }
                 came.begins = Some(isobmff::duration(content));
                 content.clone_into(&mut movie);
                 let kept = List::default().extend(mem, content.iter().copied());
@@ -440,7 +483,11 @@ fn parses(mem: &mut Mem, r: Ref<Buffer>, bytes: &[u8]) -> Result<Came, String> {
         }
         next += size;
     }
-    let kept = next.saturating_sub(before).min(bytes.len() as u64) as usize;
+    // The bytes of a sample that is not whole stay as well, for whoever shows it.
+    let first = waits.first().map(|of| (of[1], waited(*of).1));
+    let first = first.map_or(next, |(end, of)| end.saturating_sub(of.length.into()));
+    let kept = first.min(next).saturating_sub(before);
+    let kept = kept.min(bytes.len() as u64) as usize;
     let rest = List::default().extend(mem, bytes[kept..].iter().copied());
     let waits = List::default().extend(mem, waits.concat());
     let of = mem.edit(r);
@@ -482,9 +529,16 @@ fn named(
 }
 
 /// Gives frames, each with the place of its track, to the track buffers.
-fn enters(mem: &mut Mem, r: Ref<Buffer>, mut given: Vec<(usize, Frame)>) -> Result<(), String> {
+fn enters(
+    mem: &mut Mem,
+    r: Ref<Buffer>,
+    mut given: Vec<(u64, (usize, Frame))>,
+    (bytes, before): (&[u8], u64),
+    tells: &mut Tells,
+) -> Result<(), String> {
     // Those of several tracks come in the order in which they are decoded.
-    given.sort_by_key(|(_, of)| of.decoded);
+    given.sort_by_key(|(_, (_, of))| of.decoded);
+    let (ends, given): (Vec<u64>, Vec<(usize, Frame)>) = given.into_iter().unzip();
     let all = track_buffers(mem, r);
     let mut tracks = tracks_of(mem, &all);
     let of = mem.get(r);
@@ -494,7 +548,28 @@ fn enters(mem: &mut Mem, r: Ref<Buffer>, mut given: Vec<(usize, Frame)>) -> Resu
     mem.edit(r).pieces += made.len() as u32;
     puts_group(mem, r, &group);
     let mut pieces: Vec<Vec<(u32, Value)>> = vec![Vec::new(); all.len()];
+    let head = mem.get(r).first;
     for (number, made) in (next..).zip(made) {
+        if tracks[made.track].0 {
+            let own = made.places.iter().flat_map(|place| {
+                let (end, (_, of)) = (ends[*place as usize], &given[*place as usize]);
+                let end = (end - before) as usize;
+                &bytes[end - of.length as usize..end]
+            });
+            let shots = made.frames.iter();
+            let shots = shots.map(|of| Shot {
+                shown: of.shown,
+                duration: of.duration,
+                length: of.length,
+                is_sync: of.is_sync,
+            });
+            tells.has(|| Does::Piece {
+                piece: number,
+                head,
+                bytes: own.copied().collect(),
+                shots: shots.collect(),
+            });
+        }
         let words = made.frames.iter().flat_map(|of| of.words());
         let words = List::default().extend(mem, words);
         let (piece, new) = mem.make::<Piece>(0);
@@ -504,6 +579,7 @@ fn enters(mem: &mut Mem, r: Ref<Buffer>, mut given: Vec<(usize, Frame)>) -> Resu
     for ((r, (_, track)), made) in all.iter().zip(&tracks).zip(pieces) {
         puts(mem, *r, track, made);
     }
+    tells_line(mem, r, tells);
     Ok(())
 }
 
@@ -531,6 +607,9 @@ pub fn run(s: &mut Step<'_, '_>) -> Next {
         edits(s.mem, buffer, |track, _, pieces| {
             track.remove(from, to, pieces);
         });
+        let mut tells = Tells::new(s.interpreter);
+        tells_line(s.mem, buffer, &mut tells);
+        told(s.interpreter, s.mem, r, tells);
         fire(s.interpreter, s.mem, r, "update");
         fire(s.interpreter, s.mem, r, "updateend");
         let element = s.mem.get(super::of(s.mem, parent)).element;
@@ -542,7 +621,10 @@ pub fn run(s: &mut Step<'_, '_>) -> Next {
     let mut bytes: Vec<u8> = s.mem.get(buffer).rest.iter(s.mem).collect();
     bytes.extend(new.bytes.iter(s.mem));
     s.work.charge(bytes.len() as u64 / COPIED);
-    match parses(s.mem, buffer, &bytes) {
+    let mut tells = Tells::new(s.interpreter);
+    let came = parses(s.mem, buffer, &bytes, &mut tells);
+    told(s.interpreter, s.mem, r, tells);
+    match came {
         Ok(came) => {
             if came.begins.is_some() {
                 takes_part(s.interpreter, s.mem, r);
@@ -570,6 +652,15 @@ pub fn run(s: &mut Step<'_, '_>) -> Next {
         }
     }
     Next::Return(Value::UNDEFINED)
+}
+
+/// Tells the film what came to its pictures.
+fn told(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>, all: Tells) {
+    let element = mem.get(source(mem, of(mem, r))).element;
+    let all = all.0.unwrap_or_default();
+    if !all.is_empty() && is_shown(mem, r) {
+        player::appended(interpreter, mem, element, all);
+    }
 }
 
 /// It is one of `activeSourceBuffers` from its first initialization segment on.
