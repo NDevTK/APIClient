@@ -107,6 +107,15 @@ choice! {
     }
 }
 
+record! {
+    /// From when until before when a film shows a picture, in microseconds.
+    #[derive(Copy)]
+    pub struct Times {
+        pub begins: u64,
+        pub ends: u64,
+    }
+}
+
 /// How many tiles a picture of this size has across and down, or none of one that nobody makes: it has a side of none, or more tiles than half of all.
 pub fn tiles_of(size: &Size) -> Option<[u32; 2]> {
     let all = [size.width, size.height].map(|side| side.div_ceil(TILE));
@@ -185,8 +194,9 @@ choice! {
     pub enum FromFilms {
         /// As `ToHost::Drawn`.
         Drawn { film: Film, frame: Frame, } = 1,
-        /// The answer to the first `Does::Shows` of the film without one: the places of the tiles of that picture, row by row, or none of one that is not.
-        Shows { film: Film, places: List<u32, TILES>, } = 4,
+        /// The answer to the first `Does::Shows` of the film without one: the places of the tiles of that picture, row by row, or none of one that is not, and from when until
+        /// before when the film shows it.
+        Shows { film: Film, places: List<u32, TILES>, times: Times, } = 4,
         /// The film goes no further.
         Breaks { film: Film, at: Break, } = 3,
         /// A check failed, by which it ends.
