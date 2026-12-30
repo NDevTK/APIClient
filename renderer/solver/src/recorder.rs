@@ -1147,6 +1147,7 @@ impl Explorer<'_> {
                 .map(|of| of.words())
                 .collect(),
         };
+        record.leaves_out_attackers();
         for (source, name) in record.sources.iter_mut().zip(&named.names) {
             source.offers = self.offers.get(name).cloned();
         }

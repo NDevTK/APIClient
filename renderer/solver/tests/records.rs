@@ -453,6 +453,25 @@ fn a_record_has_what_the_visit_held() {
     assert_eq!(all, [first, last]);
 }
 
+/// The page asks who opened it, and a path goes on with the attacker's site, which is no value of the page's.
+#[test]
+fn the_attacker_s_site_is_no_example() {
+    let script = "const from = document.referrer; if (from) fetch('seen', { method: 'POST', headers: { h: 'by ' + from },
+        body: JSON.stringify({ referrer: new URL(from).href.slice(0) }) });";
+    let visit = [("location.href", ADDRESS), ("document.referrer", "")];
+    let (records, _) = records_of(script, "{}", &visit);
+    assert!(!records.is_empty());
+    for of in &records {
+        let has_it = |run: &Run| {
+            run.text
+                .as_ref()
+                .is_some_and(|text| text.contains("attacker"))
+        };
+        assert!(!of.record.runs().into_iter().any(has_it), "{of:?}");
+        assert!(!of.holes.is_empty(), "{of:?}");
+    }
+}
+
 /// What the page's window goes to is a page. What a form asks for is a request, as what a script fetches, though it be at the same address.
 #[test]
 fn where_the_page_goes_is_told_from_what_it_asks_for() {

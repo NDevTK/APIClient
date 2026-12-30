@@ -388,7 +388,9 @@ fn filler_value(name: Option<&str>, sort: Option<Sort>) -> (Kind, String) {
     let first = words.first().map_or("", |word| &word[..]);
     let text = match last {
         "id" => "1",
-        "url" | "uri" | "href" | "link" | "origin" | "website" => "https://example.com/",
+        "url" | "uri" | "href" | "link" | "origin" | "website" | "referrer" | "referer" => {
+            "https://example.com/"
+        }
         "email" | "mail" => "name@example.com",
         "date" | "time" | "at" | "timestamp" | "since" | "until" | "datetime" => {
             "2026-01-01T00:00:00Z"

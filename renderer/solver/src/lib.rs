@@ -7,6 +7,7 @@ mod act;
 mod alike;
 mod attack;
 mod attacked;
+mod borrowed;
 mod breakout;
 mod callers;
 mod compose;
