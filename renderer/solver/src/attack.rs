@@ -310,13 +310,16 @@ pub struct Finding {
 /// The address of the page with the parts that the sources hold.
 fn opened(address: &str, set: &[(String, String)]) -> String {
     let (rest, hash) = address.split_at(address.find('#').unwrap_or(address.len()));
-    let (path, query) = rest.split_at(rest.find('?').unwrap_or(rest.len()));
+    let (rest, query) = rest.split_at(rest.find('?').unwrap_or(rest.len()));
+    let host = rest.find("://").map_or(0, |at| at + 3);
+    let (origin, path) = rest.split_at(rest[host..].find('/').map_or(rest.len(), |at| host + at));
     let of = |name: &str, otherwise: &str| {
         let of = set.iter().find(|(source, _)| source == name);
         of.map_or(otherwise.to_owned(), |(_, text)| text.clone())
     };
     let (query, hash) = (of("location.search", query), of("location.hash", hash));
-    format!("{path}{query}{hash}")
+    let path = of("location.pathname", path);
+    format!("{origin}{path}{query}{hash}")
 }
 
 impl Explorer<'_> {
@@ -585,9 +588,8 @@ impl Explorer<'_> {
             return self.seek(&of.way, &sought, Some(&Learned::Text(fact)), aim);
         }
         // What the path was asked of these units goes, and nothing else: all other texts, the sender of a message and what the person does stay.
-        let is_set = |of: &Source| of.class.is_attackers();
-        let mut sources = fact.each_source().into_iter();
-        let source = sources.find(|name| of.way.source(*name).is_some_and(is_set));
+        let source = self.sources_of(&of.way, &fact).pop();
+        let source = source.filter(|name| self.is_attackers(&of.way, *name));
         let is_new = (self.sites.alone).insert((of.site.clone(), attack.turn));
         let put = source.filter(|_| is_new);
         let put = put.map(|source| Put::Part(source, fact));

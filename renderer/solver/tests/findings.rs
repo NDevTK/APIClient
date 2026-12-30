@@ -458,6 +458,39 @@ fn solved<'s>(store: &'s Store, script: &str, visit: &[(&'static str, &str)]) ->
     explorer
 }
 
+/// A path is the attacker's as a query is, and another one than the visit's is an address that the server was not asked for. A page that only tells
+/// its own path, or shows it as the address spells it, has nothing of it.
+#[test]
+fn a_part_of_the_path_is_markup() {
+    let store = renderer_page::asked_store();
+    let visit = [
+        ("location.href", "https://a.test/docs/x?q#a"),
+        ("location.pathname", "/docs/x"),
+    ];
+    let part = "const of = location.pathname.slice(6);";
+    let shows = format!("{part} p.innerHTML = decodeURIComponent(of)");
+    let mut found = solved(&store, &shows, &visit).findings.into_iter();
+    let finding = found.next().expect("one");
+    let Some(Step::Open { address, .. }) = finding.steps.first() else {
+        panic!("{:?}", finding.steps);
+    };
+    let is_there = address.starts_with("https://a.test/docs/x") && address.ends_with("?q#a");
+    assert!(is_there && finding.not_asked, "{address}");
+    assert_eq!(finding.set.len(), 1);
+    assert_eq!(finding.set[0].0, "location.pathname");
+    for script in [
+        "p.innerHTML = location.pathname",
+        "fetch('/seen?page=' + encodeURIComponent(location.pathname))",
+        "fetch('/seen', { method: 'POST', body: location.pathname.slice(1) })",
+    ] {
+        let solved = solved(&store, script, &visit);
+        assert!(solved.findings.is_empty(), "{script}");
+        assert!(solved.attacked.is_empty(), "{script}");
+    }
+    let asks = format!("{part} if (of !== 'x') fetch('/api/' + of)");
+    assert_eq!(solved(&store, &asks, &visit).attacked.len(), 1);
+}
+
 /// A document that is no HTML is opened as one is: an SVG file that somebody uploaded, and a page of XHTML.
 #[test]
 fn a_script_of_an_xml_document_runs() {
