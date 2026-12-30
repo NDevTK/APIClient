@@ -12,6 +12,10 @@ impl Budget {
         Budget(Arc::new(AtomicUsize::new(bytes)))
     }
 
+    pub fn left(&self) -> usize {
+        self.0.load(Ordering::Relaxed)
+    }
+
     /// So many of them, or none where there are not as many.
     pub fn takes(&self, bytes: usize) -> Option<Taken> {
         let less = |left: usize| left.checked_sub(bytes);

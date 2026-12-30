@@ -2,7 +2,8 @@
 //! host/sandbox's `Role::Films`, where it has no file and no network, and hands it each film's file and the memory that it draws in. It ends where the
 //! channel does.
 //!
-//! One thread reads the channel, and each film has one of the others, which decodes it, draws it and says its frames.
+//! One thread reads the channel, and each film has one of a few others, which sees to it that each of its pictures is there in time, and says its frames. A crew
+//! of threads makes the pictures and draws them.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -20,6 +21,7 @@ use apiclient_sandbox::read_only::Handed;
 use apiclient_sandbox::socket::Inbox;
 use apiclient_sandbox::{Channel, Role, lockdown};
 
+use crate::crew::Crew;
 use crate::screen::{Next, Screen, Wall};
 use crate::sound::{Heard, mixes};
 use crate::strip::Held;
@@ -36,8 +38,9 @@ pub const OPEN_CONTROL: &str = "--sandbox-control-open";
 /// How the program ends where OPEN_CONTROL's file was not opened.
 pub const EXIT_REFUSED: i32 = 13;
 
-/// How many threads draw at most.
+/// How many threads see to the films at most, and how many there are in the crew.
 const MOST: usize = 4;
+const CREW: usize = 8;
 
 static CHANNEL: OnceLock<Channel> = OnceLock::new();
 /// Held while a message is sent.
@@ -89,7 +92,7 @@ struct Playing {
 }
 
 /// Runs the films of one thread.
-fn plays(from: &Receiver<(Film, Told)>, wall: &Wall, budget: &Budget) {
+fn plays(from: &Receiver<(Film, Told)>, wall: &Wall, crew: &Crew, budget: &Budget) {
     let mut films: HashMap<Film, Playing> = HashMap::new();
     let mut until: Option<Instant> = None;
     loop {
@@ -106,7 +109,7 @@ fn plays(from: &Receiver<(Film, Told)>, wall: &Wall, budget: &Budget) {
             if let Told::Opens(file) = told {
                 let page = (0, Instant::now());
                 let file = file.map(|file| Box::new(file) as Held);
-                let screen = Screen::new(file, budget.clone());
+                let screen = Screen::new(file, crew.clone(), budget.clone());
                 films.insert(film, Playing { screen, page });
                 continue;
             }
@@ -253,13 +256,23 @@ pub fn main(args: &[String]) -> ! {
     let processors = std::thread::available_parallelism().map_or(1, NonZero::get);
     let (up, is_up) = channel();
     let mut threads = Vec::new();
+    let crew = Crew::new(processors.clamp(1, CREW));
     // A sealed process makes no thread.
-    for _ in 0..processors.saturating_sub(1).clamp(1, MOST) {
-        let (tell, told) = channel();
-        let (up, wall, budget) = (up.clone(), wall.clone(), budget.clone());
+    for _ in 0..processors.clamp(1, CREW) {
+        let (up, crew) = (up.clone(), crew.clone());
         std::thread::spawn(move || {
             up.send(()).expect("the main thread waits for it");
-            plays(&told, &wall, &budget);
+            crew.works();
+        });
+        is_up.recv().expect("the thread starts");
+    }
+    for _ in 0..processors.saturating_sub(1).clamp(1, MOST) {
+        let (tell, told) = channel();
+        let (up, wall) = (up.clone(), wall.clone());
+        let (crew, budget) = (crew.clone(), budget.clone());
+        std::thread::spawn(move || {
+            up.send(()).expect("the main thread waits for it");
+            plays(&told, &wall, &crew, &budget);
         });
         is_up.recv().expect("the thread starts");
         threads.push(tell);

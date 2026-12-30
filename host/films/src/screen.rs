@@ -12,6 +12,7 @@ use apiclient_messages::picture::{
 use apiclient_messages::visit::Size;
 use apiclient_sandbox::region::Region;
 
+use crate::crew::Crew;
 use crate::draw::{Back, Look, Pixels};
 use crate::reel::Reel;
 use crate::strip::{Held, Name};
@@ -65,13 +66,16 @@ struct Drawn {
 /// So long before its moment a picture is drawn, in milliseconds: what is said once the clock is another comes no later than that.
 const AHEAD: f64 = 100.0;
 /// So many are decoded behind the last that is drawn: some take a few times as long as others.
-const DECODED: usize = 4;
+const DECODED: usize = 8;
+/// How far one goes on at once that is behind its clock, in microseconds of the film: a picture is seen now and then while it comes after.
+const BEHIND: u64 = 250_000;
 
 pub struct Screen {
     reel: Reel,
     /// What came of a file, of which more comes.
     file: Vec<u8>,
     clock: Option<Clock>,
+    crew: Crew,
     budget: Budget,
     /// Whether it was told that it is broken.
     is_told: bool,
@@ -109,12 +113,13 @@ pub enum Next {
 
 impl Screen {
     /// `file`: where its pictures are, if they are in one that is there.
-    pub fn new(file: Option<Held>, budget: Budget) -> Screen {
+    pub fn new(file: Option<Held>, crew: Crew, budget: Budget) -> Screen {
         Screen {
             reel: match file {
-                Some(file) => Reel::of_file(file, budget.clone()),
-                None => Reel::new(budget.clone()),
+                Some(file) => Reel::of_file(file, crew.clone(), budget.clone()),
+                None => Reel::new(crew.clone(), budget.clone()),
             },
+            crew,
             budget,
             file: Vec::new(),
             clock: None,
@@ -148,6 +153,7 @@ impl Screen {
                 if *is_last {
                     self.reel = Reel::of_file(
                         Box::new(std::mem::take(&mut self.file)),
+                        self.crew.clone(),
                         self.budget.clone(),
                     );
                     self.clocks += 1;
@@ -216,7 +222,7 @@ impl Screen {
             return (None, Next::Told);
         };
         if self.last - self.shown >= UNSHOWN {
-            return (None, self.goes_ahead(&clock).unwrap_or(Next::Told));
+            return (None, self.goes_ahead(&clock, now).unwrap_or(Next::Told));
         }
         let reel = &self.reel;
         let is_now = reel.at(clock.at(now));
@@ -232,11 +238,15 @@ impl Screen {
                     return (None, Next::Told);
                 };
                 if when - now > AHEAD {
-                    let next = self.goes_ahead(&clock);
+                    let next = self.goes_ahead(&clock, now);
                     return (None, next.unwrap_or(Next::In(when - now - AHEAD)));
                 }
                 (number, at) = (next, when.max(now));
             }
+        } else if let Some(own) = own.filter(|own| own.clock == self.clocks) {
+            let middle = reel.at(reel.begins(own.number) + BEHIND);
+            let all = own.number + 1..is_now + 1;
+            number = reel.catches_up(all, middle.max(own.number + 1));
         }
         if self.reel.broken().is_some() && own.is_none_or(|own| own.number != number) {
             return (None, Next::Told);
@@ -254,9 +264,9 @@ impl Screen {
     }
 
     /// Decodes a picture of those that come next, while nothing else is to be done.
-    fn goes_ahead(&mut self, clock: &Clock) -> Option<Next> {
+    fn goes_ahead(&mut self, clock: &Clock, now: f64) -> Option<Next> {
         let own = self.drawn.as_ref().filter(|_| clock.rate.0 > 0.0)?;
-        let next = own.number + 1;
+        let next = (own.number + 1).max(self.reel.at(clock.at(now)));
         let is_more = self.reel.goes_ahead(next..next + DECODED);
         is_more.then_some(Next::Now)
     }
@@ -301,19 +311,22 @@ impl Screen {
         let Some(places) = wall.takes(missing.len()) else {
             return Came::Full;
         };
-        let look = Look::new(&picture, wants.size, self.reel.is_file());
+        let look = Look::new(picture, wants.size, self.reel.is_file());
         let back = wants.of.map.as_ref().map(Back::new);
-        let mut pixels: Box<Pixels> = Box::new([[0; 4]; _]);
-        for (at, place) in missing.into_iter().zip(places) {
+        let memory = wall.memory.clone();
+        let tiles: Vec<([u32; 2], u32)> = missing.into_iter().zip(places).collect();
+        own.tiles.extend(tiles.iter().copied());
+        self.crew.all(tiles.len(), move |i| {
+            let (at, place) = tiles[i];
             let corner = at.map(|at| at * TILE);
+            let mut pixels: Box<Pixels> = Box::new([[0; 4]; _]);
             match &back {
                 None => look.tile(corner, &mut pixels),
                 Some(Some(back)) => look.mapped(corner, back, &mut pixels),
-                Some(None) => pixels.fill([0; 4]),
+                Some(None) => {}
             }
-            wall.memory.write(place as usize * TILE_BYTES, &pixels[..]);
-            own.tiles.insert(at, place);
-        }
+            memory.write(place as usize * TILE_BYTES, &pixels[..]);
+        });
         Came::Drawn
     }
 
@@ -389,6 +402,7 @@ fn tiles_of(wants: &Wants) -> Vec<[u32; 2]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crew::tests::crew;
     use crate::reel::tests::{FILM, budget, reel};
     use apiclient_messages::picture::MEMORY;
 
@@ -428,7 +442,7 @@ mod tests {
 
     fn begun() -> (Screen, Wall) {
         let wall = Wall::new(Arc::new(Region::new(MEMORY)));
-        let mut screen = Screen::new(Some(Box::new(FILM)), budget());
+        let mut screen = Screen::new(Some(Box::new(FILM)), crew(2), budget());
         screen.goes(clock(0, 0, 0.0));
         let (first, next) = screen.next(0.0, &wall);
         assert_eq!((first.expect("a frame").number, next), (1, Next::Told));

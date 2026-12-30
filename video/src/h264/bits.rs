@@ -24,13 +24,19 @@ pub struct Bits<'a> {
 
 impl<'a> Bits<'a> {
     pub fn new(bytes: &'a [u8]) -> Bits<'a> {
+        Bits::from(bytes, 0)
+    }
+
+    /// Those behind so many.
+    pub fn from(bytes: &'a [u8], at: usize) -> Bits<'a> {
         let mut new = Bits {
             bytes,
             kept: 0,
             count: 0,
-            next: 0,
+            next: at / 8,
         };
         new.fills();
+        new.skip(at as u32 % 8);
         new
     }
 

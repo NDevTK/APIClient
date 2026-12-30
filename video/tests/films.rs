@@ -7,17 +7,12 @@ use video::h264::{Decoder, Frame};
 /// Adler-32 as `framecrc` has it, which begins at 0.
 fn sum(frame: &Frame) -> u32 {
     let (mut one, mut other) = (0u32, 0u32);
-    for (i, plane) in frame.planes.iter().enumerate() {
-        let part = if i == 0 { 1 } else { 2 };
+    for plane in 0..3 {
+        let part = if plane == 0 { 1 } else { 2 };
         let [left, right, top, bottom] = frame.crop.map(|of| of as usize / part);
         let (width, height) = (frame.width / part, frame.height / part);
-        for row in plane
-            .samples
-            .chunks(plane.stride)
-            .take(height - bottom)
-            .skip(top)
-        {
-            for of in &row[left..width - right] {
+        for row in top..height - bottom {
+            for of in &frame.row(plane, row)[left..width - right] {
                 one = (one + u32::from(*of)) % 65521;
                 other = (other + one) % 65521;
             }
