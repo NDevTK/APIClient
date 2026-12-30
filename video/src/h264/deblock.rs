@@ -1,9 +1,10 @@
 //! §8.7 Deblocking filter process.
 
-use super::frame::{Desk, Motion, NOBODY};
 use super::macroblock::Macroblock;
+use super::picture::{Desk, Motion, NOBODY};
 use super::tables::{ALPHA, BETA, CLIP};
 use crate::Plane;
+use crate::lanes::{mask, turned};
 
 /// What the header of a slice says of it: `disable_deblocking_filter_idc`, and what is added to the quantizers for alpha and beta.
 #[derive(Clone, Copy, Debug)]
@@ -50,12 +51,6 @@ type Lane = [i16; 16];
 
 /// Those of luma on both sides of an edge, from the farthest before it to the farthest behind.
 type Lanes = [Lane; 8];
-
-/// All bits of one that is so, and none of another: what is chosen by it needs no branch, so that eight places are worked on at once.
-#[inline(always)]
-fn mask(is: bool) -> i16 {
-    -i16::from(is)
-}
 
 /// Which places are filtered at all: those with a strength whose samples differ by less than the limits.
 #[inline(always)]
@@ -128,35 +123,6 @@ fn rows<const N: usize>(plane: &Plane, at: usize) -> [&[u8; N]; 8] {
         let row = plane.samples[at + i * plane.stride..].first_chunk();
         row.expect("samples of the plane")
     })
-}
-
-/// Eight rows of eight samples, each as one number from the lowest byte on, by their columns.
-#[inline(always)]
-fn turned(mut rows: [u64; 8]) -> [u64; 8] {
-    #[inline(always)]
-    fn swaps<const BITS: u32>(rows: &mut [u64; 8], mask: u64, pairs: [[usize; 2]; 4]) {
-        for [one, other] in pairs {
-            let both = (rows[one] >> BITS ^ rows[other]) & mask;
-            rows[other] ^= both;
-            rows[one] ^= both << BITS;
-        }
-    }
-    swaps::<32>(
-        &mut rows,
-        0x0000_0000_FFFF_FFFF,
-        [[0, 4], [1, 5], [2, 6], [3, 7]],
-    );
-    swaps::<16>(
-        &mut rows,
-        0x0000_FFFF_0000_FFFF,
-        [[0, 2], [1, 3], [4, 6], [5, 7]],
-    );
-    swaps::<8>(
-        &mut rows,
-        0x00FF_00FF_00FF_00FF,
-        [[0, 1], [2, 3], [4, 5], [6, 7]],
-    );
-    rows
 }
 
 /// Makes 16 places of an edge of luma smooth: the edge above or at the left of the sample at `at`.

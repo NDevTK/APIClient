@@ -101,6 +101,7 @@ choice! {
         Pcm = 4,
         Opus = 5,
         Vorbis = 6,
+        Vp9 = 7,
         /// One that nothing here decodes.
         Other = 3,
     }

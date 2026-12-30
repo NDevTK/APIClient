@@ -1,5 +1,7 @@
 //! RFC 9559 Matroska, in the elements of RFC 8794 EBML: the segment's information, its tracks, and the frames in its clusters.
 
+pub mod stream;
+
 use crate::track::{Codec, Sample, Track};
 use crate::{Facts, Pictures, number};
 
@@ -17,8 +19,9 @@ impl<'a> Iterator for Elements<'a> {
     }
 }
 
-/// The ID of the element that begins here, and how many bytes its head and its content have.
-fn first(bytes: &[u8]) -> Option<(u64, usize, usize)> {
+/// RFC 8794 §5 and §6: the ID of the element that begins here, how many bytes its head has, and how many its content has, if it says so. None where the head is
+/// cut off, or is none.
+fn head(bytes: &[u8]) -> Option<(u64, usize, Option<u64>)> {
     let wide = bytes.first()?.leading_zeros() as usize + 1;
     if wide > 4 {
         return None;
@@ -30,13 +33,15 @@ fn first(bytes: &[u8]) -> Option<(u64, usize, usize)> {
     }
     let mask = (1u64 << (7 * long)) - 1;
     let size = number(bytes, wide, long)? & mask;
-    let head = wide + long;
+    Some((id, wide + long, (size != mask).then_some(size)))
+}
+
+/// The element that begins here, whose content has no more bytes than there are.
+fn first(bytes: &[u8]) -> Option<(u64, usize, usize)> {
+    let (id, head, size) = head(bytes)?;
     let rest = bytes.len() - head;
-    let size = match size == mask {
-        true => rest,
-        false => usize::try_from(size).map_or(rest, |size| size.min(rest)),
-    };
-    Some((id, head, size))
+    let size = size.and_then(|of| usize::try_from(of).ok());
+    Some((id, head, size.map_or(rest, |size| size.min(rest))))
 }
 
 const HEADER: u64 = 0x1A45_DFA3;
@@ -179,7 +184,7 @@ fn format(track: &[u8], format: u16) -> Option<Box<[u8]>> {
     Some(all.into())
 }
 
-/// The tracks of a segment that somebody plays.
+/// The tracks of a segment that somebody plays, by its information and its tracks.
 ///
 /// Residual. Not covered: frames whose first bytes stand in the track alone (ContentCompAlgo 3), which Matroska files have and WebM's may not. The next diff builds: a
 /// sample with bytes before its own. Absence shows as: a file of MKVToolNix that plays in Chrome and is broken here.

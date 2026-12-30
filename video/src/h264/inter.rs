@@ -1,6 +1,6 @@
 //! §8.4.2.2 Fractional sample interpolation process, and §8.4.2.3 Weighted sample prediction process.
 
-use super::frame::Frame;
+use crate::Frame;
 
 /// A plane of a picture that another is made from. Beyond its edges are the samples at them.
 #[derive(Clone, Copy)]

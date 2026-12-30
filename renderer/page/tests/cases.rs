@@ -1580,6 +1580,12 @@ fn a_media_source_goes_as_in_chrome() {
     check("mediasource");
 }
 
+/// The same of WebM, whose clusters come cut anywhere.
+#[test]
+fn a_media_source_takes_webm_as_in_chrome() {
+    check("mediasource-webm");
+}
+
 /// Chrome has none for the pictures of one file, and this browser for those of any.
 #[test]
 fn a_video_that_nobody_decodes_fails_as_in_chrome() {

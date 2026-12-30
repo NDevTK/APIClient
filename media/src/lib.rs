@@ -5,7 +5,7 @@
 //! file wants it.
 
 pub mod isobmff;
-mod matroska;
+pub mod matroska;
 mod mpeg;
 pub mod ogg;
 mod riff;
