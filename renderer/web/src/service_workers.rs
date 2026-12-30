@@ -408,6 +408,12 @@ pub fn has_message(
     }
 }
 
+/// Whether it is by now: a script of the document listens for what a worker posts.
+pub fn listens(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> bool {
+    let r = container_of(interpreter, mem);
+    mem.get(r).flags & flag::HEARS != 0
+}
+
 /// The queue of the realm that runs is enabled: what waits there comes to it.
 fn hears(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Container>) {
     mem.edit(r).flags |= flag::HEARS;

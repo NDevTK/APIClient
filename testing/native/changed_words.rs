@@ -648,6 +648,8 @@ fn made(last: u32, how: u64) -> ToHost {
             is_awaited: false,
             memory: chance.one(&[0, u64::MAX]),
             done: chance.one(&[0, u64::MAX]),
+            heard: chance.one(&[0, u64::MAX]),
+            woken: chance.one(&[0, u64::MAX]),
             again: chance.one(&[0, u64::MAX]),
         },
     }
