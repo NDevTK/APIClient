@@ -79,9 +79,10 @@ pub fn replied(name: &str) -> Option<(&str, &str)> {
     request.split_once(' ')
 }
 
-/// The number of that request in its page, and what it was. Also of its status, which is a source of its own.
+/// The number of that request in its page, and what it was. Also of its status and of its headers, which are sources of their own.
 pub fn replied_to(name: &str) -> Option<(u32, &str)> {
-    let name = name.strip_prefix(STATUS).unwrap_or(name);
+    let of_header = || header(name).map(|(_, reply)| reply);
+    let name = name.strip_prefix(STATUS).or_else(of_header).unwrap_or(name);
     let (number, request) = name.strip_prefix("reply ")?.split_once(" to ")?;
     Some((number.parse().ok()?, request))
 }
@@ -102,6 +103,16 @@ pub use renderer_js::spot::is_item;
 
 /// What the name of the status of a reply has before that of its text.
 pub const STATUS: &str = "status of ";
+
+/// Of a source that is a header of a reply, the name of that header and the source that the text of the reply is: see `Headers::read`.
+pub fn header(name: &str) -> Option<(&str, &str)> {
+    name.strip_prefix("header ")?.split_once(" of ")
+}
+
+/// Whether the source is what a server says beside the text of its reply.
+pub fn is_beside(name: &str) -> bool {
+    name.starts_with(STATUS) || header(name).is_some()
+}
 
 /// The source of this name, as `Rest::Source` says it.
 pub fn source(name: &str) -> Source {
@@ -149,6 +160,8 @@ pub fn source(name: &str) -> Source {
         name if name.starts_with(TYPED) || name.starts_with(CHOSEN) => (Class::Person, None),
         // RFC 9110 §15 Status Codes, and none below 200, which end no exchange.
         name if name.starts_with(STATUS) => (Class::Other, Some("^[2-5][0-9][0-9]$")),
+        // Fetch §2.2.2 Headers, "header value": any bytes but some, and no space at either end.
+        name if header(name).is_some() => (Class::Other, Some("^(?:[!-~]+(?: [!-~]+)*)?$")),
         // What a server answers is the attacker's where the server is.
         name => match replied(name) {
             Some((_, address)) if is_attackers(address) => (Class::Attacker, None),

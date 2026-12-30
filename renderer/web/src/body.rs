@@ -230,6 +230,8 @@ pub fn is_for_scripts(store: &Store, mem: &mut Mem, r: Ref<Response>, to: Ref<Re
     let spelled = [of.method, of.address].map(|v| text::whole(store, mem, v).to_string());
     let source = store.name(&format!("reply {} to {}", of.id, spelled.join(" ")));
     let by_request = of.number;
+    let headers = mem.get(r).headers;
+    mem.edit(headers).reply = Value::name(source.0);
     let of = mem.edit(r);
     (of.source, of.by_request) = (Value::name(source.0), by_request);
 }

@@ -39,7 +39,9 @@ use renderer_js::spot::is_of_code;
 use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{Holds, Question};
 use renderer_js::{Reading, interpret, machine, pattern, text};
-use renderer_page::source::{Class, OPENER, STATUS, TYPED, replied_to, source as source_of};
+use renderer_page::source::{
+    Class, OPENER, STATUS, TYPED, is_beside, replied_to, source as source_of,
+};
 use renderer_page::{Faces, Noted, Offers, Pages, ReadsImage, Rest, Says, Visit};
 use renderer_regexp::{Match, Outcome, Program};
 use renderer_string_domain::{Alphabet, Answer, Search, Test};
@@ -1309,7 +1311,7 @@ impl<'s> Explorer<'s> {
         way.later = Later::behind(&way, of, source, held.clone());
         way.due = of.all_acts(way.acts.len());
         let known = of.source(source).expect("a plan is for a source");
-        if held != known.visit && self.is_status(source) {
+        if held != known.visit && self.is_beside(source) {
             way.force();
         }
         way.reads(Source {
@@ -2120,7 +2122,7 @@ impl<'s> Explorer<'s> {
             self.find(text.clone());
         }
         let held = held.unwrap_or_else(|| visit.clone());
-        if held != visit && self.is_status(source) {
+        if held != visit && self.is_beside(source) {
             here.way.force();
         }
         let class = self.class_of(source);
@@ -2139,7 +2141,12 @@ impl<'s> Explorer<'s> {
         });
     }
 
-    /// Whether the source is the status of a reply. A path that finds another than the visit is forced: what the server said it said with that.
+    /// Whether the source is the status or a header of a reply. A path that finds another than the visit is forced: what the server said it said with
+    /// that.
+    fn is_beside(&self, source: Name) -> bool {
+        is_beside(&self.store.text(source).to_string())
+    }
+
     fn is_status(&self, source: Name) -> bool {
         self.store.text(source).to_string().starts_with(STATUS)
     }
@@ -2148,7 +2155,7 @@ impl<'s> Explorer<'s> {
     /// text is made up from there on.
     fn is_made(&self, way: &mut Way, source: Name) -> bool {
         let name = self.store.text(source).to_string();
-        let Some((id, to)) = replied_to(&name).filter(|_| !name.starts_with(STATUS)) else {
+        let Some((id, to)) = replied_to(&name).filter(|_| !is_beside(&name)) else {
             return is_of_code(&name);
         };
         if way.made.iter().any(|made| made.id == id) {
