@@ -2,7 +2,7 @@
 
 use renderer_page::Visit;
 use renderer_solver::record::Record;
-use renderer_solver::{Came, Explorer, Waits};
+use renderer_solver::{Answer, Came, Explorer, Reply, Waits};
 
 const ADDRESS: &str = "https://a.test/p/";
 
@@ -97,6 +97,19 @@ fn a_list_of_who_signed_in_has_an_element_or_none() {
     }
 }
 
+/// A page that looks whether its session is one takes a number of the reply to be a number, by whichever of the functions of ECMAScript asks that.
+#[test]
+fn a_number_of_who_signed_in_is_one() {
+    let script = "if (localStorage.known) fetch('session', { method: 'POST' }).then(reply => reply.json()).then(session => {
+            if (!Number.isFinite(session.ends)) throw new Error('ends');
+            if (!Number.isInteger(session.id)) throw new Error('id');
+            if (isNaN(session.level) || !isFinite(session.level) || Number.isNaN(session.level)) throw new Error('level');
+            fetch('views'); }).catch(() => fetch('sign-in'));";
+    let all = asked(script, 40);
+    let of = |of: &str| all.iter().position(|(to, _)| to == of);
+    assert!(of("views") < of("sign-in") && of("views").is_some(), "{all:?}");
+}
+
 /// Nobody but the browser of who signed in has such an item, so what stands behind one is no attack, whatever an attacker's text does there.
 #[test]
 fn what_stands_behind_an_item_is_no_finding() {
@@ -141,6 +154,36 @@ fn a_path_that_waited_finds_another_ahead() {
     let last = records.map(|of| of.address.last().unwrap().text.clone().unwrap());
     let last: Vec<String> = last.filter(|of| of.contains("then")).collect();
     assert_eq!(last.len(), 3, "{last:?}");
+}
+
+/// What the server refuses who is not signed in is no answer to the visitor, whether a script takes the reply as it comes or whole.
+#[test]
+fn a_refusal_is_no_answer_to_who_was_here_before() {
+    let fetches = "fetch('me').then(r => { if (r.ok) fetch('in'); })";
+    let exchanges = "const x = new XMLHttpRequest(); x.open('GET', 'me');
+        x.onload = () => { if (x.status < 400) fetch('in'); }; x.send();";
+    for asks in [fetches, exchanges] {
+        let store = renderer_page::asked_store();
+        let markup = format!(
+            "<!doctype html><body><script>if (localStorage.getItem('seen')) {{ {asks} }}</script>"
+        );
+        let visit = [("location.href", ADDRESS), ("window.name", "")];
+        let mut explorer = Explorer::new(&store, &markup, &Visit::of(&visit));
+        while !matches!(explorer.turn(1000), Waits::Nothing | Waits::Again(4..)) {
+            for ask in explorer.asks() {
+                let url = ask.sent.address.clone();
+                let answer = Answer::Reply(Reply {
+                    status: 401,
+                    url,
+                    body: b"{\"detail\":\"no\"}".as_slice().into(),
+                    ..Reply::default()
+                });
+                explorer.came(ask.number, Came::Answer { answer, took: 5.0 });
+            }
+        }
+        let is_in = |of: &Record| of.address[0].text.as_deref() == Some(&format!("{ADDRESS}in")[..]);
+        assert!(explorer.records.iter().any(is_in), "{asks}");
+    }
 }
 
 /// Who drives the page stops where nothing waits: a page that only the visitor has something to do on is no such.

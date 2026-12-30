@@ -33,7 +33,7 @@ for (const row of rows) {
   const page = `${pathname}${!search || search.includes('W') ? '?q=1' : search}#a`;
   // A message to the page itself is a step more on the same page.
   const post = row.steps.length === 2 && row.steps[1].post !== undefined && row.steps[1].frame === undefined;
-  const from = [last.name && 'window.name', hash.includes('W') && 'location.hash', search.includes('W') && 'location.search', post && 'message 1'];
+  const from = [last.name && 'window.name', hash.includes('W') && 'location.hash', search.includes('W') && 'location.search', post && 'message 1', row.opener && 'window.opener'];
   if (!visits.has(page)) visits.set(page, []);
   visits.get(page).push({ ...row, attack: row.steps.length === 1 || post ? last : null, from: from.filter(Boolean).sort().join(' and ') });
 }

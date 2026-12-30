@@ -5,7 +5,7 @@ use renderer_content::code::Compare;
 use renderer_heap::{Mem, Ref, Value};
 use renderer_js::measure::{self, Measured};
 use renderer_js::operate::{self, Kind};
-use renderer_js::origin::{self, Cutting, Edges};
+use renderer_js::origin::{self, Cutting};
 use renderer_js::reads;
 use renderer_js::spot::{self, Sort, Spot};
 use renderer_js::store::{Name, Store};
@@ -273,14 +273,11 @@ impl Fact {
         self.yes && matches!(place, Place::At(_) | Place::First { .. })
     }
 
-    /// Whether no text of any source has the answer, since the page's own units that the text begins with, or is, decide it.
+    /// Whether no text of any source has the answer, since the page's own units that the text begins with decide it.
     pub fn is_refuted(&self) -> bool {
-        let edges = edges(&self.steps).filter(|of| of.is_all || !of.begins.is_empty());
-        let answer = edges.and_then(|of| {
-            let begins = Text::from_units(&of.begins);
-            self.test.decided_by(&begins, of.is_all)
-        });
-        answer.is_some_and(|answer| answer != self.yes)
+        let answer = |begins: &Text| self.test.decided_by(begins);
+        let begins = begins_with(&self.steps);
+        begins.is_some_and(|begins| answer(&begins).is_some_and(|answer| answer != self.yes))
     }
 
     /// That what the steps make has this text there, which is sought and no page asked.
@@ -352,26 +349,46 @@ impl Fact {
     }
 }
 
-/// What the text is that the steps make, whatever the sources hold.
-fn edges(steps: &[Step]) -> Option<Edges> {
-    let mut made: Vec<Edges> = Vec::new();
+/// The page's own units that what the steps make begins with whatever the sources hold, if there are any.
+fn begins_with(steps: &[Step]) -> Option<Text> {
+    // Of each text so far those units, and whether they are all that it has.
+    let mut texts: Vec<(Vec<u16>, bool)> = Vec::new();
     for step in steps {
         let next = match step {
-            Step::Known(text) => Edges::known(text.units().collect()),
-            Step::Of(_) | Step::Made(_) => Edges::default(),
+            Step::Known(text) => (text.units().collect(), true),
+            Step::Of(_) | Step::Made(_) => (Vec::new(), false),
             Step::Join => {
-                let right = made.pop()?;
-                made.pop()?.join(right)
+                let (right, left) = (texts.pop()?, texts.pop()?);
+                match left {
+                    (begins, true) => ([begins, right.0].concat(), right.1),
+                    left => left,
+                }
             }
-            Step::Cut(cutting) => made.pop()?.cut(*cutting),
+            Step::Cut(cutting) => {
+                let (begins, is_all) = texts.pop()?;
+                match is_all {
+                    true => {
+                        let (from, count) = cutting.of(&begins);
+                        (
+                            begins[from as usize..(from + count) as usize].to_vec(),
+                            true,
+                        )
+                    }
+                    false => {
+                        let (begins, is_all) = cutting.beginning(&begins);
+                        (begins.to_vec(), is_all)
+                    }
+                }
+            }
             Step::Decode { .. } => {
-                made.pop()?;
-                Edges::default()
+                texts.pop()?;
+                (Vec::new(), false)
             }
         };
-        made.push(next);
+        texts.push(next);
     }
-    made.pop()
+    let (begins, _) = texts.pop()?;
+    (!begins.is_empty()).then(|| Text::from_units(&begins))
 }
 
 /// The digest of what a source was asked, with one more question behind those that had this digest.

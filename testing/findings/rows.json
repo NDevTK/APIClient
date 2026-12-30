@@ -1,5 +1,5 @@
 {
-  "about": "What a solver has to say of the pages beside this file. Each row is one attack: the attacker's page takes its steps, and `verdict` says whether the attack is a finding. `open` navigates the window the attacker opened, whose name is `name` if the step has one, `post` sends a message to it, or to its frame number `frame`. The attacker's server answers a request for `/reply-` and the row's id with `serve`. `surface` says whether an attacker has a part in a request of the page, which is no finding. W is the witness, which reports to the attacker's page; `check.mjs` performs every row in real Chrome. `headers` are those that a page is served with.",
+  "about": "What a solver has to say of the pages beside this file. Each row is one attack: the attacker's page takes its steps, and `verdict` says whether the attack is a finding. `open` navigates the window the attacker opened, whose name is `name` if the step has one, `post` sends a message to it, or to its frame number `frame`. The attacker's server answers a request for `/reply-` and the row's id with `serve`. `opener` says that the page asks who opened it. `surface` says whether an attacker has a part in a request of the page, which is no finding. W is the witness, which reports to the attacker's page; `check.mjs` performs every row in real Chrome. `headers` are those that a page is served with.",
   "headers": {
     "apart-name.html": { "Cross-Origin-Opener-Policy": "same-origin" },
     "apart-name-reports.html": { "Cross-Origin-Opener-Policy-Report-Only": "same-origin" },
@@ -141,7 +141,7 @@
     { "id": "address-post", "verdict": "none", "surface": false,
       "steps": [{ "open": "http://page.test/address-post.html?q=2" }],
       "why": "the page tells its address of every visit: nobody's part" },
-    { "id": "opener-listens", "verdict": "finding", "sink": "eval",
+    { "id": "opener-listens", "verdict": "finding", "sink": "eval", "opener": true,
       "steps": [{ "open": "http://page.test/opener-listens.html" }, { "post": "W" }],
       "why": "the page listens where somebody opened it, as the attacker's window did" },
     { "id": "opener-none", "verdict": "none",

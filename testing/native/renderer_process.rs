@@ -48,7 +48,7 @@ const WORK: u32 = 1_000_000;
 const WITNESS: &str = "alert(1)";
 
 /// The rows that the renderer finds today. One that is found and not here is to be added; one that is here and not found is lost.
-const FOUND: [&str; 14] = [
+const FOUND: [&str; 18] = [
     "apart-hash",
     "apart-message-none",
     "apart-name-reports",
@@ -58,11 +58,15 @@ const FOUND: [&str; 14] = [
     "helper-name",
     "helper-unchecked",
     "name-attribute",
+    "name-twice",
     "name-write",
+    "opener-listens",
     "query-decoded",
     "query-fetch",
     "query-fetch-slash",
     "query-script",
+    "query-split",
+    "source-answered",
 ];
 
 fn findings_directory() -> PathBuf {
@@ -324,6 +328,7 @@ fn row(of: &Value) -> (String, Option<Attack>) {
     // What the attacker's server answers is asked for by the address.
     let is_asked = query.contains('W') || of["serve"].is_string() || of["surface"].is_boolean();
     set.extend(is_asked.then_some("location.search"));
+    set.extend(of["opener"].is_boolean().then_some("window.opener"));
     let visited = match query {
         query if query.is_empty() || is_asked => "q=1",
         query => query,
