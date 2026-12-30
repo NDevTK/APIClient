@@ -260,6 +260,15 @@ impl Fact {
         self.yes && matches!(self.test, Test::Equal(_))
     }
 
+    /// Whether it asks for a text in another, and by where that is from the start: what comes behind it says nothing of that.
+    pub fn is_first(&self) -> bool {
+        let place = match &self.test {
+            Test::Holds { place, .. } => place,
+            _ => return false,
+        };
+        self.yes && matches!(place, Place::At(_) | Place::First { .. })
+    }
+
     /// Whether no text of any source has the answer, since the page's own units that the text begins with decide it.
     pub fn is_refuted(&self) -> bool {
         let answer = |begins: &Text| self.test.decided_by(begins);

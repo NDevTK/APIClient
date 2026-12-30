@@ -41,6 +41,7 @@ back once and confirms it once, and compares what the server was asked with that
 
 `testing/window_composes_native.mjs` changes a value of a request that the page signs. Its server refuses what was changed by hand, and takes what
 the page's own code made again by "Compose".
+`testing/window_renews_native.mjs` does the same with a token that the server takes once, out of the head and the body of its reply to another request.
 
 `testing/window_tabs_native.mjs` does the same with several pages in one window: it opens, switches, moves and closes them, and looks which one
 stands before the person, what the server was asked and what each page knows of whether it is seen.
@@ -229,6 +230,18 @@ node testing/poc_chrome.mjs <chrome> <out.json> <result file or directory>...
 
 `testing/findings/` holds small pages with attacks on them, each attack with its steps and the verdict a solver must give
 it (`rows.json`). `node testing/findings/check.mjs <chrome>` performs them all in real Chrome against a local server.
+
+`testing/published_holes.mjs` names published apps and widgets with a client-side hole that is known and mended, each at the version with it and at one
+without. `testing/findings/published.mjs` performs the advisory's own proof on both in real Chrome, and then says whether the solver finds the
+hole, by how much work, and whether it claims one where none is. Rows that are held back are run and counted, and nobody mends anything for them:
+
+```
+node testing/findings/published.mjs --dir <directory of the archives> --chrome <binary> --host <apiclient-host> [--rows <name>,<name>] [--units 100]
+```
+
+`.github/workflows/published-holes.yml` does so once a week. What a finding is stands in `<name>-<version>.said.json` of the directory alone and is
+never printed: one at a version without the hole may be a hole that nobody was told of. Such a row is run by hand, and what comes of it goes to the
+person and into no file of the repository.
 
 ## Rules that are not style
 

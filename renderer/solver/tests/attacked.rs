@@ -154,6 +154,7 @@ fn an_address_has_the_page_change_something() {
         address: "https://a.test/?id=a".to_owned(),
         name: None,
         referrer: None,
+        is_opener: false,
     }];
     assert_eq!(of, [("POST https://a.test/like/a", "", &opens[..])]);
 }

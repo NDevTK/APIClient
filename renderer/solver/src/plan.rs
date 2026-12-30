@@ -391,6 +391,14 @@ impl Sought {
                         sought.front.push(left);
                         Made::Sought(sought)
                     }
+                    // A text that has the source in two places: what stands in the first is sought, where the second is as it lies in this text. What the
+                    // page does with both only the page shows.
+                    (Made::Sought(mut again), Made::Sought(mut sought)) if fact.is_first() => {
+                        again.settle();
+                        sought.back.extend(again.units);
+                        sought.holds = Holds::AtHand;
+                        Made::Sought(sought)
+                    }
                     (Made::Sought(_), Made::Sought(_)) => return None,
                 },
                 Step::Decode { plus } => match made.pop()? {

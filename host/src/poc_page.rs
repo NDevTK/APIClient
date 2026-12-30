@@ -147,6 +147,9 @@ impl AttackPage<'_> {
                 step.set("open", address.into());
                 let says = match place {
                     Place::Window(None) => format!("opens {address}{again} in a new window."),
+                    Place::Opened => {
+                        format!("opens {address}{again} in a new window, whose opener it is.")
+                    }
                     Place::Window(Some(name)) => {
                         step.set("name", name.into());
                         format!("opens {address}{again} in a window named {name}.")
