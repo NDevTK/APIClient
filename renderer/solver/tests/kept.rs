@@ -97,6 +97,19 @@ fn a_list_of_who_signed_in_has_an_element_or_none() {
     }
 }
 
+/// A page that looks whether its session is one takes a number of the reply to be a number, by whichever of the functions of ECMAScript asks that.
+#[test]
+fn a_number_of_who_signed_in_is_one() {
+    let script = "if (localStorage.known) fetch('session', { method: 'POST' }).then(reply => reply.json()).then(session => {
+            if (!Number.isFinite(session.ends)) throw new Error('ends');
+            if (!Number.isInteger(session.id)) throw new Error('id');
+            if (isNaN(session.level) || !isFinite(session.level) || Number.isNaN(session.level)) throw new Error('level');
+            fetch('views'); }).catch(() => fetch('sign-in'));";
+    let all = asked(script, 40);
+    let of = |of: &str| all.iter().position(|(to, _)| to == of);
+    assert!(of("views") < of("sign-in") && of("views").is_some(), "{all:?}");
+}
+
 /// Nobody but the browser of who signed in has such an item, so what stands behind one is no attack, whatever an attacker's text does there.
 #[test]
 fn what_stands_behind_an_item_is_no_finding() {
