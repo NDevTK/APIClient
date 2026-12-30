@@ -345,6 +345,7 @@ impl Explorer<'_> {
             () if named("href") => Sink::Link,
             () if named("action") => Sink::Form,
             () if named("src") => Sink::Frame,
+            () if named("script") => Sink::Script,
             () => Sink::Location,
         };
         self.reach(here, sink, text, &Takes::Address);
