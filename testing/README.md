@@ -231,6 +231,14 @@ node testing/poc_chrome.mjs <chrome> <out.json> <result file or directory>...
 `testing/findings/` holds small pages with attacks on them, each attack with its steps and the verdict a solver must give
 it (`rows.json`). `node testing/findings/check.mjs <chrome>` performs them all in real Chrome against a local server.
 
+`testing/published_holes.mjs` names published apps and widgets with a client-side hole that is known and mended, each at the version with it and at one
+without. `testing/findings/published.mjs` performs the advisory's own proof on both in real Chrome, and then says whether the solver finds the
+hole, by how much work, and whether it claims one where none is. Rows that are held back are run and counted, and nobody mends anything for them:
+
+```
+node testing/findings/published.mjs --dir <directory of the archives> --chrome <binary> --host <apiclient-host> [--rows <name>,<name>] [--units 100]
+```
+
 ## Rules that are not style
 
 * **One targeted minimal test at a time.** Never a bulk sweep against live sites.

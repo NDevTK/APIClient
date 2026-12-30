@@ -71,7 +71,7 @@ function findings(o) {
 }
 
 // The number that a payload's program shows: it stands in the address, the referrer, the window's name, a message or a reply.
-const shownBy = (f) => /alert\((\d+)\)/.exec(JSON.stringify(f.attack))?.[1];
+const shownBy = (f) => /alert(?:\(|%28)(\d+)/i.exec(JSON.stringify(f.attack))?.[1];
 
 // Why the record cannot be performed as it stands, or null.
 function unperformable(f) {
@@ -91,7 +91,7 @@ function unperformable(f) {
   for (const s of f.attack) if (!['open', 'post', 'serve', 'file', 'act'].includes(s.step)) return `a step no attacker's page takes (\`${s.step}\`)`;
   for (const s of f.attack) if (s.step === 'file') return `bytes a person hands the page (\`${s.step}\`)`;
   for (const a of personActs(f)) if (a.frames?.length) return `an act in the frame ${a.frames.join(' > ')}`;
-  for (const a of personActs(f)) if (!['click', 'press', 'activation', 'scroll', 'open'].includes(a.kind)) return `an act of kind \`${a.kind}\``;
+  for (const a of personActs(f)) if (!['click', 'press', 'type', 'activation', 'scroll', 'open'].includes(a.kind)) return `an act of kind \`${a.kind}\``;
   return null;
 }
 
@@ -254,6 +254,17 @@ class Devtools {
       await this.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }, session);
   }
 
+  // Each character by its key, as what a page does while a person writes hangs on that, behind what is in the field.
+  async types(session, text) {
+    for (const type of ['rawKeyDown', 'keyUp']) await this.send('Input.dispatchKeyEvent', { type, key: 'End', code: 'End', windowsVirtualKeyCode: 35 }, session);
+    for (const key of text) {
+      const of = { key, windowsVirtualKeyCode: /\w/.test(key) ? key.toUpperCase().charCodeAt(0) : 0 };
+      await this.send('Input.dispatchKeyEvent', { type: 'keyDown', ...of, text: key }, session);
+      await this.send('Input.dispatchKeyEvent', { type: 'keyUp', ...of }, session);
+      await sleep(50);
+    }
+  }
+
   // Goes with Tab until `selector` has the focus and presses `key` there, or says why not.
   async press(session, selector, key) {
     const type = async (key, code, text) => {
@@ -376,7 +387,8 @@ async function perform(o, attacker, [secure, plain], row, id) {
         }
         const at = a.kind === 'press' ? await devtools.press(v, a.target, a.key) : await devtools.reach(v, a.kind === 'activation' ? 'html' : a.target);
         if (at.why) { acts.push(at.why); break; }
-        if (a.kind === 'click' || a.kind === 'activation') await devtools.mouse(v, at.x, at.y);
+        if (['click', 'type', 'activation'].includes(a.kind)) await devtools.mouse(v, at.x, at.y);
+        if (a.kind === 'type') await devtools.types(v, a.text);
         acts.push(a.kind === 'press' ? `Tab and ${a.key}` : `${a.kind} at ${Math.round(at.x)},${Math.round(at.y)}`);
         attacker.acted();
         await posted(n + 1);
