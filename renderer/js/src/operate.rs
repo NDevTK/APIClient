@@ -7,7 +7,7 @@ use crate::number;
 use crate::object::{Object, tag};
 use crate::store::{Name, Store};
 use crate::text::{self, PIECE};
-use crate::unknown::Unknown;
+use crate::unknown::{Unknown, as_unknown};
 use math::power_of_two;
 use renderer_content::code::{Compare, Math};
 use renderer_heap::{Mem, Ref, Value};
@@ -349,6 +349,27 @@ fn order(store: &Store, mem: &Mem, a: Value, b: Value) -> Result<Option<Ordering
     Ok(number(store, mem, a)?.partial_cmp(&number(store, mem, b)?))
 }
 
+/// Units of two texts that a comparison looks through at once.
+const ALIKE: u32 = 1024;
+
+/// Whether two texts are equal, where their lengths or their last units say that they are not, as they mostly do, or they lie in rows of bytes.
+fn equal_by_ends(store: &Store, mem: &Mem, a: Value, b: Value) -> Option<bool> {
+    let (x, y) = (text::len(store, mem, a), text::len(store, mem, b));
+    if x != y {
+        return Some(false);
+    }
+    let last = x.checked_sub(1)?;
+    let both = [a, b];
+    let [a, b] = both.map(|v| text::unit(store, mem, v, last));
+    if a? != b? {
+        return Some(false);
+    }
+    let is_short = x <= ALIKE;
+    is_short
+        .then(|| text::are_alike(store, mem, both, 0..x))
+        .flatten()
+}
+
 /// What a comparison comes to where a look at the two values says it: of numbers, of what is undefined or null, and of texts of one row.
 pub fn at_hand(store: &Store, mem: &Mem, compare: Compare, a: Value, b: Value) -> Option<bool> {
     if let (Some(a), Some(b)) = (a.as_number(), b.as_number()) {
@@ -368,18 +389,25 @@ pub fn at_hand(store: &Store, mem: &Mem, compare: Compare, a: Value, b: Value) -
         Compare::NotEqual => (true, false),
         _ => return None,
     };
+    if as_unknown(a).is_some() || as_unknown(b).is_some() {
+        return None;
+    }
     let is_nothing = |v| v == Value::UNDEFINED || v == Value::NULL;
-    let is_equal = if text::is_text(a) && text::is_text(b) {
-        text::same_rows(store, mem, a, b)?
+    let is_equal = if a.as_name().is_some() && b.as_name().is_some() {
+        a == b
+    } else if text::is_text(a) && text::is_text(b) {
+        text::same_rows(store, mem, a, b).or_else(|| equal_by_ends(store, mem, a, b))?
     } else if is_loose && (is_nothing(a) || is_nothing(b)) {
         match kind(if is_nothing(a) { b } else { a }) {
             Kind::Undefined | Kind::Null => true,
             Kind::Object(r) => mem.get(r).is_undetectable(),
-            Kind::Unknown(_) => return None,
             _ => false,
         }
-    } else {
+    } else if a.tag() == tag::BIGINT || is_loose && a.tag() != b.tag() {
         return None;
+    } else {
+        // Of two sorts, or one that has a value only once.
+        a == b
     };
     Some(is_equal == says)
 }
