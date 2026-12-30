@@ -193,6 +193,8 @@ impl Explorer<'_> {
 
     /// The visit was told of a message.
     pub(crate) fn was_told(&mut self, windows: [u32; 2], place: u32) {
+        self.threw
+            .push((format!("TALK told {windows:?} {place}"), false));
         let all = self.talks.told.entry(windows).or_default();
         debug_assert!(
             all.last().is_none_or(|last| *last < place),
@@ -219,6 +221,16 @@ impl Explorer<'_> {
         if of.heard.digest.is_none() && self.talks.last.get(&message).is_some_and(is_there) {
             return;
         }
+        let stood = &self.talks.stood[at];
+        let why = format!(
+            "TALK try {message} at {at} v{} r{} fits {} {:?} by {:?}",
+            stood.is_visits,
+            stood.base.stand.way.is_replaced(self.marked),
+            self.talks.fits(&of, stood),
+            stood.talk(of.windows),
+            self.talks.told_by(of.windows, of.before.place)
+        );
+        self.threw.push((why, false));
         let stood = &self.talks.stood[at];
         if stood.base.stand.way.is_replaced(self.marked)
             || !self.talks.fits(&of, stood)
@@ -265,6 +277,17 @@ impl Explorer<'_> {
             return;
         }
         let talks = self.pages.talks(&self.world);
+        self.threw.push((
+            format!(
+                "TALK stands v{is_visits} t{} {:?}",
+                self.since(),
+                talks
+                    .iter()
+                    .map(|of| (of.windows, of.count, of.heard.place))
+                    .collect::<Vec<_>>()
+            ),
+            false,
+        ));
         let mut digest = DefaultHasher::new();
         talks.hash(&mut digest);
         let line = digest.finish();
