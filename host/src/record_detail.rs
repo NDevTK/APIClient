@@ -903,6 +903,7 @@ fn needs(l: &mut Lines, r: &RequestText, params: &[Param]) {
             "localStorage.",
             "sessionStorage.",
             "reply ",
+            "header ",
         ];
         reads
             .into_iter()
