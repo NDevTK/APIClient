@@ -802,6 +802,25 @@ fn a_message_that_a_page_trusts_runs() {
             "var of = [p, {}]; if (of[e.data.id]) of[e.data.id].innerHTML = e.data.with",
             &[(r#"{"id":0,"with":"I"}"#, PLAIN)],
         ),
+        // A text that two members have a part in: the first ends where the page's own units begin.
+        (
+            "if (e.data.a + '-' + e.data.b === 'x-7') p.innerHTML = e.data.with",
+            &[(r#"{"a":"x","b":"7","with":"I"}"#, PLAIN)],
+        ),
+        (
+            "const of = { 'x-7': p }, at = of[''.concat(e.data.a, '-').concat(e.data.b)]; if (at) at.innerHTML = e.data.with",
+            &[(r#"{"a":"x","b":"7","with":"I"}"#, PLAIN)],
+        ),
+        // Of a table's names the one that leads there may share no part with the first.
+        (
+            "const of = { 'x-one': () => 0, 'x-two': () => 0, 'y-two': m => p.innerHTML = m.with }, f = of[''.concat(e.data.a, '-', e.data.b)]; if (f) f(e.data)",
+            &[(r#"{"a":"y","b":"two","with":"I"}"#, PLAIN)],
+        ),
+        // A page that edits its own texts in place: the element, the kind and the text of it are looked up in three tables.
+        (
+            "const all = { 1: { node: p, keys: { html: 'title' }, texts: { 'html-0,1': 1 } } }, m = e.data.meta, v = e.data.with; if (m && v !== undefined) { const i = all[m.id]; if (i && i.keys[m.t] && m.t === 'html' && i.texts[''.concat(m.t, '-').concat(m.c)] === 1) i.node.innerHTML = v }",
+            &[(r#"{"meta":{"id":1,"t":"html","c":"0,1"},"with":"I"}"#, PLAIN)],
+        ),
         // The names of the members are the attacker's too, wherever the object goes.
         (
             "for (const k in e.data.rows) p.innerHTML = k",
