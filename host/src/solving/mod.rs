@@ -3625,6 +3625,10 @@ impl Solving {
             page.begins(owed, outcome, zone);
             return None;
         }
+        if !owed.who.is_visits && owed.asked.frame.is_some() {
+            page.solver_shows(&owed, outcome, zone.opaque());
+            return None;
+        }
         let mut outcome = outcome;
         if let Some(place) = owed.place.filter(|_| owed.asked.frame.is_some()) {
             let opaque = zone.opaque();
@@ -4121,7 +4125,7 @@ impl Visited {
     fn container(&self, who: Who, asked: &Asked, among: Option<&Among>) -> Option<Container<'_>> {
         let (visit, among) = (self.visit.as_ref()?, among?);
         Some(Container {
-            place: among.place,
+            place: Some(among.place),
             page: who.page,
             record: visit.record(asked.document, &self.document),
             sandbox: visit.record(among.root, &self.document).sandbox,
@@ -4158,11 +4162,54 @@ impl Visited {
             frames::Came::Far(framed) => (Answer::Elsewhere, Some(Far::Comes(framed))),
             frames::Came::Nothing => (Answer::Failed, None),
             frames::Came::Stays(load) => (requests::stays(asked, load), None),
-            frames::Came::Near(_) | frames::Came::File(_) => unreachable!("it was taken before"),
+            frames::Came::Near(_) | frames::Came::File(_) | frames::Came::Elsewhere => {
+                unreachable!("it was taken before, or is none of the visit's")
+            }
         };
         self.far.extend(far.map(|far| (asked.request, far)));
         self.replay.answered(place, answer.clone(), took, None);
         self.answers(who.is_visits, asked, answer, took);
+    }
+
+    /// Tells the solver what came for a frame that one of its paths made: the document, if it is one for the renderer of its container. It is judged as
+    /// the visit's are, and of one that is for another renderer the frame hears that it is loaded.
+    ///
+    /// Residual. Not covered: a file that comes there, and the document of another origin. The next diff builds: the solver of that document, which has no
+    /// visit (docs/renderer-design.md section 12). Absence shows as: a checkout in a frame that only a click makes, with no request of its own.
+    fn solver_shows(&mut self, owed: &Owed, outcome: Outcome, opaque: u64) {
+        let asked = &*owed.asked;
+        let solver = self.solver.as_ref().expect("it asks");
+        let record = solver.record(asked.document, &self.document);
+        let around = self.roots.get(&DOCUMENT);
+        let around = around.and_then(|of| of.around.as_ref());
+        let beyond = around.iter().flat_map(|of| of.origins.iter().cloned());
+        let container = Container {
+            page: owed.who.page,
+            place: None,
+            record,
+            sandbox: record.sandbox,
+            around,
+            origins: std::iter::once(record.origin().clone())
+                .chain(beyond)
+                .collect(),
+            is_cross_site: record.is_cross_site,
+            top_level_site: self.site(DOCUMENT),
+            by: None,
+        };
+        let answer = match container.answered(asked, outcome, opaque) {
+            frames::Came::Near(outcome) => requests::answer(asked, outcome),
+            frames::Came::Elsewhere => Answer::Elsewhere,
+            frames::Came::Nothing => Answer::Failed,
+            frames::Came::Stays(load) => requests::stays(asked, load),
+            frames::Came::File(_) => requests::stays(asked, None),
+            frames::Came::Far(_) => unreachable!("no window of the visit has it"),
+        };
+        let took = took(owed.since);
+        let is_elsewhere = answer == Answer::Elsewhere;
+        self.answers(false, asked, answer, took);
+        if is_elsewhere && let Some(solver) = &mut self.solver {
+            solver.frame_loads(asked.request, took);
+        }
     }
 
     /// The document beside the first that the bytes of this send are of.

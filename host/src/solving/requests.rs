@@ -149,8 +149,9 @@ pub fn request(
             Mode::SameOrigin => fetch_metadata::Mode::SameOrigin,
             Mode::NoCors => fetch_metadata::Mode::NoCors,
             Mode::Cors => fetch_metadata::Mode::Cors,
-            Mode::Navigate if own => fetch_metadata::Mode::Navigate,
-            // What it brings is this renderer's to read, so it goes to no other origin on its way: see `is_far`.
+            // Of the document of a frame the zone sees whose it is once it came: `Container::answered`.
+            Mode::Navigate if own || asked.frame.is_some() => fetch_metadata::Mode::Navigate,
+            // What it brings is this renderer's to read, so it goes to no other origin on its way.
             Mode::Navigate => fetch_metadata::Mode::SameOrigin,
             Mode::WebSocket => fetch_metadata::Mode::Websocket,
         },
