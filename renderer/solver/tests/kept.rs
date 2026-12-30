@@ -339,3 +339,20 @@ fn what_no_reply_lets_the_page_do_is_no_view_of_the_visitor() {
         "{all:?}"
     );
 }
+
+/// A page that goes to what a reply names comes to it: an identifier that is made up has something in it, as each part of an address.
+#[test]
+fn what_a_made_up_reply_names_has_a_name() {
+    let script =
+        "if (localStorage.getItem('seen')) fetch('list').then(r => r.json()).then(([first]) => {
+            const to = `/of/${first.id}`;
+            if (/^\\/of\\/[^/]+$/.test(to)) fetch('there'); else fetch('nowhere');
+        })";
+    let all = asked(script, 60);
+    let of = |of: &str| all.iter().position(|(to, _)| to == of);
+    assert!(of("there").is_some(), "{all:?}");
+    assert!(
+        of("nowhere").is_none_or(|at| at > of("there").unwrap()),
+        "{all:?}"
+    );
+}

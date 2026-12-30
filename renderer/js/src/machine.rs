@@ -1304,12 +1304,12 @@ fn read_source(step: &mut Step<'_, '_>) -> Next {
             patterns: step.frame[C],
         };
     }
-    Next::Return(unknown::from_outside(
-        step.interpreter.store,
-        step.mem,
-        source,
-        step.frame[B],
-    ))
+    let store = step.interpreter.store;
+    let v = unknown::from_outside(store, step.mem, source, step.frame[B]);
+    if step.mem.get(step.interpreter.path).is_full != 0 {
+        unknown::fills(step.mem, v);
+    }
+    Next::Return(v)
 }
 
 /// Gives the read of a source that rests on top of the stack another example.
