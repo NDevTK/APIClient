@@ -20,7 +20,7 @@ use crate::{
 use media::Facts;
 use raster::image::Pixels;
 use renderer_base::Text;
-use renderer_base::hash::Seeded;
+use renderer_base::hash::{Numbered, Seeded};
 use renderer_css::easing::Curve;
 use renderer_dom::custom::Agent;
 use renderer_dom::node::{constructor_home, prototype_home};
@@ -39,7 +39,7 @@ use renderer_js::store::{CONFIGURABLE, ENUMERABLE, HIDDEN, Name, PLAIN, Store};
 pub use renderer_layout::lines::Faces;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::task::Poll;
 
 /// The algorithm of a member, given `this` and its arguments converted.
@@ -320,6 +320,8 @@ pub struct Web {
     pub lock_settles: Machine,
     /// Those of `fonts`.
     pub font_ended: Machine,
+    /// The number of each font among the contents of the store, made once: see `fonts::number`.
+    pub(crate) fonts: Mutex<Numbered<Name, [u32; 2]>>,
     pub fonts_loaded: Machine,
     /// Those of `indexed_db`.
     pub to_key: Machine,
@@ -1804,6 +1806,7 @@ pub fn tables(is_asked: bool) -> Tables {
         lock_released,
         lock_settles,
         font_ended,
+        fonts: Mutex::default(),
         fonts_loaded,
         to_key,
         operate,
