@@ -5272,6 +5272,9 @@ impl Session {
         for said in heard.said {
             self.keep((document.clone(), site.clone()), said);
         }
+        for of in heard.proposes {
+            self.proposes(who.page(), of);
+        }
         if let Some(units) = heard.done {
             eprintln!(
                 "[host] @SOLVED {}",

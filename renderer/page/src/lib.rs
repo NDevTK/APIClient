@@ -38,6 +38,7 @@ use renderer_web::frames::Frame;
 pub use renderer_web::headers::is_method;
 pub use renderer_web::history::Steps;
 pub use renderer_web::indexed_db::does as databases;
+pub use renderer_web::kept::texts as texts_of;
 use renderer_web::load_timing;
 use renderer_web::loading;
 pub use renderer_web::loading::Reads;
@@ -47,7 +48,7 @@ pub use renderer_web::media_types;
 use renderer_web::media_types::{DECODED, Family};
 pub use renderer_web::member::{Faces, FilmPicture, Images, ReadsImage};
 use renderer_web::member::{thread, web};
-pub use renderer_web::others::{self, Became, Post};
+pub use renderer_web::others::{self, Became, Post, is_given};
 pub use renderer_web::own_page::Edit;
 pub use renderer_web::person::By;
 pub use renderer_web::picker;
@@ -70,6 +71,8 @@ pub use renderer_web::simple_dialog::Kind as Asks;
 use renderer_web::simple_dialog::{self, Dialog};
 use renderer_web::stopping;
 pub use renderer_web::storage::Kind as Area;
+use renderer_web::talk;
+pub use renderer_web::talk::{Event, Said, Talk};
 use renderer_web::tasks::{self, Ready};
 use renderer_web::uncalled;
 pub use renderer_web::visit::{
@@ -96,7 +99,8 @@ record! {
         waited: u8,
         /// What the stack is for, a `Runs`.
         runs: u16,
-        gap: u16,
+        /// 1 where the person did something whose task did not begin yet.
+        acted: u16,
         path: Ref<Path>,
         /// The outermost of its documents whose container, if it has one, is in another renderer: the first of those that are there. Its window's
         /// realm is that of the last where none is.
@@ -467,6 +471,39 @@ impl<'s> Pages<'s> {
     /// See [`others::posted_first`].
     pub fn posted_first(&self, world: &World, count: u32) -> Option<u32> {
         others::posted_first(&self.interpreter, &world.mem, count)
+    }
+
+    /// What tells the messages that the page posted behind so many, one after the other: see [`others::posted_first`].
+    pub fn posted_behind(&self, world: &World, count: u32) -> Vec<u32> {
+        let all = others::posting(&self.interpreter, &world.mem);
+        let all = &world.mem.get(all).posted;
+        let all = all.iter(&world.mem).skip(count as usize);
+        all.map(|of| of.as_number().expect("a digest") as u32)
+            .collect()
+    }
+
+    /// What the path that runs posted since this was asked last and that is not the visit's.
+    pub fn takes_said(&mut self) -> Vec<Said> {
+        std::mem::take(&mut thread(&mut self.interpreter).said)
+    }
+
+    /// See [`talk::all`].
+    pub fn talks(&self, world: &World) -> Vec<Talk> {
+        talk::all(&self.interpreter, &world.mem)
+    }
+
+    /// See [`talk::arrives`].
+    pub fn hears_said(
+        &mut self,
+        world: &mut World,
+        of: ([u32; 2], Event),
+        given: (&str, &[u8], &str),
+    ) -> bool {
+        let is_there = self.at_top(world, |interpreter, mem| {
+            talk::arrives(interpreter, mem, of, given)
+        });
+        self.waits_again(world);
+        is_there
     }
 
     /// Another document of the page's origin comes into the window of the number `window`, whose container is in another renderer. `number`: see
@@ -896,6 +933,7 @@ impl<'s> Pages<'s> {
         self.at(world, realm, |interpreter, mem| {
             tasks::queue_of_person(interpreter, mem, machine, [Value::object(r)])
         });
+        world.mem.edit(world.anchor::<Page>()).acted = 1;
         self.waits_again(world);
         true
     }
@@ -966,6 +1004,7 @@ impl<'s> Pages<'s> {
             let fields = filling::given(mem, &fields);
             tasks::queue_of_person(interpreter, mem, machine, [fields, button])
         });
+        world.mem.edit(world.anchor::<Page>()).acted = 1;
         self.waits_again(world);
         true
     }
@@ -1525,6 +1564,12 @@ impl<'s> Pages<'s> {
         all.extend(frames::all(&self.interpreter, &world.mem));
         // One without a realm is a window that nothing asked for.
         all.retain(|frame| !world.mem.get(*frame).realm.is_none());
+        let is_first =
+            |of: &mut Self, world: &mut World| of.first(world, &all).is_some_and(tasks::is_first);
+        if std::mem::take(&mut world.mem.edit(page).acted) != 0 && is_first(self, world) {
+            // It goes before what the documents that are still read have next.
+            return self.task(world, &all, false);
+        }
         let mut wants = false;
         for frame in &all {
             self.enter(world, *frame);

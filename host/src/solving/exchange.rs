@@ -57,7 +57,6 @@ impl Exchange {
             page.first_came();
         }
         let read = to.and_then(|to| page.came.get(&to).copied());
-        eprintln!("@TPOST {by:?} {to:?} {origin:?} {came}");
         Stamp {
             by,
             origin,

@@ -66,9 +66,11 @@ enum Mark {
     Key,
     /// Something that is not covered: nothing is read of the whole.
     Lacks,
+    /// A text that nobody knows on this path, and what it holds there follows: see `sought`.
+    Sought,
 }
 
-const MARKS: [Mark; 19] = [
+const MARKS: [Mark; 20] = [
     Mark::Again,
     Mark::End,
     Mark::Plain,
@@ -88,6 +90,7 @@ const MARKS: [Mark; 19] = [
     Mark::Port,
     Mark::Key,
     Mark::Lacks,
+    Mark::Sought,
 ];
 
 impl Mark {
@@ -195,7 +198,11 @@ fn mark(mem: &mut Mem, out: Ref<Row>, mark: Mark) {
 /// Lays out a value as far as it is not what an object holds.
 fn begin(s: &mut Step<'_, '_>, [out, seen, open]: [usize; 3], v: Value) {
     let (out, open) = (s.row(out), s.row(open));
+    let is_known = as_unknown(v).is_none();
     let v = example(s.mem, v).unwrap_or(Value::UNDEFINED);
+    if !is_known && text::is_text(v) {
+        mark(s.mem, out, Mark::Sought);
+    }
     let Some(r) = v.as_object() else {
         return Row::push(s.mem, out, v);
     };
@@ -504,18 +511,74 @@ struct Open {
     key: Option<Value>,
 }
 
-/// The value that `bytes` wrote, in the interpreter's realm, or none for bytes that say none.
-pub fn read(interpreter: &mut Interpreter<'_>, mem: &mut Mem, given: &[u8]) -> Option<Value> {
-    read_with(interpreter, mem, given, &[])
+/// The texts in the bytes, keys among them, each with whether nobody knew it on the path that posted them.
+pub fn texts(given: &[u8]) -> Vec<(bool, Vec<u16>)> {
+    let sought = {
+        let mark = f64::from(Mark::Sought as i32).to_le_bytes();
+        [&[byte::HOLE, byte::NUMBER][..], &mark].concat()
+    };
+    let mut from = Read { bytes: given };
+    let mut all = Vec::new();
+    loop {
+        let is_sought = from.bytes.starts_with(&sought);
+        if is_sought {
+            from.bytes = &from.bytes[sought.len()..];
+        }
+        let units = match from.take::<1>() {
+            Some([byte::NUMBER]) => from.take::<8>().map(|_| Vec::new()),
+            Some([byte::BYTES]) => from.row().map(|_| Vec::new()),
+            Some([byte::LATIN1]) => {
+                let row = from.row();
+                row.map(|row| row.iter().map(|of| u16::from(*of)).collect())
+            }
+            Some([byte::TEXT | byte::BIG]) => from.units(),
+            Some(_) => Some(Vec::new()),
+            None => None,
+        };
+        let Some(units) = units else {
+            return all;
+        };
+        if is_sought || !units.is_empty() {
+            all.push((is_sought, units));
+        }
+    }
 }
 
-/// The same of a value that came with these ports.
+/// Those of them that nobody knew, in their order.
+pub fn sought(mem: &mut Mem, given: &[u8]) -> Vec<Value> {
+    let mut from = Read { bytes: given };
+    let mut all = Vec::new();
+    while let Some(first) = from.bytes.first() {
+        if *first == byte::BYTES {
+            from.held();
+            continue;
+        }
+        let Some(v) = from.value(mem) else {
+            break;
+        };
+        if v == Value::HOLE
+            && let Some(kind) = from.value(mem)
+            && kind == Value::int(Mark::Sought as i32)
+        {
+            all.extend(from.value(mem));
+        }
+    }
+    all
+}
+
+/// The value that `bytes` wrote, in the interpreter's realm, or none for bytes that say none.
+pub fn read(interpreter: &mut Interpreter<'_>, mem: &mut Mem, given: &[u8]) -> Option<Value> {
+    read_with(interpreter, mem, given, [&[], &[]])
+}
+
+/// The same of a value that came with these ports, with what stands for the texts of `sought`: what they held where nothing does.
 pub fn read_with(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     given: &[u8],
-    ports: &[Value],
+    [ports, texts]: [&[Value]; 2],
 ) -> Option<Value> {
+    let mut texts = texts.iter().copied();
     let mut from = Read { bytes: given };
     let mut all: Vec<Value> = Vec::new();
     let mut open: Vec<Open> = Vec::new();
@@ -548,6 +611,10 @@ pub fn read_with(
                         true => return Some(Value::object(r)),
                         false => continue,
                     }
+                }
+                Mark::Sought => {
+                    let held = from.value(mem).filter(|v| text::is_text(*v))?;
+                    texts.next().unwrap_or(held)
                 }
                 Mark::Port => {
                     let place = from.value(mem)?.as_int()?;
@@ -740,6 +807,7 @@ fn begun(
         | Mark::View
         | Mark::Image
         | Mark::Port
+        | Mark::Sought
         | Mark::Lacks => return None,
     };
     let above = interpreter.intrinsic(mem, above);

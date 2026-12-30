@@ -833,6 +833,9 @@ impl Explorer<'_> {
             (sent, lacking.is_none()),
             (asks.then_some((since, self.did.len())), self.gone),
         );
+        if asked.purpose == Use::Frame {
+            self.has_frame(here, asked, entry);
+        }
         if let Some(entry) = entry.filter(|_| is_script) {
             self.network.entries[entry as usize].script = Some(match asked.purpose {
                 Use::Module => Entered::Module,

@@ -167,6 +167,9 @@ choice! {
             bytes: Bytes<{ ToRenderer::BODY }>,
             last: bool,
         } = 19,
+        /// The next bytes of a `windows::Proposed` for the document, which has all paths, and whether they are the last, as `Content` has them. It is no input of the
+        /// visit.
+        Proposed { document: Document, bytes: Bytes<{ ToRenderer::BODY }>, last: bool, } = 49,
         /// The next bytes of a `visit::Goes` for the document's page, and whether they are the last, as `Content` has them.
         Goes {
             document: Document,

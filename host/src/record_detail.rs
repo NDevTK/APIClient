@@ -655,6 +655,10 @@ fn reach(l: &mut Lines, a: &ApiRow) {
         };
         l.field("rests on", &said);
     }
+    for of in &a.heard_of {
+        let said = format!("a message of a document of {of}, which has to be open beside the page");
+        l.field("rests on", &said);
+    }
     if a.is_reachable {
         let inputs = a.input_class.iter().flatten().map(|i| {
             let from = plain_words::source(&i.source, &a.partition);
@@ -1386,6 +1390,7 @@ pub fn tests_row() -> ApiRow {
         attacked: None,
         provenance: Provenance::Observed,
         made_up: vec![],
+        heard_of: vec![],
         uncalled: None,
         is_cut: false,
         written: Vec::new(),

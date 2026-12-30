@@ -559,6 +559,7 @@ mod tests {
             operations_by_example: false,
             provenance: Provenance::Derived,
             made_up: vec![],
+            heard_of: vec![],
             uncalled: None,
             is_cut: false,
             written: Vec::new(),
