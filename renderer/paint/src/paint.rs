@@ -17,6 +17,7 @@ use crate::image;
 use crate::marks;
 use crate::outline::Tracing;
 use crate::parts::{self, Closes, Key, Parts, Recording};
+use crate::planes::{self, Standing, Stood, Turned};
 use crate::reach::Reach;
 use crate::scrolls::{Area, Scrolls};
 use crate::selected::{Chosen, Compared, InLines, Marks, Place, Selected};
@@ -45,7 +46,7 @@ use renderer_layout::fragment::{Fragment, Line, Piece, Point, Shows};
 use renderer_layout::lines::{Faces, Units};
 use renderer_layout::lists;
 use renderer_layout::order::{
-    self, Along, Clip, ClipTo, Eye, Found, Lines, Order, PieceOf, Ringed, Space, Span, Unit,
+    Along, Clip, ClipTo, Eye, Found, Lines, Order, PieceOf, Ringed, Space, Span, Unit,
 };
 use renderer_layout::place::Laid;
 use renderer_layout::shape::{self, Cut, Edges};
@@ -193,6 +194,23 @@ pub struct Hole {
 }
 
 impl Hole {
+    pub(crate) fn before(&self) -> usize {
+        self.before
+    }
+
+    pub(crate) fn place(&self) -> list::Place {
+        place_of(self.place)
+    }
+
+    /// It is painted behind so many runs, in another place.
+    pub(crate) fn stands(&mut self, before: usize, of: list::Place) {
+        let space = Space {
+            transform: of.transform,
+            group: of.group,
+        };
+        (self.before, self.place) = (before, (space, of.clip));
+    }
+
     /// The transform that its box is in.
     pub fn space(&self) -> list::Node {
         self.place.0.transform
@@ -219,6 +237,25 @@ pub enum Filled {
 }
 
 impl Painted {
+    /// What is in planes in space stands so.
+    fn stands(&mut self, stood: &Stood) {
+        let is_in = |of: list::Node| of.is_some_and(|of| stood.is_deep[of as usize]);
+        self.moving.retain(|of| {
+            let is_made = |group: u32| stood.groups.contains_key(&group);
+            !is_in(of.transform) && !of.group.is_some_and(is_made)
+        });
+        if let Some(caret) = &mut self.caret {
+            *caret = stood.groups.get(caret).copied().unwrap_or(*caret);
+        }
+        self.scrolls.keeps(&stood.scrolls);
+        for area in &mut self.areas {
+            if stood.scrolls.contains(&area.transform) {
+                area.corners = None;
+                self.scrolls.is_fixed = true;
+            }
+        }
+    }
+
     /// Lays what other documents show into the holes that they are of.
     pub fn fill(&mut self, mut filled: Vec<(Hole, Filled)>) {
         filled.sort_by_key(|(hole, _)| hole.before);
@@ -306,7 +343,7 @@ pub(crate) struct Drawing {
     /// The backgrounds that are seen through texts.
     through: Through,
     /// The transforms and the clips that no box has, by which an SVG has more.
-    pub(crate) transforms: Vec<list::Transform>,
+    pub(crate) transforms: Vec<Turned>,
     pub(crate) clips: Vec<list::Clip>,
     /// A part that has more than one owner takes no other item.
     sealed: Option<Arc<list::Part>>,
@@ -414,10 +451,8 @@ pub(crate) fn numbered(
 
 impl Canvas for Drawing {
     fn moved(&mut self, within: Space, map: Flat) -> Space {
-        self.transforms.push(list::Transform {
-            parent: within.transform,
-            matrix: renderer_svg::view::matrix(&map),
-        });
+        let map = renderer_svg::view::matrix(&map);
+        self.transforms.push(Turned::flat(within.transform, map));
         let transform = Some((self.transforms.len() as u32 - 1) | OWN);
         Space {
             transform,
@@ -428,17 +463,18 @@ impl Canvas for Drawing {
     fn matrix(&self, within: Space) -> Matrix {
         let is_own = |at: &u32| at & OWN != 0 && !self.swatches.is_root(*at);
         let own = |at: Option<u32>| at.filter(is_own).map(|at| (at & !OWN) as usize);
-        let all =
-            std::iter::successors(own(within.transform), |at| own(self.transforms[*at].parent));
+        let all = std::iter::successors(own(within.transform), |at| {
+            own(self.transforms[*at].of.parent)
+        });
         all.fold(Matrix::IDENTITY, |inner, at| {
-            self.transforms[at].matrix.after(&inner)
+            self.transforms[at].of.matrix.after(&inner)
         })
     }
 
     fn outer(&self, within: Space) -> Space {
         let mut at = within.transform;
         while let Some(own) = at.filter(|at| at & OWN != 0 && !self.swatches.is_root(*at)) {
-            at = self.transforms[(own & !OWN) as usize].parent;
+            at = self.transforms[(own & !OWN) as usize].of.parent;
         }
         Space {
             transform: at,
@@ -774,27 +810,6 @@ pub(crate) fn clip_of(laid: Laid<'_>, clip: &Clip) -> list::Clip {
     }
 }
 
-/// The same of a transform.
-pub(crate) fn transform_of(
-    of: &order::Transform,
-    gaps: &mut BTreeSet<&'static str>,
-) -> list::Transform {
-    let [x, y, shift] = of.map.0.map(|column| column.map(|side| side as f32));
-    if [x[2], y[2], shift[2]] != [0.0, 0.0, 1.0] {
-        gaps.insert("a transform with a perspective");
-    }
-    let matrix = Matrix {
-        a: x[0],
-        b: x[1],
-        c: y[0],
-        d: y[1],
-        e: shift[0],
-        f: shift[1],
-    };
-    let parent = of.parent;
-    list::Transform { parent, matrix }
-}
-
 /// What the background of a box goes by where it is attached to something else.
 fn attached(laid: Laid<'_>, found: &Found, unit: Unit, style: &Style) -> Attached {
     if is(style.named("background-attachment"), "scroll") {
@@ -921,17 +936,22 @@ impl Painter {
             .collect();
         let clips = order.found.clips.iter();
         painted.list.clips = clips.map(|of| clip_of(page.laid, of)).collect();
-        let transforms = order.found.transforms.iter();
-        let transforms = transforms.map(|of| transform_of(of, &mut painted.gaps));
-        painted.list.transforms = transforms.collect();
+        let transforms = order.found.transforms.iter().map(Turned::of);
+        let mut transforms: Vec<Turned> = transforms.collect();
         painted.still = order.found.still;
         if let Some(still) = painted.still {
-            painted.list.transforms[still as usize].matrix = Matrix::IDENTITY;
+            transforms[still as usize].of.matrix = Matrix::IDENTITY;
         }
+        let split = |all: Vec<Turned>| -> (Vec<_>, Vec<_>) {
+            all.into_iter().map(|of| (of.of, of.deep)).unzip()
+        };
+        let (own, mut deep) = split(transforms);
+        let (drawn, mut below) = split(std::mem::take(&mut drawing.transforms));
+        deep.append(&mut below);
         let list = &mut painted.list;
-        let (transforms, clips) = (&mut drawing.transforms, &mut drawing.clips);
-        let of = (std::mem::take(transforms), std::mem::take(clips));
-        let [moved, cut] = numbered(list, of.0, of.1);
+        list.transforms = own;
+        let [moved, cut] = numbered(list, drawn, std::mem::take(&mut drawing.clips));
+        moved.sort(&mut deep);
         for Hole { place, .. } in &mut painted.holes {
             (place.0.transform, place.1) = (moved.of(place.0.transform), cut.of(place.1));
         }
@@ -944,6 +964,18 @@ impl Painter {
         }
         for of in &mut painted.moving {
             of.transform = moved.of(of.transform);
+        }
+        let made_in = |held: &Held| moved.of(held.place.0.transform);
+        let groups: Vec<list::Node> = match deep.iter().any(Option::is_some) {
+            true => drawing.held.iter().map(made_in).collect(),
+            false => Vec::new(),
+        };
+        let standing = Standing {
+            deep: &deep,
+            groups: &groups,
+        };
+        if let Some(stood) = planes::stand(&mut painted.list, &mut painted.holes, standing, work) {
+            painted.stands(&stood);
         }
         let swatches = std::mem::take(&mut drawing.swatches);
         let to = |of| moved.of(Some(of)).expect("it has a place");
@@ -1217,6 +1249,13 @@ impl Drawing {
         if opacity <= 0.0 && !changing.is_some_and(|of| of.is_faded) {
             return None;
         }
+        let size = unit.fragment(laid).size.map(LayoutUnit::pixels);
+        let own = transform::of(style, size).filter(|_| unit.part.is_none());
+        // css-transforms-1 §3: what no way leads back from is not displayed.
+        let is_lost = own.is_some_and(|own| !own.is_invertible());
+        if is_lost && !changing.is_some_and(|of| of.is_mapped) {
+            return None;
+        }
         // compositing-1 §3.4.3 `mix-blend-mode`.
         let mode = Mode::named(word(style, "mix-blend-mode")).unwrap_or(Mode::SrcOver);
         if mode != Mode::SrcOver {
@@ -1243,8 +1282,7 @@ impl Drawing {
         self.held[group].is_faded = is_faded;
         if let Some(of) = changing {
             self.part_is_not_kept();
-            let size = unit.fragment(laid).size.map(LayoutUnit::pixels);
-            let own = transform::of(style, size).filter(|_| of.is_mapped);
+            let own = own.filter(|_| of.is_mapped);
             self.painted.moving.push(Moving {
                 of: unit.shown(laid).of,
                 transform: own.and(space.transform),

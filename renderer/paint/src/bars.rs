@@ -302,7 +302,9 @@ impl Drawing {
     fn alone(mut self) -> List {
         self.fold();
         let mut list = std::mem::take(&mut self.painted.list);
-        let _ = numbered(&mut list, self.transforms, self.clips);
+        // A bar has nothing that stands in space.
+        let transforms = self.transforms.into_iter().map(|of| of.of).collect();
+        let _ = numbered(&mut list, transforms, self.clips);
         list
     }
 }
