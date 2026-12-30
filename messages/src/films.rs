@@ -4,7 +4,7 @@
 
 use crate::field::{choice, record};
 use crate::fonts::Shared;
-use crate::picture::{Frame, Number, Wanted};
+use crate::picture::{Frame, Number, TILE, TILES, Wanted};
 use crate::visit::Size;
 use crate::{Bytes, Field, List, Piece, Request, Str, Wrong};
 
@@ -78,6 +78,8 @@ choice! {
         Bytes { of: Kind, piece: u32, bytes: Bytes<{ Does::PART }>, } = 7,
         /// The next stretches of all that the film has from now on, and whether they are the last. A piece that none of them names is gone.
         Line { of: Kind, stretches: List<Stretch, { Does::SHOTS }>, is_last: bool, } = 8,
+        /// A canvas is to have the picture that the film shows at this time, in microseconds, so large. `ToRenderer::FilmPicture` answers it.
+        Shows { at: u64, size: Size, } = 10,
     }
 }
 
@@ -100,6 +102,13 @@ choice! {
         /// One that nothing here decodes.
         Other = 3,
     }
+}
+
+/// How many tiles a picture of this size has across and down, or none of one that nobody makes: it has a side of none, or more tiles than half of all.
+pub fn tiles_of(size: &Size) -> Option<[u32; 2]> {
+    let all = [size.width, size.height].map(|side| side.div_ceil(TILE));
+    let count = u64::from(all[0]) * u64::from(all[1]);
+    (1..=TILES as u64 / 2).contains(&count).then_some(all)
 }
 
 impl Does {
@@ -140,6 +149,8 @@ choice! {
         Goes { film: Film, now: u32, clock: Clock, } = 2,
         /// The window shows this frame, and wants this of a picture of this size, as `ToRenderer::Shown` has it.
         Shown { film: Film, frame: u32, size: Size, wants: Wanted, } = 3,
+        /// The first picture of `FromFilms::Shows` that is not taken yet is, and its places are free again.
+        Took { film: Film, } = 5,
     }
 }
 
@@ -171,6 +182,8 @@ choice! {
     pub enum FromFilms {
         /// As `ToHost::Drawn`.
         Drawn { film: Film, frame: Frame, } = 1,
+        /// The answer to the first `Does::Shows` of the film without one: the places of the tiles of that picture, row by row, or none of one that is not.
+        Shows { film: Film, places: List<u32, TILES>, } = 4,
         /// The film goes no further.
         Breaks { film: Film, at: Break, } = 3,
         /// A check failed, by which it ends.

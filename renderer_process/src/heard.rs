@@ -6,6 +6,7 @@
 use crate::Hears;
 use apiclient_messages::fonts::File;
 use apiclient_messages::{Document as Number, Reader, ToHost, ToRenderer, frame};
+use renderer_page::FilmPicture;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::mpsc::Receiver;
@@ -17,6 +18,7 @@ const ZONE: u64 = 0;
 const LOOKS: u64 = 1;
 const TIME: u64 = 2;
 const FONT: u64 = 3;
+const FILM: u64 = 5;
 /// What this thread asked: of which kind, its number, and its words.
 const ASKED: u64 = 4;
 
@@ -125,6 +127,14 @@ impl Ears {
                     let head = [file.0, u32::from(bytes.is_some())].map(u32::to_le_bytes);
                     (FONT, [&*head.concat(), bytes.unwrap_or_default()].concat())
                 }
+                Hears::FilmPicture(of, pixels) => {
+                    let ([low, high], [width, height]) = (halves(of.at), of.size);
+                    let head = [low, high, width as u32, height as u32, of.film];
+                    let head = [&head[..], &[u32::from(pixels.is_some())]].concat();
+                    let head = head.iter().flat_map(|of| of.to_le_bytes());
+                    let pixels = pixels.iter().flatten().flatten().copied();
+                    (FILM, head.chain(pixels).collect())
+                }
                 Hears::Looks(document, is_on) => {
                     let word = [document.0, u32::from(*is_on)].map(u32::to_le_bytes);
                     (LOOKS, word.concat())
@@ -156,6 +166,11 @@ fn put(keeps: Keeps, (kind, done): (u64, u64), word: &[u8]) {
     let head = [kind, done, word.len() as u64];
     keeps(&head.map(u64::to_le_bytes).concat());
     keeps(word);
+}
+
+/// The lower half of a number and the upper one.
+fn halves(of: u64) -> [u32; 2] {
+    [of as u32, (of >> 32) as u32]
 }
 
 /// Two numbers, and what is behind them.
@@ -225,6 +240,18 @@ impl Again {
                     let bytes = (is_there != 0).then(|| &*bytes.to_vec().leak());
                     let question = asked[&(FILE, file)].clone();
                     Word::Heard(Box::new(Hears::Font(File(file), bytes)), Some(question))
+                }
+                FILM => {
+                    let ([low, high], rest) = two(word);
+                    let (size, rest) = two(rest);
+                    let ([film, is_there], bytes) = two(rest);
+                    let of = FilmPicture {
+                        film,
+                        at: u64::from(high) << 32 | u64::from(low),
+                        size: size.map(|side| side as i32),
+                    };
+                    let pixels = (is_there != 0).then(|| bytes.as_chunks::<4>().0.to_vec());
+                    Word::Heard(Box::new(Hears::FilmPicture(of, pixels)), None)
                 }
                 LOOKS => {
                     let ([document, is_on], _) = two(word);

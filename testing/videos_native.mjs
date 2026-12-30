@@ -1,6 +1,6 @@
 // The pictures of videos against real Chrome's. One loopback server serves pages with small films (video/tests/films): some in other sizes than their own
 // and by each `object-fit`, some that fade, are round or are turned, one behind its poster, some at another time than the first, some that a page has as a
-// Blob, in a `data:` address or appends to a MediaSource in parts, and some that are played to their end. Once a page says that it is there, the pixels of
+// Blob, in a `data:` address or appends to a MediaSource in parts, some that are played to their end, and some that a page draws on canvases. Once a page says that it is there, the pixels of
 // the window are compared with those of Chrome, video by video. Of a film that is broken in its middle the page says what it hears of that.
 //
 // Without a graphics processor Chrome 159 has a picture in red, green and blue, and cuts off what no screen has of these, before it makes it larger or
@@ -69,6 +69,24 @@ const PAGES = {
     address.src = 'data:video/mp4;base64,' + btoa(String.fromCharCode(...new Uint8Array(film))); await there(address);
     const [one, to] = await stream(whole); for (let i = 0; i < parts.byteLength; i += 1000) await put(to, parts.slice(i, i + 1000)); one.endOfStream(); await at(whole, 0.7);
     const [other, into] = await stream(cut); await put(into, parts); into.timestampOffset = whole.duration; await put(into, parts); other.endOfStream(); await at(cut, whole.duration + 0.5)`),
+  canvases: page([
+    ['whole', 10, 10, 98, 70], ['large', 120, 10, 300, 200], ['part', 430, 10, 100, 100], ['later', 540, 10, 196, 140],
+    ['played', 540, 160, 98, 70], ['gone', 10, 90, 98, 70], ['bitmap', 10, 220, 196, 140], ['ground', 220, 220, 196, 140], ['turned', 430, 220, 196, 140],
+  ], `const [whole, large, part, later, played, gone, bitmap, ground, turned] = all.map((v) => { const c = document.createElement('canvas'), r = v.getBoundingClientRect(); [c.width, c.height] = [r.width, r.height]; c.style.cssText = v.style.cssText + ';position:absolute'; v.replaceWith(c); return c.getContext('2d'); });
+    const film = async (src, preload = 'auto') => { const v = document.createElement('video'); v.muted = true; v.preload = preload; v.src = src; await there(v); return v; };
+    const early = document.createElement('video'); early.src = 'cabac.mp4'; whole.drawImage(early, 0, 0); const said = [whole.getImageData(0, 0, 98, 70).data.some((of) => of)];
+    const a = await film('cabac.mp4'), b = await film('cavlc.mp4');
+    // One that nobody saw, moved or had read ahead has a size and no picture.
+    large.drawImage(await film('cabac.mp4', 'metadata'), 0, 0); said.push(large.getImageData(0, 0, 98, 70).data.some((of) => of));
+    whole.drawImage(a, 0, 0); large.drawImage(b, 0, 0, 300, 200); part.drawImage(a, 20, 10, 50, 50, 10, 10, 80, 80);
+    await at(b, 0.75); later.drawImage(b, 0, 0, 196, 140); said.push(later.getImageData(5, 5, 1, 1).data[3]);
+    gone.drawImage(b, 0, 0); b.src = 'cabac.mp4'; await there(b); await at(b, 0.45);
+    bitmap.drawImage(await createImageBitmap(b), 0, 0, 196, 140); ground.fillStyle = ground.createPattern(b, 'repeat'); ground.fillRect(0, 0, 196, 140);
+    turned.globalAlpha = 0.5; turned.translate(98, 70); turned.rotate(0.5); turned.drawImage(b, -49, -35);
+    const c = await film('cabac.mp4'), ends = on(c, 'ended'); await c.play(); const draws = () => { played.drawImage(c, 0, 0); if (!c.ended) requestAnimationFrame(draws); }; draws(); await ends; draws();
+    const other = await film('http://b.test:' + location.port + '/cabac.mp4'), last = document.createElement('canvas').getContext('2d'); last.drawImage(other, 0, 0);
+    try { last.getImageData(0, 0, 1, 1); said.push('read'); } catch (e) { said.push(e.name); }
+    await new Promise((r) => setTimeout(r, 300)); says = 'there ' + JSON.stringify(said)`),
   broken: page([], `const of = document.createElement('video'), all = []; of.muted = true; document.body.append(of);
     const now = () => [of.readyState, of.networkState, of.paused, of.seeking, of.error?.code, of.error?.message];
     for (const kind of ['error', 'play', 'playing', 'pause', 'ended', 'seeking', 'seeked']) of.addEventListener(kind, () => all.push([kind, ...now()]));
