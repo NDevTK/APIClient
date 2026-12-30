@@ -13,6 +13,7 @@
 //! saves nothing, and an `object` that shows what stands in it.
 
 use crate::address::{self, Resolved};
+use crate::auxiliary;
 use crate::blob;
 use crate::body;
 use crate::boxes::{self, View, content_size};
@@ -163,6 +164,7 @@ enum Way {
 const OPENED: u32 = 1;
 const CLOSES: u32 = 2;
 const ALONE: u32 = 4;
+const APART: u32 = 8;
 
 /// How many frames a page may have. One more is an element that shows nothing: Chrome 159, which counts those of all its renderers.
 const MOST: u32 = 1000;
@@ -339,6 +341,11 @@ pub fn stays_alone(mem: &mut Mem, frame: Ref<Frame>) {
 
 pub fn is_alone(mem: &Mem, frame: Ref<Frame>) -> bool {
     mem.get(frame).tab & ALONE != 0
+}
+
+/// No other finds this window of a tab, and it is known to no script but its own: see `auxiliary::alone`.
+pub fn stands_apart(mem: &mut Mem, frame: Ref<Frame>) {
+    mem.edit(frame).tab |= ALONE | APART;
 }
 
 pub fn is_opened_by_script(mem: &Mem, frame: Ref<Frame>) -> bool {
@@ -1357,7 +1364,9 @@ pub fn chosen(interpreter: &mut Interpreter<'_>, mem: &mut Mem, name: &str) -> O
     sweep(interpreter, mem);
     let near = all(interpreter, mem);
     let near = [own, top(interpreter, mem)].into_iter().chain(near);
-    let mut all = near.chain(others::all(interpreter, mem));
+    let mut others = others::all(interpreter, mem);
+    others.retain(|frame| mem.get(*frame).tab & APART == 0);
+    let mut all = near.chain(others);
     all.find(|frame| target_name(interpreter, mem, *frame) == name)
 }
 
@@ -1482,9 +1491,9 @@ pub fn navigate(
 }
 
 /// Whether it is a window that a script of the page opened on a path whose tabs nobody else has.
-fn is_paths(interpreter: &mut Interpreter<'_>, mem: &Mem, frame: Ref<Frame>) -> bool {
+pub fn is_paths(interpreter: &mut Interpreter<'_>, mem: &Mem, frame: Ref<Frame>) -> bool {
     let of = mem.get(frame);
-    thread(interpreter).has_tabs && of.outer.is_none() && of.tab & OPENED != 0
+    thread(interpreter).has_tabs && of.outer.is_none() && of.tab & (OPENED | APART) != 0
 }
 
 /// The frame of this number that who runs the page has go somewhere. With `is_first` it stood there before the page was left, and is not to go where
@@ -1783,10 +1792,16 @@ fn refuses(
 /// makes for them. Absence shows as: a frame with a picture as its address that is empty.
 pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     let answer = mem.get(r).answer;
-    let Some(frame) = asking(interpreter, mem, r) else {
+    let Some(mut frame) = asking(interpreter, mem, r) else {
         return;
     };
     let is_tabs = mem.get(frame).element.is_none();
+    let is_apart = is_tabs && Aim::of(interpreter.store, mem, r).is_alone;
+    if is_apart && mem.get(frame).tab & APART == 0 {
+        // HTML §7.1.3.2 "enforce a response's opener policy": the document goes on in another group, and the window that was opened is closed.
+        others::is_left(interpreter, mem, frame);
+        frame = auxiliary::alone(interpreter, mem, None);
+    }
     mem.edit(frame).request = Ref::NONE;
     let (store, number): (&Store, _) = (interpreter.store, mem.get(r).number);
     if mem.get(r).referrer != Value::HOLE {
