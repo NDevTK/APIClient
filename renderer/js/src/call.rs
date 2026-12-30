@@ -965,6 +965,7 @@ impl<'s> Interpreter<'s> {
 pub fn receive(op: &Op, frame: &mut [Value; FRAME], value: Value) {
     let (jump, at) = match *op {
         Op::Compare { to, .. }
+        | Op::CompareConstant { to, .. }
         | Op::Math { to, .. }
         | Op::MathInt { to, .. }
         | Op::Add { to, .. }
@@ -982,6 +983,7 @@ pub fn receive(op: &Op, frame: &mut [Value; FRAME], value: Value) {
         | Op::GetGlobal { to, .. }
         | Op::GetGlobalOrUndefined { to, .. }
         | Op::GetProperty { to, .. }
+        | Op::GetMethod { to, .. }
         | Op::GetSuper { to, .. }
         | Op::GetItem { to, .. }
         | Op::GetPrivate { to, .. }
