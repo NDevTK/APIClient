@@ -6,12 +6,13 @@
 
 use crate::object::tag;
 use crate::operate;
-use crate::origin::{self, ALL, Bound, Cutting, Places, Split, Step};
+use crate::origin::{self, ALL, Bound, Cutting, Grouped, Places, Split, Step};
 use crate::pattern;
 use crate::spot::Sort;
 use crate::store::Store;
 use crate::text;
 use crate::unknown::{self, Holds, Made, Question, Unknown, as_unknown, example, known};
+use renderer_base::Text;
 use renderer_content::code::Compare;
 use renderer_heap::{Mem, Ref, Value, record};
 
@@ -219,22 +220,22 @@ fn not((source, negated): (String, bool)) -> (String, bool) {
 /// A pattern of the texts in which the first place of `a` and `more` is less than that of `b`, or its length where that is `None`, or
 /// of all others if so. A text that stands nowhere has the place -1.
 fn is_less(a: Option<&str>, b: Option<&str>, more: i64) -> (String, bool) {
-    let (Some(a), 0..) = (a, more) else {
+    match (a, b) {
+        (Some(a), Some(b)) if more >= 0 => (goes_before(a, b, more), false),
         // The numbers are whole: a + more < b where b - more - 1 < a is not.
-        return match (a, b) {
-            (Some(a), None) => (longer(a, more), false),
-            (None, Some(b)) => (longer(b, -more - 1), true),
-            _ => not(is_less(b, a, -more - 1)),
-        };
-    };
-    let Some(b) = b else {
-        return (longer(a, more), false);
-    };
-    let source = format!(
+        (Some(a), Some(b)) => (goes_before(b, a, -more - 1), true),
+        (Some(a), None) => (longer(a, more), false),
+        (None, Some(b)) => (longer(b, -more - 1), true),
+        (None, None) => unreachable!("one of them is a place"),
+    }
+}
+
+/// A pattern of the texts in which the first place of `a` and `more`, which is not less than 0, is less than that of `b`.
+fn goes_before(a: &str, b: &str, more: i64) -> String {
+    format!(
         "^(?:(?:(?!{a}|{b})[^])*(?={a})(?:(?!{b})[^]){{{}}}|(?![^]*{a})(?:(?!{b})[^]){{{more}}})[^]*{b}",
         more + 1
-    );
-    (source, false)
+    )
 }
 
 /// A pattern of the texts in which the first place of `a` and `more` is less than the length.
@@ -296,6 +297,7 @@ fn is_same(store: &Store, mem: &Mem, a: Value, b: Value) -> bool {
         (Step::Join, Step::Join) => true,
         (Step::Cut(a), Step::Cut(b)) => a == b,
         (Step::Decode { plus: a }, Step::Decode { plus: b }) => a == b,
+        (Step::Case { upper: a }, Step::Case { upper: b }) => a == b,
         _ => false,
     };
     a.len() == b.len() && a.iter().zip(&b).all(same)
@@ -351,6 +353,12 @@ enum Place {
         unit: u16,
         by: u32,
     },
+    /// So many units behind where the first of these texts begins, and no more than it has; `at` in the text at hand.
+    BehindText {
+        sought: Value,
+        by: u32,
+        at: u32,
+    },
     /// Of the text at hand alone.
     AtHand(u32),
 }
@@ -361,7 +369,9 @@ impl Place {
         let length = units.len() as u32;
         let first = |unit| units.iter().position(|other| *other == unit);
         match self {
-            Place::Counted(Bound::Start(at)) | Place::AtHand(at) => at.min(length),
+            Place::Counted(Bound::Start(at)) | Place::AtHand(at) | Place::BehindText { at, .. } => {
+                at.min(length)
+            }
             Place::Counted(Bound::End(left)) => length.saturating_sub(left),
             Place::Behind { unit, by } => {
                 first(unit).map_or(length, |at| (at as u32 + by).min(length))
@@ -403,6 +413,20 @@ fn place(store: &Store, mem: &Mem, of: Value, v: Value, negative: Negative) -> O
                     by: plus,
                 });
             }
+            Some(sought)
+                if least >= 0.0
+                    && place.plus >= 0
+                    && known(mem, sought).is_some()
+                    && plus <= text::len(store, mem, sought) =>
+            {
+                // A path that was given an answer may have a text at hand without it.
+                let at = example(mem, v)?.as_number()? as u32;
+                return Some(Place::BehindText {
+                    sought,
+                    by: plus,
+                    at: at.min(text::len(store, mem, example(mem, of)?)),
+                });
+            }
             _ => {}
         }
     }
@@ -433,6 +457,24 @@ fn written(
     }
     let [from, to] = places.map(|place| place.before(units) as usize);
     Some(text::of_units(mem, units.get(from..to).unwrap_or(&[])))
+}
+
+/// The first `by` units of the text and the others, as a pattern has them.
+fn halves(store: &Store, mem: &Mem, text: Value, by: u32) -> [String; 2] {
+    let units: Vec<u16> = text::whole(store, mem, text).units().collect();
+    let (first, last) = units.split_at(by as usize);
+    [first, last].map(|units| pattern::literal(&Text::from_units(units)))
+}
+
+/// What the one group of a pattern of the engine's own holds.
+fn group(store: &Store, source: &str, from: u32, count: u32) -> Cutting {
+    Cutting::Group(Grouped {
+        pattern: pattern::ready(store, source, ""),
+        group: 1,
+        at: 0,
+        from,
+        count,
+    })
 }
 
 /// The units of the text `of` from one place to another, where one of the three is an unknown. `before_cut` was asked of both
@@ -496,6 +538,15 @@ pub fn cut(
         // Counted from an end that is cut off.
         from = at_hand(from);
     }
+    // Behind a text it is a group that says where the page's text is cut, and one alone.
+    if matches!(to, Place::BehindText { .. })
+        && !matches!(from, Place::Counted(Bound::Start(_)) | Place::AtHand(_))
+    {
+        to = at_hand(to);
+    }
+    if matches!(from, Place::BehindText { .. }) && !matches!(to, Place::Counted(Bound::End(_))) {
+        from = at_hand(from);
+    }
     let every = ![from, to]
         .iter()
         .any(|place| matches!(place, Place::AtHand(_)));
@@ -526,11 +577,22 @@ pub fn cut(
                     from: 0,
                     to: by + 1,
                 }),
+                Place::BehindText { sought, by, at } => {
+                    let [first, last] = halves(store, mem, sought, by);
+                    group(store, &format!("^([^]*?{first}){last}"), 0, at)
+                }
             });
             match from {
                 Place::Counted(from) => cuts.push(Cutting::Places(Places::between(from, whole))),
                 Place::AtHand(from) => {
                     cuts.push(Cutting::Places(Places::between(Bound::Start(from), whole)));
+                }
+                Place::BehindText { sought, by, at } => {
+                    let [first, last] = halves(store, mem, sought, by);
+                    let end = to.before(&units);
+                    let source = format!("^[^]*?{first}({last}[^]*)$");
+                    let from = at.min(end);
+                    cuts.push(group(store, &source, from, end - from));
                 }
                 Place::Behind { unit, by } => {
                     let from = by.min(1) + 1;
@@ -548,6 +610,11 @@ pub fn cut(
                 }
             }
         }
+    }
+    // One that leaves the text as it is says nothing, and would stand between two that are one.
+    let all = Cutting::Places(Places::between(Bound::Start(0), whole));
+    if cuts.iter().any(|cutting| *cutting != all) {
+        cuts.retain(|cutting| *cutting != all);
     }
     let example = cuts
         .into_iter()

@@ -2,7 +2,7 @@
 //! origin, which the host takes from its own record of the document.
 
 use crate::field::choice;
-use crate::films::{self, Film};
+use crate::films::{self, Film, Times};
 use crate::fonts::{File, Font, Question, Shared as SharedFont};
 use crate::picture::{Frame, Wanted};
 use crate::requests::{
@@ -117,12 +117,13 @@ choice! {
             file: File,
             bytes: Option<SharedFont>,
         } = 10,
-        /// What a film shows at a time that `films::Does::Shows` named, in that size: its pixels come beside this, row by row, or it is none.
+        /// What a film shows at a time that `films::Does::Shows` named, in that size, and how long: its pixels come beside this, row by row, or it is none.
         FilmPicture {
             document: Document,
             film: Film,
             at: u64,
             size: Size,
+            times: Times,
             pixels: Option<SharedFont>,
         } = 49,
         /// The window shows this frame, and this part of the page is to be drawn from now on. Where that is nothing, it shows none of the frames so
@@ -142,8 +143,9 @@ choice! {
         } = 12,
         /// The document that this request of a frame asks for is of this renderer, and has this number once all of its answer came. It runs
         /// in the page of the document that asked, with the paths of that, and is no page of its own: it rests and ends with that one.
-        /// `referrer`: its `document.referrer`, as far as the redirects behind the request left that.
-        FrameIs { request: Request, document: Document, referrer: Str<8192>, } = 13,
+        /// `referrer`: its `document.referrer`, as far as the redirects behind the request left that. `is_apart`: it is that of a window which a script
+        /// opened, and its opener policy keeps it from the documents that the opener is among.
+        FrameIs { request: Request, document: Document, referrer: Str<8192>, is_apart: bool, } = 13,
         /// The document that this request led to in another renderer is loaded, so many milliseconds behind the request's end.
         FrameLoaded { request: Request, took: u32, } = 14,
         /// The next bytes of the `visit::Content` of a document, which is a page of the browser's own, and whether they are the last. It has
@@ -252,6 +254,10 @@ choice! {
             done: u64,
             /// How much of that went into making paths again whose worlds had gone.
             again: u64,
+            visit: VisitIs,
+            /// How much of it went into paths that had come to their end and heard then what the visit heard of other renderers, and how often one did.
+            heard: u64,
+            woken: u64,
         } = 3,
         /// The renderer ends at a check of its own, which it states with its place.
         Crashed {
@@ -405,6 +411,19 @@ choice! {
         Other = 3,
         /// No path: it is so of the page.
         Page = 4,
+    }
+}
+
+choice! {
+    /// How far the path of the visit is, in the renderer that has all paths: until it stands nobody does anything to the page there, and the results lack what
+    /// comes of that.
+    pub enum VisitIs {
+        /// It has work.
+        Goes = 1,
+        /// For the answer to this request.
+        Waits { request: Request, } = 2,
+        /// The loaded page stood, for somebody to do something, behind so much work of the document.
+        Stood { done: u64, } = 3,
     }
 }
 

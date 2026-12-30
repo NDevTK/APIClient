@@ -4,6 +4,7 @@
 use media::isobmff::{movie, outer};
 use media::track::Codec;
 use sound::aac::{Aac, Config};
+use sound::flac::Flac;
 use sound::mp3::Mp3;
 use sound::opus::Opus;
 use sound::vorbis::Vorbis;
@@ -15,6 +16,7 @@ const LC: &[u8] = include_bytes!("sounds/lc.mp4");
 const OPUS: &[u8] = include_bytes!("sounds/opus.webm");
 const VOICE: &[u8] = include_bytes!("sounds/voice.webm");
 const VORBIS: &[u8] = include_bytes!("sounds/vorbis.webm");
+const FLAC: &[u8] = include_bytes!("sounds/flac.flac");
 
 /// The frames of a sound of 64 kilobits a second and 44100 samples, each of which says whether it has a byte more.
 fn frames_of_mp3(sound: &[u8]) -> Vec<&[u8]> {
@@ -39,8 +41,8 @@ fn frames_of_mp4(film: &[u8]) -> (Config, Vec<&[u8]>) {
     (Config::read(config).expect("one of LC"), samples.collect())
 }
 
-/// What the decoder of a WebM file is to know, and its frames.
-fn frames_of_webm(file: &[u8]) -> (Codec, Vec<&[u8]>) {
+/// What the decoder of a file is to know, and its frames.
+fn frames_of(file: &[u8]) -> (Codec, Vec<&[u8]>) {
     let (track, samples) = media::sound(file).expect("a sound");
     let samples = samples
         .iter()
@@ -101,7 +103,7 @@ fn a_sound_of_aac_is_what_ffmpeg_makes_of_it() {
 }
 
 fn opus(file: &[u8]) -> (Opus, Vec<&[u8]>) {
-    match frames_of_webm(file) {
+    match frames_of(file) {
         (Codec::Opus(record), frames) => (Opus::new(&record).expect("its header"), frames),
         (codec, _) => panic!("{codec:?}"),
     }
@@ -125,7 +127,7 @@ fn a_sound_of_opus_is_what_libopus_makes_of_it() {
 }
 
 fn vorbis() -> (Box<[u8]>, Vec<&'static [u8]>) {
-    match frames_of_webm(VORBIS) {
+    match frames_of(VORBIS) {
         (Codec::Vorbis(record), frames) => (record, frames),
         (codec, _) => panic!("{codec:?}"),
     }
@@ -142,6 +144,21 @@ fn a_sound_of_vorbis_is_what_ffmpeg_makes_of_it() {
         sums,
         2.0,
     );
+}
+
+fn flac() -> (Flac, Vec<&'static [u8]>) {
+    match frames_of(FLAC) {
+        (Codec::Flac(info), frames) => (Flac::new(&info).expect("its information"), frames),
+        (codec, _) => panic!("{codec:?}"),
+    }
+}
+
+#[test]
+fn a_sound_of_flac_is_what_it_was() {
+    let (decoder, frames) = flac();
+    let sums = include_str!("sounds/flac.txt");
+    let sounds = frames.into_iter().map(|of| decoder.decode(of));
+    check(sounds, 44100, sums, 0.51);
 }
 
 /// Any bit of a frame may be another: what comes of that is a sound or an error.
@@ -176,6 +193,10 @@ fn a_broken_sound_ends_nothing() {
         for frame in (0..20).flat_map(|_| &frames) {
             _ = decoder.decode(&damaged(frame));
         }
+    }
+    let (decoder, frames) = flac();
+    for frame in (0..200).flat_map(|_| &frames) {
+        _ = decoder.decode(&damaged(frame));
     }
     let (record, frames) = vorbis();
     for _ in 0..200 {

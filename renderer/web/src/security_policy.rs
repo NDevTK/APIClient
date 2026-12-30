@@ -690,6 +690,8 @@ fn directives(mem: &Mem, r: Ref<Request>) -> &'static [&'static str] {
         Track | Media => &["media-src"],
         Worker => &["worker-src"],
         Prefetch => &["default-src"],
+        // That of a window that a script opened is no frame's.
+        Frame if of.element.is_none() => &[],
         Frame if is_plugin(mem, of.element) => &["object-src", "frame-src"],
         Frame => &["frame-src"],
         Navigation | Window | FrameLoads | Shown | Says | Report | Kept | Serves | Databases

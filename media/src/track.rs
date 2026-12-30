@@ -16,7 +16,7 @@ pub enum Codec {
     Opus(Box<[u8]>),
     /// Matroska codec specifications, A_VORBIS: the three packets that a stream of it begins with, behind their count and the sizes of two.
     Vorbis(Box<[u8]>),
-    /// Encapsulation of FLAC in ISOBMFF §3.3.2 FLAC Specific Box.
+    /// RFC 9639 §8.2 Streaminfo, without the head of its block.
     Flac(Box<[u8]>),
     /// The format chunk of a WAVE file, whose samples are not coded.
     Pcm(Box<[u8]>),

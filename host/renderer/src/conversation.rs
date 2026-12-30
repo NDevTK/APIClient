@@ -138,7 +138,7 @@ enum Brings {
 impl Brings {
     fn of(destination: &Destination, mode: &Mode) -> Brings {
         match destination {
-            Destination::Frame => Brings::Frame,
+            Destination::Frame | Destination::Document => Brings::Frame,
             _ if is_first_of_worker(destination, mode) => Brings::Worker,
             _ => Brings::Nothing,
         }
@@ -794,7 +794,7 @@ mod tests {
     use apiclient_messages::windows::Navigable;
     use apiclient_messages::{
         Bytes, Cache, Client, Credentials, Destination, End, FrameOf, List, Mode, On, Policy,
-        Redirect, Str, Waits, Way,
+        Redirect, Str, VisitIs, Waits, Way,
     };
 
     /// Document 1 has its bytes and is visited, and document 2 waits for more and is solved.
@@ -865,6 +865,9 @@ mod tests {
             memory: 0,
             done: 0,
             again: 0,
+            visit: VisitIs::Goes,
+            heard: 0,
+            woken: 0,
         };
         assert_eq!(hears(rests(1, 1)), Ok(()));
         // It rests with that one, and never by itself.
@@ -1164,6 +1167,9 @@ mod tests {
             memory: 0,
             done: 0,
             again: 0,
+            visit: VisitIs::Goes,
+            heard: 0,
+            woken: 0,
         }
     }
 
@@ -1452,6 +1458,9 @@ mod tests {
                     memory: 0,
                     done: 0,
                     again: 0,
+                    visit: VisitIs::Goes,
+                    heard: 0,
+                    woken: 0,
                 }],
                 Broken::Order(Document(1)),
             ),
@@ -1466,6 +1475,9 @@ mod tests {
                     memory: 0,
                     done: 0,
                     again: 0,
+                    visit: VisitIs::Goes,
+                    heard: 0,
+                    woken: 0,
                 }],
                 Broken::Paths(Document(1)),
             ),
@@ -1579,6 +1591,7 @@ mod tests {
             request: Request(request),
             document: Document(3),
             referrer: Str::new("").expect("it is short"),
+            is_apart: false,
         };
         let asks = |request, is| {
             let mut message = ask(1, request, 0, None);
@@ -1610,6 +1623,7 @@ mod tests {
             request: Request(1),
             document: Document(3),
             referrer: Str::new("").expect("it is short"),
+            is_apart: false,
         };
         assert_eq!(hear(&mut conversation, frame_goes(1, 1)), Ok(()));
         conversation.say(&is);
@@ -1700,6 +1714,7 @@ mod tests {
                 body: vec![b'b'; body],
                 violates: vec![2],
                 referrer: String::new(),
+                is_apart: false,
                 load: Box::new(apiclient_messages::timing::Load::none()),
                 served: None,
             })

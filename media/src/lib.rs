@@ -4,6 +4,7 @@
 //! The bytes are a stranger's. A field that is cut off or that nothing follows ends the reading there, and nothing here is as deep as the
 //! file wants it.
 
+pub mod flac;
 pub mod isobmff;
 pub mod matroska;
 mod mpeg;
@@ -38,6 +39,7 @@ pub fn facts(bytes: &[u8]) -> Option<Facts> {
         .or_else(|| matroska::facts(bytes))
         .or_else(|| ogg::facts(bytes))
         .or_else(|| riff::facts(bytes))
+        .or_else(|| flac::facts(bytes))
         .or_else(|| mpeg::facts(bytes))
 }
 
@@ -45,6 +47,7 @@ pub fn facts(bytes: &[u8]) -> Option<Facts> {
 pub fn sound(bytes: &[u8]) -> Option<(track::Track, Vec<track::Sample>)> {
     samples(bytes, |of| !of.is_video())
         .or_else(|| riff::samples(bytes))
+        .or_else(|| flac::samples(bytes))
         .or_else(|| mpeg::samples(bytes))
 }
 

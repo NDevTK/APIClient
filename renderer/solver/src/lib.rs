@@ -5,6 +5,7 @@
 
 mod act;
 mod alike;
+mod answered;
 mod attack;
 mod attacked;
 mod borrowed;
@@ -23,6 +24,7 @@ mod kept;
 mod network;
 mod nowhere;
 mod opened;
+mod parted;
 mod person;
 mod pictures;
 mod plan;
@@ -55,7 +57,7 @@ pub use attack::{Finding, Sink};
 pub use attacked::Attacked;
 pub use breakout::breakouts;
 pub use compose::{Composed, Input as ComposeInput, Present, Renewed};
-pub use explorer::{Counts, Did, End, Explorer, NO_ROOM, Waits};
+pub use explorer::{Counts, Did, End, Explorer, NO_ROOM, VisitIs, Waits};
 pub use network::{Ask, Came, Left, Marks};
 pub use person::{Finds, Input, Posted, Sender, Typed};
 pub use pictures::Shown;

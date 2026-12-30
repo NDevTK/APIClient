@@ -2,7 +2,7 @@
 //! nothing brings the page there, or nothing that a path does in time.
 
 use crate::act::{Act, Does, Next, Stands};
-use crate::explorer::{Explorer, Here, Waiting};
+use crate::explorer::{Explorer, Here, VisitIs, Waiting};
 use crate::filled;
 use crate::in_place::{Ground, InPlace, name_of};
 use crate::inside::{Asked, Inside};
@@ -454,7 +454,7 @@ impl Explorer<'_> {
         self.uncalled.is_owed &= !here.is_visits();
         let makes = std::mem::take(&mut here.way.makes);
         // Its first scripts are there, and there is more to do than what they go on with.
-        self.has_stood |= here.is_visits();
+        self.stands_visit(here);
         self.tells_attacked();
         // Many paths part from one that calls a function, as at each round of a loop, and what each has behind the call is as long as that one was.
         if from > 0 && !makes.iter().any(|code| self.is_unknown(code)) {
@@ -562,6 +562,7 @@ impl Explorer<'_> {
             return false;
         };
         let mine = self.world.switch(root);
+        self.visit_is = VisitIs::Stood(self.worked);
         self.has_stood = true;
         let is_wanted = |code: u32| self.is_unknown(code);
         let mut state = OneValue::new(self.store, &self.world.mem);

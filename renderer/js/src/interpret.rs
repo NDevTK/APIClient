@@ -2130,7 +2130,7 @@ impl<'s> Interpreter<'s> {
                         at!(keys + 1) = Value::int(index + 1);
                         // One that was deleted before its turn is not visited: the next one is, by this instruction.
                         if self.still_has(mem, at!(keys + 2), kept) {
-                            at!(to) = Key::from_kept(kept).value(mem);
+                            at!(to) = self.name_in(mem, at!(keys + 2), Key::from_kept(kept));
                         } else {
                             goes_to!(pc!() - 1);
                         }

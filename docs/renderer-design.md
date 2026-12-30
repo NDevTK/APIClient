@@ -272,7 +272,7 @@ The messages start from what a page, its requests and the window need, divided a
 | The machine's fonts | `Face`: which font, or none; `FontBytes`: its tables alone, as memory that nobody can write | `AskFace`: a family, a generic one, a face's own name or a character; `AskFont`, once of each font |
 | Input and the window | `Input`, with its moment on the page's clock: the window's sizes, the pointer, the wheel and the keys so far; editing command, display, visibility | `Resting`: how many inputs it had by then; the cursor, as what the page did; `Took` (which input, prevented or not), menu, dialog, an ask for the clipboard |
 | Frames | `Shown`: which frame the window shows, and which part of the page and of each box that scrolls is wanted | `Drawn`: a frame with its number, the moment of the page's clock, the page's size and its tiles, its layers and the boxes in it that scroll, how many turns of the wheel it has, and where another may be for something else in the page; `Moves`: when something that the person sees is another by an animation alone |
-| Films (`messages/src/films.rs`) | `FilmPicture`: the pixels of a film at a time, or that it has none | `Film`: a video has a new film, which the zone has the file of by the number of its request, or whose bytes and order the page says itself (Media Source Extensions); where it stands and how fast it goes from there on; it is there no more; a canvas asks for its picture of a time |
+| Films (`messages/src/films.rs`) | `FilmPicture`: the pixels of a film at a time and from when until when it shows them, or that it has none | `Film`: a video has a new film, which the zone has the file of by the number of its request, or whose bytes and order the page says itself (Media Source Extensions); where it stands and how fast it goes from there on; it is there no more; a canvas asks for its picture of a time |
 | Findings and the API's records | the names already known | `Record`, `Found`, `Gap`, `Threw`, `Reached` |
 | Parked paths | `Resume`, `Rest` | `Parked`: its value, what it waits for, its bytes |
 | Other renderers, of a page's frames or its popups | `Posted`, with the zone's stamp and its moment; `Tree`: a navigable is there, has another name, or is gone | `Frame`: what a document did to a frame of its own, with its name, sandbox, permissions and content box; `Post`; `Goes`: a navigation of another window; `Focuses`; `Passes`: an input is the frame's |
@@ -305,7 +305,7 @@ side makes room for; a download is a request whose answer the zone keeps for the
 - **A video's clock is path state, and its pictures are not.** The element's position is a function of its path's clock (`renderer/web/src/player.rs`), and which picture
   belongs to a time is one of the file alone. So the visit says when the one is no more what its last word comes to, a process of the zone's
   decodes and draws (`host/films`), and the frame has a layer that names the film. A solver plays the same film by the same clock and draws none.
-  Where a script draws the video on a canvas, its path waits for those pixels as for an answer from outside, and the canvas names the film and the time.
+  Where a script draws the video on a canvas, its path waits for those pixels as for an answer from outside, and the canvas names the film and when that picture begins: one that two frames draw is asked for once, and those that follow are asked for ahead.
 - **A sound follows the page's clock, not the other way round.** The device's own is another one, so its reader (`host/loudspeaker`) takes the samples of the moment that the
   device is at, a thousandth faster or slower where the two drift apart. A path needs no word of a device, plays the same with none, and starts a sound so
   much later as a device needs (`LEAD` in `renderer/web/src/player.rs`).
@@ -505,8 +505,12 @@ world spans two processes, and no path waits for another process.
   the document's own refusals and with the cookies that it has there, which needs nothing of the container; or through a relay of its container.
 - Such a document is a document of Level 1 as any other, of its own site, with its solver begun behind that of the page that the person sees and
   within the same share. It is found and named in the results under its own origin, with the page that holds it.
-- The document of a frame on the visit's path is the page's own act. A solver is given the visit's reply for it, and
-  a frame that only another path makes is recorded and loaded by nobody.
+- The document of a frame on the visit's path is the page's own act. A solver is given the visit's reply for it. For a frame or a window that only
+  another path makes, by a click, a route or a form with a target, the document is asked for as any safe request of a path is, by the same budget and pace, and the
+  zone judges its response by the rules that the visit's has: refusals of framing, sandbox, opener policy, embedder policy. One of the renderer's
+  own origin then stands in the world of the path, so it forks, waits and is made again with that, and the handles of the opener and the container
+  are real; the person's acts reach what stands in it. A window that `noopener` or an opener policy keeps apart is in the same world too, and no other finds
+  it there (`auxiliary::alone`). One of another origin is recorded, and nobody loads it by now.
 
 **In which order the rest of it is built.** Each is whole for what it covers, and names at its site what the next adds.
 

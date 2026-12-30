@@ -240,7 +240,7 @@ export function filesOf(dir) {
     .filter((of) => of.isFile()).map((of) => join(of.parentPath, of.name));
 }
 
-/* The app's directory, with `site` and `archive` in it, made once. An archive that names parts is unpacked to those alone. */
+/* The app's directory, with `site` and `archive` in it, made once. An archive that names parts is unpacked to those alone. Throws where it cannot be made. */
 export function prepared(name, dir, app = APPS[name]) {
   const own = join(dir, name);
   if (existsSync(join(own, 'site'))) return own;
@@ -250,16 +250,18 @@ export function prepared(name, dir, app = APPS[name]) {
   for (const [address, sha256, parts = []] of app.archives) {
     const file = join(fresh, basename(address));
     const curl = spawnSync('curl', ['-sSfL', '--retry', '3', '-o', file, address], { stdio: 'inherit' });
-    if (curl.status !== 0) die(`${address} did not come`);
+    if (curl.status !== 0) throw new Error(`${address} did not come`);
     const digest = createHash('sha256').update(readFileSync(file)).digest('hex');
-    if (digest !== sha256) die(`${address} has the SHA-256 ${digest}, and not ${sha256}`);
+    if (digest !== sha256) throw new Error(`${address} has the SHA-256 ${digest}, and not ${sha256}`);
     /* npm calls the directory in each of its archives the same, so each has one of its own. */
     const into = join(fresh, 'archive', file.endsWith('.tgz') ? basename(file, '.tgz') : '');
     mkdirSync(into, { recursive: true });
     const [program, given] = /\.(tgz|tar\.gz|gem)$/.test(file)
-      ? ['tar', ['-xf', file, '-C', into, ...(parts.length ? ['--wildcards', ...parts] : [])]]
+      /* An archive may have directories that nobody may write to or look into, which only root passes over. */
+      ? ['tar', ['-xf', file, '--delay-directory-restore', '-C', into, ...(parts.length ? ['--wildcards', ...parts] : [])]]
       : ['unzip', ['-q', file, ...parts, '-d', into]];
-    if (spawnSync(program, given, { stdio: 'inherit' }).status !== 0) die(`${file} was not unpacked`);
+    if (spawnSync(program, given, { stdio: 'inherit' }).status !== 0) throw new Error(`${file} was not unpacked`);
+    spawnSync('chmod', ['-R', 'u+rwX', into], { stdio: 'inherit' });
     rmSync(file);
   }
   app.site(join(fresh, 'archive'), join(fresh, 'site'));

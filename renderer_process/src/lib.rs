@@ -5,6 +5,7 @@ mod caches;
 mod databases;
 mod document;
 mod faces;
+mod film_pictures;
 mod films;
 mod hands;
 mod heard;
@@ -23,10 +24,11 @@ mod visit;
 
 use ::raster::Pixel;
 use ::raster::spare as raster_memory;
+use apiclient_messages::films::Times;
 use apiclient_messages::fonts::{File, Shared as SharedFont};
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::{Did, Input as Given};
-use apiclient_messages::{Document as Number, Reader, Str, ToHost, ToRenderer, frame};
+use apiclient_messages::{Document as Number, Reader, Str, ToHost, ToRenderer, VisitIs, frame};
 use apiclient_sandbox::socket::Inbox;
 use apiclient_sandbox::{Channel, Role, lockdown};
 use document::{Document, gap};
@@ -36,7 +38,7 @@ pub use heard::Keeps;
 use images::Files;
 use raster::{Moment, Told as Draws};
 use renderer_faces::Shared;
-use renderer_page::FilmPicture;
+use renderer_page::{FilmDoes, FilmPicture};
 use renderer_solver::{Answer, Came, Counting};
 use requests::{Asks, News, Requests};
 use std::collections::{HashMap, VecDeque};
@@ -96,7 +98,7 @@ enum Hears {
     /// The bytes of a font of the machine's, or none of one that is there no more.
     Font(File, Option<&'static [u8]>),
     /// What a film shows at a time in a size, or none of one without a picture there.
-    FilmPicture(FilmPicture, Option<Vec<Pixel>>),
+    FilmPicture(FilmPicture, Option<(Times, Vec<Pixel>)>),
     /// The window takes another picture of the document, or no more until it is told that it does.
     Looks(Number, bool),
 }
@@ -136,11 +138,12 @@ fn listen(to: &Sender<Hears>, draw: Option<&Sender<Draws>>) {
                     film,
                     at,
                     size,
+                    times,
                     pixels,
                 } => {
                     let map = |of: SharedFont| {
                         let memory = inbox.take_memory(&of.handle, of.length as usize);
-                        memory.as_chunks::<4>().0.to_vec()
+                        (times, memory.as_chunks::<4>().0.to_vec())
                     };
                     let of = FilmPicture {
                         film: film.0,
@@ -178,7 +181,10 @@ fn say_did(requests: &mut Requests, page: Number, of: &mut Document<'_>, told: T
         Told::Film(document, film, does) => {
             let document = requests.document(page, document);
             let request = |number| requests.number(page, number);
-            requests.files().films.has(film.0, document);
+            match does {
+                FilmDoes::Ends => requests.files().films.ends(film.0),
+                _ => requests.files().films.has(film.0, document),
+            }
             films::does(does, request, |does| {
                 say(&ToHost::Film {
                     document,
@@ -615,6 +621,16 @@ fn solves(
                         memory: renderer_solver::taken() as u64,
                         done: of.done,
                         again: of.again(),
+                        visit: match of.visit_is() {
+                            renderer_solver::VisitIs::Goes => VisitIs::Goes,
+                            renderer_solver::VisitIs::Stood(done) => VisitIs::Stood { done },
+                            // One that no message holds was never asked for, and has its answer.
+                            renderer_solver::VisitIs::Waits(number) => requests
+                                .number(document, number)
+                                .map_or(VisitIs::Goes, |request| VisitIs::Waits { request }),
+                        },
+                        heard: of.at_end()[0],
+                        woken: of.at_end()[1],
                     });
                     say_moves(document, of);
                 }

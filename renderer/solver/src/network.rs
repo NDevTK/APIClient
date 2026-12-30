@@ -8,6 +8,7 @@
 //! an answer is no sooner than, as a visit has it (`person`). It shows as a page with a long poll whose forced paths rest while their
 //! timers are due.
 
+use crate::answered::{Answered, Next, Said};
 use crate::attacked::Lead;
 use crate::breakout::NOTHING;
 use crate::explorer::{Did, Explorer, Here, Item, READS, Waiting};
@@ -104,14 +105,11 @@ struct Entry {
     marks: Marks,
     /// Of a request for a script, what it is.
     script: Option<Entered>,
-    /// What came so far of one that has more than one answer, a socket's and one that comes in pieces, each so many milliseconds behind
-    /// the asking. One that did not leave has `came` alone.
-    heard: Vec<(Comes, f64)>,
     /// What was asked, and how many equal ones its paths had asked before.
     sent: Rc<Sent>,
     is_whole: bool,
     before: u32,
-    came: Option<Came>,
+    answered: Answered,
     /// What the page may know of how it came: said before the last of it.
     load: Load,
     /// When it was asked by the page's clock, and how much time had gone by outside of the page then.
@@ -349,11 +347,10 @@ impl Network {
         new.entries.push(Entry {
             marks: Marks::default(),
             script: None,
-            heard: Vec::new(),
             sent: Sent::of_page("").into(),
             is_whole: true,
             before: 0,
-            came: None,
+            answered: Answered::default(),
             load: Load::default(),
             at: 0.0,
             asked: 0.0,
@@ -364,15 +361,18 @@ impl Network {
 
     /// This came of other renderers, at this moment on the page's clock.
     pub fn has_told(&mut self, comes: Comes, at: f64) {
-        self.entries[TOLD_AT as usize].heard.push((comes, at));
+        self.entries[TOLD_AT as usize].answered.hears(comes, at);
     }
 
-    /// Those of the paths that rest which are such rest no more.
-    pub fn lets_go(&mut self, mut is_such: impl FnMut(&mut Waiting) -> bool) -> Vec<Waiting> {
+    /// Those of the paths that rest which are such rest no more: each with whether it rests at its end, for what other renderers say.
+    pub fn lets_go(
+        &mut self,
+        mut is_such: impl FnMut(&mut Waiting) -> bool,
+    ) -> Vec<(bool, Waiting)> {
         let mut all = Vec::new();
-        for of in &mut self.entries {
+        for (at, of) in (0..).zip(&mut self.entries) {
             let these = of.waiting.extract_if(.., |(_, path)| is_such(path));
-            all.extend(these.map(|(_, path)| path));
+            all.extend(these.map(|(_, path)| (at == TOLD_AT, path)));
         }
         all
     }
@@ -420,10 +420,10 @@ impl Network {
         let entries = &self.entries;
         let mine = of.iter().copied();
         let mine = mine.filter(|at| entries[*at as usize].marks.are_of(marks));
-        let is_worse = |at: &u32| match entries[*at as usize].came {
-            Some(Came::Answer { .. }) => 0,
-            None => 1,
-            Some(Came::Unsent) => 2,
+        let is_worse = |at: &u32| match entries[*at as usize].answered.said() {
+            Said::Nothing => 1,
+            Said::Unsent => 2,
+            _ => 0,
         };
         if let Some(found) = mine.min_by_key(is_worse) {
             return Some(found);
@@ -450,11 +450,14 @@ impl Network {
         self.entries.push(Entry {
             marks,
             script: None,
-            heard: Vec::new(),
             sent: sent.clone(),
             is_whole,
             before,
-            came: (!is_one).then_some(Came::Unsent),
+            answered: if is_one {
+                Answered::default()
+            } else {
+                Answered::unsent()
+            },
             load: Load::default(),
             at,
             asked: gone,
@@ -588,9 +591,8 @@ impl Explorer<'_> {
             *took = self.took(number, *took);
         }
         let of = &mut self.network.entries[number as usize];
-        assert!(of.came.is_none(), "request {number} was answered twice");
         let is_answered = matches!(came, Came::Answer { .. });
-        of.came = Some(came);
+        of.answered.comes(came);
         self.learns_from(number);
         self.wakes_of(number);
         if is_answered {
@@ -598,32 +600,17 @@ impl Explorer<'_> {
         }
     }
 
-    /// What a server says in JSON are examples for the parts of records that have no value. The reply to this request is there, whole or in all its pieces.
+    /// What a server says in JSON are examples for the parts of records that have no value, once all of the reply to this request is there.
     fn learns_from(&mut self, number: u32) {
         let of = &self.network.entries[number as usize];
-        let whole = match &of.came {
-            Some(Came::Answer {
-                answer: Answer::Reply(reply),
-                ..
-            }) => Some(reply),
-            _ => None,
-        };
-        let head = of.heard.iter().find_map(|(comes, _)| match comes {
-            Comes::Head(head) => Some(head),
-            _ => None,
-        });
-        let is_said = |reply: &&Reply| {
-            (200..300).contains(&reply.status) && reply.kind_of_content().contains("json")
-        };
-        let Some(reply) = whole.or(head).filter(is_said) else {
+        let Said::Reply(told) = of.answered.said() else {
             return;
         };
-        let pieces = of.heard.iter().filter_map(|(comes, _)| match comes {
-            Comes::Bytes(bytes) => Some(&bytes[..]),
-            _ => None,
-        });
-        let body: Vec<&[u8]> = [&reply.body[..]].into_iter().chain(pieces).collect();
-        let body = body.concat();
+        let is_json = told.head.kind_of_content().contains("json");
+        if told.ends != Some(Ends::Whole) || !(200..300).contains(&told.head.status) || !is_json {
+            return;
+        }
+        let body = told.body();
         let text = String::from_utf8_lossy(&body);
         let better = (self.examples).hears(&of.sent.method, &of.sent.address, &text);
         self.is_better(better);
@@ -658,7 +645,7 @@ impl Explorer<'_> {
         let equal = (of.sent.clone(), of.is_whole);
         for other in self.network.equal[&equal].asked[before as usize].clone() {
             let of = &mut self.network.entries[other as usize];
-            if !marks.are_of(of.marks) || !matches!(of.came, Some(Came::Unsent)) {
+            if !marks.are_of(of.marks) || !matches!(of.answered.said(), Said::Unsent) {
                 continue;
             }
             for (_, mut path) in std::mem::take(&mut of.waiting) {
@@ -682,13 +669,11 @@ impl Explorer<'_> {
     pub fn heard(&mut self, number: u32, comes: Comes, took: f64) {
         let took = self.took(number, took);
         let of = &mut self.network.entries[number as usize];
-        assert!(of.came.is_none(), "request {number} did not leave");
         if let Comes::Bytes(bytes) = &comes {
             of.load.sizes.decoded += bytes.len() as u64;
         }
         let is_whole = matches!(comes, Comes::Ends(Ends::Whole));
-        of.heard.push((comes, took));
-        let is_first = of.heard.len() == 1;
+        let is_first = of.answered.hears(comes, took);
         if is_whole {
             self.learns_from(number);
         }
@@ -1148,19 +1133,16 @@ impl Explorer<'_> {
                     });
                 }
             };
-            match of.came {
-                None if open.id == TOLD && !may_hear => {}
-                None => {
-                    let heard = of.heard.get(open.heard as usize);
-                    heard.iter().for_each(|(_, took)| comes(*took));
-                }
-                Some(Came::Answer { took, .. }) => comes(took),
-                Some(Came::Unsent)
+            match of.answered.next(open.heard) {
+                Next::Nothing => {}
+                Next::Piece(..) if open.id == TOLD && !may_hear => {}
+                Next::Piece(_, took) | Next::Whole(_, took) => comes(took),
+                Next::Unsent
                     if open.behind != Behind::Nothing && self.person.is_none() && !is_composing =>
                 {
                     comes(MADE_BEHIND);
                 }
-                Some(Came::Unsent) => {
+                Next::Unsent => {
                     unsent = unsent.with(*open);
                     return false;
                 }
@@ -1181,7 +1163,7 @@ impl Explorer<'_> {
         let holds = matches!(of.sent.wants, Wants::Sniffed)
             || of.sent.wants == Wants::Pieces && of.sent.destination != Destination::Events;
         let is_first = open.heard == 0;
-        of.came.is_none() && of.heard.len() <= open.heard as usize && (is_first || holds)
+        matches!(of.answered.next(open.heard), Next::Nothing) && (is_first || holds)
     }
 
     /// Notes what the page did on the visit, which who drives it is told.
@@ -1208,7 +1190,7 @@ impl Explorer<'_> {
     pub(crate) fn awaits_of(&self, of: &Requests) -> bool {
         let asked = of.open.iter().filter(|open| open.id != TOLD);
         let mut entries = asked.map(|open| &self.network.entries[open.entry as usize]);
-        entries.any(|of| of.came.is_none() && of.heard.last().is_none_or(|last| !last.0.is_last()))
+        entries.any(|of| !of.answered.is_over())
     }
 
     /// The request did not leave, and what the page does with a reply is to be seen. A path that somebody forced goes on with one that is made
@@ -1256,13 +1238,10 @@ impl Explorer<'_> {
         if self.is_unsent(given.open.entry) {
             return self.makes_up(here, given);
         }
-        let came = &self.network.entries[given.open.entry as usize].came;
-        let (has_failed, is_refused, is_empty) = match came {
-            Some(Came::Answer { answer, .. }) => match answer {
-                Answer::Failed | Answer::Forbidden(_) => (true, true, true),
-                Answer::Reply(reply) => (false, reply.status >= 400, reply.body.is_empty()),
-                _ => (false, false, false),
-            },
+        let entry = &self.network.entries[given.open.entry as usize];
+        let (has_failed, is_refused, is_empty) = match entry.answered.said() {
+            Said::Failed => (true, true, true),
+            Said::Reply(told) => (false, told.is_refused(), told.is_empty()),
             _ => (false, false, false),
         };
         // What the server refuses who is not signed in is no answer to the visitor who was here before.
@@ -1302,7 +1281,10 @@ impl Explorer<'_> {
         });
         let of = &mut way.requests;
         let entry = &mut self.network.entries[given.open.entry as usize];
-        if let Some((comes, _)) = entry.heard.get_mut(given.open.heard as usize) {
+        let next = entry.answered.next(given.open.heard);
+        if let Next::Piece(comes, _) = next
+            && !given.is_made
+        {
             let is_last = comes.is_last();
             of.open.retain_mut(|open| {
                 let is_it = open.id == given.open.id;
@@ -1311,9 +1293,10 @@ impl Explorer<'_> {
             });
             // Nobody has the visit again that a person has before them.
             let comes = match self.person {
-                Some(_) => std::mem::replace(comes, Comes::Bytes(Vec::new())),
-                None => comes.clone(),
+                Some(_) => entry.answered.takes(given.open.heard),
+                None => Some(comes.clone()),
             };
+            let comes = comes.expect("just seen");
             match comes {
                 Comes::Markup(text) => {
                     let text = text.map(|text| Value::name(text.0));
@@ -1343,16 +1326,15 @@ impl Explorer<'_> {
             return;
         }
         let entry = &self.network.entries[given.open.entry as usize];
-        let is_unsent = matches!(entry.came, Some(Came::Unsent));
-        let answer = match &entry.came {
+        let answer = match entry.answered.next(given.open.heard) {
             _ if let Some(reply) = renewed => Answer::Reply(reply),
-            Some(Came::Answer { answer, .. }) if !given.is_made => answer.clone(),
-            Some(Came::Unsent) if given.open.behind == Behind::File => Answer::Failed,
-            Some(Came::Unsent) if given.open.behind == Behind::Sheet => {
+            Next::Whole(answer, _) if !given.is_made => answer.clone(),
+            Next::Unsent if given.open.behind == Behind::File => Answer::Failed,
+            Next::Unsent if given.open.behind == Behind::Sheet => {
                 let empty = self.made_up(given.open.entry, "text/css", "");
                 Answer::Reply(empty)
             }
-            Some(_) if given.is_made || is_unsent => {
+            of if given.is_made || matches!(of, Next::Unsent) => {
                 let to = format!("{} {}", entry.sent.method, entry.sent.address);
                 let id = given.open.id;
                 way.made = way.made.with(Rc::new(Made { id, to }));
@@ -1401,10 +1383,8 @@ impl Explorer<'_> {
 
     /// Whether the request at this place did not leave: a path that rests for it does so for good.
     pub(crate) fn is_unsent(&self, entry: u32) -> bool {
-        matches!(
-            self.network.entries[entry as usize].came,
-            Some(Came::Unsent)
-        )
+        let answered = &self.network.entries[entry as usize].answered;
+        matches!(answered.said(), Said::Unsent)
     }
 
     /// Lets a path rest until the request at this place is answered.
@@ -1437,18 +1417,16 @@ impl Explorer<'_> {
     pub(crate) fn awaits(&self) -> bool {
         let asked = &self.network.entries[TOLD_AT as usize + 1..];
         let mut entries = asked.iter();
-        entries.any(|of| of.came.is_none() && !of.waiting.is_empty())
+        entries.any(|of| !of.answered.is_over() && !of.waiting.is_empty())
     }
 }
 
 impl Network {
     /// The paths that rest, those first that rest for good.
     pub fn paths(&mut self) -> impl Iterator<Item = &mut Waiting> {
-        let (unsent, open): (Vec<_>, Vec<_>) = self
-            .entries
-            .iter_mut()
-            .partition(|of| matches!(of.came, Some(Came::Unsent)));
-        let all = unsent.into_iter().chain(open);
+        let entries = self.entries.iter_mut();
+        let (over, open): (Vec<_>, Vec<_>) = entries.partition(|of| of.answered.is_over());
+        let all = over.into_iter().chain(open);
         all.flat_map(|of| of.waiting.iter_mut().map(|(_, path)| path))
     }
 }

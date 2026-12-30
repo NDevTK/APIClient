@@ -102,8 +102,18 @@ choice! {
         Opus = 5,
         Vorbis = 6,
         Vp9 = 7,
+        Flac = 8,
         /// One that nothing here decodes.
         Other = 3,
+    }
+}
+
+record! {
+    /// From when until before when a film shows a picture, in microseconds.
+    #[derive(Copy)]
+    pub struct Times {
+        pub begins: u64,
+        pub ends: u64,
     }
 }
 
@@ -148,8 +158,8 @@ choice! {
         File { film: Film, file: Shared, } = 1,
         /// Its page does this with it, which is neither `Does::File` nor `Does::Goes`.
         Does { film: Film, does: Does, } = 4,
-        /// Its clock is this one from now on. `now`: the time of that.
-        Goes { film: Film, now: u32, clock: Clock, } = 2,
+        /// Its clock is this one from now on.
+        Goes { film: Film, clock: Clock, } = 2,
         /// The window shows this frame, and wants this of a picture of this size, as `ToRenderer::Shown` has it.
         Shown { film: Film, frame: u32, size: Size, wants: Wanted, } = 3,
         /// The first picture of `FromFilms::Shows` that is not taken yet is, and its places are free again.
@@ -185,8 +195,9 @@ choice! {
     pub enum FromFilms {
         /// As `ToHost::Drawn`.
         Drawn { film: Film, frame: Frame, } = 1,
-        /// The answer to the first `Does::Shows` of the film without one: the places of the tiles of that picture, row by row, or none of one that is not.
-        Shows { film: Film, places: List<u32, TILES>, } = 4,
+        /// The answer to the first `Does::Shows` of the film without one: the places of the tiles of that picture, row by row, or none of one that is not, and from when until
+        /// before when the film shows it.
+        Shows { film: Film, places: List<u32, TILES>, times: Times, } = 4,
         /// The film goes no further.
         Breaks { film: Film, at: Break, } = 3,
         /// A check failed, by which it ends.

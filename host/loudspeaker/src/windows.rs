@@ -13,10 +13,7 @@ use windows_sys::Win32::System::Com::{
     CoUninitialize,
 };
 use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
-use windows_sys::Win32::System::Threading::{
-    CreateEventW, GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
-    WaitForSingleObject,
-};
+use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use windows_sys::core::{GUID, HRESULT};
 
 const RATE: u32 = 48_000;
@@ -256,8 +253,6 @@ fn name(of: &Com<Endpoint>) -> Result<Vec<u16>, String> {
 }
 
 pub fn open() -> Result<Wasapi, String> {
-    // SAFETY: it is this thread, which does nothing but this, and little of that. Where it may not, it goes on as it was.
-    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) };
     let apartment = Apartment::new()?;
     // SAFETY: it writes what it makes where it is told to.
     let enumerator = Com::<Enumerator>::made("MMDeviceEnumerator", |id, to| unsafe {

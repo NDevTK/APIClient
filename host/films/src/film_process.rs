@@ -17,6 +17,7 @@ use apiclient_messages::films::{Clock, Does, Film, FromFilms, Kind, ToFilms};
 use apiclient_messages::picture::Wanted;
 use apiclient_messages::visit::Size;
 use apiclient_messages::{List, Reader, Str, frame};
+use apiclient_sandbox::platform::monotonic_ns;
 use apiclient_sandbox::read_only::Handed;
 use apiclient_sandbox::socket::Inbox;
 use apiclient_sandbox::{Channel, Role, lockdown};
@@ -32,6 +33,10 @@ pub const SWITCH: &str = "--type=films";
 
 /// What the frames of its decoders may have together, in bytes, stands behind this.
 pub const ROOM: &str = "--room=";
+
+/// The time of the page has begun when the machine's clock stood here (`platform::monotonic_ns`), which goes alike in all processes: what a message says would be as
+/// late as it is read, by the time that the process takes to start.
+pub const BEGAN: &str = "--began=";
 
 /// Tests alone: where it follows SWITCH, the sealed program opens the file named after it before it hears anything.
 pub const OPEN_CONTROL: &str = "--sandbox-control-open";
@@ -81,23 +86,16 @@ enum Told {
     /// It is a new one, with its file or without.
     Opens(Option<Shared>),
     Does(Does),
-    /// Its clock, and the time of the page as that was said.
-    Goes(Clock, u32, Instant),
+    Goes(Clock),
     Shown(u32, Size, Wanted),
     /// The zone has the first picture that it was given for a canvas.
     Took,
     Ends,
 }
 
-/// A film with the clock of its page: a time of that, and when it was.
-struct Playing {
-    screen: Screen,
-    page: (u32, Instant),
-}
-
-/// Runs the films of one thread.
-fn plays(from: &Receiver<(Film, Told)>, wall: &Wall, crew: &Crew, budget: &Budget) {
-    let mut films: HashMap<Film, Playing> = HashMap::new();
+/// Runs the films of one thread, of a page whose time began then.
+fn plays(from: &Receiver<(Film, Told)>, began: Instant, wall: &Wall, crew: &Crew, budget: &Budget) {
+    let mut films: HashMap<Film, Screen> = HashMap::new();
     let mut until: Option<Instant> = None;
     loop {
         let first = match until {
@@ -111,46 +109,40 @@ fn plays(from: &Receiver<(Film, Told)>, wall: &Wall, crew: &Crew, budget: &Budge
         };
         for (film, told) in first.into_iter().chain(from.try_iter()) {
             if let Told::Opens(file) = told {
-                let page = (0, Instant::now());
                 let file = file.map(|file| Box::new(file) as Held);
                 let screen = Screen::new(file, crew.clone(), budget.clone());
-                films.insert(film, Playing { screen, page });
+                films.insert(film, screen);
                 continue;
             }
             let of = films.get_mut(&film).expect("the zone said that it opens");
             match told {
                 Told::Opens(_) => unreachable!("just seen"),
-                Told::Does(does) => of.screen.does(&does),
-                Told::Goes(clock, now, since) => {
-                    of.page = (now, since);
-                    of.screen.goes(clock);
-                }
-                Told::Shown(frame, size, wants) => {
-                    of.screen.is_shown(frame, &size, wants, wall);
-                }
-                Told::Took => of.screen.is_taken(wall),
+                Told::Does(does) => of.does(&does),
+                Told::Goes(clock) => of.goes(clock),
+                Told::Shown(frame, size, wants) => of.is_shown(frame, &size, wants, wall),
+                Told::Took => of.is_taken(wall),
                 Told::Ends => {
-                    of.screen.lets_go(wall);
+                    of.lets_go(wall);
                     films.remove(&film);
                 }
             }
         }
         until = None;
         for (film, of) in &mut films {
-            let (at, since) = of.page;
-            let now = f64::from(at) + since.elapsed().as_secs_f64() * 1000.0;
-            while let Some(places) = of.screen.shows(wall) {
+            let now = began.elapsed().as_secs_f64() * 1000.0;
+            while let Some((places, times)) = of.shows(wall) {
                 let places = List::new(places).expect("no more than there are");
                 say(&FromFilms::Shows {
                     film: *film,
                     places,
+                    times,
                 });
             }
-            let (frame, next) = of.screen.next(now, wall);
+            let (frame, next) = of.next(now, wall);
             if let Some(frame) = frame {
                 say(&FromFilms::Drawn { film: *film, frame });
             }
-            if let Some(at) = of.screen.breaks() {
+            if let Some(at) = of.breaks() {
                 say(&FromFilms::Breaks { film: *film, at });
             }
             let next = match next {
@@ -160,7 +152,7 @@ fn plays(from: &Receiver<(Film, Told)>, wall: &Wall, crew: &Crew, budget: &Budge
             };
             let next = next.map(|more| Instant::now() + more);
             // There is room for it once the window has let go of something.
-            let waits = of.screen.has_asks().then(|| Instant::now() + SOON);
+            let waits = of.has_asks().then(|| Instant::now() + SOON);
             let next = next.into_iter().chain(waits).min();
             until = until.into_iter().chain(next).min();
         }
@@ -185,7 +177,7 @@ fn heard(told: &Told) -> (bool, Option<Heard>) {
             Does::Shows { .. } => (false, None),
             does => (false, Some(Heard::Does(does.clone()))),
         },
-        Told::Goes(clock, now, since) => (false, Some(Heard::Goes(*clock, *now, *since))),
+        Told::Goes(clock) => (false, Some(Heard::Goes(*clock))),
         Told::Shown(..) | Told::Took => (false, None),
         Told::Ends => (false, Some(Heard::Ends)),
     }
@@ -221,9 +213,7 @@ fn listen(threads: &[Sender<(Film, Told)>], sound: &Sender<(Film, Heard)>) -> ! 
                     };
                     (film, told)
                 }
-                ToFilms::Goes { film, now, clock } => {
-                    (film, Told::Goes(clock, now, Instant::now()))
-                }
+                ToFilms::Goes { film, clock } => (film, Told::Goes(clock)),
                 ToFilms::Shown {
                     film,
                     frame,
@@ -267,21 +257,28 @@ pub fn main(args: &[String]) -> ! {
     let memory = locked.region();
     let memory = Arc::new(memory.expect("the zone gives it memory to draw in"));
     let wall = Arc::new(Wall::new(memory.clone()));
-    let room = args.iter().find_map(|of| of.strip_prefix(ROOM));
-    let room = room.and_then(|of| of.parse().ok());
+    let number = |of: &str| -> Option<u64> {
+        let of = args.iter().find_map(|own| own.strip_prefix(of))?;
+        of.parse().ok()
+    };
+    let room = number(ROOM).map(|of| of as usize);
     let budget = Budget::new(room.expect("the zone says how much its frames may have"));
+    let began = number(BEGAN).expect("the zone says when the page began");
+    let gone = Duration::from_nanos(monotonic_ns().saturating_sub(began));
+    let now = Instant::now();
+    let began = now.checked_sub(gone).unwrap_or(now);
     let processors = std::thread::available_parallelism().map_or(1, NonZero::get);
     let (up, is_up) = channel();
     let mut threads = Vec::new();
+    let mut count = 0;
     let crew = Crew::new(processors.clamp(1, CREW));
-    // A sealed process makes no thread.
     for _ in 0..processors.clamp(1, CREW) {
         let (up, crew) = (up.clone(), crew.clone());
         std::thread::spawn(move || {
             up.send(()).expect("the main thread waits for it");
             crew.works();
         });
-        is_up.recv().expect("the thread starts");
+        count += 1;
     }
     for _ in 0..processors.saturating_sub(1).clamp(1, MOST) {
         let (tell, told) = channel();
@@ -289,17 +286,20 @@ pub fn main(args: &[String]) -> ! {
         let (crew, budget) = (crew.clone(), budget.clone());
         std::thread::spawn(move || {
             up.send(()).expect("the main thread waits for it");
-            plays(&told, &wall, &crew, &budget);
+            plays(&told, began, &wall, &crew, &budget);
         });
-        is_up.recv().expect("the thread starts");
         threads.push(tell);
+        count += 1;
     }
     let (sound, heard) = channel();
     std::thread::spawn(move || {
         up.send(()).expect("the main thread waits for it");
-        mixes(&heard, memory);
+        mixes(&heard, began, memory);
     });
-    is_up.recv().expect("the thread starts");
+    // A sealed process makes no thread, and each says that it is there: the first sound of a page may wait for all of them.
+    for _ in 0..=count {
+        is_up.recv().expect("the thread starts");
+    }
     let _sealed = locked.seal();
     if let Some(at) = args.iter().position(|of| of == OPEN_CONTROL)
         && std::fs::File::open(&args[at + 1]).is_err()

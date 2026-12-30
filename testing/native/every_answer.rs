@@ -14,7 +14,7 @@ use apiclient_messages::visit::Opens;
 use apiclient_messages::windows::Navigable;
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, FrameOf, Mode, Paths, Policy, Reader,
-    Redirect, Request, Str, ToHost, ToRenderer, Waits, Way, frame,
+    Redirect, Request, Str, ToHost, ToRenderer, VisitIs, Waits, Way, frame,
 };
 use apiclient_sandbox::{Channel, Role, lockdown};
 use hosts::{Asked, Chance, Has, Host, Programs, Seen, Sends, Server, all, enters, is_renderer};
@@ -485,6 +485,9 @@ fn renderer() -> ! {
             memory: 0,
             done: 0,
             again: 0,
+            visit: VisitIs::Goes,
+            heard: 0,
+            woken: 0,
         })
     };
     says.extend(rests(0));

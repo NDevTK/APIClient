@@ -66,7 +66,7 @@ picture('typed');
 lines.push('close', 'wait 20000');
 const script = join(dir, 'script');
 writeFileSync(script, lines.flat().join('\n') + '\n');
-const last = await hostSession(args, `http://127.0.0.1:${port}/links`, { solves: true, done: () => false, ms: 120000, extra: ['--scripted-window', script, '--download-dir', files] });
+const last = await hostSession(args, `http://127.0.0.1:${port}/links`, { done: () => false, ms: 120000, extra: ['--scripted-window', script, '--download-dir', files] });
 server.closeAllConnections();
 server.close();
 

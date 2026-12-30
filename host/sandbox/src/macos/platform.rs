@@ -18,6 +18,14 @@ pub(crate) fn monotonic_ns() -> u64 {
     (ts.tv_sec as u64) * 1_000_000_000 + ts.tv_nsec as u64
 }
 
+/// The class of qos.h for what a person would notice at once.
+pub(crate) fn goes_first() {
+    // SAFETY: it is this thread, and nothing else is touched.
+    unsafe {
+        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0)
+    };
+}
+
 /// getentropy(2), which takes at most 256 bytes a call.
 pub(crate) fn fill_random(out: &mut [u8]) {
     for chunk in out.chunks_mut(256) {
