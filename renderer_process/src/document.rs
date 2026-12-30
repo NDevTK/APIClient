@@ -724,18 +724,20 @@ impl<'s> Document<'s> {
         let spent = u32::try_from(explorer.price()).unwrap_or(u32::MAX);
         let of_paths = explorer.of_paths();
         let ended = explorer.ended.drain(..);
-        let gaps = ended.filter_map(|end| Some((end.gap?.to_owned(), end.is_visits)));
+        let alone = |what: &str| (what.to_owned(), String::new());
+        let gaps = ended.filter_map(|end| Some((alone(end.gap?), end.is_visits)));
         let mut gaps: Vec<_> = gaps.collect();
         // The analysis is not whole there, as at what is not built.
         gaps.extend(explorer.assumed().map(|(what, is_visits)| {
-            let what = format!("an unknown was taken for the text it held: {what}");
-            (what, is_visits)
+            let taken = "the solver went on with its example of a value that it does not know, and tried no other";
+            let taken = taken.to_owned();
+            ((taken, what.to_string()), is_visits)
         }));
         // The visit's first.
         gaps.sort_by_key(|(_, is_visits)| !is_visits);
-        for (what, is_visits) in gaps {
-            if let Some((what, on)) = self.gaps.of(&what, is_visits) {
-                say(Said::Gap(what, Str::cut(""), on));
+        for ((what, of), is_visits) in gaps {
+            if let Some((what, of, on)) = self.gaps.one_of(&what, &of, is_visits) {
+                say(Said::Gap(what, of, on));
             }
         }
         // A release run goes on behind what a dev build ends at, so the analysis says that it crossed it.

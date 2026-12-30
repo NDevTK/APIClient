@@ -29,8 +29,10 @@ pub enum Broken {
     /// An attack that it found opens no page.
     Attack(Document),
     /// It gave a request a number that is not greater than all before it, or did not say all of it in its order and nothing else,
-    /// or more than a request may have, or an address that is none.
+    /// or more than a request may have.
     Request(Request),
+    /// It gave a request this for an address, which is none.
+    Nowhere(Request, String),
     /// It gave a question about fonts a number that is not greater than those before it, or asked for a file that it was not given or
     /// has asked for.
     Font(u32),
@@ -513,7 +515,10 @@ impl Conversation {
                     }
                     // In their order, so each up to the last was made.
                     if self.last.0.checked_add(1) != Some(request.0) {
-                        return Err(Broken::Request(request));
+                        {
+                            eprintln!("DBG at 518 {request:?} last {:?}", self.last);
+                            return Err(Broken::Request(request));
+                        }
                     }
                     self.last = request;
                     if *destination == Destination::Socket {
@@ -530,6 +535,7 @@ impl Conversation {
                 ToHost::AskGuard { request, .. }
                 | ToHost::AskHeader { request, .. }
                 | ToHost::AskBytes { request, .. } => {
+                    eprintln!("DBG at 535 {request:?} last {:?}", self.last);
                     return Err(Broken::Request(request));
                 }
                 ToHost::Crashed { .. } => return Ok(Some(Heard::Said(Box::new(message)))),
@@ -555,7 +561,10 @@ impl Conversation {
                     self.judge(document, &message)?;
                     self.judge_paths(document, Paths::Visit)?;
                     if self.far.remove(&request) != Some(document) {
-                        return Err(Broken::Request(request));
+                        {
+                            eprintln!("DBG at 560 {request:?} last {:?}", self.last);
+                            return Err(Broken::Request(request));
+                        }
                     }
                     return Ok(Some(Heard::Said(Box::new(message))));
                 }
@@ -565,22 +574,37 @@ impl Conversation {
                     self.judge(document, &message)?;
                     self.judge_paths(document, Paths::Visit)?;
                     if self.far.get(&request) != Some(&document) {
-                        return Err(Broken::Request(request));
+                        {
+                            eprintln!("DBG at 570 {request:?} last {:?}", self.last);
+                            return Err(Broken::Request(request));
+                        }
                     }
                     return Ok(Some(Heard::Said(Box::new(message))));
                 }
                 // At rest as well: a message that waited for room goes on.
                 ToHost::Socket { request, ref says } => {
                     let of = self.sockets.get(&request).map(Socket::document);
-                    self.judge_paths(of.ok_or(Broken::Request(request))?, Paths::Visit)?;
+                    self.judge_paths(
+                        of.ok_or_else(|| {
+                            eprintln!("DBG at 577 {request:?}");
+                            Broken::Request(request)
+                        })?,
+                        Paths::Visit,
+                    )?;
                     let socket = self.sockets.get_mut(&request).expect("just seen");
-                    let is_heard = socket.hear(says).ok_or(Broken::Request(request))?;
+                    let is_heard = socket.hear(says).ok_or_else(|| {
+                        eprintln!("DBG at 579 {request:?}");
+                        Broken::Request(request)
+                    })?;
                     return Ok(is_heard.then(|| Heard::Said(Box::new(message))));
                 }
                 // What it says of one that has its last word crossed that.
                 ToHost::Cancel { request } => {
                     if request > self.last || self.sockets.contains_key(&request) {
-                        return Err(Broken::Request(request));
+                        {
+                            eprintln!("DBG at 585 {request:?} last {:?}", self.last);
+                            return Err(Broken::Request(request));
+                        }
                     }
                     let open = self.open.get(&request).map(|open| open.document);
                     let stream = || self.streams.get(&request).map(|(document, _)| *document);
@@ -593,10 +617,16 @@ impl Conversation {
                 ToHost::Taken { request, bytes } => {
                     let Some((document, untaken)) = self.streams.get_mut(&request) else {
                         let was = request <= self.last && !self.open.contains_key(&request);
-                        return was.then_some(None).ok_or(Broken::Request(request));
+                        return was.then_some(None).ok_or_else(|| {
+                            eprintln!("DBG at 598 {request:?}");
+                            Broken::Request(request)
+                        });
                     };
                     let left = untaken.checked_sub(bytes as usize);
-                    *untaken = left.ok_or(Broken::Request(request))?;
+                    *untaken = left.ok_or_else(|| {
+                        eprintln!("DBG at 601 {request:?}");
+                        Broken::Request(request)
+                    })?;
                     let document = *document;
                     self.judge_paths(document, Paths::Visit)?;
                     return Ok(Some(Heard::Said(Box::new(message))));
@@ -1394,7 +1424,8 @@ mod tests {
         assert_eq!(hears(7, ""), Ok(()));
         assert_eq!(hears(0, "http://a.test/"), Ok(()));
         for to in ["", "nowhere"] {
-            assert_eq!(hears(0, to), Err(Broken::Request(Request(1))), "{to}");
+            let nowhere = Broken::Nowhere(Request(1), to.to_owned());
+            assert_eq!(hears(0, to), Err(nowhere));
         }
     }
 

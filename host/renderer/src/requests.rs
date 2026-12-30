@@ -120,8 +120,17 @@ impl Asking {
             };
         // By number the zone has the address: see `FrameGoes`.
         let is_by_number = frame.as_ref().is_some_and(|frame| frame.goes != 0);
-        let is_one = is_one && (is_by_number || Url::parse(&address, None).is_some());
+        if !is_by_number && Url::parse(&address, None).is_none() {
+            // As much as tells what it was made of.
+            let address = address.chars().take(200).collect();
+            return Err(Broken::Nowhere(request, address));
+        }
         if count > Request::BODY || guards > Request::GUARDS || !is_one {
+            eprintln!(
+                "DBG refused {count} {guards} {destination:?} {mode:?} {client:?} {wants:?} {:?} {:?}",
+                address.to_string(),
+                method.to_string()
+            );
             return Err(Broken::Request(request));
         }
         Ok(Asking {
@@ -162,6 +171,17 @@ impl Asking {
     /// Takes the next message, which can only be of this request.
     pub fn hear(&mut self, message: &ToHost) -> Result<(), Broken> {
         let wrong = Broken::Request(self.asked.request);
+        if self.is_whole() || self.size > 200000 {
+            eprintln!(
+                "DBG hears {} {} {} size {} {:?} {:?}",
+                self.guards,
+                self.headers,
+                self.bytes,
+                self.size,
+                self.asked.address,
+                std::mem::discriminant(message)
+            );
+        }
         match message {
             ToHost::AskGuard {
                 request,
