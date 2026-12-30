@@ -5148,6 +5148,14 @@ impl Visited {
             Destination::Document => Site::of_origin(record.origin()),
             _ => self.site(asked.document).clone(),
         };
+        if !who.is_visits {
+            eprintln!(
+                "@TASK {:?} {} {}",
+                asked.destination,
+                asked.frame.is_some(),
+                asked.address
+            );
+        }
         let site = Some(site);
         let fetch = zone.fetch.begin(zone.net, request, site);
         let owed = Owed {
