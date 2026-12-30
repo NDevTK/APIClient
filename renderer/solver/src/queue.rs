@@ -682,12 +682,12 @@ impl Queue {
         // Of two of which the same is said, the one that is further.
         let next = waiting
             .chain(next)
-            .max_by(|(a, one_goes), (b, other_goes)| {
-                let [one, other] = [a, b].map(|stage| self.tally.value(*stage));
+            .map(|(stage, arm)| (self.tally.value(stage), stage, arm))
+            .max_by(|(one, a, one_goes), (other, b, other_goes)| {
                 let further = a.cmp(b).then(one_goes.is_some().cmp(&other_goes.is_some()));
-                one.total_cmp(&other).then(further)
+                one.total_cmp(other).then(further)
             });
-        let (stage, arm) = next.expect("something waits there");
+        let (_, stage, arm) = next.expect("something waits there");
         self.stage = Some(stage);
         let Some(arm) = arm else {
             return Turn::Call;
