@@ -40,6 +40,8 @@ pub struct Posted {
     pub number: u32,
     /// How many messages the page had posted, wherever those went, up to the last that had come to the sender by then.
     pub read: u32,
+    /// Of one from window to window how many had been posted from that one to this with it.
+    pub place: u32,
     /// Whether the person had done something in the sender's page.
     pub is_acted: bool,
     pub value: Vec<u8>,
@@ -435,7 +437,7 @@ impl Input {
                     Sender::Worker(window, worker) => From::Worker(*window, worker),
                     Sender::Channel(window, name) => From::Channel(*window, name),
                 },
-                number: of.number,
+                number: [of.number, of.place],
                 value: &of.value,
                 ports: &of.ports,
             },

@@ -4,12 +4,14 @@
 use crate::animation;
 use crate::convert::{self, Now};
 use crate::editing::text_finder;
+
 use crate::media_types::{DECODED, Family};
 use crate::remote;
 use crate::request::ImageFile;
 use crate::security_policy;
 use crate::select::Queries;
 use crate::style::Blocks;
+use crate::talk;
 use crate::trusted_types::{self, Takes};
 use crate::visit::Noted;
 use crate::{
@@ -390,6 +392,7 @@ pub struct Web {
     /// Those of `clone` and `channel`.
     pub clone: Machine,
     pub deliver: Machine,
+    pub deliver_said: Machine,
     pub send: Machine,
     pub worker_runs: Machine,
     pub worker_says: Machine,
@@ -527,6 +530,8 @@ pub struct Thread {
     /// The boxes of each document by whose sizes no ResizeObserver has anything new to hear.
     pub sized: Vec<Weak<()>>,
     pub happened: Vec<Noted>,
+    /// What a path posted that is not the visit's, until who runs it takes that.
+    pub said: Vec<talk::Said>,
     /// The types of the events that a page listens for, on whatever path, until who runs it takes them.
     pub listens: Vec<Name>,
     /// The curves of easing functions by their texts.
@@ -1210,6 +1215,8 @@ pub fn tables(is_asked: bool) -> Tables {
     let promised = machine(&mut tables, "promised", 1, promised);
     let clone = machine(&mut tables, "clone", 4, crate::clone::clone);
     let deliver = machine(&mut tables, "deliver", 0, crate::channel::deliver);
+    let said = crate::channel::deliver_said;
+    let deliver_said = machine(&mut tables, "deliver_said", 2, said);
     let send = machine(&mut tables, "send", 3, crate::channel::send);
     let worker_runs = machine(&mut tables, "worker runs", 1, crate::worker::runs);
     let worker_says = machine(&mut tables, "worker says", 0, crate::worker::says);
@@ -1852,6 +1859,7 @@ pub fn tables(is_asked: bool) -> Tables {
         promised,
         clone,
         deliver,
+        deliver_said,
         send,
         worker_runs,
         worker_says,
@@ -1957,6 +1965,7 @@ pub fn tables(is_asked: bool) -> Tables {
             has_frame: false,
             sized: Vec::new(),
             happened: Vec::new(),
+            said: Vec::new(),
             html: Html::new(store),
             audio: Default::default(),
             listeners: platform::own_name(store, "listeners"),
