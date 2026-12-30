@@ -1,6 +1,6 @@
-//! §8.7 Deblocking filter process, of a whole picture once all of its macroblocks are there.
+//! §8.7 Deblocking filter process.
 
-use super::frame::{Frame, Motion, NOBODY};
+use super::frame::{Desk, Motion, NOBODY};
 use super::macroblock::Macroblock;
 use super::tables::{ALPHA, BETA, CLIP};
 use crate::Plane;
@@ -259,16 +259,22 @@ fn differs(motion: &Motion, width: usize, one: [usize; 2], other: [usize; 2]) ->
     }
 }
 
-/// Filters all of a picture, each slice as its own header says, by its number.
-pub fn all(frame: &mut Frame, macroblocks: &[Macroblock], filters: &[Filter]) {
-    let width = frame.width / 16;
-    for at in 0..macroblocks.len() {
-        one(frame, macroblocks, filters, [at % width, at / width]);
+/// Filters a row of macroblocks behind all that are above it, each slice as its own header says, by its number. What is below it changes three rows of it
+/// yet.
+pub fn row(desk: &mut Desk, filters: &[Filter], y: usize) {
+    let width = desk.planes[0].stride / 16;
+    for x in 0..width {
+        one(desk, filters, [x, y], width);
     }
 }
 
-fn one(frame: &mut Frame, all: &[Macroblock], filters: &[Filter], [x, y]: [usize; 2]) {
-    let width = frame.width / 16;
+fn one(desk: &mut Desk, filters: &[Filter], [x, y]: [usize; 2], width: usize) {
+    let Desk {
+        planes,
+        motion,
+        all,
+        ..
+    } = desk;
     let own = &all[y * width + x];
     let Some(filter) = filters.get(usize::from(own.slice)).copied() else {
         return;
@@ -282,7 +288,7 @@ fn one(frame: &mut Frame, all: &[Macroblock], filters: &[Filter], [x, y]: [usize
         (is_there && (filter.kind != 2 || of.slice == own.slice)).then_some(of)
     };
     // No edge in it has a strength by its motion.
-    let is_whole = !own.is_intra() && !has_parts(&frame.motion, 4 * width, [x, y]);
+    let is_whole = !own.is_intra() && !has_parts(motion, 4 * width, [x, y]);
     for is_down in [false, true] {
         let near = match is_down {
             false => beside(x > 0, 1),
@@ -302,7 +308,7 @@ fn one(frame: &mut Frame, all: &[Macroblock], filters: &[Filter], [x, y]: [usize
             if edge > 0 && is_whole && own.coded == 0 {
                 break;
             }
-            let motion = (edge == 0 || !is_whole).then_some(&frame.motion);
+            let motion = (edge == 0 || !is_whole).then_some(&*motion);
             let strengths = strengths(motion, 4 * width, [x, y], [own, other], edge, is_down);
             if strengths == [0; 4] {
                 continue;
@@ -317,12 +323,12 @@ fn one(frame: &mut Frame, all: &[Macroblock], filters: &[Filter], [x, y]: [usize
             };
             let limits = [0, 1, 2].map(|plane| limits(mean(plane), filter, strengths));
             if limits[0].alpha != 0 && limits[0].beta != 0 {
-                let at = place(&frame.planes[0], 16, 4 * edge);
-                luma(&mut frame.planes[0], at, is_down, strengths, limits[0]);
+                let at = place(&planes[0], 16, 4 * edge);
+                luma(&mut planes[0], at, is_down, strengths, limits[0]);
             }
             // The edges of chroma are those of its own blocks of 4x4, whatever size luma has.
             if edge % 2 == 0 {
-                let [_, cb, cr] = &mut frame.planes;
+                let [_, cb, cr] = planes;
                 let at = place(cb, 8, 2 * edge);
                 chroma([cb, cr], at, is_down, strengths, [limits[1], limits[2]]);
             }

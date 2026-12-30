@@ -1,14 +1,15 @@
 //! A picture of a film as the window has it: in another size, and in red, green and blue.
 
 use apiclient_messages::picture::{Number, TILE};
+use std::sync::Arc;
 use video::h264::Frame;
 
 /// The pixels of a tile, whose colours are multiplied by their alpha.
 pub type Pixels = [[u8; 4]; (TILE * TILE) as usize];
 
 /// What is seen of a picture, and how.
-pub struct Look<'a> {
-    of: &'a Frame,
+pub struct Look {
+    of: Arc<Frame>,
     /// How many of its samples are shown.
     shown: [f32; 2],
     /// How large it is to be.
@@ -111,17 +112,17 @@ impl Between {
 
 const WIDE: usize = TILE as usize;
 
-impl<'a> Look<'a> {
+impl Look {
     /// `is_file`: whether the film came as a file. Of such a one that does not say how its colours are made Chrome 159 takes one that is less than 720 lines
     /// high for one of standard definition, and none that a page appends.
-    pub fn new(of: &'a Frame, size: [u32; 2], is_file: bool) -> Look<'a> {
+    pub fn new(of: Arc<Frame>, size: [u32; 2], is_file: bool) -> Look {
         let [left, right, top, bottom] = of.crop.map(|of| of as usize);
         let shown = [of.width - left - right, of.height - top - bottom];
         Look {
+            colors: Colors::of(&of, shown[1], is_file),
             of,
             shown: shown.map(|side| side as f32),
             size: size.map(|side| side.max(1) as f32),
-            colors: Colors::of(of, shown[1], is_file),
         }
     }
 
@@ -149,9 +150,8 @@ impl<'a> Look<'a> {
                 (&halves, down.halved(), first / 2, end.div_ceil(2)),
             ];
             for (i, line) in lines.iter_mut().enumerate() {
-                let plane = &self.of.planes[i];
                 let (columns, down, first, end) = planes[i.min(1)];
-                let row = |y: usize| &plane.samples[y * plane.stride..][first..end];
+                let row = |y: usize| &self.of.row(i, y)[first..end];
                 let [one, other] = down.at.map(row);
                 let all = one.iter().zip(other);
                 mixed.clear();
@@ -185,10 +185,10 @@ impl<'a> Look<'a> {
             }
             let of = [0, 1].map(|axis: usize| self.between(axis, at[axis] / self.size[axis]));
             let samples = [0, 1, 2].map(|i| {
-                let plane = &self.of.planes[i];
                 let [across, down] = if i == 0 { of } else { of.map(Between::halved) };
                 let row = |y: usize| {
-                    let of = |x: usize| f32::from(plane.samples[y * plane.stride + x]);
+                    let row = self.of.row(i, y);
+                    let of = |x: usize| f32::from(row[x]);
                     across.mix(of(across.at[0]), of(across.at[1]))
                 };
                 down.mix(row(down.at[0]), row(down.at[1]))
@@ -234,20 +234,22 @@ impl Back {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use video::Budget;
+    use video::Plane;
 
     /// 64 columns of a grey each, and 16 rows.
-    fn frame() -> Frame {
-        let mut frame = Frame::new(None, [64, 16], &Budget::new(1 << 16)).expect("it is small");
-        for (i, of) in frame.planes[0].samples.iter_mut().enumerate() {
-            *of = 16 + (i % 64) as u8 * 3;
-        }
-        frame
+    fn frame() -> Arc<Frame> {
+        let plane = |stride: usize, of: fn(usize) -> u8| Plane {
+            samples: (0..stride * stride / 4).map(of).collect(),
+            stride,
+        };
+        let grey = plane(32, |_| 128);
+        let luma = plane(64, |i| 16 + (i % 64) as u8 * 3);
+        Arc::new(Frame::of([64, 16], &[luma, grey.clone(), grey]))
     }
 
     fn drawn(size: [u32; 2]) -> Box<Pixels> {
         let mut all = Box::new([[0; 4]; WIDE * WIDE]);
-        Look::new(&frame(), size, true).tile([0, 0], &mut all);
+        Look::new(frame(), size, true).tile([0, 0], &mut all);
         all
     }
 
@@ -279,7 +281,7 @@ mod tests {
         let back = Back::new(&map).expect("a way back");
         let (frame, straight) = (frame(), drawn([64, 16]));
         let mut all = Box::new([[0; 4]; WIDE * WIDE]);
-        Look::new(&frame, [64, 16], true).mapped([0, 0], &back, &mut all);
+        Look::new(frame, [64, 16], true).mapped([0, 0], &back, &mut all);
         for y in 0..64 {
             assert_eq!(all[y * WIDE + 10], straight[9 * WIDE + y]);
             assert_eq!([all[y * WIDE + 3], all[y * WIDE + 20]], [[0; 4]; 2]);

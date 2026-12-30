@@ -1,6 +1,6 @@
 //! The pictures of a film by the times at which they are shown, each decoded as it is asked for.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -8,9 +8,10 @@ use apiclient_messages::films::{Break, Coding, Does};
 use media::isobmff;
 use media::track::Codec;
 
+use crate::crew::Crew;
 use crate::strip::{Head, Held, Name, Placed, Shots, Strip, shots};
-use video::Budget;
 use video::h264::{Decoder, Frame};
+use video::{Budget, Wrong};
 
 #[derive(Default)]
 pub struct Reel {
@@ -19,11 +20,14 @@ pub struct Reel {
     order: Vec<u32>,
     /// With the head that it is for, and the last picture that it took.
     decoder: Option<(u32, Decoder)>,
-    /// What the frames of that may have, together with those of the other films.
+    /// Who makes its pictures, and what the frames of that may have, together with those of the other films.
+    crew: Crew,
     budget: Budget,
     last: Option<Name>,
-    /// Those that are decoded and may be asked for yet, or none where that was in vain.
-    ready: BTreeMap<Name, Option<Arc<Frame>>>,
+    /// Those that are made, or will be, and may be asked for yet.
+    ready: BTreeMap<Name, Arc<Frame>>,
+    /// Those of which it is not known yet whether they are whole, in the order in which they are decoded.
+    begun: VecDeque<Begun>,
     /// When the last picture that was asked for is shown, and the one that the decoder began with.
     floor: i64,
     began: i64,
@@ -31,10 +35,20 @@ pub struct Reel {
     broken: Option<Break>,
 }
 
+/// A picture that the decoder has taken.
+struct Begun {
+    name: Name,
+    /// None of one that is none by its first bytes.
+    frame: Option<Arc<Frame>>,
+    /// What is said of the film where the picture is not whole, or none where that may be so.
+    breaks: Option<Break>,
+}
+
 impl Reel {
     /// One without any picture yet.
-    pub fn new(budget: Budget) -> Reel {
+    pub fn new(crew: Crew, budget: Budget) -> Reel {
         Reel {
+            crew,
             budget,
             ..Reel::default()
         }
@@ -44,11 +58,12 @@ impl Reel {
     pub fn rests(&mut self) {
         (self.decoder, self.last) = (None, None);
         self.ready.clear();
+        self.begun.clear();
     }
 
     /// Of the first track of a file whose pictures are decoded here, or one without any.
-    pub fn of_file(file: Held, budget: Budget) -> Reel {
-        let mut reel = Reel::new(budget);
+    pub fn of_file(file: Held, crew: Crew, budget: Budget) -> Reel {
+        let mut reel = Reel::new(crew, budget);
         if let Some((record, shots)) = read(&file) {
             let coding = Coding::Avc;
             reel.strip = Strip::of_file(Head { coding, record }, shots, file);
@@ -133,77 +148,131 @@ impl Reel {
         if !self.ready.contains_key(&name) && self.next(to).is_none() {
             // It is at another place of the film, and those that were decoded ahead are of the one before.
             self.ready.clear();
+            self.begun.clear();
         }
-        self.reaches(number);
+        let is_begun = self.reaches(number, true);
+        // One of those before it that is broken is where the film stops.
+        let is_open = |reel: &Reel| match is_begun {
+            true => reel.begun.iter().any(|of| of.name == name),
+            false => !reel.begun.is_empty(),
+        };
+        while self.broken.is_none() && is_open(self) {
+            self.looks();
+        }
         let strip = &self.strip;
         self.ready
             .retain(|name, _| strip.find(*name).shot.shown >= shown);
-        self.ready.get(&name).cloned().flatten()
+        let picture = self.ready.get(&name);
+        picture.filter(|of| of.is_whole()).cloned()
     }
 
-    /// Decodes one of these pictures behind the last that was asked for, the first that is not there, if there is one.
+    /// Whether the decoder comes to this picture from where it is, and need not begin at another.
+    pub fn goes_on_to(&self, number: usize) -> bool {
+        self.next(self.order[number] as usize).is_some()
+    }
+
+    /// Begins one of these pictures behind the last that was asked for, the first that is not begun, if there is one and room for it.
     pub fn goes_ahead(&mut self, numbers: Range<usize>) -> bool {
+        let is_over = |of: &Begun| of.frame.as_ref().is_none_or(|of| of.is_over());
+        while self.begun.front().is_some_and(is_over) {
+            self.looks();
+        }
+        // The one that is wanted next has room beside it.
+        let has_room = self.decoder.as_ref().is_none_or(|(_, of)| of.fits() > 1);
         let mut next = numbers.start..numbers.end.min(self.len());
         let next = next.find(|number| !self.ready.contains_key(&self.name(*number)));
-        let next = next.filter(|_| self.broken.is_none());
-        next.map(|number| self.reaches(number)).is_some()
+        let next = next.filter(|_| has_room && self.broken.is_none());
+        next.is_some_and(|number| self.reaches(number, false))
     }
 
     pub fn broken(&self) -> Option<Break> {
         self.broken
     }
 
-    fn reaches(&mut self, number: usize) {
+    /// Waits for the first of those that were begun, and learns whether it is whole.
+    fn looks(&mut self) {
+        let Some(first) = self.begun.pop_front() else {
+            return;
+        };
+        if first.breaks.is_some() && !first.frame.is_some_and(|of| of.is_whole()) {
+            self.broken = first.breaks;
+            self.begun.clear();
+        }
+    }
+
+    /// Has the decoder take all up to this one. Whether it did. `is_wanted`: now, and not once there is room for it.
+    fn reaches(&mut self, number: usize, is_wanted: bool) -> bool {
         let to = self.order[number] as usize;
         if self.ready.contains_key(&self.strip.all()[to].name) {
-            return;
+            return true;
         }
         let next = self.next(to).unwrap_or_else(|| {
             self.last = None;
             self.start(to)
         });
-        for at in next..=to {
-            let picture = self.decodes(at);
-            if self.broken.is_some() {
-                return;
-            }
-            if self.strip.all()[at].shown >= self.floor {
-                self.ready.insert(self.strip.all()[at].name, picture);
-            }
-        }
+        (next..=to).all(|at| self.takes(at, is_wanted))
     }
 
-    fn decodes(&mut self, at: usize) -> Option<Arc<Frame>> {
+    /// Has the decoder take this one. Not so where there is no room for it, or where the film ends with it.
+    fn takes(&mut self, at: usize, is_wanted: bool) -> bool {
         let Placed { name, shown, .. } = self.strip.all()[at];
         let found = self.strip.find(name);
         let (number, head) = found.head;
-        let is_first = self.last.replace(name).is_none();
-        if is_first {
-            self.began = shown;
-        }
+        let is_first = self.last.is_none();
         if self.decoder.as_ref().map(|(head, _)| *head) != Some(number) {
             let head = head.filter(|of| of.coding == Coding::Avc);
             let new = head.map(|of| Decoder::new(&of.record, self.budget.clone()));
             self.decoder = new.and_then(Result::ok).map(|new| (number, new));
         }
-        let (decoder, bytes) = (self.decoder.as_mut(), found.bytes);
-        let picture = decoder.zip(bytes).and_then(|((_, decoder), bytes)| {
+        let decoder = self.decoder.as_mut().map(|(_, decoder)| decoder);
+        let mut begun = Err(Wrong::Broken);
+        if let (Some(decoder), Some(bytes)) = (decoder, found.bytes) {
             if is_first {
                 decoder.resets();
             }
-            decoder.decode(bytes).ok()
-        });
-        // What is shown before the first may be made of pictures before that. Chrome 159 names the picture that comes to the decoder behind the broken one.
-        if picture.is_none() && shown >= self.began {
-            let next = self.strip.all().get(at + 1);
-            let next = next.filter(|_| bytes.is_some());
-            let next = next.map(|of| self.strip.find(of.name).shot);
-            self.broken = Some(Break {
-                shot: next.unwrap_or(Break::GONE.shot),
-                is_cut: next.is_none(),
-            });
+            if shown < self.floor && decoder.is_last(bytes) {
+                // Its time is over, and nobody else needs it.
+                self.last = Some(name);
+                return true;
+            }
+            begun = decoder.begins(bytes);
+            if begun.as_ref().is_err_and(|why| *why == Wrong::Full) {
+                if !is_wanted {
+                    return false;
+                }
+                // Those that are made now leave room behind them.
+                let mut all = self.begun.iter().filter_map(|of| of.frame.as_ref());
+                all.by_ref().for_each(|of| _ = of.is_whole());
+                begun = decoder.begins(bytes);
+            }
         }
-        picture
+        self.last = Some(name);
+        if is_first {
+            self.began = shown;
+        }
+        // What is shown before the first may be made of pictures before that. Chrome 159 names the picture that comes to the decoder behind the broken one.
+        let next = self.strip.all().get(at + 1);
+        let next = next.filter(|_| found.bytes.is_some());
+        let next = next.map(|of| self.strip.find(of.name).shot);
+        let breaks = (shown >= self.began).then(|| Break {
+            shot: next.unwrap_or(Break::GONE.shot),
+            is_cut: next.is_none(),
+        });
+        let (frame, work) = begun.ok().unzip();
+        if let Some(frame) = frame.as_ref().filter(|_| shown >= self.floor) {
+            self.ready.insert(name, frame.clone());
+        }
+        let is_end = frame.is_none() && breaks.is_some();
+        self.begun.push_back(Begun {
+            name,
+            frame,
+            breaks,
+        });
+        if let Some(work) = work {
+            // Whether it is whole its frame says.
+            self.crew.later(move || _ = work.run());
+        }
+        !is_end
     }
 }
 
@@ -221,6 +290,7 @@ fn read(file: &[u8]) -> Option<(Box<[u8]>, Shots)> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::crew::tests::crew;
     use apiclient_messages::films::{Kind, Shot, Stretch};
     use apiclient_messages::{Bytes, List};
 
@@ -234,13 +304,15 @@ pub mod tests {
     }
 
     pub fn reel() -> Reel {
-        Reel::of_file(Box::new(FILM), budget())
+        Reel::of_file(Box::new(FILM), crew(3), budget())
     }
 
     fn sum(of: &Frame) -> u64 {
-        let all = of.planes.iter().flat_map(|plane| &plane.samples);
-        let all = all.zip(1..).map(|(of, at): (&u8, u64)| u64::from(*of) * at);
-        all.sum()
+        let rows = |plane: usize| {
+            (0..of.height >> usize::from(plane > 0)).flat_map(move |row| of.row(plane, row))
+        };
+        let all = (0..3).flat_map(rows).zip(1..);
+        all.map(|(of, at): (&u8, u64)| u64::from(*of) * at).sum()
     }
 
     fn sums(reel: &mut Reel) -> Vec<u64> {
@@ -274,7 +346,7 @@ pub mod tests {
     #[test]
     fn what_is_no_film_has_no_pictures() {
         for end in [0, 8, 40, 700] {
-            assert!(Reel::of_file(Box::new(&FILM[..end]), budget()).is_empty());
+            assert!(Reel::of_file(Box::new(&FILM[..end]), Crew::default(), budget()).is_empty());
         }
     }
 
@@ -283,7 +355,7 @@ pub mod tests {
         let mut film = FILM.to_vec();
         // From the picture at 1.1 seconds on, behind which that at 1.2 comes to the decoder.
         film[5218..6280].fill(0xFF);
-        let mut reel = Reel::of_file(Box::new(film), budget());
+        let mut reel = Reel::of_file(Box::new(film), Crew::default(), budget());
         assert!(reel.picture(10).is_some() && reel.broken().is_none());
         assert!(reel.picture(11).is_none());
         let broken = reel.broken().expect("where it is");
@@ -302,7 +374,7 @@ pub mod tests {
     /// A film as a page appends it: this one, the other behind it, and then this one's last eight pictures in place of some of that.
     #[test]
     fn pieces_are_a_film_in_the_order_of_their_line() {
-        let mut film = Reel::new(budget());
+        let mut film = Reel::new(crew(2), budget());
         let mut wanted = Vec::new();
         let mut line = Vec::new();
         for (number, file, by) in [(0, FILM, 0), (1, OTHER, 1_600_000)] {
@@ -334,7 +406,11 @@ pub mod tests {
                     bytes: Bytes::new(of).expect("short"),
                 });
             }
-            wanted.extend(sums(&mut Reel::of_file(Box::new(file), budget())));
+            wanted.extend(sums(&mut Reel::of_file(
+                Box::new(file),
+                Crew::default(),
+                budget(),
+            )));
             line.push(Stretch {
                 piece: number,
                 from: 0,
