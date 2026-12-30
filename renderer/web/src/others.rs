@@ -4,10 +4,10 @@
 //! §9.3 "Cross-document messaging" with them: a message leaves as the bytes of `kept`.
 
 use crate::frames::{self, Frame};
-use crate::talk::{self, Event};
 use crate::member::{thread, web};
 use crate::service_workers::does::{Client, Worker};
 use crate::service_workers::{self, scope};
+use crate::talk::{self, Event};
 use crate::visit::{self, Bounds, Happened};
 use crate::{boxes, broadcast, channel, kept, target, tasks, window, worker};
 use renderer_dom::Tree;

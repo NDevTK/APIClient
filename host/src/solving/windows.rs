@@ -10,7 +10,9 @@ use std::sync::Arc;
 
 use apiclient_messages::ports::Port;
 use apiclient_messages::visit::LONGEST;
-use apiclient_messages::windows::{Change, Entered, From, Name, Navigable, Post, Posted, To};
+use apiclient_messages::windows::{
+    Change, Entered, From, Name, Navigable, Post, Posted, Proposed, To,
+};
 use apiclient_messages::{Bytes, Str};
 use csp::sandbox::Flags;
 
@@ -909,7 +911,10 @@ impl Windows {
             .filter(|hears| *hears != page);
         let stamp = self.exchange.posts((page, hears), came, own);
         let place = from.zip(to).map(|(from, to)| {
-            let own = self.channels.get_mut(&page).expect("a window of it is there");
+            let own = self
+                .channels
+                .get_mut(&page)
+                .expect("a window of it is there");
             let count = own.posted.entry([from, to]).or_default();
             *count += 1;
             *count
@@ -936,6 +941,29 @@ impl Windows {
                 ports,
             }),
         });
+    }
+
+    /// What a path of the page's solver posted, as the solver is to have it of the page that this is for, and that one. `None` where nobody is to have it: as
+    /// for a message of the visit it goes from a window of the page to one that shows a document of the origin that was named.
+    pub fn proposes(&self, page: PageId, of: Proposed) -> Option<(PageId, Proposed)> {
+        let is_shown = |id: Id, by| self.all.get(&id).filter(|of| by == of.shown);
+        let from = self.of(page, of.own)?;
+        is_shown(from, Some(page))?;
+        let to = self.of(page, of.other)?;
+        let hears = self.all.get(&to)?.shown.filter(|hears| *hears != page)?;
+        let (own, channel) = (self.channels.get(&page)?, self.channels.get(&hears)?);
+        let is_one = &channel.origin[..] != "null" && channel.origin == of.origin;
+        if &of.origin[..] != "*" && !is_one {
+            return None;
+        }
+        let number = |id| channel.numbers.get(&id).copied();
+        let said = Proposed {
+            own: number(to)?,
+            other: number(from)?,
+            origin: own.origin.clone(),
+            ..of
+        };
+        Some((hears, said))
     }
 
     /// The pages that are to hear something.

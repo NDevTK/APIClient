@@ -564,9 +564,11 @@ impl Way {
         self.read().filter(changed)
     }
 
-    /// The path as a visit of the page, if it is one.
+    /// The path as a visit of the page, if it is one that the page alone shows: none that heard what another document said on a path of its own, whose steps
+    /// nobody here knows.
     pub fn unforced(&self) -> Option<Unforced<'_>> {
-        (self.given() == 0).then_some(Unforced(self))
+        let is_one = self.given() == 0 && self.heard().next().is_none();
+        is_one.then_some(Unforced(self))
     }
 
     /// What follows is done by nobody: the path is no visit from here on.
@@ -606,6 +608,20 @@ impl Way {
             Does::Hears(of) => Some(&**of),
             _ => None,
         })
+    }
+
+    /// The origins of the documents that had a hand in these, each once.
+    pub fn heard_of(&self) -> Vec<String> {
+        let mut all = Vec::new();
+        for origin in self
+            .heard()
+            .flat_map(|of| of.with.iter().chain([&of.origin]))
+        {
+            if !all.contains(origin) {
+                all.push(origin.clone());
+            }
+        }
+        all
     }
 
     pub fn count_acts(&self) -> usize {

@@ -69,7 +69,11 @@ fn begun(interpreter: &Interpreter<'_>, mem: &mut Mem, windows: [u32; 2]) -> Ref
 }
 
 fn number(mem: &Mem, row: Ref<Row>, at: u32) -> Option<u32> {
-    let cell = mem.get(row).cells.get(mem, at).expect("each cell of a talk");
+    let cell = mem
+        .get(row)
+        .cells
+        .get(mem, at)
+        .expect("each cell of a talk");
     Some(cell.as_number()? as u32)
 }
 

@@ -101,6 +101,33 @@ record! {
     }
 }
 
+record! {
+    /// A message of a line of what two windows say to each other, as the solvers of their documents have it: `renderer/web/src/talk.rs`. The zone looks at none of it.
+    #[derive(Copy)]
+    pub struct Event { pub place: u32, pub digest: Option<u32>, }
+}
+
+record! {
+    /// A message that a path of a solver posted which the visit does not take. It goes to the solver of the document that is to have it, and to no visit.
+    pub struct Proposed {
+        /// The window of the renderer that says or hears it, and the other one.
+        pub own: Navigable,
+        pub other: Navigable,
+        /// The origin that alone is to have it, or `*`. Where it comes, the origin of who posted it, by the zone's record.
+        pub origin: Str<1024>,
+        /// As `Post::value`.
+        pub value: Bytes<LONGEST>,
+        pub is: Event,
+        /// The one before it on its line, and the last that had come back by then.
+        pub before: Event,
+        pub heard: Event,
+        /// Whether no visit comes to where it is said.
+        pub is_forced: bool,
+        /// The origins of the documents whose messages the path rests on. Checked: the renderer was brought one of each.
+        pub with: List<Str<1024>, 64>,
+    }
+}
+
 choice! {
     /// The same where the message comes.
     pub enum From {

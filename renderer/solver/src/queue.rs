@@ -763,11 +763,9 @@ impl Queue {
         for (to, arm) in &self.numbers {
             let of = match to {
                 To::Question(..) => &mut all[0],
-                To::Message(_)
-                | To::Said(_)
-                | To::Serve(..)
-                | To::Click(..)
-                | To::Fill(..) => &mut all[1],
+                To::Message(_) | To::Said(_) | To::Serve(..) | To::Click(..) | To::Fill(..) => {
+                    &mut all[1]
+                }
                 To::Site(_)
                 | To::Reply(_)
                 | To::Item(_)

@@ -339,11 +339,9 @@ impl Explorer<'_> {
         here.way.acting = match does {
             Does::Call(_) | Does::TakesUp | Does::Any(_) | Does::Drops => Acting::Over,
             _ if here.way.rounds == LOADED => Acting::Stood,
-            Does::Post(_)
-            | Does::Hears(_)
-            | Does::Serve(..)
-            | Does::Click(..)
-            | Does::Fill(..) => Acting::Task,
+            Does::Post(_) | Does::Hears(_) | Does::Serve(..) | Does::Click(..) | Does::Fill(..) => {
+                Acting::Task
+            }
         };
         here.way.acts.push(Act { at, does });
         here.way.stood += 1;

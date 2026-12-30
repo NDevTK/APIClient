@@ -99,6 +99,8 @@ pub(crate) struct Talks {
     heard: HashMap<([u32; 2], Event), Vec<usize>>,
     /// Which of the messages went to which line.
     went: HashSet<(usize, u64)>,
+    /// Those that may go to one that stands since this turn, each with its place.
+    owed: Vec<(usize, usize)>,
 }
 
 impl Talks {
@@ -177,8 +179,18 @@ impl Explorer<'_> {
     /// The visit was told of a message.
     pub(crate) fn was_told(&mut self, windows: [u32; 2], place: u32) {
         let all = self.talks.told.entry(windows).or_default();
-        debug_assert!(all.last().is_none_or(|last| *last < place), "it comes later");
+        debug_assert!(
+            all.last().is_none_or(|last| *last < place),
+            "it comes later"
+        );
         all.push(place);
+    }
+
+    /// Between two turns: what had come before goes to those that stood in the last.
+    pub(crate) fn goes_to_owed(&mut self) {
+        for (message, at) in std::mem::take(&mut self.talks.owed) {
+            self.goes_to(message, at);
+        }
     }
 
     /// Another path goes on from there with this message, if it is the next word.
@@ -253,9 +265,8 @@ impl Explorer<'_> {
         waits.extend(others.flat_map(|(_, all)| all));
         waits.sort_unstable();
         self.talks.stood.push(stood);
-        for message in waits {
-            self.goes_to(message, at);
-        }
+        let waits = waits.into_iter().map(|message| (message, at));
+        self.talks.owed.extend(waits);
     }
 
     /// Notes what the path posted in this step.
@@ -280,7 +291,9 @@ impl Explorer<'_> {
             before,
             heard,
         } = said;
-        let is_known = windows.iter().all(|window| self.is_visits_window(here, *window));
+        let is_known = windows
+            .iter()
+            .all(|window| self.is_visits_window(here, *window));
         if !is_known || self.person.is_some() || here.attack().is_some() {
             return;
         }
@@ -306,14 +319,6 @@ impl Explorer<'_> {
         }
         let mut texts = renderer_page::texts_of(&value).into_iter();
         let is_sought = texts.any(|(is_sought, _)| is_sought);
-        let mut with = Vec::new();
-        for of in here.way.heard() {
-            for origin in of.with.iter().chain([&of.origin]) {
-                if !with.contains(origin) {
-                    with.push(origin.clone());
-                }
-            }
-        }
         self.talks.says.push(Proposal {
             windows,
             origin: target,
@@ -322,14 +327,15 @@ impl Explorer<'_> {
             before,
             heard,
             is_forced: here.way.given() > 0 || is_sought,
-            with,
+            with: here.way.heard_of(),
         });
     }
 
     /// The page asks for the document of a frame.
     pub(crate) fn has_frame(&mut self, here: &mut Here, asked: Asked, entry: Option<u32>) {
         let sent = self.pages.sent(&self.world, asked);
-        let (Some(frame), Some(entry)) = (sent.frame.filter(|_| asked.purpose == Use::Frame), entry)
+        let (Some(frame), Some(entry)) =
+            (sent.frame.filter(|_| asked.purpose == Use::Frame), entry)
         else {
             return;
         };

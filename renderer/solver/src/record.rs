@@ -344,6 +344,8 @@ pub struct Record {
     /// The requests, by method and address, that the path was given a reply to which no server sent, the last first and so many at the most
     /// as `recorder::MADE_SAID`.
     pub made_up: Vec<String>,
+    /// The origins of the documents whose solvers' paths said something that the path heard: each has to be there for it, and to be where it said that.
+    pub heard_of: Vec<String>,
     /// The function of the page whose call the path began with, where nothing in the page was seen to call it: its name and its place.
     pub uncalled: Option<String>,
 }

@@ -446,6 +446,18 @@ fn solves(
                     running.push_back(document);
                 }
             }
+            Some(ToRenderer::Proposed {
+                document,
+                bytes,
+                last,
+            }) => {
+                let of = documents.get_mut(&document).expect("it was committed");
+                let was = of.runs;
+                of.proposed(&bytes, last);
+                if of.runs && !was {
+                    running.push_back(document);
+                }
+            }
             Some(ToRenderer::Goes {
                 document,
                 at,
@@ -590,6 +602,9 @@ fn solves(
                 for (number, composed) in &of.composed() {
                     let long = records::composed(*number, composed, &mut of.texts);
                     of.texts.before(long).for_each(&mut say_long);
+                }
+                for said in of.proposes() {
+                    say_long(visit::proposes(said));
                 }
                 // Behind the records, which they name.
                 for (record, by_person) in of.unled() {

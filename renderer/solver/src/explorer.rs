@@ -982,6 +982,7 @@ impl<'s> Explorer<'s> {
         if self.begun.path.is_some() {
             return Waits::New;
         }
+        self.goes_to_owed();
         let spent = std::mem::take(&mut self.begun).spent + self.spent;
         let asked = std::mem::take(&mut self.asked_new);
         self.counts.heard[0] += u64::from(std::mem::take(&mut self.is_hearing)) * spent;
