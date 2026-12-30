@@ -20,15 +20,21 @@ step "toolchain" rustc -vV
 if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = "1" ]; then
   step "apparmor profile" sudo bash host/sandbox/apparmor/install.sh "$(cd "$dest" && pwd)/*"
 fi
-if [ -f "$profile" ]; then
-  step "names for the profile" rustc -O testing/ci/same_names.rs -o "$RUNNER_TEMP/same_names$exe"
+programs=(cargo build --locked --release -p apiclient-host -p apiclient-net-process -p apiclient-renderer-process)
+# Whether the programs were built by the profile. One that the compiler refuses, or that it ends by, is as none.
+by_the_profile() {
+  [ -f "$profile" ] || { echo "none was made in this run"; return 1; }
   [ -z "$exe" ] || profile="$(cygpath -w "$profile")"
-  export RUSTC_WRAPPER="$RUNNER_TEMP/same_names$exe" RUSTFLAGS="-Cprofile-use=$profile"
+  rustc -O testing/ci/same_names.rs -o "$RUNNER_TEMP/same_names$exe" \
+    && RUSTC_WRAPPER="$RUNNER_TEMP/same_names$exe" RUSTFLAGS="-Cprofile-use=$profile" "${programs[@]}"
+}
+said="$(mktemp)"
+if by_the_profile > "$said" 2>&1; then
   echo "Built by the profile of this run." >> "$out"
 else
-  echo "Built without a profile: none was made in this run." >> "$out"
+  { echo "Built without a profile:"; tail -n 20 "$said"; } >> "$out"
+  step "build" "${programs[@]}"
 fi
-step "build" cargo build --locked --release -p apiclient-host -p apiclient-net-process -p apiclient-renderer-process
 # The shipped binaries' graph enables no probe control (host/sandbox/Cargo.toml's `probe` feature).
 step "no probe feature" bash -c 't="$(cargo tree --locked -e features -p apiclient-host \
   -p apiclient-net-process -p apiclient-renderer-process \
