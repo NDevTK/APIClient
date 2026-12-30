@@ -6,7 +6,7 @@ use crate::operate::{self, Kind};
 use crate::store::{ACCESSOR, DICTIONARY, Name, Store};
 use crate::text;
 use renderer_base::hash::Numbered;
-use renderer_heap::{Mem, Reached, Value, World};
+use renderer_heap::{Mem, Ref, Value};
 use std::collections::hash_map::Entry;
 
 /// The longest text that is looked at: what is longer is no value that a person writes, but a document.
@@ -22,21 +22,23 @@ fn is_same(store: &Store, mem: &Mem, a: Value, b: Value) -> bool {
             && text::units(store, mem, a) == text::units(store, mem, b)
 }
 
-/// The names under which every object of the world that has one has the same text, number, or true or false, in no order, each with that and with
-/// how many have it. And how many records were looked at. `reached`: what the world reached, all of it.
-pub fn of_one_value(
-    store: &Store,
-    world: &World,
-    reached: &Reached,
-) -> (Vec<(Name, Value, u32)>, usize) {
-    assert!(
-        reached.is_whole(),
-        "a name that a page has two values of has one among the last records"
-    );
-    let mem = &world.mem;
-    // None for one that has two values.
-    let mut all: Numbered<Name, Option<(Value, u32)>> = Numbered::default();
-    let looked = world.each_of::<Object>(reached, &mut |r, object| {
+/// Finds the names under which every object of a world that has one has the same text, number, or true or false.
+pub struct OneValue<'w> {
+    store: &'w Store,
+    mem: &'w Mem,
+    /// Each with its value and with how many have it, or none for one that has two values.
+    all: Numbered<Name, Option<(Value, u32)>>,
+}
+
+impl<'w> OneValue<'w> {
+    pub fn new(store: &'w Store, mem: &'w Mem) -> OneValue<'w> {
+        let all = Numbered::default();
+        OneValue { store, mem, all }
+    }
+
+    /// Goes through the next object of the world. Each has to come here once.
+    pub fn sees(&mut self, r: Ref<Object>, object: &Object) {
+        let OneValue { store, mem, all } = self;
         let is_plain = object.is(Class::Ordinary) || object.is(Class::Json);
         if !is_plain || object.shape() == DICTIONARY {
             return;
@@ -73,8 +75,11 @@ pub fn of_one_value(
                 }
             }
         }
-    });
-    let all = all.into_iter();
-    let all = all.filter_map(|(name, of)| of.map(|(v, count)| (name, v, count)));
-    (all.collect(), looked)
+    }
+
+    /// Those names, in no order, each with its value and with how many have it.
+    pub fn ends(self) -> impl Iterator<Item = (Name, Value, u32)> {
+        let all = self.all.into_iter();
+        all.filter_map(|(name, of)| of.map(|(v, count)| (name, v, count)))
+    }
 }
