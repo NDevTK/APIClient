@@ -166,18 +166,30 @@ pub struct Document<'s> {
 
 /// What is said of a document, before its number.
 pub enum Said {
-    Gap(Str<256>, On),
+    /// With what of the page it is about, where that has several such.
+    Gap(Str<256>, Str<256>, On),
     Threw(Str<256>, On),
 }
 
 /// What was said already, and whether of the visit.
 #[derive(Default)]
-struct Known(HashMap<Str<256>, bool>);
+struct Known(HashMap<(Str<256>, Str<256>), bool>);
 
 impl Known {
     /// What is to be said of it now, if anything.
     fn of(&mut self, what: &str, is_visits: bool) -> Option<(Str<256>, On)> {
-        let what = Str::cut(what);
+        let (what, _, on) = self.one_of(what, "", is_visits)?;
+        Some((what, on))
+    }
+
+    /// The same of one thing of several.
+    fn one_of(
+        &mut self,
+        what: &str,
+        of: &str,
+        is_visits: bool,
+    ) -> Option<(Str<256>, Str<256>, On)> {
+        let what = (Str::cut(what), Str::cut(of));
         let on = match self.0.insert(what.clone(), is_visits) {
             None if is_visits => On::Visit,
             None => On::Other,
@@ -187,14 +199,19 @@ impl Known {
                 return None;
             }
         };
-        Some((what, on))
+        Some((what.0, what.1, on))
     }
 }
 
 impl Said {
     pub fn of(self, document: Number) -> ToHost {
         match self {
-            Said::Gap(what, on) => ToHost::Gap { document, what, on },
+            Said::Gap(what, of, on) => ToHost::Gap {
+                document,
+                what,
+                of,
+                on,
+            },
             Said::Threw(what, on) => ToHost::Threw { document, what, on },
         }
     }
@@ -388,7 +405,7 @@ impl<'s> Document<'s> {
         if let Shown::Page(picture) = &shown {
             for what in &picture.painted.gaps {
                 if let Some((what, on)) = self.gaps.of(what, true) {
-                    say(Said::Gap(what, on));
+                    say(Said::Gap(what, Str::cut(""), on));
                 }
             }
         }
@@ -707,24 +724,26 @@ impl<'s> Document<'s> {
         let spent = u32::try_from(explorer.price()).unwrap_or(u32::MAX);
         let of_paths = explorer.of_paths();
         let ended = explorer.ended.drain(..);
-        let gaps = ended.filter_map(|end| Some((end.gap?.to_owned(), end.is_visits)));
+        let alone = |what: &str| (what.to_owned(), String::new());
+        let gaps = ended.filter_map(|end| Some((alone(end.gap?), end.is_visits)));
         let mut gaps: Vec<_> = gaps.collect();
         // The analysis is not whole there, as at what is not built.
         gaps.extend(explorer.assumed().map(|(what, is_visits)| {
-            let what = format!("an unknown was taken for the text it held: {what}");
-            (what, is_visits)
+            let taken = "the solver went on with its example of a value that it does not know, and tried no other";
+            let taken = taken.to_owned();
+            ((taken, what.to_string()), is_visits)
         }));
         // The visit's first.
         gaps.sort_by_key(|(_, is_visits)| !is_visits);
-        for (what, is_visits) in gaps {
-            if let Some((what, on)) = self.gaps.of(&what, is_visits) {
-                say(Said::Gap(what, on));
+        for ((what, of), is_visits) in gaps {
+            if let Some((what, of, on)) = self.gaps.one_of(&what, &of, is_visits) {
+                say(Said::Gap(what, of, on));
             }
         }
         // A release run goes on behind what a dev build ends at, so the analysis says that it crossed it.
         for (file, line, message) in renderer_base::check::crossed() {
             if let Some((what, _)) = self.gaps.of(&format!("{message} ({file}:{line})"), false) {
-                say(Said::Gap(what, On::Page));
+                say(Said::Gap(what, Str::cut(""), On::Page));
             }
         }
         let mut threw = std::mem::take(&mut explorer.threw);
@@ -736,9 +755,9 @@ impl<'s> Document<'s> {
         }
         if !matches!(waits, renderer_solver::Waits::New) {
             // Nothing is on its way that could still seek it.
-            for what in explorer.unsought() {
-                if let Some((what, _)) = self.gaps.of(&what, false) {
-                    say(Said::Gap(what, On::Page));
+            for (what, of) in explorer.unsought() {
+                if let Some((what, of, _)) = self.gaps.one_of(&what, &of, false) {
+                    say(Said::Gap(what, of, On::Page));
                 }
             }
         }
@@ -811,5 +830,5 @@ impl<'s> Document<'s> {
 /// One of the page that no path is known of.
 pub fn gap(what: &str) -> Said {
     let what = Str::new(what).expect("a gap is named in a few words");
-    Said::Gap(what, On::Page)
+    Said::Gap(what, Str::cut(""), On::Page)
 }

@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use apiclient_view::attack::Step;
 use apiclient_view::body::NodeValue;
 use apiclient_view::endpoint::{
-    GroupRow, ObservedRequest, ObservedRow, Operation, Outcome, Part, RequestKind, Sender,
+    Basis, GroupRow, ObservedRequest, ObservedRow, Operation, Outcome, Part, RequestKind, Sender,
 };
 use apiclient_view::surface::{
     ApiRow, Body, BodyContent, Feed, FindingRow, Header, Provenance, Row, RowKey,
@@ -15,7 +15,7 @@ use apiclient_view::surface::{
 use apiclient_view::unknown::spelled;
 
 use crate::field_values::{self, FieldValues, Leaves, Request, Way};
-use crate::panel_state::{Mark, RowRef, RowTone, RowView, Section, section_words};
+use crate::panel_state::{Field, Mark, RowRef, RowTone, RowView, Section, section_words};
 use crate::plain_words;
 use crate::poc_steps;
 use crate::record_detail;
@@ -104,12 +104,13 @@ fn others_sent(g: &GroupRow) -> Mark {
 }
 
 pub const COOKIES: &str = "with cookies";
+pub const CHECKED: &str = "behind a check";
 
 /// Whether a check of the page that this visit did not pass stands before `a`, and whether it spends the person's session, in a few words.
 fn says(a: &ApiRow) -> Vec<String> {
     let mut said = Vec::new();
     if a.provenance == Provenance::Forced {
-        said.push("behind a check".to_owned());
+        said.push(CHECKED.to_owned());
     }
     if a.credentials
         .iter()
@@ -122,6 +123,24 @@ fn says(a: &ApiRow) -> Vec<String> {
 
 fn lower(parts: &[&str]) -> String {
     parts.join("\n").to_lowercase()
+}
+
+/// Whether a request of this method and these parts, which had these answers, loads a file as an element of the page would: some code of the page
+/// fetched it, as a service worker does with all that its site is made of. What an address asks for by a query is no file.
+fn is_file<'a>(method: &str, fields: &[Field], answers: impl Iterator<Item = &'a Outcome>) -> bool {
+    let is_plain = method == "GET" && fields.iter().all(|field| field.part == "path");
+    let mut types = answers.filter_map(|of| match of {
+        Outcome::Answered { status, mime, .. } if (200..300).contains(status) => Some(&mime[..]),
+        _ => None,
+    });
+    let of_file = |mime: &str| {
+        let (kind, sub) = mime.split_once('/').unwrap_or((mime, ""));
+        matches!(kind, "image" | "font" | "audio" | "video")
+            || matches!(sub, "css" | "wasm")
+            || sub.contains("javascript")
+            || sub.contains("font")
+    };
+    is_plain && types.next().is_some_and(of_file) && types.all(of_file)
 }
 
 /// The section a request of `kind` stands in.
@@ -201,8 +220,14 @@ pub fn observed(o: &ObservedRow) -> Record {
     let requests: Vec<Request<'_>> = leaves.iter().map(|of| (0, of)).collect();
     let values = values(&o.key.template, &requests);
     let fields = row_parts::with_values(row_parts::sent(o), &values);
+    let answers = o.requests.iter().map(|r| &r.outcome);
+    let kind = match is_file(&o.key.method, &fields, answers) {
+        true => RequestKind::Asset,
+        false => o.kind,
+    };
+    let (main, fields) = row_parts::in_address(main, fields, &[]);
     Record {
-        section: of_kind(o.kind),
+        section: of_kind(kind),
         view: RowView {
             key: RowRef::Row(RowKey::Observed(o.key.clone())),
             lead: o.key.method.clone(),
@@ -501,16 +526,29 @@ pub fn endpoint(
     values.iter_mut().for_each(|of| of.settles(done));
     let fields = row_parts::with_values(fields, &values);
 
+    let answers = sent.iter().flat_map(|(_, o)| &o.requests);
+    let answers = answers.map(|r| &r.outcome);
+    let is_file = {
+        let answers = answers.chain(g.sent.iter().map(|of| &of.outcome));
+        is_file(&g.key.method, &fields, answers)
+    };
     let main = called(&best.view.main, g.key.operation.as_ref());
+    let computed = g.params.iter().filter(|p| p.basis == Basis::Computed);
+    let computed: Vec<&str> = computed.map(|p| &p.name[..]).collect();
+    let template = main.to_lowercase();
+    let (main, fields) = row_parts::in_address(main, fields, &computed);
     let mut words: Vec<String> = rows.iter().map(|r| r.text.clone()).collect();
     words.extend(sent.iter().map(|(_, o)| observed(o).text));
-    words.push(main.to_lowercase());
+    words.extend([template, main.to_lowercase()]);
     words.push(said.join("\n").to_lowercase());
     let askers = sent.iter().map(|_| Asker::Page);
     let askers = askers.chain(rows.iter().map(|r| r.asker));
     let kinds = sent.iter().map(|(_, o)| o.kind).chain([g.kind]);
     Record {
-        section: of_kind(kinds.min().expect("a group has a kind")),
+        section: match is_file {
+            true => Section::Assets,
+            false => of_kind(kinds.min().expect("a group has a kind")),
+        },
         view: RowView {
             key: RowRef::Row(RowKey::Group(g.key.clone())),
             lead: best.view.lead.clone(),

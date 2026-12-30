@@ -4451,7 +4451,9 @@ impl Visited {
             worker.news = worker.done;
         }
         let said = match event {
-            Event::Said(ToHost::Gap { what, on: at, .. }) => Said::Gap(rows::gap(&what), on(at)),
+            Event::Said(ToHost::Gap {
+                what, of, on: at, ..
+            }) => Said::Gap(rows::gap(&what, &of), on(at)),
             Event::Said(ToHost::Threw { what, on: at, .. }) => {
                 Said::Threw(what.to_string(), on(at))
             }
