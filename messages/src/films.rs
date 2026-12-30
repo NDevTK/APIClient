@@ -99,6 +99,8 @@ choice! {
         Aac = 1,
         Mp3 = 2,
         Pcm = 4,
+        Opus = 5,
+        Vorbis = 6,
         /// One that nothing here decodes.
         Other = 3,
     }
