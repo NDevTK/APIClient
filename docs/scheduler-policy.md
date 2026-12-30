@@ -105,6 +105,17 @@ What it brought (`testing/apps.mjs`, dev builds, one run each, 2026-12-28), bodi
 
 Of NocoDB's 116, 65 are called by no script of the app, and 25 by scripts whose functions no path had made by then. Tried and dropped: going on behind what throws in a function that we call (Airflow 51 usable for 55, no field more on NocoDB), and calls of what a caller gave (NocoDB 4 of 116).
 
+**The calls that asked for nothing yet are one lane**, whatever acts the path has on which a function is called, with the share that the calls on a page without an act have. A function that nobody called is called on the first path that holds what it needs, and which that is is chance: the 270 functions of NocoDB's client are called where that client stands first, on a path without an act or behind one, and a question more or less that some script is asked early turns it. A call is no act of anybody, so the acts of that path say nothing of what the function asks for. With a lane for each count of acts the calls behind one had half a share. Endpoints named at 40M units (`testing/apps.mjs`, builds with asserts, 2026-12-30), where nothing of the four builds has to do with NocoDB's client:
+
+| NocoDB, 40M units | a lane for each count of acts | one lane |
+|---|---|---|
+| the build before, two seeds | 271, 266 | |
+| with a table's look-up that asks for two of the names of built-in prototypes, two seeds | 208 (one) | 267, 267 |
+| the same, asking for all of them | 268 | 267 |
+| the same as the second, with a question whether a script's unknown address is empty | 214 | 267 |
+
+Beside the calls each lane has what it had. The calls behind an act no longer have a share of their own beside the first, so what only calls bring comes a little later where both had work: Open WebUI names 567 for 571 at 40M, five of them of scripts that had not come yet. Directus at 100M, three seeds: 50, 48 and 47 named for 46, 47 and 50, and 94, 93 and 95 fields with a value for 65, 85 and 86.
+
 A call that asked goes on in the lane of what came of calls, beside that of the calls.
 
 **A lane that brings more has more.** The requests by scripts that no path had made are counted for the work of each lane, the last two million units for the most. A lane that brings more for its work than all together has up to four times its share; the four is a placeholder. The lane of the calls begins as one that brings 700 for two million units, which is what Open WebUI's first two million gave. A request that differs in its query alone from one that was made is new the first time and then each time that there are twice as many: a poll with the time in its address is not news each minute.
