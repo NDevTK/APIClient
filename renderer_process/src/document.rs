@@ -2,9 +2,10 @@
 
 use crate::images::{self, Asked, Files};
 use crate::records::{Texts, renewed, set};
-use crate::visit::{Found, Told, all_of, done, filled, goes_on, posted, stored};
+use crate::visit::{Found, Told, all_of, done, filled, goes_on, posted, seen, stored};
 use apiclient_messages::records::Compose;
 use apiclient_messages::visit::{self, Content, Goes, Input as Given, Opens, Size, Stores};
+use apiclient_messages::visited::Seen;
 use apiclient_messages::windows::Posted;
 use apiclient_messages::{Document as Number, On, Paths, Str, ToHost, Waits, custom_data};
 use encoding::{Decoder, Encoding};
@@ -139,6 +140,8 @@ pub struct Document<'s> {
     explorer: Option<Box<Explorer<'s>>>,
     /// What the person did before that, each with its moment.
     done_early: Vec<(f64, renderer_solver::Input)>,
+    /// What the visit of a page that is solved asked for and kept before that.
+    seen_early: Vec<renderer_solver::Seen>,
     beside: HashMap<Number, Beside>,
     gaps: Known,
     /// The texts that its records name.
@@ -237,6 +240,7 @@ impl<'s> Document<'s> {
             gaps: Known::default(),
             texts: Texts::default(),
             threw: Known::default(),
+            seen_early: Vec::new(),
             content: Vec::new(),
             pasted: Vec::new(),
             files: Vec::new(),
@@ -333,6 +337,9 @@ impl<'s> Document<'s> {
                 true => explorer.does(at, input),
                 false => explorer.is_told(at, input),
             }
+        }
+        for seen in self.seen_early.drain(..) {
+            explorer.sees(&seen);
         }
         self.explorer = Some(Box::new(explorer));
         self.runs = true;
@@ -524,6 +531,20 @@ impl<'s> Document<'s> {
                     },
                 },
             );
+        }
+    }
+
+    /// The next bytes of what the page's visit asked for or kept.
+    pub fn sees(&mut self, bytes: &[u8], last: bool) {
+        self.content.extend_from_slice(bytes);
+        if last {
+            let bytes = std::mem::take(&mut self.content);
+            let of = Seen::of(&bytes).expect("the zone says what the visit did");
+            let seen = seen(&of);
+            match &mut self.explorer {
+                Some(explorer) => explorer.sees(&seen),
+                None => self.seen_early.push(seen),
+            }
         }
     }
 

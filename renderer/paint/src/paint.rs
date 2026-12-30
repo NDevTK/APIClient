@@ -28,7 +28,7 @@ use crate::table;
 use crate::through::Through;
 use raster::filter::{Backdrop, Filter, Filters};
 use raster::image::{Pixels, Source};
-use raster::list::{self, Item, List, Moves, Paint, Shape};
+use raster::list::{self, Elsewhere, Item, List, Moves, Paint, Shape};
 use raster::matrix::Matrix;
 use raster::mode::Mode;
 use raster::path::Rect;
@@ -241,7 +241,7 @@ impl Painted {
                         place,
                         Item {
                             shape: Shape::Rect(hole.area),
-                            paint: Paint::Place(number),
+                            paint: Paint::Place(Elsewhere::Window(number)),
                             mode: Mode::SrcOver,
                         },
                     );
@@ -1826,7 +1826,8 @@ impl Drawing {
         let attached = attached(laid, found, of, style);
         let is_fixed = attached.window.is_some() || attached.scrolled.is_some();
         self.painted.scrolls.is_fixed |= is_fixed;
-        if is_fixed {
+        // Whether it is so goes by the transforms around the box, which no part says.
+        if !is(style.named("background-attachment"), "scroll") {
             self.part_is_not_kept();
         }
         attached
@@ -1973,6 +1974,8 @@ impl Drawing {
         let less = [edge(LEFT) + edge(RIGHT), edge(TOP) + edge(BOTTOM)];
         let size = [0, 1].map(|axis| fragment.size[axis] - less[axis]);
         let own = page.canvases.get(&unit.shown(laid).of);
+        let poster;
+        let mut natural = natural;
         let name = laid.mem.get(unit.shown(laid).of).name();
         if own.is_some() || name == QName::html(laid.store.name("canvas")) {
             // It is drawn on without a change of the page.
@@ -1982,6 +1985,27 @@ impl Drawing {
             (Some(None), _) => return,
             (Some(Some(own)), _) => Source::Own(own.clone()),
             (None, Pictured::Image(image)) => Source::Named(image),
+            (None, Pictured::Poster(image, size)) => {
+                let own = size.map(|side| Some(LayoutUnit::of(side as f32)));
+                poster = Natural::of(own);
+                natural = &poster;
+                Source::Named(image)
+            }
+            (None, Pictured::Film(film)) => {
+                let Some([whole, seen]) = image::of_film(style, natural, [at, size]) else {
+                    return;
+                };
+                self.holds(unit.space.group, Has::More);
+                self.seal();
+                self.part_is_not_kept();
+                let place = Paint::Place(Elsewhere::Film(film));
+                let clip = match whole == seen {
+                    true => clip,
+                    false => self.clipped(unit.space, clip, Shape::Rect(seen)),
+                };
+                self.put_with((unit.space, clip), Shape::Rect(whole), place);
+                return;
+            }
             (None, Pictured::Broken) => Source::Own(crate::broken::sign()),
             (None, Pictured::Nothing) => return,
             (None, Pictured::Unbuilt(what)) => {

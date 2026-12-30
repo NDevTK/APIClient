@@ -318,7 +318,8 @@ pub struct Record {
     pub example_of: Option<u32>,
     /// The request that was asked for, where the solver asked for one.
     pub asked: Option<u32>,
-    /// The page went there, as by a link, and no form of it did.
+    /// The page went there, as by a link, and no form of it did. Or it asks for what one of its links leads to in a form that is no data, as a framework
+    /// does that shows its next page itself.
     pub is_page: bool,
     pub sources: Vec<Source>,
     pub method: Runs,

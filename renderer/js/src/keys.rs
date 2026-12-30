@@ -84,7 +84,20 @@ pub fn keys(s: &mut Step<'_, '_>) -> Next {
             if s.mem.get(r).is(Class::Proxy) {
                 return s.run(Machine::ProxyKeys, [s.at(A)], ALL_OF_PROXY, 10);
             }
-            s.to(if wanted & TEXTS == 0 { 5 } else { 1 })
+            if wanted & TEXTS == 0 {
+                return s.to(5);
+            }
+            // One that computes no key goes on with its elements, or without those with what its shape says.
+            let is_plain = matches!(
+                s.mem.get(r).class(),
+                Class::Ordinary | Class::Array | Class::Function
+            );
+            let has_rows = s.mem.get(r).is(Class::Array) || elements(s.mem, r).is_some();
+            s.to(match (is_plain, has_rows) {
+                (true, true) => 2,
+                (true, false) => 4,
+                (false, _) => 1,
+            })
         }
         // §10.4.6.11 [[OwnPropertyKeys]] ( ) of a module's namespace: the exports in their order.
         1 if s.mem.get(r).is(Class::Namespace) => {

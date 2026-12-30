@@ -20,7 +20,7 @@ use crate::indexed_db::{self, keeping};
 use crate::links;
 use crate::load_timing;
 use crate::locks;
-use crate::member::{Played, Thread, web};
+use crate::member::{Thread, web};
 use crate::module;
 use crate::picture_document;
 use crate::player;
@@ -38,6 +38,7 @@ use crate::window;
 use crate::worker;
 use csp::sandbox::Flags;
 use encoding::Encoding;
+use media::{Facts, Pictures};
 use mime_sniff::MimeType;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{QName, Tree, attributes};
@@ -992,6 +993,25 @@ pub fn send(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, is_bl
     (of.requests, of.open) = (requests, of.open + waits);
 }
 
+/// A request that is not sent, for something of an element that comes to it by itself: it has a number and its answer.
+pub fn noted(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    (purpose, element): (Use, Ref<Node>),
+    address: Value,
+    answer: Value,
+) -> Ref<Request> {
+    let r = Request::new(interpreter, mem, address, How::of_element(None));
+    let site = window::site(interpreter, mem);
+    let requests = mem.get(site).requests.len() + 1;
+    let of = mem.edit(r);
+    (of.purpose, of.element, of.answer) = (purpose as u16, element, answer);
+    (of.id, of.out, of.is_here) = (requests, requests, 1);
+    let requests = std::mem::take(&mut mem.edit(site).requests).push(mem, value(r));
+    mem.edit(site).requests = requests;
+    r
+}
+
 /// Whether `at_once` gives the answer: the sheet of a link that is in its address is there for the script that made the link.
 fn is_at_once(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> bool {
     let of = mem.get(r);
@@ -1087,6 +1107,23 @@ fn here(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Option
         }
         Some(reply) => body::reply(interpreter, mem, &reply),
     })
+}
+
+/// The bytes of a request that the browser answers itself, which was sent just now.
+pub fn file_here(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Request>,
+) -> Option<Arc<[u8]>> {
+    if mem.get(r).is_here != 1 {
+        return None;
+    }
+    let address = text::whole(interpreter.store, mem, mem.get(r).address).to_string();
+    let reply = match address.starts_with("data:") {
+        true => of_data(&address),
+        false => blob::reply(interpreter, mem, &address),
+    };
+    reply.map(|reply| reply.body)
 }
 
 /// What is behind the first `#` of an address.
@@ -2050,18 +2087,34 @@ impl Parts {
     }
 }
 
-/// What a file of sound or video says of itself, as `answer` takes it: its width and height, and at `LENGTH` how many seconds it has. None
-/// for a file that is none.
-pub fn media(mem: &mut Mem, facts: Option<Played>) -> Value {
+/// What a file of sound or video says of itself, as `answer` takes it: its width and height, 0 without pictures, at `LENGTH` how many seconds it has,
+/// at `SOUND` whether it has any, and at `PICTURES` how those are coded, or null. None for a file that is none.
+pub fn media(mem: &mut Mem, facts: Option<Facts>) -> Value {
     let mut all = List::default();
-    if let Some(([width, height], length)) = facts {
-        let facts = [width.into(), height.into(), length].map(Value::number);
-        all = all.extend(mem, facts);
+    if let Some(of) = facts {
+        let [width, height] = of.size.unwrap_or_default().map(f64::from);
+        let facts = [width, height, of.duration].map(Value::number);
+        let pictures = of.pictures.map_or(Value::NULL, |of| Value::int(of as i32));
+        let others = [Value::boolean(of.has_sound), pictures];
+        all = all.extend(mem, facts.into_iter().chain(others));
     }
     Row::value(Row::of(mem, all))
 }
 
 pub const LENGTH: u32 = 2;
+pub const SOUND: u32 = 3;
+const PICTURES: u32 = 4;
+
+/// How the pictures of a file are coded, by what `media` made of it.
+pub fn pictures(mem: &Mem, facts: Ref<Row>) -> Option<Pictures> {
+    let said = mem
+        .get(facts)
+        .cells
+        .get(mem, PICTURES)
+        .and_then(Value::as_int);
+    let all = [Pictures::H264, Pictures::Vp8, Pictures::Vp9, Pictures::Av1];
+    all.into_iter().find(|of| said == Some(*of as i32))
+}
 
 /// An image that came.
 #[derive(Clone, Copy, PartialEq, Debug)]

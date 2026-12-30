@@ -348,6 +348,15 @@ impl Renderer {
         });
     }
 
+    /// Tells the solver of a document what its visit asked for or kept.
+    pub fn sees(&mut self, document: Document, seen: &[u8]) {
+        self.pieces(seen, |bytes, last| ToRenderer::Visited {
+            document,
+            bytes,
+            last,
+        });
+    }
+
     /// Says bytes in as many messages as they take, one where there are none.
     fn pieces(
         &mut self,

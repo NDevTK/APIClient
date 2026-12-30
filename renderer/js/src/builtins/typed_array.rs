@@ -62,12 +62,37 @@ fn place(mem: &Mem, r: Ref<Object>, index: f64) -> Option<(Window, u32)> {
 #[inline]
 pub fn element(store: &Store, mem: &mut Mem, r: Ref<Object>, index: f64) -> Option<Value> {
     let (window, index) = place(mem, r, index)?;
+    Some(value(store, mem, window, index))
+}
+
+/// The same of an index that is a number of 32 bits.
+#[inline]
+pub fn element_at(store: &Store, mem: &mut Mem, r: Ref<Object>, index: u32) -> Option<Value> {
+    let window = Window::of(mem, r);
+    (index < window.now(mem)?).then(|| value(store, mem, window, index))
+}
+
+/// Writes a number there, unless the elements are BigInts. Whether it did or there is no such element.
+#[inline]
+pub fn set_number_at(mem: &mut Mem, r: Ref<Object>, index: u32, v: Value) -> bool {
+    let window = Window::of(mem, r);
+    if v.as_number().is_none() || window.element.is_big() {
+        return false;
+    }
+    if window.now(mem).is_some_and(|length| index < length) {
+        window.write(mem, index, v);
+    }
+    true
+}
+
+#[inline]
+fn value(store: &Store, mem: &mut Mem, window: Window, index: u32) -> Value {
     let bytes = Bytes::at(mem, window.buffer);
     if window.element.is_byte() && !mem.get(bytes).texts.is_empty() {
         let code = said::code(store, mem, bytes, window.offset + index);
-        return Some(code.unwrap_or_else(|| window.read(mem, index)));
+        return code.unwrap_or_else(|| window.read(mem, index));
     }
-    Some(window.read(mem, index))
+    window.read(mem, index)
 }
 
 pub fn length(mem: &Mem, r: Ref<Object>) -> Option<u64> {

@@ -16,7 +16,7 @@ use renderer_heap::Ref;
 use renderer_layout::fragment::Point;
 use renderer_layout::order::{Found, Scrolled};
 use renderer_layout::place::Laid;
-use renderer_layout::scrolls;
+use renderer_layout::scrolls::{self, Sticks};
 use renderer_layout::unit::LayoutUnit;
 
 /// A box that can be scrolled, for who gives what is in it a picture of its own. The numbers are those of the list.
@@ -93,8 +93,7 @@ impl Scrolls {
         self.is_fixed |= self.of.is_nested();
     }
 
-    /// The transforms of what sticks.
-    pub fn stuck(&self) -> Vec<u32> {
+    pub fn stuck(&self) -> Vec<Sticks> {
         self.of.stuck().collect()
     }
 

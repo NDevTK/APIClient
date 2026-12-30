@@ -38,12 +38,39 @@ impl HandOff {
 }
 
 impl Inbox {
-    /// The memory of so many bytes that a frame carrying `bytes` for it was handed. It stands as long as this process, whose sender, the zone, is
-    /// trusted to say how many there are.
-    pub fn take_memory(&mut self, bytes: &[u8], len: usize) -> &'static [u8] {
+    /// The memory of so many bytes that a frame carrying `bytes` for it was handed. The sender, the zone, is trusted to say how many there are.
+    pub fn take_memory(&mut self, bytes: &[u8], len: usize) -> Handed {
         assert!(len > 0, "the zone hands no empty memory");
         let start = backend::map_read_only(&mut self.0, bytes, len);
-        // SAFETY: a mapping of at least `len` bytes that is never unmapped and that no process has a way to write (`backend::ReadOnly`).
-        unsafe { std::slice::from_raw_parts(start.cast::<u8>(), len) }
+        // SAFETY: a mapping of at least `len` bytes that no process has a way to write (`backend::ReadOnly`), and that only the drop of the one
+        // owner unmaps.
+        Handed(unsafe { std::slice::from_raw_parts(start.cast::<u8>(), len) })
+    }
+}
+
+/// What a process was handed of such memory, as long as it keeps it.
+pub struct Handed(&'static [u8]);
+
+impl Handed {
+    /// Keeps it as long as the process.
+    pub fn forever(self) -> &'static [u8] {
+        let bytes = self.0;
+        std::mem::forget(self);
+        bytes
+    }
+}
+
+impl std::ops::Deref for Handed {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        self.0
+    }
+}
+
+impl Drop for Handed {
+    fn drop(&mut self) {
+        // SAFETY: the mapping that `take_memory` made, of which nobody has a reference that outlives `self`.
+        unsafe { backend::unmap_read_only(self.0.as_ptr().cast(), self.0.len()) };
     }
 }

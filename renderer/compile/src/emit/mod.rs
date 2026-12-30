@@ -719,6 +719,8 @@ impl Emitter<'_> {
                 | Op::JumpNullish { at, .. }
                 | Op::JumpIf { at, .. }
                 | Op::JumpUnless { at, .. }
+                | Op::JumpIfConstant { at, .. }
+                | Op::JumpUnlessConstant { at, .. }
                 | Op::Step { at, .. }
                 | Op::Dispose { at, .. }
                 | Op::Done { at, .. }
@@ -1003,6 +1005,44 @@ impl Emitter<'_> {
         self.constants.len() as u32 - 1
     }
 
+    /// The value of a node that is the same each time and asks nothing: a literal, and one behind an operator as `void 0`, `!0` and `-1`
+    /// have it.
+    fn literal(&self, at: At) -> Option<Value> {
+        Some(match self.node(at) {
+            Node::Number(v) => Value::number(v),
+            Node::Text(name) => Value::name(name.0),
+            Node::Undefined | Node::Nothing => Value::UNDEFINED,
+            Node::Identifier {
+                name: Name::UNDEFINED,
+                meaning: Meaning::Free,
+            } if self.stands.is_none() => Value::UNDEFINED,
+            Node::Null => Value::NULL,
+            Node::Boolean(v) => Value::boolean(v),
+            Node::Unary { unary, a } => match (unary, self.node(a)) {
+                (Unary::Not, Node::Number(v)) => Value::boolean(v == 0.0 || v.is_nan()),
+                (Unary::Negate, Node::Number(v)) => Value::number(-v),
+                (Unary::Void, Node::Number(_)) => Value::UNDEFINED,
+                _ => return None,
+            },
+            _ => return None,
+        })
+    }
+
+    /// The comparison with a literal on its right, if one stands on either side: it asks nothing, so it may as well stand there.
+    fn literal_last(&self, compare: Compare, a: At, b: At) -> (Compare, At, At) {
+        if self.literal(a).is_some() && self.literal(b).is_none() {
+            (turned(compare), b, a)
+        } else {
+            (compare, a, b)
+        }
+    }
+
+    /// The place of a literal among the constants, if an instruction beside whose jump it stands can name it.
+    fn near_constant(&mut self, at: At) -> Option<u8> {
+        let value = self.literal(at)?;
+        u8::try_from(self.constant(value)).ok()
+    }
+
     /// The node, without the parentheses around it.
     fn node(&self, at: At) -> Node {
         self.script.node(self.script.bare(at))
@@ -1063,6 +1103,9 @@ impl Emitter<'_> {
         if let (Some(cell), false) = (self.cell_of(at), written) {
             return cell;
         }
+        if self.literal(at) == Some(Value::UNDEFINED) {
+            return self.undefined;
+        }
         let cell = self.take();
         tasks.push(Task::Value(at, cell));
         cell
@@ -1111,9 +1154,19 @@ impl Emitter<'_> {
                 tasks.extend([Task::Emit(op), Task::Emit(Op::Move { to: this, from: of })]);
             }
             Node::Member { object, .. } => {
-                object_into(self, object);
-                let load = self.load(callee, this, 0, from);
-                tasks.push(load);
+                let Some(cell) = self.cell_of(object) else {
+                    object_into(self, object);
+                    let load = self.load(callee, this, 0, from);
+                    tasks.push(load);
+                    tasks.push(Task::Free(free));
+                    return self.plan(&tasks);
+                };
+                match self.load(callee, cell, 0, from) {
+                    Task::Emit(Op::GetProperty { to, object, site }) => {
+                        tasks.push(Task::Emit(Op::GetMethod { to, object, site }));
+                    }
+                    load => tasks.extend([Task::Value(object, this), load]),
+                }
             }
             Node::Index { object, key } => {
                 object_into(self, object);
@@ -1152,10 +1205,28 @@ impl Emitter<'_> {
                     },
                 ]);
             }
-            _ => tasks.extend([Task::Value(callee, from), Task::Value(0, this)]),
+            _ => tasks.push(Task::Value(callee, from)),
         }
         tasks.push(Task::Free(free));
         self.plan(&tasks);
+    }
+
+    /// Whether what is called has no `this`, for which `callee` puts nothing into the cell then.
+    fn is_bare(&mut self, callee: At) -> bool {
+        let mut callee = callee;
+        while let Node::Optional(of) | Node::Chain(of) = self.node(callee) {
+            callee = of;
+        }
+        match self.node(callee) {
+            Node::Member { .. } | Node::Index { .. } | Node::PrivateMember { .. } => false,
+            Node::Identifier { .. } => !self.asks(callee),
+            _ => true,
+        }
+    }
+
+    /// Puts undefined into the cell behind `from` where `callee` left that to who calls.
+    fn no_this(&mut self, callee: At, from: Reg) -> Option<Task> {
+        self.is_bare(callee).then_some(Task::Value(0, from + 1))
     }
 
     /// Whether evaluating the node writes its cell once and last, so that the cell may be one the node reads.
@@ -2022,8 +2093,18 @@ impl Emitter<'_> {
             if test == 0 {
                 otherwise = at;
             } else {
-                let op = Op::JumpStrictEqual { a, b, at };
-                tasks.extend([Task::Value(test, b), Task::Jump(op)]);
+                match self.near_constant(test) {
+                    Some(index) => tasks.push(Task::Jump(Op::JumpIfConstant {
+                        compare: Compare::StrictEqual,
+                        a,
+                        index,
+                        at,
+                    })),
+                    None => {
+                        let op = Op::JumpStrictEqual { a, b, at };
+                        tasks.extend([Task::Value(test, b), Task::Jump(op)]);
+                    }
+                }
             }
             bodies.extend([Task::Place(at), Task::Statement(body)]);
         }
@@ -2206,11 +2287,12 @@ impl Emitter<'_> {
     fn effect(&mut self, at: At) {
         match self.enter_node(at) {
             Node::Assign { target, value } => self.assign(target, value, None),
-            Node::Update { target, by, .. } if self.plain_cell(target).is_some() => {
-                let a = self.plain_cell(target).expect("just asked");
-                self.emit(Op::ToNumeric { to: a, a });
-                self.emit(Op::Increase { to: a, a, by });
-            }
+            Node::Update { target, by, prefix } => self.update(target, (by, prefix), None),
+            Node::Compound {
+                math,
+                target,
+                value,
+            } => self.compound(math, target, value, None),
             Node::Logical { logical, a, b } if logical != Logical::Nullish => {
                 let end = self.label();
                 self.plan(&[
@@ -2300,6 +2382,97 @@ impl Emitter<'_> {
         }
         tasks.push(Task::Free(free));
         self.plan(&tasks);
+    }
+
+    /// ECMAScript §13.15.2 Runtime Semantics: Evaluation of `target op= value`, whose result goes to `to` if it is asked for.
+    fn compound(&mut self, math: Math, target: At, value: At, to: Option<Reg>) {
+        let free = self.free;
+        let mut tasks = Vec::new();
+        if let Some(home) = self.plain_cell(target) {
+            let a = self.operand(target, &[value], &mut tasks);
+            self.operates(math, home, a, value, &mut tasks);
+            let to = to.filter(|to| *to != home);
+            tasks.extend(to.map(|to| Task::Emit(Op::Move { to, from: home })));
+        } else {
+            self.refuse_call(target, IN_ASSIGNMENT, &mut tasks);
+            let (object, key) = self.place(target, &[value], &mut tasks);
+            let a = self.take();
+            let load = self.load(target, object, key, a);
+            tasks.push(load);
+            self.operates(math, a, a, value, &mut tasks);
+            tasks.push(Task::Store {
+                target,
+                object,
+                key,
+                value: a,
+            });
+            tasks.extend(to.map(|to| Task::Emit(Op::Move { to, from: a })));
+        }
+        tasks.push(Task::Free(free));
+        self.plan(&tasks);
+    }
+
+    /// ECMAScript §13.4 Update Expressions, whose result goes to `to` if it is asked for.
+    fn update(&mut self, target: At, (by, prefix): (i8, bool), to: Option<Reg>) {
+        if let Some(a) = self.plain_cell(target).filter(|a| to != Some(*a)) {
+            match to.filter(|_| !prefix) {
+                Some(to) => {
+                    self.emit(Op::ToNumeric { to, a });
+                    self.emit(Op::Increase { to: a, a: to, by });
+                }
+                None => {
+                    self.emit(Op::Increase { to: a, a, by });
+                    if let Some(to) = to {
+                        self.emit(Op::Move { to, from: a });
+                    }
+                }
+            }
+            return;
+        }
+        let what = match prefix {
+            true => "Invalid left-hand side expression in prefix operation",
+            false => "Invalid left-hand side expression in postfix operation",
+        };
+        let free = self.free;
+        let mut tasks = Vec::new();
+        self.refuse_call(target, what, &mut tasks);
+        let (object, key) = self.place(target, &[], &mut tasks);
+        let (old, new) = (self.take(), self.take());
+        let load = self.load(target, object, key, old);
+        tasks.push(load);
+        let was = to.filter(|_| !prefix);
+        tasks.extend(was.map(|_| Task::Emit(Op::ToNumeric { to: old, a: old })));
+        tasks.extend([
+            Task::Emit(Op::Increase {
+                to: new,
+                a: old,
+                by,
+            }),
+            Task::Store {
+                target,
+                object,
+                key,
+                value: new,
+            },
+        ]);
+        let from = if prefix { new } else { old };
+        tasks.extend(to.map(|to| Task::Emit(Op::Move { to, from })));
+        tasks.push(Task::Free(free));
+        self.plan(&tasks);
+    }
+
+    /// The operator on the cell `a` and what `b` comes to.
+    fn operates(&mut self, math: Math, to: Reg, a: Reg, b: At, tasks: &mut Vec<Task>) {
+        let op = match (math, self.int(b)) {
+            (Math::Add, Some(value)) => Op::AddInt { to, a, value },
+            (Math::Sub, Some(value)) => Op::SubInt { to, a, value },
+            (math, Some(value)) => Op::MathInt { math, to, a, value },
+            (math, None) => {
+                let b = self.operand(b, &[], tasks);
+                operation(math, to, a, b)
+            }
+        };
+        tasks.push(Task::Emit(op));
     }
 
     /// ECMAScript §13.15.1 Static Semantics: Early Errors lets sloppy code assign to a call, which throws once the call is made.
@@ -2408,14 +2581,10 @@ impl Emitter<'_> {
         let free = self.free;
         let mut tasks = std::mem::take(&mut self.spare);
         match self.enter_node(at) {
-            Node::Number(v) => match Value::number(v).as_int() {
+            _ if let Some(value) = self.literal(at) => match value.as_int() {
                 Some(value) => self.emit(Op::Int { to, value }),
-                None => self.emit_constant(to, Value::double(v)),
+                None => self.emit_constant(to, value),
             },
-            Node::Text(name) => self.emit_constant(to, Value::name(name.0)),
-            Node::Undefined | Node::Nothing => self.emit_constant(to, Value::UNDEFINED),
-            Node::Null => self.emit_constant(to, Value::NULL),
-            Node::Boolean(v) => self.emit_constant(to, Value::boolean(v)),
             Node::Identifier { name, meaning } => self.identifier(at, name, meaning, to),
             Node::Function(function) => self.closure(function, to),
             Node::Member { object: of, .. } | Node::Index { object: of, .. }
@@ -2441,23 +2610,30 @@ impl Emitter<'_> {
                 tasks.push(Task::Emit(Op::GetItem { to, object, key }));
             }
             Node::Math { math, a, b } => {
+                // A number that stands on the left asks nothing, so where the order says nothing it may as well stand on the right.
+                let turns = matches!(math, Math::Mul | Math::And | Math::Or | Math::Xor)
+                    && self.int(b).is_none()
+                    && self.int(a).is_some();
+                let (a, b) = if turns { (b, a) } else { (a, b) };
                 let a = self.operand(a, &[b], &mut tasks);
-                let op = if let Some(value) = self.int(b) {
-                    match math {
-                        Math::Add => Op::AddInt { to, a, value },
-                        Math::Sub => Op::SubInt { to, a, value },
-                        math => Op::MathInt { math, to, a, value },
-                    }
-                } else {
-                    let b = self.operand(b, &[], &mut tasks);
-                    operation(math, to, a, b)
-                };
-                tasks.push(Task::Emit(op));
+                self.operates(math, to, a, b, &mut tasks);
             }
             Node::Compare { compare, a, b } => {
+                let (compare, a, b) = self.literal_last(compare, a, b);
                 let a = self.operand(a, &[b], &mut tasks);
-                let b = self.operand(b, &[], &mut tasks);
-                tasks.push(Task::Emit(Op::Compare { compare, to, a, b }));
+                let op = match self.near_constant(b) {
+                    Some(index) => Op::CompareConstant {
+                        compare,
+                        to,
+                        a,
+                        index,
+                    },
+                    None => {
+                        let b = self.operand(b, &[], &mut tasks);
+                        Op::Compare { compare, to, a, b }
+                    }
+                };
+                tasks.push(Task::Emit(op));
             }
             Node::Unary { unary, a } => {
                 if unary == Unary::TypeOf
@@ -2512,60 +2688,25 @@ impl Emitter<'_> {
                 math,
                 target,
                 value,
-            } => {
-                self.refuse_call(target, IN_ASSIGNMENT, &mut tasks);
-                let (object, key) = self.place(target, &[value], &mut tasks);
-                let a = self.take();
-                let load = self.load(target, object, key, a);
-                tasks.push(load);
-                let b = self.operand(value, &[], &mut tasks);
-                tasks.extend([
-                    Task::Emit(operation(math, a, a, b)),
-                    Task::Store {
-                        target,
-                        object,
-                        key,
-                        value: a,
-                    },
-                    Task::Emit(Op::Move { to, from: a }),
-                ]);
-            }
+            } => return self.compound(math, target, value, Some(to)),
             Node::Update { target, by, prefix } => {
-                let what = match prefix {
-                    true => "Invalid left-hand side expression in prefix operation",
-                    false => "Invalid left-hand side expression in postfix operation",
-                };
-                self.refuse_call(target, what, &mut tasks);
-                let (object, key) = self.place(target, &[], &mut tasks);
-                let (old, new) = (self.take(), self.take());
-                let load = self.load(target, object, key, old);
-                tasks.extend([
-                    load,
-                    Task::Emit(Op::ToNumeric { to: old, a: old }),
-                    Task::Emit(Op::Increase {
-                        to: new,
-                        a: old,
-                        by,
-                    }),
-                    Task::Store {
-                        target,
-                        object,
-                        key,
-                        value: new,
-                    },
-                    Task::Emit(Op::Move {
-                        to,
-                        from: if prefix { new } else { old },
-                    }),
-                ]);
+                return self.update(target, (by, prefix), Some(to));
             }
             Node::Call { callee, arguments } => {
                 let from = self.take();
                 self.take();
                 tasks.push(Task::Callee(callee, from));
                 let call = match self.arguments(arguments, &mut tasks) {
-                    Some(count) => Op::Call { to, from, count },
-                    None => Op::CallWith { to, from },
+                    Some(count) => Op::Call {
+                        to,
+                        from,
+                        count,
+                        is_bare: self.is_bare(callee),
+                    },
+                    None => {
+                        tasks.extend(self.no_this(callee, from));
+                        Op::CallWith { to, from }
+                    }
                 };
                 tasks.push(Task::Emit(call));
             }
@@ -2596,6 +2737,7 @@ impl Emitter<'_> {
                 // More than any count of cells is an array of them.
                 let count = self.arguments(of.arguments, &mut tasks);
                 let count = count.unwrap_or(SPREADS);
+                tasks.extend(self.no_this(of.callee, from));
                 tasks.push(Task::Emit(Op::Eval {
                     to,
                     from,
@@ -2629,7 +2771,12 @@ impl Emitter<'_> {
                         tasks.push(Task::Value(*value, cell));
                     }
                     let count = values.len() as u8 + 1;
-                    tasks.push(Task::Emit(Op::Call { to, from, count }));
+                    tasks.push(Task::Emit(Op::Call {
+                        to,
+                        from,
+                        count,
+                        is_bare: self.is_bare(tag),
+                    }));
                 } else {
                     // An array of the arguments stands in the cell of the first.
                     let (array, value) = (object, self.take());
@@ -2650,6 +2797,7 @@ impl Emitter<'_> {
                             Task::Emit(Op::Push { array, value }),
                         ]);
                     }
+                    tasks.extend(self.no_this(tag, from));
                     tasks.push(Task::Emit(Op::CallWith { to, from }));
                 }
             }
@@ -2727,10 +2875,7 @@ impl Emitter<'_> {
     }
 
     fn int(&self, at: At) -> Option<i32> {
-        match self.node(at) {
-            Node::Number(v) => Value::number(v).as_int(),
-            _ => None,
-        }
+        self.literal(at)?.as_int()
     }
 
     /// The arguments into the cells that are free next, and how many, or none where an array in the first of these holds
@@ -2766,6 +2911,15 @@ impl Emitter<'_> {
                 when: !when,
                 to,
             }),
+            Node::Comma(list) => {
+                let (last, before) = self.items(list).split_last().expect("two or more");
+                tasks.extend(before.iter().map(|a| Task::Effect(*a)));
+                tasks.push(Task::Test {
+                    at: *last,
+                    when,
+                    to,
+                });
+            }
             Node::Logical { logical, a, b } if logical != Logical::Nullish => {
                 // `a && b` is false as soon as `a` is, and `a || b` true as soon as `a` is.
                 let settles = logical == Logical::Or;
@@ -2782,17 +2936,37 @@ impl Emitter<'_> {
                 ]);
             }
             Node::Compare { compare, a, b } => {
+                let (compare, a, b) = self.literal_last(compare, a, b);
                 let a = self.operand(a, &[b], &mut tasks);
+                let (compare, when) = match compare {
+                    Compare::StrictNotEqual => (Compare::StrictEqual, !when),
+                    compare => (compare, when),
+                };
+                if let Some(index) = self.near_constant(b) {
+                    tasks.push(Task::Jump(if when {
+                        Op::JumpIfConstant {
+                            compare,
+                            a,
+                            index,
+                            at: to,
+                        }
+                    } else {
+                        Op::JumpUnlessConstant {
+                            compare,
+                            a,
+                            index,
+                            at: to,
+                        }
+                    }));
+                    tasks.push(Task::Free(free));
+                    return self.plan(&tasks);
+                }
                 let b = self.operand(b, &[], &mut tasks);
                 tasks.push(Task::Jump(match (compare, when) {
                     (Compare::Less, true) => Op::JumpLess { a, b, at: to },
                     (Compare::Less, false) => Op::JumpNotLess { a, b, at: to },
-                    (Compare::StrictEqual, true) | (Compare::StrictNotEqual, false) => {
-                        Op::JumpStrictEqual { a, b, at: to }
-                    }
-                    (Compare::StrictEqual, false) | (Compare::StrictNotEqual, true) => {
-                        Op::JumpNotStrictEqual { a, b, at: to }
-                    }
+                    (Compare::StrictEqual, true) => Op::JumpStrictEqual { a, b, at: to },
+                    (Compare::StrictEqual, false) => Op::JumpNotStrictEqual { a, b, at: to },
                     (compare, true) => Op::JumpIf {
                         compare,
                         a,
@@ -2830,6 +3004,17 @@ fn settle(logical: Logical, a: Reg, right: Label, end: Label) -> Vec<Task> {
             Task::Jump(Op::JumpNullish { a, at: right }),
             Task::Jump(Op::Jump { at: end }),
         ],
+    }
+}
+
+/// The comparison that says of `b` and `a` what this one says of `a` and `b`.
+fn turned(compare: Compare) -> Compare {
+    match compare {
+        Compare::Less => Compare::Greater,
+        Compare::LessEqual => Compare::GreaterEqual,
+        Compare::Greater => Compare::Less,
+        Compare::GreaterEqual => Compare::LessEqual,
+        same => same,
     }
 }
 

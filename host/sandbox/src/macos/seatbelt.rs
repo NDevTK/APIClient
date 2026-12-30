@@ -41,7 +41,7 @@ const PAGE: &str = include_str!("profiles/page.sb");
 fn profile(role: Role) -> String {
     match role {
         Role::Network => [COMMON, NETWORK].concat(),
-        Role::Renderer => [COMMON, RENDERER, PAGE].concat(),
+        Role::Renderer | Role::Films => [COMMON, RENDERER, PAGE].concat(),
         Role::Fonts | Role::Cookies => [COMMON, RENDERER].concat(),
     }
 }

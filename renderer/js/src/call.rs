@@ -524,6 +524,12 @@ impl<'s> Interpreter<'s> {
                 self.type_error(mem, &format!("{name} is not a constructor")),
             ));
         }
+        let at_once = native
+            .short
+            .and_then(|short| short(self.store, mem, this, given));
+        if let Some(value) = at_once.filter(|_| !cfg!(debug_assertions)) {
+            return Ok(Some(value));
+        }
         let has_unknown =
             as_unknown(this).is_some() || given.iter().any(|v| as_unknown(*v).is_some());
         // What the path has settled an unknown to be is what the function gets.
@@ -592,6 +598,11 @@ impl<'s> Interpreter<'s> {
                     };
                     self.made_in(mem, thrown, call);
                 }
+                debug_assert!(
+                    at_once.is_none_or(|at_once| made.as_ref().is_ok_and(|v| *v == at_once)),
+                    "the short form of {} gives what the long one does",
+                    native.name
+                );
                 debug_assert!(
                     made.as_ref().is_ok_and(|v| as_unknown(*v).is_some())
                         || made.is_err()
@@ -974,6 +985,7 @@ impl<'s> Interpreter<'s> {
 pub fn receive(op: &Op, frame: &mut [Value; FRAME], value: Value) {
     let (jump, at) = match *op {
         Op::Compare { to, .. }
+        | Op::CompareConstant { to, .. }
         | Op::Math { to, .. }
         | Op::MathInt { to, .. }
         | Op::Add { to, .. }
@@ -991,6 +1003,7 @@ pub fn receive(op: &Op, frame: &mut [Value; FRAME], value: Value) {
         | Op::GetGlobal { to, .. }
         | Op::GetGlobalOrUndefined { to, .. }
         | Op::GetProperty { to, .. }
+        | Op::GetMethod { to, .. }
         | Op::GetSuper { to, .. }
         | Op::GetItem { to, .. }
         | Op::GetPrivate { to, .. }
@@ -1049,11 +1062,13 @@ pub fn receive(op: &Op, frame: &mut [Value; FRAME], value: Value) {
                 && value != Value::int(0),
             at,
         ),
-        Op::JumpStrictEqual { at, .. } | Op::JumpIf { at, .. } | Op::JumpLess { at, .. } => {
-            (value == Value::TRUE, at)
-        }
+        Op::JumpStrictEqual { at, .. }
+        | Op::JumpIf { at, .. }
+        | Op::JumpIfConstant { at, .. }
+        | Op::JumpLess { at, .. } => (value == Value::TRUE, at),
         Op::JumpNotStrictEqual { at, .. }
         | Op::JumpUnless { at, .. }
+        | Op::JumpUnlessConstant { at, .. }
         | Op::JumpNotLess { at, .. } => (value != Value::TRUE, at),
         Op::SetGlobal { .. }
         | Op::SetProperty { .. }

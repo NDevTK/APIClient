@@ -7,7 +7,7 @@
 use crate::apart::{self, Apart};
 use crate::fragment::{Away, Fragment, FragmentId, Line, Parts, Piece, Point, Shows};
 use crate::outline::is_ringed;
-use crate::place::{Area, Laid, Within, scrolls_to};
+use crate::place::{Area, Held, Laid, Within, scrolls_to};
 use crate::shape;
 use crate::stacking::{fact, is, is_decorated, is_out, shows_far, stacks};
 use crate::store::BoxId;
@@ -173,22 +173,14 @@ pub struct Stuck {
     pub by: Option<u32>,
     /// It is in another that sticks to the same.
     pub is_in_other: bool,
-    style: Arc<BoxStyle>,
-    at: Point,
-    size: Point,
-    within: Within,
+    /// By as far as that is scrolled now.
+    pub held: [Held; 2],
 }
 
 impl Stuck {
     /// How far it is moved once what moves it is scrolled so much further.
     pub fn moved(&self, further: Point) -> Point {
-        let [corner, size] = self.within.port;
-        let within = Within {
-            port: [moved(corner, further), size],
-            ..self.within
-        };
-        let to = within.stuck(&self.style, self.size, self.at);
-        [0, 1].map(|axis: usize| (to[axis] - self.at[axis]).round())
+        [0, 1].map(|axis: usize| self.held[axis].moved(further[axis]).round())
     }
 }
 
@@ -1203,10 +1195,7 @@ impl Found {
             transform,
             by: by.map(|at| at as u32),
             is_in_other,
-            style: Arc::new(style.clone()),
-            at,
-            size,
-            within: around.within,
+            held: around.within.held(style, size, at),
         };
         let by = stuck.moved(Point::default());
         let map = Flat::shift(by.map(LayoutUnit::pixels));

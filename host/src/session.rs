@@ -5329,16 +5329,20 @@ impl Session {
         shown.map(|(page, _)| self.solving.solves(page))
     }
 
+    /// How much memory the machine has left, as it was a moment ago at the most.
+    fn free_room(&mut self) -> u64 {
+        let now = Instant::now();
+        let read = self.room.filter(|(at, _)| now < *at + READING);
+        let read = read.unwrap_or_else(|| (now, platform::commit_room()));
+        self.room.insert(read).1
+    }
+
     /// Gives the solvers of the pages their next work, as many at once as there are processors beside the one that the person's
     /// page has: the page that they have before them first, and then the one that had least.
     fn give_work(&mut self) {
         let shown = self.shown_solver();
         self.solving.end_done(shown);
-        let now = Instant::now();
-        let read = self.room.filter(|(at, _)| now < *at + READING);
-        let (_, room) = *self
-            .room
-            .insert(read.unwrap_or_else(|| (now, platform::commit_room())));
+        let room = self.free_room();
         self.solving
             .begin_late(&self.pump, room.saturating_sub(RESERVE));
         let is_short = room < RESERVE || self.solving.is_short(room - RESERVE);
@@ -5588,10 +5592,14 @@ impl Session {
             for (send, event) in self.net.take_stream_events() {
                 self.hear_stream(send, event);
             }
-        } else {
-            let who = self.solving.who(peer);
-            let who = who.expect("a peer is the network process or a page's renderer");
+        } else if let Some(who) = self.solving.who(peer) {
             self.hear_renderer(who, event);
+            if self.solving.has_films() {
+                let room = self.free_room().saturating_sub(RESERVE);
+                self.solving.run_films(&self.pump, room);
+            }
+        } else {
+            self.solving.hears_films(peer, event);
         }
     }
 

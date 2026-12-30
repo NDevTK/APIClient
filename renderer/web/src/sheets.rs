@@ -42,6 +42,7 @@ use renderer_css::selector::Selectors;
 use renderer_css::sheet::{Reader, Sheet};
 use renderer_css::stand::Stands;
 use renderer_css::style::{Computed, Style};
+use renderer_dom::keyed;
 use renderer_dom::node::{self, Change, Changes, Node};
 use renderer_dom::{Ids, Kind, QName, Tree, attributes, flag, shadow};
 use renderer_heap::{List, Mem, Ref, Value};
@@ -551,6 +552,24 @@ pub fn owners(mem: &Mem, scope: Ref<Node>) -> Vec<Ref<Node>> {
     all.filter(|r| is_owner(mem, *r)).collect()
 }
 
+/// The same as a script asks for them, one after the other as a rule: a document remembers which may be some while its tree is the same. A link
+/// becomes one without a change of that.
+pub fn owners_again(mem: &mut Mem, scope: Ref<Node>) -> Vec<Ref<Node>> {
+    if !mem.get(scope).is_a(Kind::Document) {
+        return owners(mem, scope);
+    }
+    let all = keyed::listed(mem, scope, keyed::OWNERS, |mem| {
+        let next = |at: &Ref<Node>| node::after(mem, scope, *at).map(|(next, _)| next);
+        let is_link = |r: Ref<Node>| mem.get(r).name() == QName::html(Name::LINK);
+        let may_be =
+            |r: &Ref<Node>| is_owner(mem, *r) || mem.get(*r).is_a(Kind::Element) && is_link(*r);
+        std::iter::successors(Some(scope), next)
+            .filter(may_be)
+            .collect()
+    });
+    all.into_iter().filter(|r| is_owner(mem, *r)).collect()
+}
+
 /// The text of the sheet that the element has, what its addresses are relative to and the number of its encoding, both holes for those of
 /// the document, and whether it is of another origin that lets no script read it. None where it has none, or none yet.
 pub fn own(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<[Value; 4]> {
@@ -869,11 +888,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     let document = window::document(interpreter, mem);
     let seen = Changes::count(mem, document);
     let sizes = window::sizes(interpreter, mem);
-    let is_now = |old: &Arc<Styled>| {
-        let is_so = (old.seen, old.sizes) == (seen, sizes) && old.adopted.is_now(mem);
-        let is_so = is_so && !old.fonts.is_old();
-        is_so && old.trees.iter().all(|of| of.adopted.is_now(mem))
-    };
+    let is_now = |old: &Arc<Styled>| (old.seen, old.sizes) == (seen, sizes) && !old.fonts.is_old();
     if let Some(all) = mem.derived::<All>()
         && let Some((_, Of::Now(old, _))) = all.0.iter().find(|(of, _)| *of == document)
         && is_now(old)

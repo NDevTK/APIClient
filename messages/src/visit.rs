@@ -5,6 +5,7 @@ use crate::caches;
 use crate::custom_data::CUSTOM;
 use crate::databases;
 use crate::field::{choice, record};
+use crate::films::{Break, Film};
 use crate::locks;
 use crate::ports::{self, Port};
 use crate::service_workers::{self, Registration, Runs};
@@ -433,6 +434,8 @@ choice! {
         Holds { window: Navigable, is_held: bool, } = 15,
         /// Nobody shows the picker of this number that the page asked for: see `Did::Picks`.
         PickerRefused { picker: u32, } = 16,
+        /// A film of the document's stops at this picture: see `films`.
+        FilmBreaks { film: Film, at: Break, } = 61,
         /// They answer the dialog of this number, by OK or not, with this in the field of a prompt.
         Answers { number: u32, is_ok: bool, text: Str<{ DIALOG }>, } = 17,
         /// They look for these words in the documents that are here of this one's window and of those in it. The answers have the number.

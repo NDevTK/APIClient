@@ -99,6 +99,8 @@ pub enum Input {
         size: [u32; 2],
     },
     PickerRefused(u32),
+    /// See `Changed::FilmBreaks`.
+    FilmBreaks(u32, crate::FilmBreak),
     /// See `Changed::Pastes`.
     Pastes(Clip),
     /// See `Composes`, which has the text, what is selected of it and what the input method is at.
@@ -377,6 +379,7 @@ impl Input {
             },
             Input::Menu(choice) => Changed::Menu(*choice),
             Input::PickerRefused(number) => Changed::PickerRefused(*number),
+            Input::FilmBreaks(film, at) => Changed::FilmBreaks(*film, *at),
             Input::Chosen(number, files) => Changed::Chosen(*number, files.as_deref()),
             Input::Pointer(window, pointer) => Changed::Pointer(*window, *pointer),
             Input::Key(of) => Changed::Key(Key {
@@ -739,6 +742,9 @@ impl Explorer<'_> {
     /// What the visit waits for behind a turn.
     pub(crate) fn person_waits(&self) -> Option<Waits> {
         let person = self.person.as_ref()?;
+        if !self.ahead.is_empty() {
+            return Some(Waits::New);
+        }
         let Some(path) = &person.asleep else {
             return Some(match self.outside.is_empty() {
                 true if self.visit.is_none() => Waits::Nothing,

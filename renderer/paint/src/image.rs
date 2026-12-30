@@ -26,18 +26,25 @@ pub fn placed(
     let size = natural.concrete(room).unwrap_or(room).map(LayoutUnit::of);
     let [at, own] = fitted(style, size, content);
     let whole = pixels(at, own);
-    let seen = pixels(content[0], content[1]);
-    let shown = Rect::new(
-        whole.left.max(seen.left),
-        whole.top.max(seen.top),
-        whole.right.min(seen.right),
-        whole.bottom.min(seen.bottom),
-    );
+    let shown = whole.meet(pixels(content[0], content[1]));
     if shown.is_empty() {
         return None;
     }
     let size = size.map(LayoutUnit::float);
     Some((shown, part(style, (image, size), whole, shown)))
+}
+
+/// The whole pixels that a film is as large as and those of them that its box shows. None where that is nothing.
+///
+/// PreSnappedRectForPersistentSizing: its size is whole before it has a place, by which it is the same wherever that is.
+pub fn of_film(style: &Style, natural: &Natural, content: [Point; 2]) -> Option<[Rect; 2]> {
+    let room = content[1].map(LayoutUnit::float);
+    let size = natural.concrete(room).unwrap_or(room).map(LayoutUnit::of);
+    let [at, own] = fitted(style, size, content);
+    let own = own.map(LayoutUnit::round);
+    let (whole, room) = (pixels(at, own), pixels(content[0], content[1]));
+    let seen = whole.meet(room);
+    (!seen.is_empty()).then_some([whole, seen])
 }
 
 /// The part of a picture that a part of the rectangle shows which it is drawn over.
