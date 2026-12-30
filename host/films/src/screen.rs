@@ -13,7 +13,8 @@ use apiclient_messages::visit::Size;
 use apiclient_sandbox::region::Region;
 
 use crate::draw::{Back, Look, Pixels};
-use crate::reel::{Name, Reel};
+use crate::reel::{Held, Name, Reel};
+use video::Budget;
 
 /// The shared memory, of which all films of the page have tiles.
 pub struct Wall {
@@ -71,6 +72,7 @@ pub struct Screen {
     /// What came of a file, of which more comes.
     file: Vec<u8>,
     clock: Option<Clock>,
+    budget: Budget,
     /// Whether it was told that it is broken.
     is_told: bool,
     /// How many clocks it had.
@@ -106,9 +108,14 @@ pub enum Next {
 }
 
 impl Screen {
-    pub fn new(reel: Reel) -> Screen {
+    /// `file`: where its pictures are, if they are in one that is there.
+    pub fn new(file: Option<Held>, budget: Budget) -> Screen {
         Screen {
-            reel,
+            reel: match file {
+                Some(file) => Reel::of_file(file, budget.clone()),
+                None => Reel::new(budget.clone()),
+            },
+            budget,
             file: Vec::new(),
             clock: None,
             is_told: false,
@@ -139,7 +146,10 @@ impl Screen {
             Does::Part { bytes, is_last } => {
                 self.file.extend_from_slice(bytes);
                 if *is_last {
-                    self.reel = Reel::of_file(Box::new(std::mem::take(&mut self.file)));
+                    self.reel = Reel::of_file(
+                        Box::new(std::mem::take(&mut self.file)),
+                        self.budget.clone(),
+                    );
                     self.clocks += 1;
                 }
             }
@@ -162,6 +172,7 @@ impl Screen {
         self.shown = frame;
         if wants.all.right == 0 {
             self.wants = None;
+            self.reel.rests();
             self.lets_go(wall);
             return;
         }
@@ -378,7 +389,7 @@ fn tiles_of(wants: &Wants) -> Vec<[u32; 2]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::reel::tests::reel;
+    use crate::reel::tests::{FILM, budget, reel};
     use apiclient_messages::picture::MEMORY;
 
     const SIZE: Size = Size {
@@ -415,7 +426,7 @@ mod tests {
 
     fn begun() -> (Screen, Wall) {
         let wall = Wall::new(Region::new(MEMORY));
-        let mut screen = Screen::new(reel());
+        let mut screen = Screen::new(Some(Box::new(FILM)), budget());
         screen.goes(clock(0, 0, 0.0));
         let (first, next) = screen.next(0.0, &wall);
         assert_eq!((first.expect("a frame").number, next), (1, Next::Told));

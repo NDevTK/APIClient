@@ -234,10 +234,11 @@ impl Back {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use video::Budget;
 
     /// 64 columns of a grey each, and 16 rows.
     fn frame() -> Frame {
-        let mut frame = Frame::new(None, [64, 16]);
+        let mut frame = Frame::new(None, [64, 16], &Budget::new(1 << 16)).expect("it is small");
         for (i, of) in frame.planes[0].samples.iter_mut().enumerate() {
             *of = 16 + (i % 64) as u8 * 3;
         }

@@ -43,7 +43,7 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
 ## What a film process may do
 
 - It is started for the visit of one page, once that has a video, and by no solver (`Solving::run_films` in `host/src/solving/films.rs`). It has the rights of
-  a renderer (`Role::Films` in `host/sandbox`): no file, no network, no window, 4 GiB of memory.
+  a renderer (`Role::Films` in `host/sandbox`): no file, no network, no window; and at most 2 GiB of memory.
 - It is given the bytes of that page's own videos: of a file, the reply that the zone kept as it came for a request of that page for a video, as
   memory that it can only read; of what a script made with Media Source Extensions, what the page's renderer said (`ToFilms` in `messages/src/films.rs`).
   It is given the clock of each film, and what of its picture the window shows. It hears no address, no cookie and nothing of another page. The renderer
@@ -57,7 +57,11 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
   videos of the same page too, some of them of other origins. It can show them there, which no script reads, and can say them to the page only by the five numbers that go
   with each broken video.
 - One that ends takes its pictures with it, and the page hears that its videos are broken; another is started once the page loads a video after that. Its work
-  is on its own threads, four at most, and the zone keeps at most 1 GiB for the films of a page (`MOST`).
+  is on its own threads, four at most.
+- All of a page's films, those in its frames of other origins too, have the one budget of memory that its visits have (`Solving::has_room`), and at most 1 GiB
+  of it (`MOST`): the files that the zone keeps for them, what a renderer says of a film, where each thing that it names weighs something, and what the frames of each
+  film process may have, which its decoders hold to (`video/src/budget.rs`). What goes beyond that has no pictures, and its page hears that it is broken. A renderer that names films and pieces for ever comes to
+  that end: nothing is kept of a film that ended.
 
 ## The person's logins on the disk
 

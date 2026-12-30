@@ -6,7 +6,7 @@ pub mod film_process;
 mod reel;
 mod screen;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::Arc;
@@ -57,58 +57,86 @@ pub struct Films {
 #[derive(Default)]
 struct Said {
     reader: Reader<FromFilms>,
-    /// The films that it has, each with the numbers of its last frame and of the one that is shown.
-    films: BTreeMap<Film, [u32; 2]>,
-    /// Those that it has no more, of which it may have said a frame before it heard that.
-    ended: BTreeSet<Film>,
-    /// Those of which it said that they are broken.
-    broken: BTreeSet<Film>,
+    /// What it is told of a film has a number of its own, which goes up with each. So one that it has no more is one below `next` that is not here: it
+    /// may have said something of that before it heard so.
+    next: u32,
+    films: BTreeMap<Film, Its>,
+    /// By the page's own number.
+    numbers: BTreeMap<Film, Film>,
+}
+
+/// A film that it has.
+struct Its {
+    of: Film,
+    /// The numbers of its last frame and of the one that is shown.
+    last: u32,
+    shown: u32,
+    is_broken: bool,
 }
 
 impl Said {
-    fn opens(&mut self, film: Film) {
-        self.ended.remove(&film);
-        self.broken.remove(&film);
-        self.films.insert(film, [0; 2]);
+    /// Its number for a new film, or none where there is no other any more.
+    fn opens(&mut self, of: Film) -> Option<Film> {
+        self.ends(of);
+        self.next = self.next.checked_add(1)?;
+        let film = Film(self.next);
+        self.numbers.insert(of, film);
+        let new = Its {
+            of,
+            last: 0,
+            shown: 0,
+            is_broken: false,
+        };
+        self.films.insert(film, new);
+        Some(film)
+    }
+
+    fn ends(&mut self, of: Film) -> Option<Film> {
+        let film = self.numbers.remove(&of)?;
+        self.films.remove(&film);
+        Some(film)
     }
 
     fn hear(&mut self, bytes: &[u8]) -> Result<Vec<Heard>, Gone> {
-        let broke = |what: String| Gone::Broke(what);
         self.reader.push(bytes);
         let mut all = Vec::new();
         while let Some(message) = (self.reader.take()).map_err(|why| broke(format!("{why:?}")))? {
-            let (film, frame) = match message {
-                FromFilms::Drawn { film, frame } => (film, frame),
+            match message {
+                FromFilms::Drawn { film, frame } => {
+                    let Some(own) = self.its(film)? else { continue };
+                    let is_next = own.last.checked_add(1) == Some(frame.number);
+                    let is_in_time = frame.number.wrapping_sub(own.shown) <= UNSHOWN;
+                    let is_right = frame.names_what_it_has() && is_no_page(&frame);
+                    if !is_next || !is_in_time || !is_right {
+                        return Err(broke(format!("frame {} of {film:?}", frame.number)));
+                    }
+                    own.last = frame.number;
+                    all.push(Heard::Drawn(own.of, frame));
+                }
                 FromFilms::Breaks { film, at } => {
-                    let is_new = self.broken.insert(film);
-                    let is_its = self.films.contains_key(&film) || self.ended.contains(&film);
-                    if !is_its || !is_new {
-                        return Err(broke(format!("a word of {film:?}, which it has not")));
+                    let Some(own) = self.its(film)? else { continue };
+                    if std::mem::replace(&mut own.is_broken, true) {
+                        return Err(broke(format!("{film:?} is broken twice")));
                     }
-                    if self.films.contains_key(&film) {
-                        all.push(Heard::Breaks(film, at));
-                    }
-                    continue;
+                    all.push(Heard::Breaks(own.of, at));
                 }
                 FromFilms::Crashed { what } => return Err(Gone::Crashed(what.to_string())),
-            };
-            if self.ended.contains(&film) {
-                continue;
             }
-            let Some([last, shown]) = self.films.get_mut(&film) else {
-                return Err(broke(format!("a frame of {film:?}, which it has not")));
-            };
-            let is_next = last.checked_add(1) == Some(frame.number);
-            let is_in_time = frame.number.wrapping_sub(*shown) <= UNSHOWN;
-            let is_right = frame.names_what_it_has() && is_no_page(&frame);
-            if !is_next || !is_in_time || !is_right {
-                return Err(broke(format!("frame {} of {film:?}", frame.number)));
-            }
-            *last = frame.number;
-            all.push(Heard::Drawn(film, frame));
         }
         Ok(all)
     }
+
+    /// The film that it means, or none of one that it has no more.
+    fn its(&mut self, film: Film) -> Result<Option<&mut Its>, Gone> {
+        match (1..=self.next).contains(&film.0) {
+            true => Ok(self.films.get_mut(&film)),
+            false => Err(broke(format!("a word of {film:?}, which it never had"))),
+        }
+    }
+}
+
+fn broke(what: String) -> Gone {
+    Gone::Broke(what)
 }
 
 /// Whether nothing is in this frame but one layer of tiles. What the window takes from a page beside that has a meaning for what the person does there: where
@@ -154,12 +182,19 @@ fn is_no_page(frame: &Frame) -> bool {
 }
 
 impl Films {
-    /// Starts the process, which `program` is with these arguments behind its name.
-    pub fn start(pump: &Pump, program: &Path, args: &[&OsStr]) -> Result<Films, Refused> {
+    /// Starts the process, which `program` is with these arguments behind its name. `room`: how many bytes the frames of its decoders may have.
+    pub fn start(
+        pump: &Pump,
+        program: &Path,
+        room: u64,
+        args: &[&OsStr],
+    ) -> Result<Films, Refused> {
         let memory = Region::new(MEMORY);
         let (ours, theirs) = channel();
+        let room = format!("{}{room}", film_process::ROOM);
         let own = [program.as_os_str(), OsStr::new(film_process::SWITCH)];
-        let args: Vec<_> = own.into_iter().chain(args.iter().copied()).collect();
+        let args = args.iter().copied().chain([OsStr::new(&room)]);
+        let args: Vec<_> = own.into_iter().chain(args).collect();
         let child = Sandboxed::spawn(Spec {
             role: Role::Films,
             program,
@@ -193,7 +228,7 @@ impl Films {
     }
 
     pub fn has(&self, film: Film) -> bool {
-        self.said.films.contains_key(&film)
+        self.said.numbers.contains_key(&film)
     }
 
     fn say(&mut self, message: &ToFilms) {
@@ -208,7 +243,7 @@ impl Films {
     }
 
     /// Gives it a new film with the file of that.
-    pub fn opens(&mut self, film: Film, file: &ReadOnlyMemory) {
+    pub fn opens(&mut self, of: Film, file: &ReadOnlyMemory) {
         // Its process has ended where it takes nothing, of which the pump tells.
         let Ok(beside) = self.peer.hand_memory(file) else {
             return;
@@ -217,41 +252,43 @@ impl Films {
             length: u32::try_from(file.len()).expect("a reply is no longer"),
             handle: Bytes::new(&beside.bytes[..]).expect("a handle has 8 bytes at most"),
         };
-        self.said.opens(film);
+        let Some(film) = self.said.opens(of) else {
+            return self.stop();
+        };
         let message = frame(&ToFilms::File { film, file: shared });
         self.peer.send_handing(message, beside);
     }
 
     /// Has it do this with a film, that is, neither of the two that have a word of their own here.
-    pub fn does(&mut self, film: Film, does: Does) {
-        match does {
+    pub fn does(&mut self, of: Film, does: Does) {
+        let film = match does {
             Does::File { .. } | Does::Goes { .. } => unreachable!("{does:?} is said otherwise"),
-            Does::Opens => self.said.opens(film),
-            Does::Ends => {
-                if self.said.films.remove(&film).is_none() {
-                    return;
-                }
-                self.said.ended.insert(film);
-            }
-            _ if !self.has(film) => return,
-            _ => {}
+            Does::Opens => match self.said.opens(of) {
+                None => return self.stop(),
+                film => film,
+            },
+            Does::Ends => self.said.ends(of),
+            _ => self.said.numbers.get(&of).copied(),
+        };
+        if let Some(film) = film {
+            self.say(&ToFilms::Does { film, does });
         }
-        self.say(&ToFilms::Does { film, does });
     }
 
     /// Tells it the clock of a film. `now`: the time of the page.
-    pub fn goes(&mut self, film: Film, now: u32, clock: Clock) {
-        if self.has(film) {
+    pub fn goes(&mut self, of: Film, now: u32, clock: Clock) {
+        if let Some(film) = self.said.numbers.get(&of).copied() {
             self.say(&ToFilms::Goes { film, now, clock });
         }
     }
 
     /// The window shows this frame of a film, and wants this of a picture of this size.
-    pub fn shown(&mut self, film: Film, shown: u32, size: Size, wants: Wanted) {
-        let Some(own) = self.said.films.get_mut(&film) else {
+    pub fn shown(&mut self, of: Film, shown: u32, size: Size, wants: Wanted) {
+        let Some(film) = self.said.numbers.get(&of).copied() else {
             return;
         };
-        own[1] = shown;
+        let own = self.said.films.get_mut(&film);
+        own.expect("each number has its film").shown = shown;
         self.say(&ToFilms::Shown {
             film,
             frame: shown,
@@ -278,5 +315,32 @@ impl Films {
     pub fn stop(&mut self) {
         self.is_ended = true;
         self.peer.end(Duration::ZERO);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_is_kept_of_a_film_that_ended() {
+        let mut said = Said::default();
+        for of in 0..1000 {
+            let film = said.opens(Film(of)).expect("a number");
+            assert_eq!((film, said.ends(Film(of))), (Film(of + 1), Some(film)));
+        }
+        assert!(said.films.is_empty() && said.numbers.is_empty());
+        let breaks = |film| {
+            frame(&FromFilms::Breaks {
+                film: Film(film),
+                at: Break::GONE,
+            })
+        };
+        assert_eq!(
+            said.hear(&breaks(1000)),
+            Ok(Vec::new()),
+            "it may not know yet"
+        );
+        assert!(said.hear(&breaks(1001)).is_err(), "it never had one");
     }
 }

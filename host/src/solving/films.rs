@@ -14,25 +14,37 @@ use apiclient_messages::visit::Input;
 use apiclient_messages::{Destination, Document, Request};
 use apiclient_net_stack::json_object;
 use apiclient_renderer::{Answer, Asked};
+use apiclient_sandbox::platform;
 use apiclient_sandbox::pump::{PeerEvent, Pump};
 use apiclient_sandbox::read_only::ReadOnlyMemory;
 
 use super::{PageId, Root, Solving, Visited};
 use crate::page_view::{Picture, Sees};
 
-/// How many bytes the zone keeps for the films of a page, and how many of these it has. What a page plays beyond that has no pictures. A placeholder: it is
-/// what 25 films of five minutes have at a megabit a second.
+/// What the films of all pages in a tab weigh together at the most, beside that they count against the memory that its visits have. What a page plays beyond
+/// that has no pictures. A placeholder: it is what 25 films of five minutes have at a megabit a second.
 ///
 /// Residual. Not covered: a page that shows more than that in its life, as one does that scrolls on and on. The next diff builds: a file that is let go
 /// as its film is far from what is seen, and asked for again of the cache. Absence shows as: `@FILMS` with "full", and a video that stays empty.
 const MOST: u64 = 1 << 30;
-const COUNT: usize = 1000;
+
+/// What each thing weighs that a page names here, beside its bytes: more than what is kept of it by the zone and by the process.
+const ENTRY: u64 = 256;
+const SHOT: u64 = 64;
+const STRETCH: u64 = 32;
+
+/// What the frames of a process may have: a quarter of what is left, so that the next frame of a page has some of it too, and no more than several films
+/// in 4K need for what H.264 lets them refer to.
+const DECODERS: std::ops::RangeInclusive<u64> = 32 << 20..=256 << 20;
 
 #[derive(Default)]
 pub struct Reels {
-    /// What came for videos, and how many bytes all of that has: each until the last film of it ends.
+    /// What came for videos: each until the last film of it ends.
     files: BTreeMap<Request, ReadOnlyMemory>,
-    size: u64,
+    /// One came that was not held against what there is room for.
+    has_files: bool,
+    /// What those weigh, the films, and what the process may have for its frames.
+    weight: u64,
     /// The page that the window has the films under, and their process, once there is one.
     name: Option<PageId>,
     process: Option<Films>,
@@ -48,9 +60,12 @@ struct Own {
     document: Document,
     /// The request that its file came by, where it is one.
     request: Option<Request>,
-    /// How many bytes each of its pieces has, and which are named by the part of a line that came.
+    /// What each of its pieces weighs, and those that are named by the part of a line that came.
     pieces: BTreeMap<u32, u64>,
     named: BTreeSet<u32>,
+    /// What its line weighs, and the parts of the next one.
+    line: [u64; 2],
+    weight: u64,
 }
 
 impl Own {
@@ -60,36 +75,53 @@ impl Own {
             request,
             pieces: BTreeMap::new(),
             named: BTreeSet::new(),
+            line: [0; 2],
+            weight: ENTRY,
         }
     }
 
-    /// Notes what a message does to its size, which is another by so much then.
-    fn grows(&mut self, does: &Does) -> i64 {
+    /// Weighs what the page says of it. Whether that means anything: a piece is one from its first pictures on.
+    fn hears(&mut self, does: &Does) -> bool {
         match does {
-            Does::Bytes { bytes, .. } | Does::Part { bytes, .. } => {
-                let piece = match does {
-                    Does::Bytes { piece, .. } => *piece,
-                    _ => 0,
+            Does::Head { record, .. } => self.weight += ENTRY + record.len() as u64,
+            Does::Part { bytes, .. } => self.weight += bytes.len() as u64,
+            Does::Shots { piece, shots, .. } => {
+                let more = shots.len() as u64 * SHOT;
+                let new = || {
+                    self.weight += ENTRY;
+                    ENTRY
                 };
-                *self.pieces.entry(piece).or_default() += bytes.len() as u64;
-                bytes.len() as i64
+                *self.pieces.entry(*piece).or_insert_with(new) += more;
+                self.weight += more;
+            }
+            Does::Bytes { piece, bytes } => {
+                let Some(weight) = self.pieces.get_mut(piece) else {
+                    return false;
+                };
+                *weight += bytes.len() as u64;
+                self.weight += bytes.len() as u64;
             }
             Does::Line { stretches, is_last } => {
-                self.named.extend(stretches.iter().map(|of| of.piece));
-                if !is_last {
-                    return 0;
+                let all = stretches.iter().map(|of| of.piece);
+                self.named
+                    .extend(all.filter(|of| self.pieces.contains_key(of)));
+                let size = stretches.len() as u64 * STRETCH;
+                self.line[1] += size;
+                self.weight += size;
+                if *is_last {
+                    let [old, new] = self.line;
+                    self.line = [new, 0];
+                    self.weight -= old;
+                    let named = std::mem::take(&mut self.named);
+                    let gone = self
+                        .pieces
+                        .extract_if(.., |piece, _| !named.contains(piece));
+                    self.weight -= gone.map(|(_, weight)| weight).sum::<u64>();
                 }
-                let named = std::mem::take(&mut self.named);
-                let before = self.size();
-                self.pieces.retain(|piece, _| named.contains(piece));
-                -((before - self.size()) as i64)
             }
-            _ => 0,
+            Does::File { .. } | Does::Goes { .. } | Does::Ends | Does::Opens => {}
         }
-    }
-
-    fn size(&self) -> u64 {
-        self.pieces.values().sum()
+        true
     }
 }
 
@@ -104,20 +136,31 @@ impl Reels {
         if !is_one {
             return;
         }
-        if self.size + size > MOST || self.films.len() >= COUNT {
-            return eprintln!("[host] @FILMS {}", json_object!("full": self.size));
+        if self.weight + size > MOST {
+            return eprintln!("[host] @FILMS {}", json_object!("full": self.weight));
         }
         match ReadOnlyMemory::of(&reply.body) {
             Ok(file) => {
-                self.size += size;
+                self.weight += ENTRY + size;
                 self.files.insert(asked.request, file);
+                self.has_files = true;
             }
             Err(why) => eprintln!("[host] no memory for a film of {size} bytes: {why}"),
         }
     }
 
+    fn has_more(&self) -> bool {
+        self.has_files || !self.waiting.is_empty()
+    }
+
     pub fn does(&mut self, document: Document, film: Film, does: Does) {
         self.waiting.push((document, film, does));
+    }
+
+    fn lets_go(&mut self, request: Request) {
+        if let Some(file) = self.files.remove(&request) {
+            self.weight -= ENTRY + file.len() as u64;
+        }
     }
 
     /// The first picture whose moment has come, or else when the next one is due.
@@ -138,22 +181,35 @@ impl Reels {
         Err(None)
     }
 
+    /// Nothing more is had for a film. Whether there was one.
     fn ends(&mut self, film: Film) -> bool {
         let Some(own) = self.films.remove(&film) else {
             return false;
         };
-        self.size -= own.size();
+        self.weight -= own.weight;
         if let Some(request) = own.request
             && !self.films.values().any(|of| of.request == own.request)
-            && let Some(file) = self.files.remove(&request)
         {
-            self.size -= file.len() as u64;
+            self.lets_go(request);
         }
         self.frames.retain(|(of, _)| *of != film);
         self.process
             .iter_mut()
             .for_each(|of| of.does(film, Does::Ends));
         true
+    }
+
+    /// Lets go of files that no film is of, the last first, until it weighs no more than this.
+    fn fits(&mut self, may: u64) {
+        let used: BTreeSet<_> = self.films.values().filter_map(|of| of.request).collect();
+        let files = self.files.keys().rev();
+        let unused: Vec<_> = files.filter(|of| !used.contains(of)).copied().collect();
+        for request in unused {
+            if self.weight <= may {
+                return;
+            }
+            self.lets_go(request);
+        }
     }
 }
 
@@ -168,64 +224,110 @@ fn program() -> std::path::PathBuf {
 }
 
 impl Solving {
-    /// Has the processes do what the visits did with their films, and starts those that are wanted.
-    ///
-    /// A document hears of each film that there is no room for, as of one that breaks.
-    pub fn run_films(&mut self, pump: &Pump) {
-        let mut broken = Vec::new();
+    /// What the visits of the documents in the page's tab hold, and what the films of these weigh.
+    pub(super) fn held(&self, page: PageId) -> [u64; 2] {
+        let tab = self.tab_of((page, super::DOCUMENT));
+        let its = tab.map(|tab| self.windows.pages(tab)).unwrap_or_default();
+        let its = its.iter().filter_map(|page| self.pages.get(page));
+        its.fold([0; 2], |[visits, films], page| {
+            let visit = page.visit.as_ref().map(|of| of.holds.max(super::FRAME));
+            let visits = visits.saturating_add(visit.unwrap_or(0));
+            [visits, films.saturating_add(page.reels.weight)]
+        })
+    }
+
+    /// Whether a page has more for `run_films`.
+    pub fn has_films(&self) -> bool {
+        self.pages.values().any(|page| page.reels.has_more())
+    }
+
+    /// Has the processes do what the visits did with their films, and starts those that are wanted. A document hears of each film that there is no room for, as
+    /// of one that breaks. `room`: how many bytes the machine has left for the browser.
+    pub fn run_films(&mut self, pump: &Pump, room: u64) {
+        let mut more = Vec::new();
         for (id, page) in &mut self.pages {
-            let now = page.at(Instant::now());
-            let reels = &mut page.reels;
-            for (document, film, does) in std::mem::take(&mut reels.waiting) {
-                let own = match &does {
-                    Does::File { request } => Some(Some(*request)),
-                    Does::Opens => Some(None),
-                    _ => None,
-                };
-                // A number that it has already is one of its renderer's making.
-                let is_over = own.is_some() || does == Does::Ends;
-                if is_over && reels.ends(film) {
-                    self.lost.extend(reels.name.map(|name| root(name, film)));
-                }
-                if let Some(request) = own {
-                    let file = request.map(|request| reels.files.get(&request));
-                    // The file of a reply that was too large is not here.
-                    if file.is_some_and(|file| file.is_none()) || reels.films.len() >= COUNT {
-                        broken.push(((*id, document), film));
-                        continue;
-                    }
-                    if reels.process.is_none() {
-                        let process = Films::start(pump, &program(), &[]);
-                        self.last += 1;
-                        reels.name = Some(PageId(self.last));
-                        reels.process = Some(process.unwrap_or_else(|why| crate::refused(&why)));
-                    }
-                    let process = reels.process.as_mut().expect("just seen");
-                    match file.flatten() {
-                        Some(file) => process.opens(film, file),
-                        None => process.does(film, Does::Opens),
-                    }
-                    reels.films.insert(film, Own::new(document, request));
-                    continue;
-                }
-                let own = reels.films.get_mut(&film).zip(reels.process.as_mut());
-                let Some((own, process)) = own else { continue };
-                if let Does::Goes { clock } = does {
-                    process.goes(film, now, clock);
-                    continue;
-                }
-                reels.size = reels.size.saturating_add_signed(own.grows(&does));
-                process.does(film, does);
-                if reels.size > MOST {
-                    eprintln!("[host] @FILMS {}", json_object!("full": reels.size));
-                    reels.ends(film);
-                    self.lost.extend(reels.name.map(|name| root(name, film)));
-                    broken.push(((*id, document), film));
-                }
+            if page.reels.has_more() {
+                page.reels.has_files = false;
+                more.push(*id);
             }
         }
-        for (root, film) in broken {
-            self.film_breaks(root, film, Break::GONE);
+        for id in more {
+            // Of the one budget that all visits of a tab have, and of what its films may have of that.
+            let [visits, films] = self.held(id);
+            let held = visits.saturating_add(films);
+            let all = super::share(platform::machine_memory(), held.saturating_add(room));
+            let left = all.saturating_sub(held).min(MOST.saturating_sub(films));
+            self.run_page(pump, id, left);
+        }
+    }
+
+    /// The same for a page whose films may weigh so much more than they do.
+    fn run_page(&mut self, pump: &Pump, id: PageId, left: u64) {
+        let page = self.pages.get_mut(&id).expect("just seen");
+        let now = page.at(Instant::now());
+        let reels = &mut page.reels;
+        let may = reels.weight.saturating_add(left);
+        let mut broken = Vec::new();
+        for (document, film, does) in std::mem::take(&mut reels.waiting) {
+            let own = match &does {
+                Does::File { request } => Some(Some(*request)),
+                Does::Opens => Some(None),
+                _ => None,
+            };
+            // A number that it has already is one of its renderer's making.
+            if (own.is_some() || does == Does::Ends) && reels.ends(film) {
+                self.lost.extend(reels.name.map(|name| root(name, film)));
+            }
+            if let Some(request) = own {
+                let least = *DECODERS.start();
+                if reels.process.is_none() && reels.weight + ENTRY + least <= may {
+                    let most = (may - reels.weight) / 4;
+                    let room = most.clamp(least, *DECODERS.end());
+                    let process = Films::start(pump, &program(), room, &[]);
+                    self.last += 1;
+                    reels.name = Some(PageId(self.last));
+                    reels.process = Some(process.unwrap_or_else(|why| crate::refused(&why)));
+                    reels.weight += room;
+                }
+                let file = request.map(|request| reels.files.get(&request));
+                // The file of a reply that was too large is not here.
+                let has_none = file.is_some_and(|file| file.is_none());
+                let process = reels.process.as_mut().filter(|_| !has_none);
+                let Some(process) = process.filter(|_| reels.weight + ENTRY <= may) else {
+                    broken.push((document, film));
+                    continue;
+                };
+                match file.flatten() {
+                    Some(file) => process.opens(film, file),
+                    None => process.does(film, Does::Opens),
+                }
+                let own = Own::new(document, request);
+                reels.weight += own.weight;
+                reels.films.insert(film, own);
+                continue;
+            }
+            let own = reels.films.get_mut(&film).zip(reels.process.as_mut());
+            // It may say more of one that was ended here.
+            let Some((own, process)) = own else { continue };
+            if let Does::Goes { clock } = does {
+                process.goes(film, now, clock);
+                continue;
+            }
+            let before = own.weight;
+            if own.hears(&does) {
+                process.does(film, does);
+            }
+            reels.weight = reels.weight - before + own.weight;
+            if reels.weight > may {
+                eprintln!("[host] @FILMS {}", json_object!("full": reels.weight));
+                reels.ends(film);
+                self.lost.extend(reels.name.map(|name| root(name, film)));
+                broken.push((document, film));
+            }
+        }
+        reels.fits(may);
+        for (document, film) in broken {
+            self.film_breaks((id, document), film, Break::GONE);
         }
     }
 
@@ -337,6 +439,8 @@ impl Solving {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use apiclient_messages::films::{Shot, Stretch};
+    use apiclient_messages::{Bytes, List};
 
     #[test]
     fn a_picture_that_another_is_behind_is_passed_over() {
@@ -367,5 +471,54 @@ mod tests {
         assert_eq!(next(30), Err(Some(moment(50))));
         assert_eq!(next(50), Ok((1, 3)));
         assert_eq!(next(50), Err(None));
+    }
+
+    fn says(own: &mut Own, does: &Does) -> (bool, u64) {
+        (own.hears(does), own.weight - ENTRY)
+    }
+
+    #[test]
+    fn whatever_a_page_names_of_a_film_weighs_something() {
+        let bytes = |count: usize| Bytes::new(vec![0; count]).expect("short");
+        let shot = Shot {
+            shown: 0,
+            duration: 1,
+            length: 1,
+            is_sync: true,
+        };
+        let shots = |piece, count| Does::Shots {
+            piece,
+            head: 0,
+            shots: List::new(vec![shot; count]).expect("short"),
+        };
+        let line = |pieces: &[u32], is_last| {
+            let stretch = |piece: &u32| Stretch {
+                piece: *piece,
+                from: 0,
+                to: 1,
+            };
+            let stretches = List::new(pieces.iter().map(stretch).collect()).expect("short");
+            Does::Line { stretches, is_last }
+        };
+        let mut own = Own::new(Document(1), None);
+        let more = Does::Bytes {
+            piece: 1,
+            bytes: bytes(100),
+        };
+        assert_eq!(says(&mut own, &more), (false, 0), "there is no such piece");
+        assert_eq!(says(&mut own, &shots(1, 0)), (true, ENTRY));
+        assert_eq!(says(&mut own, &shots(2, 1)), (true, 2 * ENTRY + SHOT));
+        let one = 2 * ENTRY + SHOT + 100;
+        assert_eq!(says(&mut own, &more), (true, one));
+        // Parts of a line that has no end, and of what is none.
+        for part in 1..5 {
+            let weight = one + part * 2 * STRETCH;
+            assert_eq!(says(&mut own, &line(&[1, 9], false)), (true, weight));
+        }
+        assert!(own.named.len() == 1);
+        let left = ENTRY + 100 + 9 * STRETCH;
+        assert_eq!(says(&mut own, &line(&[1], true)), (true, left));
+        assert_eq!(says(&mut own, &line(&[], true)), (true, 0));
+        assert!(own.pieces.is_empty() && own.named.is_empty());
     }
 }
