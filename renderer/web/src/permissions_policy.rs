@@ -42,7 +42,7 @@ pub fn begin(
 }
 
 /// The document whose realm runs is one that the frame shows, from this response or from none: what its container hands down is taken once, as
-/// it comes.
+/// it comes. To the window of a tab nobody hands anything down.
 pub fn of_frame(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
@@ -51,13 +51,18 @@ pub fn of_frame(
 ) {
     let element = mem.get(frame).element;
     let is_alone = frames::flags(interpreter, mem).is_alone();
-    let around = mem.get(element).owner();
-    let given = frames::within_that_of(interpreter, mem, around, |interpreter, mem| {
-        let stated = Stated::of(interpreter, mem, element);
-        // A document of another origin than its container's is in another renderer.
-        let to = if is_alone { To::Opaque } else { To::Own };
-        own(interpreter, mem).hands_down(&stated.attributes(), to)
-    });
+    let given = match element.is_none() {
+        true => Inherited::default(),
+        false => {
+            let around = mem.get(element).owner();
+            frames::within_that_of(interpreter, mem, around, |interpreter, mem| {
+                let stated = Stated::of(interpreter, mem, element);
+                // A document of another origin than its container's is in another renderer.
+                let to = if is_alone { To::Opaque } else { To::Own };
+                own(interpreter, mem).hands_down(&stated.attributes(), to)
+            })
+        }
+    };
     let header = reply.and_then(|reply| {
         let headers = body::headers(mem, reply);
         Headers::get(interpreter.store, mem, headers, "permissions-policy")
