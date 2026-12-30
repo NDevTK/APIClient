@@ -138,7 +138,7 @@ enum Brings {
 impl Brings {
     fn of(destination: &Destination, mode: &Mode) -> Brings {
         match destination {
-            Destination::Frame | Destination::Document => Brings::Frame,
+            Destination::Frame => Brings::Frame,
             _ if is_first_of_worker(destination, mode) => Brings::Worker,
             _ => Brings::Nothing,
         }
@@ -865,6 +865,8 @@ mod tests {
             memory: 0,
             done: 0,
             again: 0,
+            heard: 0,
+            woken: 0,
         };
         assert_eq!(hears(rests(1, 1)), Ok(()));
         // It rests with that one, and never by itself.
@@ -1164,6 +1166,8 @@ mod tests {
             memory: 0,
             done: 0,
             again: 0,
+            heard: 0,
+            woken: 0,
         }
     }
 
@@ -1452,6 +1456,8 @@ mod tests {
                     memory: 0,
                     done: 0,
                     again: 0,
+                    heard: 0,
+                    woken: 0,
                 }],
                 Broken::Order(Document(1)),
             ),
@@ -1466,6 +1472,8 @@ mod tests {
                     memory: 0,
                     done: 0,
                     again: 0,
+                    heard: 0,
+                    woken: 0,
                 }],
                 Broken::Paths(Document(1)),
             ),
@@ -1579,7 +1587,6 @@ mod tests {
             request: Request(request),
             document: Document(3),
             referrer: Str::new("").expect("it is short"),
-            is_apart: false,
         };
         let asks = |request, is| {
             let mut message = ask(1, request, 0, None);
@@ -1611,7 +1618,6 @@ mod tests {
             request: Request(1),
             document: Document(3),
             referrer: Str::new("").expect("it is short"),
-            is_apart: false,
         };
         assert_eq!(hear(&mut conversation, frame_goes(1, 1)), Ok(()));
         conversation.say(&is);

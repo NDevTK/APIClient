@@ -424,7 +424,6 @@ impl Renderer {
             }
             _ => None,
         };
-        let is_apart = matches!(&answer, Answer::Reply(reply) if reply.is_apart);
         let document = referrer.map(|referrer| {
             self.last += 1;
             let document = Document(self.last);
@@ -432,7 +431,6 @@ impl Renderer {
                 request,
                 document,
                 referrer: referrer.expect("Referrer Policy has none that is so long"),
-                is_apart,
             });
             document
         });

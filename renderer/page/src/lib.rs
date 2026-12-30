@@ -353,9 +353,6 @@ pub struct Pages<'s> {
     pub notes: bool,
     /// Whether a person has the page before them: what it asks them in a dialog waits for [`Pages::answers_dialog`].
     pub has_person: bool,
-    /// Whether a document that a window goes to which a script of the page opened is asked for with [`Rest::Ask`] and comes there as that of a frame does. Else
-    /// who runs the page has the window, and is told with [`Rest::Leaves`].
-    pub has_tabs: bool,
     /// The codecs whose sound and pictures it is shown: what its elements and its questions go by.
     pub decodes: &'static [Family],
     /// Whether the page rests behind each frame of its documents, with [`Rest::Frame`].
@@ -400,7 +397,6 @@ impl<'s> Pages<'s> {
             prints_errors: false,
             notes: false,
             has_person: false,
-            has_tabs: false,
             decodes: DECODED,
             frame: false,
             between: None,
@@ -456,6 +452,11 @@ impl<'s> Pages<'s> {
     /// See [`others::has_others`].
     pub fn has_others(&self, world: &World) -> bool {
         others::has_others(&self.interpreter, &world.mem)
+    }
+
+    /// See [`others::listens`].
+    pub fn listens_to_others(&mut self, world: &mut World) -> bool {
+        self.at_top(world, others::listens)
     }
 
     /// See [`others::posted_first`].
@@ -1053,9 +1054,6 @@ impl<'s> Pages<'s> {
         if let Answer::Reply(Reply { violates, .. }) | Answer::Forbidden(violates) = &answer {
             request::violated(&mut self.interpreter, mem, id, violates);
         }
-        if matches!(&answer, Answer::Reply(reply) if reply.is_apart) {
-            request::is_apart(&self.interpreter, mem, id);
-        }
         let referrer = match &answer {
             Answer::Reply(reply) => reply.referrer.clone(),
             _ => None,
@@ -1235,7 +1233,6 @@ impl<'s> Pages<'s> {
         let of = thread(&mut self.interpreter);
         (of.prints_errors, of.notes) = (self.prints_errors, self.notes);
         (of.has_person, of.decodes) = (self.has_person, self.decodes);
-        of.has_tabs = self.has_tabs;
         self.interpreter.real = self.now.unwrap_or(f64::NEG_INFINITY);
         loop {
             if let Some(missed) = thread(&mut self.interpreter).missed.pop() {
