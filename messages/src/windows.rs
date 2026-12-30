@@ -128,6 +128,19 @@ record! {
     }
 }
 
+impl Proposed {
+    /// The bytes that the parts of the message carry.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        self.write(&mut bytes);
+        bytes
+    }
+
+    pub fn of(bytes: &[u8]) -> Result<Proposed, Wrong> {
+        Piece::whole(bytes)
+    }
+}
+
 choice! {
     /// The same where the message comes.
     pub enum From {
