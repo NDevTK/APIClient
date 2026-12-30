@@ -340,6 +340,12 @@ impl Writes {
                 }
             }
             Test::Length { least, most } if least <= most => self.units(*least, *most)?,
+            // The least of each kind: what a page asks of its members then puts them there.
+            Test::Json => {
+                let least = ["0", "{}", "[]", "\"\""].map(Text::from);
+                let least: Option<Vec<String>> = least.iter().map(|of| self.text(of)).collect();
+                format!("(?:{})", least?.join("|"))
+            }
             Test::Unit { index, ranges } if self.spells.is_none() => {
                 let of = |(from, to): &(u16, u16)| format!("\\u{from:04x}-\\u{to:04x}");
                 let ranges: String = ranges.iter().map(of).collect();
