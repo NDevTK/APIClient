@@ -4,7 +4,7 @@
 //! says it did and rests when the work given is done.
 
 use crate::assumed::Assumed;
-use crate::builtins;
+use crate::builtins::{self, typed_array};
 use crate::call::{self, Args, Invoke};
 use crate::convert;
 use crate::environment;
@@ -13,7 +13,7 @@ use crate::interpret::{Interpreter, Leave};
 use crate::iterate;
 use crate::keys;
 use crate::modules;
-use crate::object::{Object, ObjectValue, Row, tag};
+use crate::object::{Class, Object, ObjectValue, Row, tag};
 use crate::operate::{self, Fault, Kind};
 use crate::property::{Descriptor, Got, Key, Put};
 use crate::proxy;
@@ -761,6 +761,12 @@ impl Step<'_, '_> {
             let operands = [receiver, name, value, Value::TRUE, receiver];
             return self.run(Machine::PutValue, operands, cell::INTO as usize, then);
         }
+        if let Key::Index(index) = key
+            && self.mem.get(into).is(Class::TypedArray)
+            && typed_array::set_number_at(self.mem, into, index, value)
+        {
+            return self.to(then);
+        }
         match self.interpreter.put(self.mem, into, key, value, receiver) {
             Put::Done => self.to(then),
             Put::Setter(setter) => self.call(setter, receiver, &[value], cell::INTO as usize, then),
@@ -1229,6 +1235,30 @@ fn compare_texts(step: &mut Step<'_, '_>) -> Next {
     let (store, done) = (step.interpreter.store, at as u32 - 2);
     let (a, b) = (step.frame[A], step.frame[B]);
     let (x, y) = (text::len(store, step.mem, a), text::len(store, step.mem, b));
+    let how = step.frame[C].as_int().expect("a comparison's number");
+    let asks_order = !matches!(
+        convert::compare_of(step.frame[C]),
+        Compare::Equal | Compare::NotEqual | Compare::StrictEqual | Compare::StrictNotEqual
+    );
+    if !asks_order && x != y {
+        return Next::Return(Value::boolean(holds(how, x.cmp(&y))));
+    }
+    if !asks_order {
+        const MOST: u32 = 1 << 14;
+        let end = y.min(done + MOST);
+        if let Some(is_same) = text::are_alike(store, step.mem, [a, b], done..end) {
+            step.work.charge(1 + u64::from(end - done) / 8);
+            if is_same && end < y {
+                return step.to(at + (end - done) as i32);
+            }
+            let order = if is_same {
+                Ordering::Equal
+            } else {
+                Ordering::Less
+            };
+            return Next::Return(Value::boolean(holds(how, order)));
+        }
+    }
     let count = (PIECE as u32).min(x.min(y) - done) as usize;
     let (mut left, mut right) = ([0; PIECE], [0; PIECE]);
     text::read(store, step.mem, a, done, &mut left[..count]);
@@ -1239,7 +1269,6 @@ fn compare_texts(step: &mut Step<'_, '_>) -> Next {
         Ordering::Equal => return step.to(at + count as i32),
         order => order,
     };
-    let how = step.frame[C].as_int().expect("a comparison's number");
     Next::Return(Value::boolean(holds(how, order)))
 }
 

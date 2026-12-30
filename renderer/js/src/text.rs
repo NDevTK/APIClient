@@ -10,7 +10,8 @@ use crate::store::{Name, Store};
 use crate::unknown::Unknown;
 use renderer_base::{Text, decode};
 use renderer_content::store::{LONGEST_INDEX, index_of};
-use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_heap::{Cells, List, Mem, Ref, Value, record};
+use std::ops::Range;
 
 record! {
     /// A short text: its units packed into words, eight bytes or four units a word.
@@ -754,6 +755,63 @@ pub fn unit(store: &Store, mem: &Mem, v: Value, at: u32) -> Option<u16> {
             _ => return None,
         }
     }
+}
+
+/// Units that lie in a row, each a byte.
+#[derive(Clone, Copy)]
+enum Bytes<'s> {
+    Name(&'s [u8]),
+    /// From this one of the list on.
+    Flat(Cells<u8>, u32),
+}
+
+impl Bytes<'_> {
+    fn eight(self, mem: &Mem, at: u32) -> u64 {
+        match self {
+            Bytes::Name(bytes) => {
+                let bytes = &bytes[at as usize..][..8];
+                u64::from_le_bytes(bytes.try_into().expect("eight of them"))
+            }
+            Bytes::Flat(list, start) => list.eight(mem, start + at),
+        }
+    }
+}
+
+fn bytes<'s>(store: &'s Store, mem: &Mem, v: Value) -> Option<Bytes<'s>> {
+    let (mut v, mut start) = (v, 0);
+    loop {
+        v = match form(mem, v) {
+            Form::Name(name) => {
+                let Text::Latin1(bytes) = store.text(name) else {
+                    return None;
+                };
+                return Some(Bytes::Name(&bytes[start as usize..]));
+            }
+            Form::Flat(r) => {
+                let flat = mem.get(r);
+                return (flat.wide == 0).then(|| Bytes::Flat(*flat.latin1, start));
+            }
+            Form::Laid(whole, Value::HOLE) => whole,
+            Form::Cut { of, start: first } => {
+                start += first;
+                of
+            }
+            _ => return None,
+        };
+    }
+}
+
+/// Whether two texts have the same units at these places, which lie inside both, eight at a time: none where they are not in rows of bytes.
+pub fn are_alike(store: &Store, mem: &Mem, [a, b]: [Value; 2], places: Range<u32>) -> Option<bool> {
+    let (a, b) = (bytes(store, mem, a)?, bytes(store, mem, b)?);
+    let last = places
+        .end
+        .checked_sub(8)
+        .filter(|last| *last >= places.start)?;
+    let is_same = |at| a.eight(mem, at) == b.eight(mem, at);
+    // The last eight may have some of those before them.
+    let mut all = places.step_by(8).map(|at| at.min(last));
+    Some(all.all(is_same))
 }
 
 /// The units of a short text or of one that was laid flat, for a step that reads them here and there.
