@@ -107,7 +107,7 @@ struct Use {
 }
 
 /// Where a text becomes a program.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Sink {
     /// Those that give it to a parser as markup, and of the first the scripts run too.
     DocumentWrite,
@@ -253,6 +253,9 @@ pub(crate) struct Sites {
     /// The texts for a place, by their numbers, that were sought there without what a path was asked. Another path to the place has other answers alone.
     /// One that was given an answer may lack more than that attack may set, so it stands for no other.
     alone: HashSet<(Rc<Site>, usize, bool)>,
+    /// What was stated of each sink: the texts that the sources hold and the number of steps. The address of an attacker's script is the same at each
+    /// place that loads it, and one attack.
+    stated: HashSet<(Sink, Vec<(String, String)>, usize)>,
     /// Those where no program was found to run and nothing proves that none does, with the sink of each.
     open: HashMap<Rc<Site>, Sink>,
     /// The questions that the sources were asked on each path that came with these digests of them.
@@ -695,7 +698,9 @@ impl Explorer<'_> {
                 return true;
             }
             self.sites.fired.insert(attack.of.site.clone(), count);
-            self.findings.push(finding);
+            if (self.sites.stated).insert((attack.of.sink, finding.set.clone(), count)) {
+                self.findings.push(finding);
+            }
             self.tries_shorter(here, |rank| {
                 Aim::attack(Attack {
                     rank,
