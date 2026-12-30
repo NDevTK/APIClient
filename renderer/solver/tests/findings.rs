@@ -650,7 +650,7 @@ fn a_member_of_json_in_an_address_runs() {
     let query = "const o = JSON.parse(new URLSearchParams(location.search).get('o') || '{}');";
     let load =
         "const s = document.createElement('script'); s.src = o.url; document.body.append(s);";
-    let shot = "%3Cimg%20src=x:%20onerror=alert(2)%3E";
+    let shot = "%3Cimg%20src=x:%20onerror=alert(1)%3E";
     let theirs = "https://attacker.test/";
     for (script, sink, opened, served) in [
         (
@@ -668,11 +668,49 @@ fn a_member_of_json_in_an_address_runs() {
         (
             format!("{query} {load}"),
             Sink::Script,
-            format!("?o={{%22url%22:%22{theirs}%22}}#a"),
+            format!("?q&o={{%22url%22:%22{theirs}%22}}#a"),
+            theirs,
+        ),
+        // What another parameter has to be stays.
+        (
+            format!(
+                "if (new URLSearchParams(location.search).get('kind') !== 'plugin') throw 0; {query} {load}"
+            ),
+            Sink::Script,
+            format!("?q&kind=plugin&o={{%22url%22:%22{theirs}%22}}#a"),
+            theirs,
+        ),
+        // One that is in the document before it has its address.
+        (
+            format!(
+                "{hash} const s = document.createElement('script'); document.body.append(s); s.src = o.url"
+            ),
+            Sink::Script,
+            format!("?q#{{%22url%22:%22{theirs}%22}}"),
             theirs,
         ),
     ] {
         check_address(&script, sink, &opened, served);
+    }
+}
+
+/// What stands behind a text of several units, or between two of them, is the attacker's as what stands behind one is.
+#[test]
+fn a_part_behind_a_text_runs() {
+    let store = renderer_page::asked_store();
+    let visit = [("location.search", "?q"), ("location.hash", "")];
+    for script in [
+        "const o = JSON.parse(decodeURIComponent(location.search.split('o=')[1])); p.innerHTML = o.a",
+        "const of = location.hash.split('#!')[1]; if (of) p.innerHTML = decodeURIComponent(of.split('&&')[0])",
+        "const s = location.search, i = s.indexOf('of='); if (i > 0) p.innerHTML = decodeURIComponent(s.slice(i + 3))",
+    ] {
+        let explorer = solved(&store, script, &visit);
+        let mut found = explorer.findings.iter();
+        assert!(
+            found.any(|of| of.sink == Sink::InnerHtml),
+            "{script} {:?}",
+            explorer.unsought()
+        );
     }
 }
 
@@ -793,6 +831,41 @@ fn a_message_that_a_page_trusts_runs() {
             "var of = [p, {}]; if (of[e.data.id]) of[e.data.id].innerHTML = e.data.with",
             &[(r#"{"id":0,"with":"I"}"#, PLAIN)],
         ),
+        // A text that two members have a part in: the first ends where the page's own units begin.
+        (
+            "if (e.data.a + '-' + e.data.b === 'x-7') p.innerHTML = e.data.with",
+            &[(r#"{"a":"x","b":"7","with":"I"}"#, PLAIN)],
+        ),
+        (
+            "const of = { 'x-7': p }, at = of[''.concat(e.data.a, '-').concat(e.data.b)]; if (at) at.innerHTML = e.data.with",
+            &[(r#"{"a":"x","b":"7","with":"I"}"#, PLAIN)],
+        ),
+        // Of a table's names the one that leads there may share no part with the first.
+        (
+            "const of = { 'x-one': () => 0, 'x-two': () => 0, 'y-two': m => p.innerHTML = m.with }, f = of[''.concat(e.data.a, '-', e.data.b)]; if (f) f(e.data)",
+            &[(r#"{"a":"y","b":"two","with":"I"}"#, PLAIN)],
+        ),
+        // A page that edits its own texts in place: the element, the kind and the text of it are looked up in three tables.
+        (
+            "const all = { 1: { node: p, keys: { html: 'title' }, texts: { 'html-0,1': 1 } } }, m = e.data.meta, v = e.data.with; if (m && v !== undefined) { const i = all[m.id]; if (i && i.keys[m.t] && m.t === 'html' && i.texts[''.concat(m.t, '-').concat(m.c)] === 1) i.node.innerHTML = v }",
+            &[(
+                r#"{"meta":{"id":1,"t":"html","c":"0,1"},"with":"I"}"#,
+                PLAIN,
+            )],
+        ),
+        // The names of the members are the attacker's too, wherever the object goes.
+        (
+            "for (const k in e.data.rows) p.innerHTML = k",
+            &[(r#"{"rows":{"I":null}}"#, PLAIN)],
+        ),
+        (
+            "Object.keys(e.data).forEach(k => p.innerHTML = k)",
+            &[(r#"{"I":null}"#, PLAIN)],
+        ),
+        (
+            "Object.entries(Object.assign({}, { ...e.data })).forEach(([k]) => p.innerHTML = k)",
+            &[(r#"{"I":null}"#, PLAIN)],
+        ),
         // Nobody but b.test posts as that.
         (
             "if (e.origin === 'https://b.test') p.innerHTML = e.data",
@@ -888,6 +961,8 @@ fn a_group_of_a_match_leads_there() {
             let text = text.replace("%28", "(").replace("%29", ")");
             let number = text.split("alert(").nth(1)?.split(')').next()?;
             let text = text.replace(&format!("alert({number})"), "alert(1)");
+            // Behind the page's own parameters.
+            let text = text.replace("?q=1&", "?");
             Some(text.trim_end_matches("//") == set)
         };
         if !matches!(found, Some((Sink::Eval, [(_, text)])) if is_it(text) == Some(true)) {

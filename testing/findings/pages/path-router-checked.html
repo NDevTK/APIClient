@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>path-router-checked</title>
+<div id="out"></div>
+<script>
+// A segment of the path is read as the routers of single-page apps do it.
+let rest = location.pathname.split('.html/')[1] || 'one-more';
+const at = rest.match(/^[^\/?;#]+/), text = at ? at[0] : '';
+if (text === '' && rest.startsWith(';')) throw new Error('no segment');
+rest = rest.substring(text.length);
+const segment = decodeURIComponent(text);
+if (/^[a-z][a-z0-9_]*-[a-z0-9_-]*$/.test(segment)) out.innerHTML = `<${segment}></${segment}>`;
+</script>

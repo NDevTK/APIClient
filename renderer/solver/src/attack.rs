@@ -251,7 +251,8 @@ pub(crate) struct Sites {
     /// Those that a path came to with nothing in what the attacker sets.
     filled: HashSet<Rc<Site>>,
     /// The texts for a place, by their numbers, that were sought there without what a path was asked. Another path to the place has other answers alone.
-    alone: HashSet<(Rc<Site>, usize)>,
+    /// One that was given an answer may lack more than that attack may set, so it stands for no other.
+    alone: HashSet<(Rc<Site>, usize, bool)>,
     /// Those where no program was found to run and nothing proves that none does, with the sink of each.
     open: HashMap<Rc<Site>, Sink>,
     /// The questions that the sources were asked on each path that came with these digests of them.
@@ -590,7 +591,7 @@ impl Explorer<'_> {
         // What the path was asked of these units goes, and nothing else: all other texts, the sender of a message and what the person does stay.
         let source = self.sources_of(&of.way, &fact).pop();
         let source = source.filter(|name| self.is_attackers(&of.way, *name));
-        let is_new = (self.sites.alone).insert((of.site.clone(), attack.turn));
+        let is_new = (self.sites.alone).insert((of.site.clone(), attack.turn, of.way.given() > 0));
         let put = source.filter(|_| is_new);
         let put = put.map(|source| Put::Part(source, fact));
         let aim = Aim::attack(Attack { payload, ..attack });
@@ -716,6 +717,18 @@ fn spelled(payload: &Text, steps: &[Step]) -> Text {
     with_plain(payload.units(), steps, "")
 }
 
+/// The signs that every part of an address may have.
+const SIGNS: &str = "()/.=:,;!*-_";
+
+/// A text that these steps are to make, as the part of an address that they are taken from has it. `None` for one that no address spells.
+pub(crate) fn in_address(text: &Text, steps: &[Step]) -> Option<Text> {
+    if !steps.iter().any(|step| matches!(step, Step::Decode { .. })) {
+        return Some(text.clone());
+    }
+    let is_whole = char::decode_utf16(text.units()).all(|c| c.is_ok());
+    is_whole.then(|| with_plain(text.units(), steps, &format!("{SIGNS}{{}}[]")))
+}
+
 /// The same with these signs as they are, but for those that the page parts the text at.
 fn with_plain(payload: impl Iterator<Item = u16>, steps: &[Step], signs: &str) -> Text {
     let parts_at = |c: char| {
@@ -737,7 +750,6 @@ impl Attack {
     /// The same as a person reads it, which fired with so many steps: the signs that every part of an address may have stand as they are. `None` where they
     /// do already.
     pub fn plain(&self, count: usize) -> Option<Attack> {
-        const SIGNS: &str = "()/.=:,;!*-_";
         let steps = &self.of.steps;
         let is_escaped = steps.iter().any(|step| matches!(step, Step::Decode { .. }));
         let own = is_escaped
