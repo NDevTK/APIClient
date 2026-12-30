@@ -21,6 +21,9 @@ const BEFORE: u32 = 3072;
 const LEAST: u32 = RATE / 100;
 /// How often it is asked how far it is.
 const ASKS: Duration = Duration::from_millis(250);
+/// An answer that comes so soon says it exactly, and so often one is waited for before the first sound.
+const SOON: Duration = Duration::from_millis(1);
+const TRIES: usize = 8;
 /// How long nothing may come of it.
 const PATIENCE: Duration = Duration::from_secs(5);
 
@@ -253,10 +256,15 @@ fn on(stream: UnixStream) -> Result<Pulse, String> {
     // The first sound comes behind a little silence, by which it is known when it will be heard.
     own.takes(&[Pair::default(); LEAST as usize])?;
     own.wanted = wanted.saturating_sub(LEAST as usize);
-    let (tag, now) = (own.next(), Instant::now());
-    let reply = own.asks(tag, own.how_far(tag))?;
-    own.asked = Some((0, now));
-    own.is_at(Hears(&reply), now);
+    for _ in 0..TRIES {
+        let (tag, now) = (own.next(), Instant::now());
+        let reply = own.asks(tag, own.how_far(tag))?;
+        own.asked = Some((0, now));
+        own.is_at(Hears(&reply), now);
+        if now.elapsed() < SOON {
+            break;
+        }
+    }
     Ok(own)
 }
 
