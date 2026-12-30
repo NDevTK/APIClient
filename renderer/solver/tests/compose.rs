@@ -39,6 +39,7 @@ fn turns(explorer: &mut Explorer<'_>, count: u32) {
             let is_visits = ask.marks == Default::default();
             let answer = Answer::Reply(Reply {
                 status: 200,
+                headers: vec![("X-Again".to_owned(), "h1".to_owned())],
                 body: br#"{"admin":false,"key":"k1"}"#[..].into(),
                 ..Reply::default()
             });
@@ -270,6 +271,12 @@ fn a_reply_is_renewed() {
         |of: &renderer_solver::record::Source| (of.name.starts_with("reply 1 to"), of.reply_to);
     let sources = &pay.expect("just found").sources;
     assert!(sources.iter().map(to).any(|of| of == (true, Some(token))));
+    // What stands in the reply's head is a source of its own, of the same request.
+    let is_head = |of: &&renderer_solver::record::Source| {
+        of.name.starts_with("header x-again of reply 1 to GET ")
+    };
+    let head = sources.iter().find(is_head).expect("the page read it");
+    assert_eq!(head.reply_to, Some(token));
     let reply = Reply {
         url: format!("{ADDRESS}token"),
         status: 200,
@@ -290,5 +297,5 @@ fn a_reply_is_renewed() {
         said.contains("twice: azI=") && said.contains("again: h2") && said.contains("key: k2"),
         "{said}"
     );
-    assert!(!said.contains("k1"), "{said}");
+    assert!(!said.contains("k1") && !said.contains("h1"), "{said}");
 }
