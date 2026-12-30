@@ -229,7 +229,7 @@ impl Making {
                     if !stand {
                         *held(&self.placed) = Arc::default();
                     }
-                    match tree::root(mem, document) {
+                    match tree::root(mem, document).filter(|_| !source.is_unseen) {
                         Some(root) => {
                             let builder = Builder::new(mem, root, before.clone());
                             Stage::Boxes(Box::new(builder), None)
@@ -470,6 +470,8 @@ struct Sized<'a> {
     view: [u32; 2],
     scale: f64,
     is_top: bool,
+    /// See `Extent::is_unseen`.
+    is_unseen: bool,
     /// See `frames::has_bars`.
     has_bars: bool,
 }
@@ -823,6 +825,7 @@ fn go_on(
     let document = window::document(interpreter, mem);
     let sizes = window::sizes(interpreter, mem);
     let is_top = frames::is_top(interpreter, mem);
+    let is_unseen = window::is_unseen(interpreter, mem);
     let has_bars = frames::has_bars(interpreter, mem);
     let of = thread(interpreter);
     let (image, drawing, player) = (of.image, of.drawing, of.player);
@@ -838,6 +841,7 @@ fn go_on(
         view: sizes.view,
         scale: sizes.scale,
         is_top,
+        is_unseen,
         has_bars,
     };
     let step = styled.boxes.step(
