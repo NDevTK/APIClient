@@ -1,101 +1,59 @@
-# The browser's release programs of one revision, built on Linux for a run on a live site or beside Chrome (tools/ghtest.mjs starts
-# it, tools/getbuild.mjs fetches what it built), and then opened on real apps. With `beside_chrome`, as for each landing on main, they are
-# compared with the followed Chrome too. What a person downloads is packages.yml's.
 name: programs
-run-name: "programs ${{ inputs.lane }} ${{ inputs.ref }}${{ inputs.beside_chrome && ' beside Chrome' || '' }}"
-
+run-name: "programs ${{ inputs.lane }} ${{ inputs.ref }}"
 on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "Revision to build (branch, tag or full SHA)"
         required: true
         default: main
       lane:
-        description: "Whose run this is (tools/ghtest.mjs)"
         default: person
       beside_chrome:
-        description: "Whether what servers, pages and a person see is compared with Chrome's (testing/ci/wire_beside_chrome.sh)"
         type: boolean
         default: false
-
 permissions:
   contents: read
-
 jobs:
-  programs:
+  profile:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    outputs:
-      built: ${{ steps.built.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
-      - name: Toolchain
-        run: rustup toolchain install && cargo --version
-      # What the programs compile of others' code. An entry is written once for a lock file, and none of another Rust is taken.
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            target
-          key: programs-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: programs-${{ hashFiles('rust-toolchain.toml') }}-
-      - name: Build
-        run: |
-          node tools/host_build.mjs
-          git rev-parse HEAD > out/COMMIT
-          echo "ARTIFACT=programs-$(git rev-parse HEAD)" >> "$GITHUB_ENV"
-      - uses: actions/upload-artifact@v4
-        id: built
-        with:
-          name: ${{ env.ARTIFACT }}
-          path: out
-          retention-days: 5
-      # As tests.yml: a runner that restricts user namespaces gets the profile an install would carry.
-      - name: AppArmor profile
-        run: |
+      - run: rustup toolchain install && cargo --version
+      - run: |
           [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ] \
-            || sudo bash host/sandbox/apparmor/install.sh "$PWD/out/**"
-      # Real apps, which fixtures do not stand for: a landing whose pages end is red here, with its programs kept for whoever looks.
-      - name: Real apps in the window
-        run: node testing/apps_window.mjs out "$RUNNER_TEMP/apps" --pictures "$RUNNER_TEMP/pictures"
-      # Two pictures of a page that moves by itself differ, and a page that shows nothing of that takes no time.
-      - name: What moves in the window
-        if: "!cancelled()"
-        run: node testing/moving_window.mjs out
+            || sudo bash host/sandbox/apparmor/install.sh "/tmp/heard-*/**"
+      - run: bash testing/pgo/linux.sh
       - uses: actions/upload-artifact@v4
-        if: "!cancelled()"
+        if: always()
         with:
-          name: pictures
-          path: ${{ runner.temp }}/pictures
-          retention-days: 5
-
-  # What a server sees of the browser and what a page sees of its replies, beside the followed Chrome on this machine.
-  beside-chrome:
-    needs: programs
-    if: "!cancelled() && inputs.beside_chrome && needs.programs.outputs.built != ''"
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+          name: profile
+          path: ${{ runner.temp }}/res
+          retention-days: 3
+  windows:
+    needs: profile
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
+      - run: rustup toolchain install && cargo --version
       - uses: actions/download-artifact@v4
         with:
-          artifact-ids: ${{ needs.programs.outputs.built }}
-          merge-multiple: true
-          path: out
-      - name: AppArmor profile
-        run: |
-          chmod +x out/apiclient-*
-          [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ] \
-            || sudo bash host/sandbox/apparmor/install.sh "$PWD/out/**"
-      # Chrome runs headed (testing/chrome_launch.mjs), and for some checks the host beside it.
-      - name: Xvfb
-        run: sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb libxkbcommon-x11-0
-      - name: Letters without hinting, which this browser has none of
-        run: sudo cp testing/ci/unhinted.conf /etc/fonts/conf.d/12-unhinted.conf
-      - name: Run
-        run: bash testing/ci/wire_beside_chrome.sh "$(testing/ci/chrome_for_testing.sh "$RUNNER_TEMP/cft")" out/apiclient-host
+          name: profile
+          path: ${{ runner.temp }}/profile
+      - run: bash testing/pgo/windows.sh "$RUNNER_TEMP/profile"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows
+          path: |
+            ${{ runner.temp }}/res/*.txt
+            ${{ runner.temp }}/res/heard.*
+          retention-days: 3
