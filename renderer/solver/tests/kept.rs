@@ -276,3 +276,16 @@ fn a_reply_of_who_signed_in_may_be_a_list_itself() {
     let has = |of: &str| all.iter().any(|(to, _)| to == of);
     assert!(has("shown-1") && has("shown-0"), "{all:?}");
 }
+
+/// An app is shown to who has one of the roles that it writes down: the visitor has the first, and one who has none goes on beside.
+#[test]
+fn who_signed_in_has_one_of_the_roles_that_the_page_knows() {
+    let script = "if (localStorage.getItem('seen')) fetch('me').then(r => r.json()).then(me => {
+            if (!['user', 'admin'].includes(me.role)) return fetch('pending');
+            fetch(me.role === 'admin' ? 'all' : 'own');
+        })";
+    let all = asked(script, 40);
+    let of = |of: &str| all.iter().position(|(to, _)| to == of);
+    assert!(of("own") < of("pending") && of("own").is_some(), "{all:?}");
+    assert!(of("all").is_some(), "{all:?}");
+}

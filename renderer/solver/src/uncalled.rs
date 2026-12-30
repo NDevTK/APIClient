@@ -876,7 +876,8 @@ impl Explorer<'_> {
 
     /// The answer for an argument of such a call, or a member of one, of which nothing is known: that it is there. Whoever calls the function gives it
     /// what it takes, and a request has all its parts then. A reply that is made up for the visitor who was here before is as full: they have
-    /// something, and a list of theirs one element.
+    /// something, and a list of theirs one element. What the page looks for among texts of its own is the first of them: a list of all that is good
+    /// for it is what a page writes down, and an app has one of the roles that it shows itself to.
     pub(crate) fn is_given(&self, here: &Here, question: Question) -> Option<bool> {
         let (store, mem, way) = (self.store, &self.world.mem, &here.way);
         let is_full = |source: Name| {
@@ -921,8 +922,15 @@ impl Explorer<'_> {
             })
         };
         let is_none = |v| matches!(v, Value::UNDEFINED | Value::NULL);
+        let is_text = |v: Value| text::is_text(v) && as_unknown(v).is_none();
+        let is_looked_for = || interpret::is_asked_inside(mem, &self.world.stack);
         let (question, negated) = unknown::behind(store, mem, question);
         let answer = match question {
+            Question::Compare(Compare::StrictEqual, a, b)
+                if (is_open(a) && is_text(b) || is_text(a) && is_open(b)) && is_looked_for() =>
+            {
+                true
+            }
             Question::Truth(v) if is_open(v) => true,
             // What the page reads of it and calls is a list's, and what it reads alone may be a member that is called as one of these.
             Question::Is(v, Sort::List) if is_open(v) => self.is_as_of_a_list(),
