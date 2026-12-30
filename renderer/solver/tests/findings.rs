@@ -802,6 +802,19 @@ fn a_message_that_a_page_trusts_runs() {
             "var of = [p, {}]; if (of[e.data.id]) of[e.data.id].innerHTML = e.data.with",
             &[(r#"{"id":0,"with":"I"}"#, PLAIN)],
         ),
+        // The names of the members are the attacker's too, wherever the object goes.
+        (
+            "for (const k in e.data.rows) p.innerHTML = k",
+            &[(r#"{"rows":{"I":null}}"#, PLAIN)],
+        ),
+        (
+            "Object.keys(e.data).forEach(k => p.innerHTML = k)",
+            &[(r#"{"I":null}"#, PLAIN)],
+        ),
+        (
+            "Object.entries(Object.assign({}, { ...e.data })).forEach(([k]) => p.innerHTML = k)",
+            &[(r#"{"I":null}"#, PLAIN)],
+        ),
         // Nobody but b.test posts as that.
         (
             "if (e.origin === 'https://b.test') p.innerHTML = e.data",
