@@ -2085,6 +2085,11 @@ fn inline_boxes_are_painted_in_the_order_of_chrome() {
 }
 
 #[test]
+fn planes_in_space_are_where_chrome_has_them() {
+    check("planes");
+}
+
+#[test]
 fn a_point_finds_what_a_clip_path_leaves_as_in_chrome() {
     check("clip-paths");
 }

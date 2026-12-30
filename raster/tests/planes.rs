@@ -244,11 +244,33 @@ fn planes_of_a_space_are_those_of_chrome() {
     );
 }
 
+/// The same with a group in each plane whose picture is laid on it half seen.
+fn faded() -> List {
+    let mut list = planes();
+    for at in 0..list.groups.len() as u32 {
+        list.groups.push(Group {
+            parent: Some(at),
+            opacity: 0.5,
+            filters: None,
+            ..list.groups[at as usize].clone()
+        });
+    }
+    let count = list.groups.len() as u32 / 2;
+    for run in &mut list.runs {
+        run.place.group = run.place.group.map(|of| of + count);
+    }
+    list
+}
+
 /// A plane drawn in tiles is the one that is drawn at once.
 #[test]
 fn tiles_are_parts_of_a_plane() {
-    let list = planes();
-    let picture = Picture::new(&list, WHOLE);
+    are_parts(&planes());
+    are_parts(&faded());
+}
+
+fn are_parts(list: &List) {
+    let picture = Picture::new(list, WHOLE);
     let whole = drawn(&picture, WHOLE);
     for at in 0..100 {
         let (left, top) = (at % 10 * 20, at / 10 * 20);

@@ -9,6 +9,7 @@ use crate::fragment::{Away, Fragment, FragmentId, Line, Parts, Piece, Point, Sho
 use crate::outline::is_ringed;
 use crate::place::{Area, Laid, Within, scrolls_to};
 use crate::shape;
+use crate::space::{self, Deep};
 use crate::stacking::{fact, is, is_decorated, is_out, shows_far, stacks};
 use crate::store::BoxId;
 use crate::style::{BoxStyle, Overflow, Position};
@@ -17,7 +18,7 @@ use crate::unit::LayoutUnit;
 use renderer_base::Work;
 use renderer_base::hash::Seeded;
 use renderer_content::store::Name;
-use renderer_css::transform::{self, Flat};
+use renderer_css::transform::{self, Flat, Matrix};
 use renderer_dom::{Node, Tree, raised};
 use renderer_heap::Ref;
 use std::collections::HashMap;
@@ -58,10 +59,23 @@ pub struct Space {
 }
 
 /// What a stacking context's own transform does to the space around it.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct Transform {
     pub parent: Option<u32>,
+    /// In the plane.
     pub map: Flat,
+    /// None for one that is flat in what is around it, and lets nothing in it be otherwise.
+    pub deep: Option<Box<Deep>>,
+}
+
+impl Transform {
+    fn flat(parent: Option<u32>, map: Flat) -> Transform {
+        Transform {
+            parent,
+            map,
+            deep: None,
+        }
+    }
 }
 
 /// What of a box goes along the texts in it, and what is around that.
@@ -105,6 +119,8 @@ impl Index<u32> for Decorations {
 pub struct Found {
     /// Those of the contexts that were entered.
     pub transforms: Vec<Transform>,
+    /// Whether one of them was deep.
+    pub is_deep: bool,
     /// The one among them, from the window's corner to where it stands on the page, that all is in which stands still as the page goes by:
     /// css-position-3 §2.1.
     pub still: Option<u32>,
@@ -499,6 +515,7 @@ impl Walk {
             self.marks.push(self.mark(found, group));
             self.open.push((unit, Of::Ends(group)));
         }
+        let unit = found.sided(laid, unit);
         let unit = found.clipped(laid, unit);
         let blocks = &mut self.context.groups[group as usize].blocks;
         blocks.push(Block::Own(unit));
@@ -1156,12 +1173,54 @@ impl Found {
     pub fn still(&mut self, laid: Laid<'_>) -> u32 {
         *self.still.get_or_insert_with(|| {
             let [corner, _] = laid.outside(laid.document()).port;
-            self.transforms.push(Transform {
-                parent: None,
-                map: Flat::shift(corner.map(LayoutUnit::pixels)),
-            });
+            let map = Flat::shift(corner.map(LayoutUnit::pixels));
+            self.transforms.push(Transform::flat(None, map));
             self.transforms.len() as u32 - 1
         })
+    }
+
+    fn moves(&mut self, parent: Option<u32>, map: Flat, deep: Option<Box<Deep>>) -> u32 {
+        self.is_deep |= deep.is_some();
+        self.transforms.push(Transform { parent, map, deep });
+        self.transforms.len() as u32 - 1
+    }
+
+    /// A box that makes no context, in a plane of its own where its back is not seen among others in one space.
+    fn sided(&mut self, laid: Laid<'_>, unit: Unit) -> Unit {
+        let is_one_sided = || {
+            let style = unit.shown(laid).style.as_deref();
+            style.is_some_and(space::is_one_sided) && self.joins(laid, unit)
+        };
+        if !self.is_deep || !is_one_sided() {
+            return unit;
+        }
+        let deep = Deep {
+            matrix: Matrix::IDENTITY,
+            joins: true,
+            shares: false,
+            is_one_sided: true,
+            of: None,
+        };
+        let number = self.moves(unit.space.transform, Flat::IDENTITY, Some(Box::new(deep)));
+        let space = Space {
+            transform: Some(number),
+            ..unit.space
+        };
+        Unit { space, ..unit }
+    }
+
+    /// Whether a box that makes a context stands in the space of the element that it is a child of: see `space`.
+    pub fn joins(&self, laid: Laid<'_>, unit: Unit) -> bool {
+        if !self.is_deep || unit.part.is_some() {
+            return false;
+        }
+        // One of a drawing around is none of these.
+        let of = |at: &u32| self.transforms.get(*at as usize);
+        let mut around = std::iter::successors(unit.space.transform, |at| of(at)?.parent);
+        let deep = around.find_map(|at| Some(of(&at)?.deep.as_deref()?.of));
+        let shown = unit.shown(laid);
+        deep.flatten()
+            .is_some_and(|deep| space::joins(laid, (shown.of, shown.number != 0), deep))
     }
 
     /// The transform that what is in a box is in which was scrolled so far, or that around it where nothing in it can be scrolled.
@@ -1174,7 +1233,7 @@ impl Found {
         }
         let transform = self.transforms.len() as u32;
         let map = Flat::shift(by.map(|side| (LayoutUnit::ZERO - side).pixels()));
-        self.transforms.push(Transform { parent, map });
+        self.transforms.push(Transform::flat(parent, map));
         self.scrolled.push(Scrolled {
             of: unit,
             transform,
@@ -1210,7 +1269,7 @@ impl Found {
         };
         let by = stuck.moved(Point::default());
         let map = Flat::shift(by.map(LayoutUnit::pixels));
-        self.transforms.push(Transform { parent, map });
+        self.transforms.push(Transform::flat(parent, map));
         self.stuck.push(stuck);
         // In its own space the window of what scrolls it is the other way.
         let [corner, room] = around.within.port;
@@ -1883,16 +1942,45 @@ impl Order {
         let is_drawn = unit.style(laid).is_drawn;
         let own = transform::of(style, size).filter(|_| !is_drawn);
         let mut space = unit.space;
-        if let Some(own) = own {
-            let own = own.flat();
-            if !own.is_shift() {
+        let joins = self.found.joins(laid, unit);
+        let scene = space::scene(laid, style, unit.style(laid), size);
+        let shares = scene.is_some_and(|scene| scene.shares);
+        let is_one_sided = space::is_one_sided(style);
+        if own.is_some() || shares || joins && is_one_sided {
+            let own = own.unwrap_or(Matrix::IDENTITY);
+            let flat = own.flat();
+            if !flat.is_shift() {
                 unit.at = unit.at.map(LayoutUnit::round);
             }
-            let map = own.at(unit.at.map(LayoutUnit::pixels));
-            let parent = space.transform;
-            self.found.transforms.push(Transform { parent, map });
-            space.transform = Some(self.found.transforms.len() as u32 - 1);
+            let at = unit.at.map(LayoutUnit::pixels);
+            let is_deep = joins || shares || is_one_sided && own.shows_back() || !flat.is_even();
+            let deep = Deep {
+                matrix: own.at([at[0], at[1], 0.0]),
+                joins,
+                shares,
+                is_one_sided,
+                of: shares.then(|| unit.shown(laid).of),
+            };
+            let deep = is_deep.then(|| Box::new(deep));
+            space.transform = Some(self.found.moves(space.transform, flat.at(at), deep));
         }
-        eye.enter(laid, &mut self.found, Unit { space, ..unit })
+        let mut inner = eye.enter(laid, &mut self.found, Unit { space, ..unit })?;
+        if let Some(own) = scene.and_then(|scene| scene.perspective) {
+            let [x, y] = inner.at.map(LayoutUnit::pixels);
+            // It is that of the plane of the box, which has the same side as before.
+            let deep = Deep {
+                matrix: own.at([x, y, 0.0]),
+                joins: shares,
+                shares,
+                is_one_sided: shares && is_one_sided,
+                of: Some(unit.shown(laid).of),
+            };
+            let around = inner.space.transform;
+            let number = self
+                .found
+                .moves(around, Flat::IDENTITY, Some(Box::new(deep)));
+            inner.space.transform = Some(number);
+        }
+        Some(inner)
     }
 }
