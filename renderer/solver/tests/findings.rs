@@ -643,6 +643,39 @@ fn an_address_runs_a_program_or_loads_one() {
     }
 }
 
+/// What an address holds is JSON, spelled as an address has it: a member comes to the sink as itself.
+#[test]
+fn a_member_of_json_in_an_address_runs() {
+    let hash = "const o = JSON.parse(decodeURIComponent(location.hash.slice(1)));";
+    let query = "const o = JSON.parse(new URLSearchParams(location.search).get('o') || '{}');";
+    let load =
+        "const s = document.createElement('script'); s.src = o.url; document.body.append(s);";
+    let shot = "%3Cimg%20src=x:%20onerror=alert(2)%3E";
+    let theirs = "https://attacker.test/";
+    for (script, sink, opened, served) in [
+        (
+            format!("{hash} p.innerHTML = o.a"),
+            Sink::InnerHtml,
+            format!("?q#{{%22a%22:%22{shot}%22}}"),
+            "",
+        ),
+        (
+            format!("{hash} {load}"),
+            Sink::Script,
+            format!("?q#{{%22url%22:%22{theirs}%22}}"),
+            theirs,
+        ),
+        (
+            format!("{query} {load}"),
+            Sink::Script,
+            format!("?o={{%22url%22:%22{theirs}%22}}#a"),
+            theirs,
+        ),
+    ] {
+        check_address(&script, sink, &opened, served);
+    }
+}
+
 /// A text that the page has compiled, wherever in it the attacker's stands.
 #[test]
 fn a_text_that_is_compiled_runs() {

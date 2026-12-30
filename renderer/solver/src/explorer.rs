@@ -2784,7 +2784,8 @@ fn search(plan: &Plan, held: &Text, arm: &Way, aim: &Aim, work: &mut Work) -> Se
         let [held, payload] = [held, payload].map(|of| of.units().collect::<Vec<u16>>());
         held.windows(payload.len().max(1)).any(|of| of == payload)
     };
-    match &aim.attack {
+    // Of JSON that holds the payload each sign is spelled as the source has it, so the payload may stand there in no other way.
+    match aim.attack.as_ref().filter(|_| !plan.says_all()) {
         Some(attack) if !has(&attack.payload) => search.with_payload(attack.payload.clone()),
         _ => search,
     }

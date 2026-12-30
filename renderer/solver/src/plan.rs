@@ -189,6 +189,12 @@ impl Plan {
         plans
     }
 
+    /// Whether it says the whole text that is to be made of the source, with all that is to be in it.
+    pub fn says_all(&self) -> bool {
+        let only = self.only.as_deref();
+        only.is_some_and(|fact| fact.yes && matches!(fact.test, Test::Equal(_)))
+    }
+
     /// The questions about the next part to be found, where the source holds this text. None of the texts that were tried has it.
     pub fn questions(&self, held: &Text, of: &Sources, tried: &[(Name, Text)]) -> Vec<Question> {
         let part = *self.left.last().expect("a plan that is not at its end");
@@ -528,8 +534,13 @@ impl Sought {
         let Some((group, chain)) = all.split_last() else {
             return false;
         };
-        let holds = group.holds(fact, &self.stages[before + all.len()..]);
-        let Some(holds) = holds else {
+        // No pattern says what is JSON: one that is there may stay as long as it is.
+        let may_say = match fact.test {
+            Test::Json => fact.yes && self.units.is_empty(),
+            _ => true,
+        };
+        let holds = may_say.then(|| group.holds(fact, &self.stages[before + all.len()..]));
+        let Some(holds) = holds.flatten() else {
             return false;
         };
         let mut stages = self.stages[..before].to_vec();
