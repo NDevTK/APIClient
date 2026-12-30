@@ -2110,6 +2110,10 @@ impl<'s> Explorer<'s> {
     /// Residual: a source that holds a text is taken never to hold anything else: that an item of the storage which is there might be none is
     /// asked by no path. A proof that no text leads to an arm leaves out `null` until a path may have less than the visit has.
     fn read(&mut self, here: &mut Here, source: Name, example: Value, patterns: Value) {
+        if here.way.is_kept {
+            let path = Pages::path(&self.world);
+            self.world.mem.edit(path).is_full = 1;
+        }
         if let Some(known) = here.way.source(source) {
             self.find(known.held.clone());
             return;
