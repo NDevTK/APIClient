@@ -24,7 +24,7 @@ mod visit;
 
 use ::raster::Pixel;
 use ::raster::spare as raster_memory;
-use apiclient_messages::films::{Does, Times};
+use apiclient_messages::films::{Does, Film, Times};
 use apiclient_messages::fonts::{File, Shared as SharedFont};
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::{Did, Input as Given};
@@ -97,8 +97,8 @@ enum Hears {
     Zone(ToRenderer),
     /// The bytes of a font of the machine's, or none of one that is there no more.
     Font(File, Option<&'static [u8]>),
-    /// What a film shows at a time in a size, or none of one without a picture there.
-    FilmPicture(FilmPicture, Option<(Times, Vec<Pixel>)>),
+    /// What a film of a document shows at a time in a size, or none of one without a picture there.
+    FilmPicture(Number, FilmPicture, Option<(Times, Vec<Pixel>)>),
     /// The window takes another picture of the document, or no more until it is told that it does.
     Looks(Number, bool),
 }
@@ -148,21 +148,14 @@ fn listen(to: &Sender<Hears>, draw: Option<&Sender<Draws>>) {
                 } => {
                     let pixels = (!places.is_empty()).then(|| {
                         let sheet = films.as_ref().expect("the zone hands it before a picture");
-                        let pixels = film_pictures::pixels(sheet, &size, &places);
-                        let does = Does::Took;
-                        say(&ToHost::Film {
-                            document,
-                            film,
-                            does,
-                        });
-                        (times, pixels)
+                        (times, film_pictures::pixels(sheet, &size, &places))
                     });
                     let of = FilmPicture {
                         film: film.0,
                         at,
                         size: [size.width, size.height].map(|side| side as i32),
                     };
-                    to.send(Hears::FilmPicture(of, pixels)).is_ok()
+                    to.send(Hears::FilmPicture(document, of, pixels)).is_ok()
                 }
                 message => to.send(Hears::Zone(message)).is_ok(),
             };
@@ -295,7 +288,15 @@ fn solves(
                 go_on(&mut documents, &mut running);
                 continue;
             }
-            Some(Hears::FilmPicture(of, pixels)) => {
+            Some(Hears::FilmPicture(document, of, pixels)) => {
+                if pixels.is_some() {
+                    let (film, does) = (Film(of.film), Does::Took);
+                    say(&ToHost::Film {
+                        document,
+                        film,
+                        does,
+                    });
+                }
                 files.films.came(of, pixels);
                 go_on(&mut documents, &mut running);
                 continue;

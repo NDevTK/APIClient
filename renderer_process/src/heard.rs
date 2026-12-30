@@ -128,16 +128,17 @@ impl Ears {
                     let head = [file.0, u32::from(bytes.is_some())].map(u32::to_le_bytes);
                     (FONT, [&*head.concat(), bytes.unwrap_or_default()].concat())
                 }
-                Hears::FilmPicture(of, pixels) => {
+                Hears::FilmPicture(document, of, pixels) => {
                     let ([low, high], [width, height]) = (halves(of.at), of.size);
-                    let head = [low, high, width as u32, height as u32, of.film];
+                    let film = [of.film, document.0];
+                    let head = [low, high, width as u32, height as u32, film[0], film[1]];
                     let (times, pixels) = pixels.as_ref().map(|of| (of.0, &of.1)).unzip();
+                    // One that is ends behind the film's beginning.
                     let times = times.map_or([0; 4], |of: Times| {
                         let [[a, b], [c, d]] = [of.begins, of.ends].map(halves);
                         [a, b, c, d]
                     });
-                    let is_there = [u32::from(pixels.is_some())];
-                    let head = [&head[..], &is_there, &times].concat();
+                    let head = [&head[..], &times].concat();
                     let head = head.iter().flat_map(|of| of.to_le_bytes());
                     let pixels = pixels.into_iter().flatten().flatten().copied();
                     (FILM, head.chain(pixels).collect())
@@ -252,7 +253,7 @@ impl Again {
                     let whole = |[low, high]: [u32; 2]| u64::from(high) << 32 | u64::from(low);
                     let (at, rest) = two(word);
                     let (size, rest) = two(rest);
-                    let ([film, is_there], rest) = two(rest);
+                    let ([film, document], rest) = two(rest);
                     let (begins, rest) = two(rest);
                     let (ends, bytes) = two(rest);
                     let of = FilmPicture {
@@ -263,8 +264,9 @@ impl Again {
                     let [begins, ends] = [begins, ends].map(whole);
                     let times = Times { begins, ends };
                     let pixels = || (times, bytes.as_chunks::<4>().0.to_vec());
-                    let pixels = (is_there != 0).then(pixels);
-                    Word::Heard(Box::new(Hears::FilmPicture(of, pixels)), None)
+                    let pixels = (ends != 0).then(pixels);
+                    let heard = Hears::FilmPicture(Number(document), of, pixels);
+                    Word::Heard(Box::new(heard), None)
                 }
                 LOOKS => {
                     let ([document, is_on], _) = two(word);
