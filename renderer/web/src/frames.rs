@@ -713,6 +713,10 @@ fn sandboxes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>
 /// §7.1.5 "determining the creation sandboxing flags" of a document of the frame: by its container, and by what is around that.
 fn given(interpreter: &Interpreter<'_>, mem: &Mem, frame: Ref<Frame>) -> Flags {
     let element = mem.get(frame).element;
+    if element.is_none() {
+        // A sandbox that lacks `allow-popups-to-escape-sandbox` opens no window here: see `auxiliary`.
+        return Flags::NONE;
+    }
     let words = attribute_of(interpreter, mem, element, "sandbox");
     let words = words.map(|words| text::whole(interpreter.store, mem, words).to_string());
     let around = around(mem, frame).map_or(0, |around| mem.get(mem.get(around).frame).flags);
