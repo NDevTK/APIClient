@@ -1,7 +1,9 @@
 //! From the facts of a path to searches for a text: which units of which source are sought, and what every fact says of them.
 
+use crate::attack;
 use crate::fact::{Fact, Step};
 use crate::groups::{Content, Group};
+use crate::shorter::respelled;
 use crate::sources::{Source, Sources};
 use crate::trail::Trail;
 use renderer_base::{Text, decode};
@@ -84,6 +86,9 @@ impl Asked {
     }
 }
 
+/// Letters and digits, which every pattern of a value takes and no escape has.
+const STAND_IN: &str = "z7q";
+
 /// What is sought so that a source's text has every answer of a path.
 #[derive(Clone, Debug)]
 pub(crate) struct Plan {
@@ -96,6 +101,11 @@ pub(crate) struct Plan {
     pub proves: bool,
     /// The one thing that is asked, for a source whose text is to make a given one: with that all other facts are given.
     only: Option<Rc<Fact>>,
+    /// But for what the path was asked of other parts of the source, as another parameter of its query.
+    keeps_others: bool,
+    /// What goes into the place of `STAND_IN`, which `only` asks for: a long text costs the search a step at each unit, for each way that the rest of
+    /// the source may go.
+    stands_for: Option<Text>,
     /// What is asked beside, though no path has to have it: another plan seeks without.
     wish: Option<Rc<Fact>>,
     /// What this source has to hold so that the last fact holds once the others that it is about are found behind it. It is asked in the place of that,
@@ -112,6 +122,8 @@ impl Plan {
             left: Vec::new(),
             proves: false,
             only: None,
+            keeps_others: false,
+            stands_for: None,
             wish: None,
             first: None,
         }
@@ -126,19 +138,53 @@ impl Plan {
         }
     }
 
-    /// Seeks the text of the first source of the fact with nothing but that and what the source can hold.
-    pub fn only(fact: Fact, of: &Sources) -> Option<Plan> {
+    /// Seeks the text of the first source of the fact, by one plan after the other, the last first: with what the path was asked of other parts of the
+    /// source, as an address spells the text and however it is, and with nothing but the fact and what the source can hold.
+    pub fn only(fact: Fact, of: &Sources) -> Option<Vec<Plan>> {
         let source = fact.sources().next()?;
         let to = self::source(of, source).held.len() as u32;
-        Some(Plan {
+        let stands_for = match &fact.test {
+            Test::Equal(text) if fact.yes => attack::in_address(text, &fact.steps),
+            _ => None,
+        };
+        let stands_in = stands_for.map(|spelled| {
+            let test = Test::Equal(Text::from(STAND_IN));
+            let fact = Fact {
+                test,
+                ..fact.clone()
+            };
+            (fact, Some(spelled))
+        });
+        let plan = |fact: Fact, keeps_others, stands_for| Plan {
             source,
             kind: Kind::Whole,
             left: vec![Part { from: 0, to }],
             proves: false,
             only: Some(Rc::new(fact)),
+            keeps_others,
+            stands_for,
             wish: None,
             first: None,
-        })
+        };
+        let mut plans = vec![plan(fact.clone(), false, None), plan(fact, true, None)];
+        plans.extend(stands_in.map(|(fact, spelled)| plan(fact, true, spelled)));
+        Some(plans)
+    }
+
+    /// What the source holds with the text that the fact says in the place of the one at hand, spelled as an address has it, where nothing is sought.
+    pub fn in_place(fact: &Fact, of: &Sources) -> Option<(Name, Text)> {
+        let name = fact.sources().next()?;
+        let Test::Equal(text) = &fact.test else {
+            return None;
+        };
+        let source = source(of, name);
+        let sought = Sought::of(fact, name, source.whole(), &source.held, of)?;
+        let mut plan = Plan {
+            left: vec![sought.run],
+            ..Plan::ready(name)
+        };
+        let spelled = attack::in_address(text, &fact.steps)?;
+        Some((name, plan.found(&source.held, &spelled)))
     }
 
     /// The same for the units alone of this source that the fact is about: all around them stays as the path has it.
@@ -151,6 +197,8 @@ impl Plan {
             left: vec![sought.run],
             proves: false,
             only: Some(Rc::new(fact)),
+            keeps_others: false,
+            stands_for: None,
             wish: None,
             first: None,
         })
@@ -161,10 +209,10 @@ impl Plan {
     /// Residual: of a pair of texts that leads there only together the first is found where a text is compared that the page's own units part (see
     /// `parted.rs`), and else the arm runs with its answer given. The diff that seeks the texts of a fact's sources at once finds it; the tests over
     /// scripts made by chance count such pages.
-    pub fn of(last: &Fact, name: Name, of: &Sources) -> Vec<Plan> {
+    pub fn of(fact: &Fact, name: Name, of: &Sources) -> Vec<Plan> {
         let source = source(of, name);
         let whole = source.whole();
-        let Some(sought) = Sought::of(last, name, whole, &source.held, of) else {
+        let Some(sought) = Sought::of(fact, name, whole, &source.held, of) else {
             return Vec::new();
         };
         let mut parts = vec![sought.run];
@@ -184,10 +232,25 @@ impl Plan {
             left,
             proves,
             only: None,
+            keeps_others: false,
+            stands_for: None,
             wish: None,
             first: None,
         };
         let mut plans = Vec::new();
+        // One more parameter of a query or a fragment goes behind those that are there, which are found with it anew only where none may stand there.
+        let begins = |c: char| source.held.unit(0).map(u32::from) == Some(c.into());
+        let is_of_address = begins('?') || begins('#');
+        let is_match = |fact: &Fact| fact.yes && matches!(fact.test, Test::Pattern(_));
+        let is_asked = |of: &Rc<Fact>| of.number.is_some() && is_match(of);
+        if is_of_address && is_match(fact) && parts == [whole] && source.facts.iter().any(is_asked)
+        {
+            let end = Part {
+                from: whole.to,
+                to: whole.to,
+            };
+            plans.push(plan(Kind::Parts, vec![end], false));
+        }
         if parts != [whole] {
             plans.push(plan(Kind::Parts, parts, false));
         }
@@ -208,6 +271,8 @@ impl Plan {
             left: vec![source.whole()],
             proves: false,
             only: None,
+            keeps_others: false,
+            stands_for: None,
             wish: None,
             first: Some(first.into()),
         })
@@ -224,6 +289,11 @@ impl Plan {
         self.first.is_some()
     }
 
+    /// Whether what it finds has a text in it that the search did not look at.
+    pub fn has_stand_in(&self) -> bool {
+        self.stands_for.is_some()
+    }
+
     /// The questions about the next part to be found, where the source holds this text. None of the texts that were tried has it.
     pub fn questions(&self, held: &Text, of: &Sources, tried: &[(Name, Text)]) -> Vec<Question> {
         let part = *self.left.last().expect("a plan that is not at its end");
@@ -231,7 +301,11 @@ impl Plan {
         let mut questions = Vec::new();
         let mut lengths: Vec<(Vec<Stage>, u32, u32)> = Vec::new();
         let mut matches: Vec<Matched> = Vec::new();
-        let is_asked = |fact: &&Rc<Fact>| self.only.is_none() || fact.number.is_none();
+        let is_of_another = |fact: &Fact, only: &Fact| !fact.steps.starts_with(&only.steps);
+        let is_asked = |fact: &&Rc<Fact>| match &self.only {
+            Some(only) => fact.number.is_none() || self.keeps_others && is_of_another(fact, only),
+            None => true,
+        };
         let facts = source.facts.iter().filter(is_asked);
         let is_first = |i: usize, fact: &Fact| {
             let mut sources = fact.sources();
@@ -320,7 +394,10 @@ impl Plan {
             .filter_map(|at| held.unit(at));
         let mut units: Vec<u16> = units.collect();
         units.splice(from..from, text.units());
-        Text::from_units(&units)
+        let text = Text::from_units(&units);
+        let stands_for = self.stands_for.as_ref();
+        let whole = stands_for.map(|of| respelled(&text, &Text::from(STAND_IN), of));
+        whole.flatten().unwrap_or(text)
     }
 
     /// A few units that the facts about the source name, and one that they do not.
