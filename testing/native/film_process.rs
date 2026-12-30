@@ -62,6 +62,7 @@ fn empty(number: u32) -> Frame {
         down: 0,
         thumb: 0,
         track: 0,
+        bars: None,
         holds: List::default(),
         writes: None,
         lines: List::default(),

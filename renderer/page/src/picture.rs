@@ -23,6 +23,7 @@ use renderer_paint::{
     Changing, Filled, Highlight, Hole, Moving, NEAR, Page, Painted, Painter, Scrolls, Seen,
     Selected, bar_colors,
 };
+pub use renderer_paint::{OwnBars, Thumb};
 use renderer_web::animation::moving;
 use renderer_web::boxes::{self, View};
 use renderer_web::editing::{composition, frame_selection, text_finder};
@@ -47,6 +48,8 @@ pub struct Picture {
     /// How wide the window's scroll bar at its right is, and how high the one below.
     pub bars: [u32; 2],
     pub bar_colors: Colors,
+    /// What the page has for them instead of these colours.
+    pub own_bars: Option<OwnBars>,
     /// The same for a window that is a frame in another.
     seen: Seen,
     /// How many turns of the person's wheel the page had when it was so, and where another one may be for something else than the
@@ -81,6 +84,7 @@ impl Picture {
             scrolled: [0; 2],
             bars: [0; 2],
             bar_colors: Colors::LIGHT,
+            own_bars: None,
             seen: Seen {
                 port: [nothing, whole],
                 whole,
@@ -88,6 +92,7 @@ impl Picture {
                 bars: nothing,
                 is_left: false,
                 colors: Colors::LIGHT,
+                own: None,
             },
             wheels,
             holds: Vec::new(),
@@ -302,6 +307,12 @@ impl One {
                 bars: view.laid().run.bars(),
                 is_left: window.start[0] != LayoutUnit::ZERO,
                 colors: root.map_or(Colors::LIGHT, |root| bar_colors(&view.style(root))),
+                own: view
+                    .laid()
+                    .boxes
+                    .bars
+                    .as_ref()
+                    .and_then(|of| of.own.clone()),
             };
             let corner = window.start.map(|side| whole(side) as f32);
             let body = document::body(mem, self.document).some();
@@ -407,6 +418,7 @@ impl One {
                         scrolled: seen.at.map(whole),
                         bars: seen.bars.map(whole),
                         bar_colors: seen.colors,
+                        own_bars: OwnBars::of(page, &seen),
                         seen,
                     });
                     There::Yes
@@ -793,7 +805,14 @@ impl Painting {
                     if is_larger || !inner.holds.is_empty() || !inner.areas.is_empty() {
                         of.holds.push((hole.area, hole.space()));
                     }
-                    (hole, Filled::Here(inner.painted.into(), inner.seen))
+                    (
+                        hole,
+                        Filled::Here(
+                            inner.painted.into(),
+                            inner.seen,
+                            inner.own_bars.map(Box::new),
+                        ),
+                    )
                 });
                 let mut all: Vec<_> = near.collect();
                 let far = far.into_iter();

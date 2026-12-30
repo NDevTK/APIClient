@@ -1,0 +1,18 @@
+<!doctype html><style>* { margin: 0 } html { overflow: hidden } body { font: 10px/1 Ahem; background: #dfd; width: 200px } iframe { border: 0; width: 60px; height: 70px; float: left; margin: 3px }</style><body>
+<script>
+const page = (css, script = "") => {
+  const frame = document.createElement("iframe");
+  frame.srcdoc = `<!doctype html><style>* { margin: 0 } p { width: 90px; height: 190px } ${css}</style><p></p><script>${script}</` + "script>";
+  document.body.append(frame);
+};
+const thumb = "::-webkit-scrollbar { width: 10px; height: 8px } ::-webkit-scrollbar-thumb { background: #06c }";
+page(thumb);
+page(thumb + "html { background: #ffc }", "scrollTo(12, 60)");
+page(thumb + "html { background: #ffc } ::-webkit-scrollbar { background: #c008 } ::-webkit-scrollbar-corner { background: #0a0 }");
+page(thumb + "::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 5px; background-clip: padding-box } ::-webkit-scrollbar-track { background: #eee; margin: 5px }", "scrollTo(0, 30)");
+page(thumb + "html { color-scheme: dark }");
+page(thumb + "::-webkit-scrollbar-button { display: block; height: 9px; width: 4px; background: #f80 } p { width: 9px }");
+page(thumb + "::-webkit-scrollbar-thumb { background: linear-gradient(red, blue) }");
+page("body::-webkit-scrollbar { display: none }");
+page(thumb + "html { background: #ffc; direction: rtl }");
+</script>

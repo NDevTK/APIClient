@@ -11,6 +11,7 @@ mod heard;
 mod images;
 mod layers;
 mod locks;
+mod own_bars;
 mod raster;
 mod records;
 mod requests;

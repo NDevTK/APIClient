@@ -261,6 +261,11 @@ fn noted(mem: &mut Mem, r: Ref<Node>, note: fn(&mut Mem, Ref<Node>)) {
     of.noted = of.noted.wrapping_add(1);
 }
 
+/// The boxes of the element are others by a part that is pressed or no more.
+pub fn note(mem: &mut Mem, r: Ref<Node>) {
+    noted(mem, r, Changes::note);
+}
+
 /// The pointer is over the document no more: see `moved`.
 pub fn is_left(mem: &mut Mem, document: Ref<Node>) {
     if of(mem, document).is_some() {

@@ -1,0 +1,24 @@
+<!doctype html>
+<!-- person size 500x400; move 190 40; press; drag 190 60; release; move 190 140; click; move 190 5; click; move 190 15; click; move 190 185; click;
+  move 190 195; click; move 100 197; click; move 494 30; press; drag 494 60; release; move 494 300; click -->
+<style>
+body { margin: 0; height: 2000px; font: 10px/1 Ahem }
+body::-webkit-scrollbar { width: 12px }
+#box { position: absolute; left: 0; top: 0; width: 200px; height: 200px; overflow: scroll }
+#box::-webkit-scrollbar { width: 20px; height: 6px }
+#box::-webkit-scrollbar:hover { width: 30px }
+#box::-webkit-scrollbar-button { display: block; height: 10px; width: 10px }
+#box::-webkit-scrollbar-button:decrement { background: red }
+#box::-webkit-scrollbar-track { margin: 4px }
+#box::-webkit-scrollbar-thumb { min-height: 30px }
+#box div { width: 500px; height: 1000px }
+</style>
+<div id="box"><div></div></div>
+<script>/*print*/
+const box = document.querySelector("#box");
+const at = () => [box.scrollLeft, box.scrollTop, scrollY, box.clientWidth].map(Math.round).join(" ");
+onload = () => {
+  for (const kind of ["mousedown", "mouseup"]) addEventListener(kind, event => print(kind, event.clientX, event.clientY, at()), true);
+  addEventListener("scrollend", event => print("scrollend", event.target.id || "document", at()), true);
+};
+</script>

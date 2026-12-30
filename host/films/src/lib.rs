@@ -156,6 +156,7 @@ fn is_no_page(frame: &Frame) -> bool {
         down,
         thumb,
         track,
+        bars,
         ground,
         holds,
         writes,
@@ -177,6 +178,7 @@ fn is_no_page(frame: &Frame) -> bool {
                 ..
             }]
         )
+        && bars.is_none()
         && (holds.is_empty() && writes.is_none() && lines.is_empty() && letters.is_empty())
         && (scrollers.is_empty() && stickies.is_empty() && groups.is_empty())
         && (backdrops.is_empty() && embeds.is_empty())
