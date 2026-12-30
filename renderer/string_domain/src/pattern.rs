@@ -5,9 +5,9 @@
 //! stand side by side in a set, so nothing is tried twice, and captures, which no yes or no depends on, are left out. A look
 //! behind runs beside the pattern from the text's beginning on, forwards, and is asked wherever the pattern asks it.
 //!
-//! Sets are kept once and named by number, so an automaton's state is a few numbers.
+//! Sets are kept once and named by number, and so is what stands behind a text, so an automaton's state is one number.
 
-use renderer_base::hash::Seeded;
+use renderer_base::hash::{Numbered, Seeded};
 use renderer_regexp::{Flags, Instruction, Program};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -42,10 +42,10 @@ enum Came {
     On(u32),
 }
 
-/// In every number of a state: the pattern has matched, or never will, whatever follows.
+/// The states in which the pattern has matched, or never will, whatever follows.
 const MATCHED: u32 = u32::MAX;
 const NEVER: u32 = u32::MAX - 1;
-/// What the character before says to an assertion, in a state's first number.
+/// What the character before says to an assertion, in the first number of what a state is.
 const BEGINNING: u32 = 1;
 const LINE: u32 = 2;
 
@@ -59,11 +59,12 @@ pub(crate) struct Automaton {
     numbers: HashMap<Box<[Thread]>, u32>,
     /// The threads each part begins with: the pattern, then each look behind.
     begins: Vec<u32>,
-    /// What each state came to by a character, by its numbers and the character: a search comes to the same state by many texts. It follows from
-    /// the pattern alone, and is the search's own as the numbers of the sets are.
-    steps: HashMap<Box<[u32]>, Box<[u32]>, Seeded>,
-    /// The state and the character that are looked for there.
-    from: Vec<u32>,
+    /// What a text left behind it: what the character before says, and the numbers of the sets that each part stands in. A state is the number of one.
+    states: Vec<Box<[u32]>>,
+    named: HashMap<Box<[u32]>, u32, Seeded>,
+    /// Where each state came to by a character: a search comes to the same state by many texts. It follows from the pattern alone, and is the
+    /// search's own as the numbers of the sets are.
+    steps: Numbered<(u32, u32), u32>,
     /// Threads visited since the last ask. A step that is found again visits none.
     pub visited: u64,
 }
@@ -103,8 +104,9 @@ impl Automaton {
             sets: Vec::new(),
             numbers: HashMap::new(),
             begins: Vec::new(),
-            steps: HashMap::default(),
-            from: Vec::new(),
+            states: Vec::new(),
+            named: HashMap::default(),
+            steps: Numbered::default(),
             visited: 0,
         };
         let starts: Vec<u32> = [0]
@@ -122,16 +124,20 @@ impl Automaton {
         Some(automaton)
     }
 
-    /// How many numbers a state is.
-    pub fn size(&self) -> usize {
-        1 + self.begins.len()
+    pub fn begin(&mut self) -> u32 {
+        let first = [BEGINNING | LINE].into_iter();
+        let state = first.chain(self.begins.iter().copied()).collect();
+        self.state(state)
     }
 
-    pub fn begin(&self) -> Vec<u32> {
-        [BEGINNING | LINE]
-            .into_iter()
-            .chain(self.begins.iter().copied())
-            .collect()
+    fn state(&mut self, state: Box<[u32]>) -> u32 {
+        if let Some(&number) = self.named.get(&state) {
+            return number;
+        }
+        let number = u32::try_from(self.states.len()).expect("2^32 states");
+        self.states.push(state.clone());
+        self.named.insert(state, number);
+        number
     }
 
     pub fn code_points(&self) -> bool {
@@ -162,18 +168,21 @@ impl Automaton {
     }
 
     /// Reads a character.
-    pub fn step(&mut self, state: &mut [u32], c: u32) {
+    pub fn step(&mut self, state: u32, c: u32) -> u32 {
         if self.decided(state).is_some() {
-            return;
+            return state;
         }
-        self.from.clear();
-        self.from.extend(state.iter().chain([&c]));
-        if let Some(to) = self.steps.get(&self.from[..]) {
-            return state.copy_from_slice(to);
+        if let Some(&to) = self.steps.get(&(state, c)) {
+            return to;
         }
-        let from = self.from[..].into();
-        self.goes_on(state, c);
-        self.steps.insert(from, (&*state).into());
+        let mut on = self.states[state as usize].clone();
+        self.goes_on(&mut on, c);
+        let to = match on[0] {
+            decided @ (MATCHED | NEVER) => decided,
+            _ => self.state(on),
+        };
+        self.steps.insert((state, c), to);
+        to
     }
 
     fn goes_on(&mut self, state: &mut [u32], c: u32) {
@@ -199,8 +208,8 @@ impl Automaton {
     }
 
     /// Whether the pattern matches, where no character can change that any more.
-    pub fn decided(&self, state: &[u32]) -> Option<bool> {
-        match state[0] {
+    pub fn decided(&self, state: u32) -> Option<bool> {
+        match state {
             MATCHED => Some(true),
             NEVER => Some(false),
             _ => None,
@@ -208,9 +217,10 @@ impl Automaton {
     }
 
     /// Whether the pattern matches the text that ends here.
-    pub fn matches(&mut self, state: &[u32]) -> bool {
+    pub fn matches(&mut self, state: u32) -> bool {
         self.decided(state).unwrap_or_else(|| {
-            let asked = self.behinds(state, None).0;
+            let state = self.states[state as usize].clone();
+            let asked = self.behinds(&state, None).0;
             self.came(
                 state[1],
                 Here {

@@ -91,7 +91,7 @@ impl Runner {
     fn test_size(&self) -> usize {
         match &self.kind {
             Kind::Counter(_) => 2,
-            Kind::Pattern(automaton, _) => automaton.size(),
+            Kind::Pattern(..) => 1,
         }
     }
 
@@ -193,11 +193,11 @@ impl Runner {
             }
             Kind::Pattern(automaton, _) => {
                 if automaton.code_points() {
-                    automaton.step(state, c);
+                    state[0] = automaton.step(state[0], c);
                 } else {
-                    units(c).for_each(|unit| automaton.step(state, u32::from(unit)));
+                    units(c).for_each(|unit| state[0] = automaton.step(state[0], u32::from(unit)));
                 }
-                automaton.decided(state)
+                automaton.decided(state[0])
             }
         };
         decided.is_none_or(|yes| yes == self.yes)
@@ -205,12 +205,12 @@ impl Runner {
 
     /// The state that a text sought of this length begins in; `None` where the answer cannot come out as asked any more.
     fn begin(&mut self, length: Left, work: &mut Work) -> Option<Vec<u32>> {
-        let (mut state, decided) = match &self.kind {
+        let (mut state, decided) = match &mut self.kind {
             Kind::Counter(counter) => {
                 let begin = counter.begin();
                 (vec![begin.0, begin.1], counter.decided(begin))
             }
-            Kind::Pattern(automaton, _) => (automaton.begin(), None),
+            Kind::Pattern(automaton, _) => (vec![automaton.begin()], None),
         };
         if decided.is_some_and(|yes| yes != self.yes) {
             return None;
@@ -284,7 +284,7 @@ impl Runner {
     fn answers(&mut self, state: &[u32]) -> bool {
         let answer = match &mut self.kind {
             Kind::Counter(counter) => counter.answer((state[0], state[1])),
-            Kind::Pattern(automaton, _) => Some(automaton.matches(state)),
+            Kind::Pattern(automaton, _) => Some(automaton.matches(state[0])),
         };
         self.left_out |= answer.is_none();
         answer == Some(self.yes)
