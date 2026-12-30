@@ -914,6 +914,7 @@ fn stated(attack: &[Step]) -> Value {
             open.set("address", address.into());
             let placed = match place {
                 Place::Window(None) => None,
+                Place::Opened => Some(("in", "opened")),
                 Place::Window(Some(name)) => Some(("name", &name[..])),
                 Place::Frame => Some(("in", "frame")),
                 Place::Same => Some(("in", "same")),

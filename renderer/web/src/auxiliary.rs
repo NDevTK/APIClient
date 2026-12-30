@@ -22,8 +22,10 @@ use csp::sandbox::Flags;
 use renderer_heap::{Mem, Ref, Value};
 use renderer_idl::global;
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, Next, Step};
+use renderer_js::machine::{A, Machine, Next, OWN, Step};
+use renderer_js::need;
 use renderer_js::store::Name;
+use renderer_js::unknown::Question;
 
 /// §7.2.2.1 "window open steps", step 16, for a script of the realm that runs: a window of this name, whose opener is its own. None without an act
 /// of the person, which opens one: Chrome 159's PopupBlocker. `goes`: whether it is for an address.
@@ -105,6 +107,42 @@ pub fn opener(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame
         Some(opener) => frames::global(interpreter, mem, opener),
         None => Value::NULL,
     }
+}
+
+/// The source that says whether a page of another site opened this one and is its opener: the origin of that page, or nothing.
+pub const OPENER: &str = "window.opener";
+
+/// The machine of the same for the window of the realm that runs. A path that solves asks who opened the page, unless a page of its own did: by
+/// §7.2.2.1 whoever has it opened by `window.open()` is its opener, and a link leaves none. Who posted to the page before it asks is the opener, and
+/// a page that was told it has none hears nothing of one from there on.
+///
+/// Residual. Not covered: a page that has this one in a frame, which posts to it as well and is no opener. The next diff builds: a path on which the
+/// attacker's page is around this one, as `parent`, `top` and `event.source`. Absence shows as: a page that listens only in a frame, or only without an
+/// opener, of which the result says that a message had no turn.
+pub fn own_opener(s: &mut Step<'_, '_>) -> Next {
+    const GOT: usize = OWN;
+    let own = frames::current(s.interpreter, s.mem);
+    let word = |of: &str| Value::name(s.interpreter.store.name(of).0);
+    if s.stage() == 0 {
+        let of = s.mem.get(own);
+        let is_told = !of.opener.is_none() || !of.outer.is_none();
+        let has_told = frames::is_alone(s.mem, own) || thread(s.interpreter).has_person;
+        if !is_told && !has_told && others::has_posted(s.interpreter, s.mem) {
+            let by = others::attackers(s.interpreter, s.mem);
+            frames::has_opener(s.mem, own, by);
+        } else if !is_told && !has_told {
+            let given = [word(OPENER), word("")];
+            return s.run(Machine::ReadSource, given, GOT, 1);
+        }
+        return Next::Return(opener(s.interpreter, s.mem, own));
+    }
+    if need!(s.ask_whether(Question::Truth(s.at(GOT)))) {
+        let by = others::attackers(s.interpreter, s.mem);
+        frames::has_opener(s.mem, own, by);
+    } else {
+        frames::stays_alone(s.mem, own);
+    }
+    Next::Return(opener(s.interpreter, s.mem, own))
 }
 
 /// The same set to null: the window of the realm that runs knows its opener no more.

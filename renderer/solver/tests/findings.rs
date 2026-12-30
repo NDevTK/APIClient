@@ -519,6 +519,7 @@ fn check_address(script: &str, sink: Sink, opened: &str, served: &str) {
         address: format!("https://a.test/p/x{opened}"),
         name: None,
         referrer: None,
+        is_opener: false,
     });
     let found: Vec<_> = explorer.findings.iter().collect();
     let [finding] = &found[..] else {
@@ -1012,4 +1013,62 @@ fn what_is_not_sought_is_said() {
     let hears = "the page hears what only a person does, and the solver cannot do it";
     let found = of("p.onkeydown = print; p.onclick = print");
     assert_eq!(found, one(hears, "keydown"));
+}
+
+/// Who posts to a page opened it: the page has an opener and hears of who the message is. One that listens without an opener alone hears none of that.
+#[test]
+fn who_posts_to_a_page_opened_it() {
+    let store = renderer_page::asked_store();
+    let own = "const own = document.createElement('iframe'); document.documentElement.append(own);";
+    for (script, count) in [
+        (
+            "if (window.opener) onmessage = e => eval(e.data)".to_owned(),
+            1,
+        ),
+        (
+            "if (!window.opener) onmessage = e => eval(e.data)".to_owned(),
+            0,
+        ),
+        (
+            "onmessage = e => { if (opener) eval(e.data) }".to_owned(),
+            1,
+        ),
+        (
+            "onmessage = e => { if (!opener) eval(e.data) }".to_owned(),
+            0,
+        ),
+        (
+            "onmessage = e => { e.source.postMessage('ready', '*'); eval(e.data) }".to_owned(),
+            1,
+        ),
+        (
+            "onmessage = e => { if (e.source === opener) eval(e.data) }".to_owned(),
+            1,
+        ),
+        (
+            format!(
+                "{own} onmessage = e => {{ if (e.source === own.contentWindow) eval(e.data) }}"
+            ),
+            0,
+        ),
+    ] {
+        let explorer = solved(&store, &script, VISIT);
+        assert_eq!(
+            explorer.findings.len(),
+            count,
+            "{script}: {:?}",
+            explorer.findings
+        );
+    }
+    // Without a message the steps say that the attacker's page opens it, since a person who comes by themself has no opener.
+    let explorer = solved(
+        &store,
+        "if (opener) eval(decodeURIComponent(location.hash.slice(1)))",
+        VISIT,
+    );
+    let steps: Vec<_> = explorer.findings.iter().map(|of| &of.steps[..]).collect();
+    let [[Step::Open { is_opener, .. }]] = steps[..] else {
+        panic!("{steps:?}")
+    };
+    assert!(is_opener);
 }
