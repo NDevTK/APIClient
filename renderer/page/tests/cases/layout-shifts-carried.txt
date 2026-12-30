@@ -38,4 +38,6 @@ moves position:fixed 0.00195 r [0 0 100 400 > 0 50 100 400] | -
 moves with its own position:fixed 0.00234 r [0 0 100 400 > 0 50 100 400] | -
 stays in position:fixed 0.00195 r [0 0 100 400 > 0 50 100 400] | -
 out of one that is clear by now - | - | - | -
+nothing in it but a script - | -
+an empty box comes into it 0.01581 BODY [0 0 1265 720 > 0 20 1265 700] | - | 0.00065 k [0 20 100 100 > 0 70 100 100] | -
 a text in a scroller - | -
