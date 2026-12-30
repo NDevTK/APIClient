@@ -270,7 +270,7 @@ fn solve_with(heard: &mut Heard, number: u32, server: fn(&Asked) -> Answer) -> S
                 Long::Record { record } => said.records.push(record),
                 Long::Did { at, did } => said.did.push((at, did)),
                 Long::Finding { finding } => said.findings.push(finding),
-                Long::Better { .. } => {}
+                Long::Better { .. } | Long::Proposes { .. } => {}
                 Long::Attacked { run, .. } => said.attacked.push(run),
                 Long::Unled { record, by_person } => {
                     said.by_default.extend((!by_person).then_some(record));

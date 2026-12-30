@@ -95,8 +95,9 @@ pub(crate) struct Talks {
     /// The place of the one that stands so, and of those that heard this last.
     lines: HashMap<(bool, u64), usize>,
     heard: HashMap<([u32; 2], Event), Vec<usize>>,
-    /// Which of the messages went to which of those that stand.
+    /// Which of the messages went to which of those that stand, and where each went last.
     went: HashSet<(usize, usize)>,
+    last: HashMap<usize, usize>,
     /// Those that may go to one that stands since this turn, each with its place.
     owed: Vec<(usize, usize)>,
 }
@@ -167,7 +168,7 @@ impl Explorer<'_> {
             None if before == Event::default() => (0..talks.stood.len()).collect(),
             None => Vec::new(),
         };
-        // The last that stood so has the most behind it.
+        // The last that stood so heard most.
         all.reverse();
         for stood in all {
             self.goes_to(at, stood);
@@ -191,9 +192,17 @@ impl Explorer<'_> {
         }
     }
 
-    /// Another path goes on from there with this message, if it is the next word.
+    /// Another path goes on from there with this message, if it is the next word. One that answers something goes to all that said that. Any other goes to
+    /// one: what a third document said to the page meanwhile is not what it is about.
     fn goes_to(&mut self, message: usize, at: usize) {
         let of = self.talks.come[message].clone();
+        let is_there = |at: &usize| {
+            let stands = &self.talks.stood[*at].base.stand;
+            !stands.way.is_replaced(self.marked)
+        };
+        if of.heard.digest.is_none() && self.talks.last.get(&message).is_some_and(is_there) {
+            return;
+        }
         let stood = &self.talks.stood[at];
         if stood.base.stand.way.is_replaced(self.marked)
             || !self.talks.fits(&of, stood)
@@ -201,6 +210,7 @@ impl Explorer<'_> {
         {
             return;
         }
+        self.talks.last.insert(message, at);
         let mut all = std::mem::take(&mut self.talks.stood);
         let base = &mut all[at].base;
         let mut stand = self.beside(&mut base.stand);
