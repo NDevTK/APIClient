@@ -42,6 +42,8 @@ pub(crate) struct Visitor {
     parted: u32,
     /// Whether it was the one that has most of the turns when it had its last.
     leads: bool,
+    /// Which of them it is, for [`Kept::sides`].
+    number: u32,
 }
 
 impl Visitor {
@@ -87,6 +89,10 @@ pub(crate) struct Kept {
     turns: u32,
     /// The answers that one of these went on with beside another: where in the code each was asked for, and of which member.
     parted: HashSet<((u32, u32), Option<Name>, bool)>,
+    /// The paths that parted at what is said of a member, by its name as [`Held`](crate::fact::Held) has it.
+    sides: Vec<(Name, u32)>,
+    /// The one that leads as soon as it can go on.
+    heir: Option<u32>,
 }
 
 impl Kept {
@@ -94,6 +100,11 @@ impl Kept {
     /// these the first that comes back does.
     pub fn put(&mut self, path: Box<Waiting>) {
         let of = path.rank.visitors.expect("it is one of the visitor's");
+        if self.heir == Some(of.number) {
+            self.heir = None;
+            let led = self.leader.replace(path);
+            return led.into_iter().for_each(|led| self.put(led));
+        }
         if of.leads && self.leader.is_none() {
             self.leader = Some(path);
         } else {
@@ -106,6 +117,30 @@ impl Kept {
     /// waits for the arm as any other path does: a page that asks ten things in a row has a thousand such.
     pub fn parts(&mut self, place: (u32, u32), member: Option<Name>, answer: bool) -> bool {
         self.parted.insert((place, member, answer))
+    }
+
+    /// The path parts from another at what is said of this member.
+    pub fn numbers(&mut self, visitor: &mut Visitor, member: Option<Name>) {
+        visitor.number = 1 + u32::try_from(self.sides.len()).expect("paths that are in memory");
+        self.sides
+            .push((member.unwrap_or(Name::EMPTY), visitor.number));
+    }
+
+    /// The one that parted last from another at what is said of this member leads from now on. Whether there is one.
+    fn follows(&mut self, member: Name) -> bool {
+        let Some(at) = self.sides.iter().rposition(|(of, _)| *of == member) else {
+            return false;
+        };
+        // Each takes over once.
+        let (_, number) = std::mem::replace(&mut self.sides[at], (Name::EMPTY, 0));
+        self.heir = Some(number);
+        let is_it = |path: &Waiting| path.rank.visitors.is_some_and(|of| of.number == number);
+        let found = self.others.iter().find(|(_, path)| is_it(path));
+        if let Some(key) = found.map(|(key, _)| *key) {
+            let path = self.others.remove(&key).expect("just seen");
+            self.put(path);
+        }
+        true
     }
 
     pub fn waits(&self) -> bool {
@@ -201,6 +236,37 @@ impl Explorer<'_> {
             text.push('}');
             Some((source, Text::from(&text[..])))
         })
+    }
+
+    /// The page called a member of a value in a made-up reply, which no server's reply lets it do: what the path took that value for is wrong, though
+    /// the page may catch what it throws and go on with an error in the place of what it shows. The path that took it for something else there leads
+    /// in the place of this one, which goes on as one of the others.
+    pub(crate) fn hands_over(&mut self, here: &mut Here) {
+        let Some(mut at) = self.pages.interpreter.no_function.take() else {
+            return;
+        };
+        let Some(visitor) = here.rank.visitors.as_mut().filter(|of| of.leads) else {
+            return;
+        };
+        loop {
+            let (whole, pointer) = Spot::place(self.store, &self.world.mem, at);
+            let source = as_unknown(whole).and_then(|of| self.world.mem.get(of).source());
+            let Some(source) = source.filter(|_| !pointer.is_empty()) else {
+                return;
+            };
+            let source = self.store.text(source);
+            if self
+                .kept
+                .follows(self.store.name(&format!("{source} {pointer}")))
+            {
+                *visitor = visitor.beside();
+                return;
+            }
+            let Some(above) = self.world.mem.get(at).above.some() else {
+                return;
+            };
+            at = above;
+        }
     }
 
     /// Whether nothing on the path says yet if the member of JSON is there that a question is about.
