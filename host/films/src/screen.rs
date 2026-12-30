@@ -222,7 +222,7 @@ impl Screen {
             return (None, Next::Told);
         };
         if self.last - self.shown >= UNSHOWN {
-            return (None, self.goes_ahead(&clock).unwrap_or(Next::Told));
+            return (None, self.goes_ahead(&clock, now).unwrap_or(Next::Told));
         }
         let reel = &self.reel;
         let is_now = reel.at(clock.at(now));
@@ -238,18 +238,15 @@ impl Screen {
                     return (None, Next::Told);
                 };
                 if when - now > AHEAD {
-                    let next = self.goes_ahead(&clock);
+                    let next = self.goes_ahead(&clock, now);
                     return (None, next.unwrap_or(Next::In(when - now - AHEAD)));
                 }
                 (number, at) = (next, when.max(now));
             }
         } else if let Some(own) = own.filter(|own| own.clock == self.clocks) {
-            let near = reel
-                .at(reel.begins(own.number) + BEHIND)
-                .max(own.number + 1);
-            if near < is_now && reel.goes_on_to(is_now) {
-                number = near;
-            }
+            let middle = reel.at(reel.begins(own.number) + BEHIND);
+            let all = own.number + 1..is_now + 1;
+            number = reel.catches_up(all, middle.max(own.number + 1));
         }
         if self.reel.broken().is_some() && own.is_none_or(|own| own.number != number) {
             return (None, Next::Told);
@@ -267,9 +264,9 @@ impl Screen {
     }
 
     /// Decodes a picture of those that come next, while nothing else is to be done.
-    fn goes_ahead(&mut self, clock: &Clock) -> Option<Next> {
+    fn goes_ahead(&mut self, clock: &Clock, now: f64) -> Option<Next> {
         let own = self.drawn.as_ref().filter(|_| clock.rate.0 > 0.0)?;
-        let next = own.number + 1;
+        let next = (own.number + 1).max(self.reel.at(clock.at(now)));
         let is_more = self.reel.goes_ahead(next..next + DECODED);
         is_more.then_some(Next::Now)
     }

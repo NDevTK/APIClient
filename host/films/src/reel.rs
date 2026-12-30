@@ -166,13 +166,24 @@ impl Reel {
         picture.filter(|of| of.is_whole()).cloned()
     }
 
-    /// Whether the decoder comes to this picture from where it is, and need not begin at another.
-    pub fn goes_on_to(&self, number: usize) -> bool {
-        self.next(self.order[number] as usize).is_some()
+    /// Which picture is seen next of one that is behind its time: none of these but the last has its moment yet. The latest that is made already, or else one from
+    /// the middle of them on that the decoder comes to soon, where it does not begin anew behind that.
+    pub fn catches_up(&self, numbers: Range<usize>, middle: usize) -> usize {
+        let last = numbers.end - 1;
+        let is_made = |of: &Arc<Frame>| of.is_over();
+        let is_ready = |number: &usize| self.ready.get(&self.name(*number)).is_some_and(is_made);
+        let comes = |number: usize| self.next(self.order[number] as usize).is_some();
+        let made = numbers.rev().find(is_ready);
+        let next = (middle..last).find(|number| comes(*number));
+        made.or(next.filter(|_| comes(last))).unwrap_or(last)
     }
 
     /// Begins one of these pictures behind the last that was asked for, the first that is not begun, if there is one and room for it.
     pub fn goes_ahead(&mut self, numbers: Range<usize>) -> bool {
+        if numbers.start < self.len() {
+            // Those before are late, and passed over where they can be.
+            self.floor = self.floor.max(self.placed(numbers.start).shown);
+        }
         let is_over = |of: &Begun| of.frame.as_ref().is_none_or(|of| of.is_over());
         while self.begun.front().is_some_and(is_over) {
             self.looks();

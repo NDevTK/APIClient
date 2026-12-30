@@ -22,7 +22,6 @@ use apiclient_zone::cors::{exposed_names, exposed_response_header};
 use apiclient_zone::request_referrer::ReferrerPolicy;
 use csp::sandbox::Flags;
 use fetch_metadata::Origin;
-use request_headers::forbidden_request_header;
 
 use url::Url;
 
@@ -31,19 +30,6 @@ use super::streams::{Begun, is_sniffed};
 use crate::document_place::DocumentPlace;
 use crate::fetch::{DocumentRecord, FetchRequest, Outcome, Response, origin_of_url, stated_policy};
 use apiclient_net::Header;
-
-/// Fetch §2.2.1 Methods and §2.2.2 Headers: whether bytes are an HTTP token, as a method and a header's name are.
-fn is_token(bytes: &[u8]) -> bool {
-    let is_one = |byte: &u8| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(byte);
-    !bytes.is_empty() && bytes.iter().all(is_one)
-}
-
-/// Fetch §2.2.2: whether bytes are a header value, which neither begins nor ends with an "HTTP tab or space".
-fn is_value(bytes: &[u8]) -> bool {
-    let is_blank = |byte: Option<&u8>| matches!(byte, Some(b' ' | b'\t'));
-    let is_bad = |byte: &u8| b"\0\r\n".contains(byte);
-    !bytes.iter().any(is_bad) && !is_blank(bytes.first()) && !is_blank(bytes.last())
-}
 
 /// The most "inflight keepalive bytes": Fetch §4.6 HTTP-network-or-cache fetch.
 ///
@@ -78,12 +64,6 @@ pub fn request(
     not_before: Instant,
     opaque: u64,
 ) -> Result<FetchRequest, String> {
-    let mut forbidden = ["CONNECT", "TRACE", "TRACK"].iter();
-    if !is_token(asked.method.as_bytes())
-        || forbidden.any(|of| asked.method.eq_ignore_ascii_case(of))
-    {
-        return Err(format!("the method {:?}", asked.method));
-    }
     // Fetch §4.6 HTTP-network-or-cache fetch has such a one leave with "no-store", where Chrome 159 says `Cache-Control: max-age=0` with it
     // and freshens what it keeps by a 304.
     let is_conditional = asked.headers.iter().any(|(name, _)| {
@@ -111,13 +91,10 @@ pub fn request(
         false => None,
     };
     let fields = asked.headers.iter().filter(|_| !is_events);
-    for (name, value) in fields.clone().filter(|_| !is_socket) {
-        if !is_token(name.as_bytes()) || !is_value(value) {
-            return Err(format!("the header {name:?}"));
-        }
-        if forbidden_request_header(name.as_bytes(), value) {
-            return Err(format!("the header {name:?}, which the browser sets"));
-        }
+    let scripts = fields.clone().filter(|_| !is_socket);
+    let scripts = scripts.map(|(name, value)| (name.as_bytes(), &value[..]));
+    if let Some(why) = request_headers::refused(&asked.method, scripts) {
+        return Err(why);
     }
     if asked.body.is_some() && matches!(&asked.method[..], "GET" | "HEAD") {
         return Err(format!("a body with the method {}", asked.method));
@@ -271,7 +248,7 @@ fn opens_events(asked: &Asked) -> Option<Vec<u8>> {
 fn is_handshake(asked: &Asked) -> bool {
     let is_list = |value: &[u8]| {
         let mut names = value.split(|byte| *byte == b',');
-        names.all(|name| is_token(name.trim_ascii_start()))
+        names.all(|name| request_headers::is_token(name.trim_ascii_start()))
     };
     let is_its = match &asked.headers[..] {
         [] => true,

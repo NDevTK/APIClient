@@ -54,6 +54,8 @@ pub struct Macroblock {
     /// The `coded_block_flag` of the DC of luma and both of chroma.
     dcs: [bool; 3],
     chroma_mode: u8,
+    /// All of it is predicted by one motion.
+    pub is_plain: bool,
     /// Which of its blocks of 8x8 have the motion that B_Direct has.
     direct: u8,
     /// Which blocks of 4x4 have a coefficient, or lie in one of 8x8 that has.
@@ -76,6 +78,7 @@ impl Macroblock {
         chroma: 0,
         dcs: [false; 3],
         chroma_mode: 0,
+        is_plain: false,
         direct: 0,
         coded: 0,
         counts: [0; 24],
@@ -645,10 +648,32 @@ impl<'b> Worker<'_, 'b> {
     /// §8.4.2: predicts the samples of the macroblock by its motion.
     fn moves(&mut self) {
         let motion = &self.of.desk.motion;
-        let eight = |list: usize, i: usize| motion.indices[list][self.eights([i % 2, i / 2])];
+        let indices: [[i8; 4]; 2] = std::array::from_fn(|list| {
+            let row = |y: usize| {
+                let row = motion.indices[list][self.eights([0, y])..].first_chunk::<2>();
+                *row.expect("two blocks of 8x8")
+            };
+            let ([a, b], [c, d]) = (row(0), row(1));
+            [a, b, c, d]
+        });
         let four = |list: usize, i: usize| motion.vectors[list][self.fours([i % 4, i / 4])];
-        let indices: [[i8; 4]; 2] =
-            std::array::from_fn(|list| std::array::from_fn(|i| eight(list, i)));
+        let is_plain = (0..2).all(|list| {
+            let first = four(list, 0);
+            let is_one = |y: usize| {
+                let row = &motion.vectors[list][self.fours([0, y])..][..4];
+                row.iter().fold(true, |is, of| is & (*of == first))
+            };
+            let index = indices[list][0];
+            indices[list] == [index; 4] && (index == UNUSED || (0..4).all(is_one))
+        });
+        if is_plain {
+            self.own().is_plain = true;
+            let of = [0, 1].map(|list| {
+                let vector = self.of.desk.motion.vectors[list][self.fours([0, 0])];
+                (indices[list][0], vector)
+            });
+            return self.compensates([0, 0], 4, of);
+        }
         let vectors: [[Vector; 16]; 2] = std::array::from_fn(|list| {
             std::array::from_fn(|i| match indices[list][i % 4 / 2 + i / 8 * 2] {
                 UNUSED => [0; 2],
@@ -659,11 +684,6 @@ impl<'b> Worker<'_, 'b> {
             let mut all = vectors.iter();
             all.all(|of| places.iter().all(|i| of[*i] == of[places[0]]))
         };
-        let all: [usize; 16] = std::array::from_fn(|i| i);
-        if indices.iter().all(|of| *of == [of[0]; 4]) && is_one(&all) {
-            let of = [0, 1].map(|list| (indices[list][0], vectors[list][0]));
-            return self.compensates([0, 0], 4, of);
-        }
         for (i, [x, y]) in [[0, 0], [2, 0], [0, 2], [2, 2]].into_iter().enumerate() {
             let own = [0, 1, 4, 5].map(|of| of + x + 4 * y);
             let of = |at: usize| [0, 1].map(|list| (indices[list][i], vectors[list][at]));
@@ -716,8 +736,8 @@ impl<'b> Worker<'_, 'b> {
                     }
                     continue;
                 }
-                let second = second.as_flattened_mut();
-                does(samples, place, size, second, 16);
+                does(samples, place, size, second.as_flattened_mut(), 16);
+                let second = &second;
                 match &weights {
                     None => inter::both(to, stride, second, size),
                     Some((weights, shifts)) => {

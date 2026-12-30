@@ -1517,6 +1517,7 @@ dependencies = [
  "renderer-regexp",
  "renderer-string-domain",
  "renderer-xml",
+ "request_headers",
  "url",
 ]
 

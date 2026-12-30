@@ -299,6 +299,27 @@ impl Requests {
     }
 }
 
+/// What of the request the zone would take for that of a renderer that lies: host/src/solving/requests.rs.
+fn refused(sent: &Sent) -> Option<String> {
+    // These have headers and addresses of their own kinds, which no script gives, and what the page has itself no server is asked for.
+    let is_special = matches!(sent.destination, Destination::Socket | Destination::Events);
+    if is_special || sent.own.is_some() || sent.loads != 0 {
+        return None;
+    }
+    let bytes = |text: &str| request_headers::byte_string(text);
+    let mut all = Vec::new();
+    for (name, value) in &sent.headers {
+        let Some(value) = bytes(value) else {
+            return Some(format!("the header {name:?} with {value:?}"));
+        };
+        all.push((name.as_bytes(), value));
+    }
+    let headers = all.iter().map(|(name, value)| (*name, &value[..]));
+    let is_address = url::Url::parse(&sent.address, None).is_some();
+    request_headers::refused(&sent.method, headers)
+        .or_else(|| (!is_address).then(|| format!("the address {:?}", sent.address)))
+}
+
 impl Network {
     /// What a path knows that begins, by its clock, with a document whose text is still to come. That is as a request with the number 0, of which
     /// nobody is told, and whose pieces come to each path at the moment that they came.
@@ -355,6 +376,16 @@ impl Network {
         of.push(number);
         // A method that nobody knows is none that a request could have, and such a one is not asked for.
         let is_one = is_whole && !sent.method.is_empty();
+        let why = refused(&sent).filter(|_| is_one);
+        if let Some(why) = &why {
+            debug_assert!(false, "a request that no script can make: {why}");
+            renderer_base::check::reached(
+                file!(),
+                line!(),
+                "a request that no script can make is not asked for",
+            );
+        }
+        let is_one = is_one && why.is_none();
         self.entries.push(Entry {
             marks,
             script: None,

@@ -306,7 +306,7 @@ fn films() -> Vec<Act> {
         at: u64::MAX,
         end: 0,
         rate: Number(f32::MIN),
-        loud: Number(f32::NAN),
+        loud: Number(f32::MAX),
         is_shifted: true,
     };
     let request = Request(1);

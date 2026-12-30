@@ -60,7 +60,25 @@ impl Colors {
         }
     }
 
-    #[inline(always)]
+    /// The same for samples of `Line`.
+    fn whole(&self) -> Whole {
+        let by = |of: f32| (of * f32::from(1u16 << 13)).round() as i16;
+        let added = |of: f32| ((of + 0.5) * f32::from(1i16 << BITS)).round() as i16;
+        // What is added has the middle of chroma in it, which is taken from the samples before.
+        let middle = |of: f32, by: f32| added(of + 128.0 * by);
+        Whole {
+            luma: by(2.0 * self.luma),
+            red: by(self.red),
+            green: self.green.map(by),
+            blue: by(self.blue),
+            added: [
+                middle(self.added[0], self.red),
+                middle(self.added[1], self.green[0] + self.green[1]),
+                middle(self.added[2], self.blue),
+            ],
+        }
+    }
+
     fn pixel(&self, y: f32, u: f32, v: f32) -> [u8; 4] {
         let y = y * self.luma;
         let red = y + v * self.red + self.added[0];
@@ -73,6 +91,36 @@ impl Colors {
             (blue + 0.5) as u8,
             255,
         ]
+    }
+}
+
+/// Samples in whole numbers of 16 bits, of which so many are behind the point: eight of these are worked on at once.
+type Line = [i16; WIDE];
+const BITS: u32 = 6;
+
+/// `Colors` for these, with 13 bits behind the point, and one more for luma, whose samples have no sign.
+struct Whole {
+    luma: i16,
+    red: i16,
+    green: [i16; 2],
+    blue: i16,
+    added: [i16; 3],
+}
+
+impl Whole {
+    fn pixels(&self, [y, u, v]: [&Line; 3], to: &mut [[u8; 4]; WIDE]) {
+        // The upper half of the product is all that is taken.
+        let by = |of: i16, by: i16| ((i32::from(of) * i32::from(by)) >> 16) as i16;
+        let part = |of: i16| i32::from((of >> (BITS - 1)).clamp(0, 255));
+        for x in 0..WIDE {
+            // Half of each, so that none is too large.
+            let y = by(y[x] << 1, self.luma);
+            let [u, v] = [u[x], v[x]].map(|of| (of - (128 << BITS)) << 2);
+            let red = y + by(v, self.red) + (self.added[0] >> 1);
+            let green = y + by(u, self.green[0]) + by(v, self.green[1]) + (self.added[1] >> 1);
+            let blue = y + by(u, self.blue) + (self.added[2] >> 1);
+            to[x] = (part(red) | part(green) << 8 | part(blue) << 16 | 255 << 24).to_le_bytes();
+        }
     }
 }
 
@@ -112,6 +160,59 @@ impl Between {
 
 const WIDE: usize = TILE as usize;
 
+/// Where the pixels of a row of a tile are among the samples of a plane.
+struct Columns {
+    /// The first sample that one of them has something of, and the one behind the last.
+    first: usize,
+    end: usize,
+    /// Behind which of those from the first on each pixel is, and how far, with 15 bits behind the point.
+    at: [u32; WIDE],
+    parts: Line,
+}
+
+impl Columns {
+    fn of(all: &[Between; WIDE]) -> Columns {
+        let first = all[0].at[0];
+        // Both are one where a pixel lies beyond the last sample's middle, or two of luma have one of chroma: the next is no part of it then.
+        let part = |of: Between| if of.at[0] == of.at[1] { 0.0 } else { of.part };
+        Columns {
+            first,
+            end: all[WIDE - 1].at[1] + 1,
+            at: all.map(|of| (of.at[0] - first) as u32),
+            parts: all.map(|of| (part(of) * f32::from(i16::MAX)) as i16),
+        }
+    }
+
+    /// The samples of a row of pixels that is so far from the first of two rows of these. `mixed` is room for what stands between the two.
+    #[inline]
+    fn line(&self, [one, other]: [&[u8]; 2], part: f32, mixed: &mut Vec<i16>, to: &mut Line) {
+        let count = self.end - self.first;
+        // One more is behind the last.
+        mixed.resize(count + 1, 0);
+        let part = (part * f32::from(1i16 << BITS)).round() as i16;
+        let all = one[self.first..self.end]
+            .iter()
+            .zip(&other[self.first..self.end]);
+        for (to, (a, b)) in mixed.iter_mut().zip(all) {
+            let (a, b) = (i16::from(*a), i16::from(*b));
+            *to = (a << BITS) + (b - a) * part;
+        }
+        let mut sides = [[0; WIDE]; 2];
+        for x in 0..WIDE {
+            let at = self.at[x] as usize;
+            let pair: &[i16; 2] = mixed[at..]
+                .first_chunk()
+                .expect("one more is behind the last");
+            (sides[0][x], sides[1][x]) = (pair[0], pair[1]);
+        }
+        let [before, behind] = &sides;
+        for x in 0..WIDE {
+            let far = (behind[x] - before[x]) << 1;
+            to[x] = before[x] + ((i32::from(far) * i32::from(self.parts[x])) >> 16) as i16;
+        }
+    }
+}
+
 impl Look {
     /// `is_file`: whether the film came as a file. Of such a one that does not say how its colours are made Chrome 159 takes one that is less than 720 lines
     /// high for one of standard definition, and none that a page appends.
@@ -138,32 +239,24 @@ impl Look {
     /// The tile that begins so many pixels from the left and the upper edge.
     pub fn tile(&self, [left, top]: [u32; 2], to: &mut Pixels) {
         let along = |x: usize| (left as f32 + x as f32 + 0.5) / self.size[0];
-        let columns: [Between; WIDE] = std::array::from_fn(|x| self.between(0, along(x)));
-        let (first, end) = (columns[0].at[0], columns[WIDE - 1].at[1] + 1);
-        let halves = columns.map(|of| of.halved());
-        let mut lines = [[0f32; WIDE]; 3];
+        let all: [Between; WIDE] = std::array::from_fn(|x| self.between(0, along(x)));
+        let planes = [Columns::of(&all), Columns::of(&all.map(Between::halved))];
+        let colors = self.colors.whole();
+        let mut lines = [[0; WIDE]; 3];
         let mut mixed = Vec::new();
         for (y, row) in to.as_chunks_mut::<WIDE>().0.iter_mut().enumerate() {
             let down = self.between(1, (top as f32 + y as f32 + 0.5) / self.size[1]);
-            let planes = [
-                (&columns, down, first, end),
-                (&halves, down.halved(), first / 2, end.div_ceil(2)),
-            ];
             for (i, line) in lines.iter_mut().enumerate() {
-                let (columns, down, first, end) = planes[i.min(1)];
-                let row = |y: usize| &self.of.row(i, y)[first..end];
-                let [one, other] = down.at.map(row);
-                let all = one.iter().zip(other);
-                mixed.clear();
-                mixed.extend(all.map(|(a, b)| down.mix(f32::from(*a), f32::from(*b))));
-                for (to, of) in line.iter_mut().zip(columns) {
-                    *to = of.mix(mixed[of.at[0] - first], mixed[of.at[1] - first]);
-                }
+                let down = if i == 0 { down } else { down.halved() };
+                planes[i.min(1)].line(
+                    down.at.map(|y| self.of.row(i, y)),
+                    down.part,
+                    &mut mixed,
+                    line,
+                );
             }
             let [y, u, v] = &lines;
-            for (to, ((y, u), v)) in row.iter_mut().zip(y.iter().zip(u).zip(v)) {
-                *to = self.colors.pixel(*y, *u, *v);
-            }
+            colors.pixels([y, u, v], row);
         }
     }
 
