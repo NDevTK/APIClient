@@ -10,6 +10,8 @@ mod bits;
 mod codes;
 mod mdct;
 pub mod mp3;
+pub mod pcm;
+pub mod resampler;
 
 /// Why bytes are no sound.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -19,6 +21,9 @@ pub enum Wrong {
     /// They are of a part of it that nobody here reads: which.
     Unknown(&'static str),
 }
+
+/// A sample of the left channel and of the right one.
+pub type Pair = [f32; 2];
 
 /// Some sound: of each channel as many samples, one where the loudest that a format has is.
 #[derive(Clone, PartialEq, Debug, Default)]

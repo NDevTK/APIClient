@@ -1,66 +1,22 @@
-//! The pictures of a film by the times at which they are shown, each decoded as it is asked for. They are in one file, or in pieces, of which the page says
-//! how they follow each other.
+//! The pictures of a film by the times at which they are shown, each decoded as it is asked for.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::ops::{Deref, Range};
+use std::collections::BTreeMap;
+use std::ops::Range;
 use std::sync::Arc;
 
-use apiclient_messages::films::{Break, Shot, Stretch};
-use media::isobmff::{self, fragment, movie};
-use media::track::{Codec, Sample, micros};
+use apiclient_messages::films::{Break, Coding, Does};
+use media::isobmff;
+use media::track::Codec;
+
+use crate::strip::{Head, Held, Name, Placed, Shots, Strip, shots};
 use video::Budget;
 use video::h264::{Decoder, Frame};
 
-/// A picture by its piece and its place there.
-pub type Name = (u32, u32);
-
-/// Bytes that somebody keeps for it.
-pub type Held = Box<dyn Deref<Target = [u8]> + Send>;
-
-enum Bytes {
-    File(Held),
-    Pieces(Vec<u8>),
-}
-
-/// Where the bytes of each picture begin, and what is known of it.
-type Shots = Vec<(u64, Shot)>;
-
-struct Piece {
-    /// Which of the records its pictures are decoded by.
-    head: u32,
-    shots: Shots,
-    bytes: Bytes,
-}
-
-impl Piece {
-    fn bytes(&self, at: u32) -> Option<&[u8]> {
-        let (from, shot) = self.shots.get(at as usize)?;
-        let all = match &self.bytes {
-            Bytes::File(file) => file,
-            Bytes::Pieces(bytes) => &bytes[..],
-        };
-        let from = usize::try_from(*from).ok()?;
-        all.get(from..)?.get(..shot.length as usize)
-    }
-}
-
-/// A picture in its place among all.
-#[derive(Clone, Copy)]
-struct Placed {
-    name: Name,
-    shown: i64,
-    is_sync: bool,
-}
-
 #[derive(Default)]
 pub struct Reel {
-    heads: BTreeMap<u32, Box<[u8]>>,
-    pieces: BTreeMap<u32, Piece>,
-    /// In the order in which they are decoded, and their places there in the order in which they are shown.
-    all: Vec<Placed>,
+    strip: Strip,
+    /// The places of the pictures there, in the order in which they are shown.
     order: Vec<u32>,
-    /// The stretches of the next line, of which not all came.
-    line: Vec<Stretch>,
     /// With the head that it is for, and the last picture that it took.
     decoder: Option<(u32, Decoder)>,
     /// What the frames of that may have, together with those of the other films.
@@ -93,83 +49,28 @@ impl Reel {
     /// Of the first track of a file whose pictures are decoded here, or one without any.
     pub fn of_file(file: Held, budget: Budget) -> Reel {
         let mut reel = Reel::new(budget);
-        let Some((record, shots)) = read(&file) else {
-            return reel;
-        };
-        let to = shots.len() as u32;
-        let piece = Piece {
-            head: 0,
-            shots,
-            bytes: Bytes::File(file),
-        };
-        reel.heads.insert(0, record);
-        reel.pieces.insert(0, piece);
-        let all = Stretch {
-            piece: 0,
-            from: 0,
-            to,
-        };
-        reel.lays(&[all], true);
+        if let Some((record, shots)) = read(&file) {
+            let coding = Coding::Avc;
+            reel.strip = Strip::of_file(Head { coding, record }, shots, file);
+            reel.is_laid();
+        }
         reel
     }
 
-    pub fn has_head(&mut self, head: u32, record: &[u8]) {
-        self.heads.insert(head, record.into());
-    }
-
-    /// The next pictures of a piece.
-    pub fn has_shots(&mut self, piece: u32, head: u32, shots: &[Shot]) {
-        let of = self.pieces.entry(piece).or_insert_with(|| Piece {
-            head,
-            shots: Vec::new(),
-            bytes: Bytes::Pieces(Vec::new()),
-        });
-        let last = of.shots.last();
-        let mut at = last.map_or(0, |(at, of)| at + u64::from(of.length));
-        for shot in shots {
-            of.shots.push((at, *shot));
-            at += u64::from(shot.length);
+    /// Does what the page says of its pictures, which come in pieces.
+    pub fn does(&mut self, does: &Does) {
+        if self.strip.does(does) {
+            self.is_laid();
         }
     }
 
-    pub fn has_bytes(&mut self, piece: u32, more: &[u8]) {
-        let of = self.pieces.get_mut(&piece).map(|of| &mut of.bytes);
-        if let Some(Bytes::Pieces(bytes)) = of {
-            bytes.extend_from_slice(more);
-        }
-    }
-
-    /// The next stretches of what it has from now on.
-    pub fn lays(&mut self, next: &[Stretch], is_last: bool) {
-        self.line.extend_from_slice(next);
-        if !is_last {
-            return;
-        }
-        let line = std::mem::take(&mut self.line);
-        self.all.clear();
-        for of in &line {
-            // The page's own word: what it does not have is not there.
-            let Some(piece) = self.pieces.get(&of.piece) else {
-                continue;
-            };
-            let all = (of.from..of.to).zip(piece.shots.iter().skip(of.from as usize));
-            self.all.extend(all.map(|(at, (_, shot))| Placed {
-                name: (of.piece, at),
-                shown: shot.shown,
-                is_sync: shot.is_sync,
-            }));
-        }
-        let named: BTreeSet<u32> = line.iter().map(|of| of.piece).collect();
-        self.pieces.retain(|piece, _| named.contains(piece));
-        let heads: BTreeSet<u32> = self.pieces.values().map(|of| of.head).collect();
-        // One that came last may be for what comes next.
-        let last = self.heads.keys().next_back().copied();
-        self.heads
-            .retain(|head, _| heads.contains(head) || Some(*head) == last);
-        self.order = (0..self.all.len() as u32).collect();
-        let all = &self.all;
+    /// Its pictures are others from now on.
+    fn is_laid(&mut self) {
+        let all = self.strip.all();
+        self.order = (0..all.len() as u32).collect();
         self.order.sort_by_key(|at| all[*at as usize].shown);
-        self.ready.retain(|(piece, _), _| named.contains(piece));
+        self.ready
+            .retain(|(piece, _), _| self.strip.has_piece(*piece));
     }
 
     /// How many pictures it has.
@@ -177,10 +78,8 @@ impl Reel {
         self.order.len()
     }
 
-    /// Whether it came as a file, and not in pieces.
     pub fn is_file(&self) -> bool {
-        let first = self.pieces.values().next();
-        first.is_some_and(|of| matches!(of.bytes, Bytes::File(_)))
+        self.strip.is_file()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -188,7 +87,7 @@ impl Reel {
     }
 
     fn placed(&self, number: usize) -> Placed {
-        self.all[self.order[number] as usize]
+        self.strip.all()[self.order[number] as usize]
     }
 
     pub fn name(&self, number: usize) -> Name {
@@ -202,7 +101,7 @@ impl Reel {
 
     /// The number of the picture that is shown at a time: the first before any.
     pub fn at(&self, time: u64) -> usize {
-        let shown = |at: &u32| self.all[*at as usize].shown;
+        let shown = |at: &u32| self.strip.all()[*at as usize].shown;
         let time = i64::try_from(time).unwrap_or(i64::MAX);
         let behind = self.order.partition_point(|at| shown(at) <= time);
         behind.saturating_sub(1)
@@ -210,15 +109,16 @@ impl Reel {
 
     /// Where a decoder begins that is to come to a picture: one that needs none before it, and which is not shown behind it.
     fn start(&self, to: usize) -> usize {
-        let shown = self.all[to].shown;
-        let is_one = |at: &usize| self.all[*at].is_sync && self.all[*at].shown <= shown;
+        let shown = self.strip.all()[to].shown;
+        let is_one =
+            |at: &usize| self.strip.all()[*at].is_sync && self.strip.all()[*at].shown <= shown;
         (0..=to).rev().find(is_one).unwrap_or(0)
     }
 
     /// Which picture the decoder takes next, if it goes on where it is.
     fn next(&self, to: usize) -> Option<usize> {
         let last = self.last?;
-        let is_last = |at: &usize| self.all[*at].name == last;
+        let is_last = |at: &usize| self.strip.all()[*at].name == last;
         (self.start(to).saturating_sub(1)..to)
             .rev()
             .find(is_last)
@@ -235,11 +135,9 @@ impl Reel {
             self.ready.clear();
         }
         self.reaches(number);
-        let pieces = &self.pieces;
-        self.ready.retain(|(piece, at), _| {
-            let own = &pieces[piece].shots[*at as usize].1;
-            own.shown >= shown
-        });
+        let strip = &self.strip;
+        self.ready
+            .retain(|name, _| strip.find(*name).shot.shown >= shown);
         self.ready.get(&name).cloned().flatten()
     }
 
@@ -257,7 +155,7 @@ impl Reel {
 
     fn reaches(&mut self, number: usize) {
         let to = self.order[number] as usize;
-        if self.ready.contains_key(&self.all[to].name) {
+        if self.ready.contains_key(&self.strip.all()[to].name) {
             return;
         }
         let next = self.next(to).unwrap_or_else(|| {
@@ -269,25 +167,26 @@ impl Reel {
             if self.broken.is_some() {
                 return;
             }
-            if self.all[at].shown >= self.floor {
-                self.ready.insert(self.all[at].name, picture);
+            if self.strip.all()[at].shown >= self.floor {
+                self.ready.insert(self.strip.all()[at].name, picture);
             }
         }
     }
 
     fn decodes(&mut self, at: usize) -> Option<Arc<Frame>> {
-        let Placed { name, shown, .. } = self.all[at];
-        let piece = &self.pieces[&name.0];
+        let Placed { name, shown, .. } = self.strip.all()[at];
+        let found = self.strip.find(name);
+        let (number, head) = found.head;
         let is_first = self.last.replace(name).is_none();
         if is_first {
             self.began = shown;
         }
-        if self.decoder.as_ref().map(|(head, _)| *head) != Some(piece.head) {
-            let new = self.heads.get(&piece.head);
-            let new = new.map(|of| Decoder::new(of, self.budget.clone()));
-            self.decoder = new.and_then(Result::ok).map(|new| (piece.head, new));
+        if self.decoder.as_ref().map(|(head, _)| *head) != Some(number) {
+            let head = head.filter(|of| of.coding == Coding::Avc);
+            let new = head.map(|of| Decoder::new(&of.record, self.budget.clone()));
+            self.decoder = new.and_then(Result::ok).map(|new| (number, new));
         }
-        let (decoder, bytes) = (self.decoder.as_mut(), piece.bytes(name.1));
+        let (decoder, bytes) = (self.decoder.as_mut(), found.bytes);
         let picture = decoder.zip(bytes).and_then(|((_, decoder), bytes)| {
             if is_first {
                 decoder.resets();
@@ -296,8 +195,9 @@ impl Reel {
         });
         // What is shown before the first may be made of pictures before that. Chrome 159 names the picture that comes to the decoder behind the broken one.
         if picture.is_none() && shown >= self.began {
-            let next = self.all.get(at + 1).filter(|_| bytes.is_some());
-            let next = next.map(|of| self.pieces[&of.name.0].shots[of.name.1 as usize].1);
+            let next = self.strip.all().get(at + 1);
+            let next = next.filter(|_| bytes.is_some());
+            let next = next.map(|of| self.strip.find(of.name).shot);
             self.broken = Some(Break {
                 shot: next.unwrap_or(Break::GONE.shot),
                 is_cut: next.is_none(),
@@ -309,38 +209,20 @@ impl Reel {
 
 /// The record of the decoder of a file's pictures, and where these are.
 fn read(file: &[u8]) -> Option<(Box<[u8]>, Shots)> {
-    let movie = isobmff::outer(file, b"moov").next()?.1;
-    let tracks: Vec<_> = movie::tracks(movie).collect();
-    let (track, record) = tracks.iter().find_map(|of| match &of.track.codec {
-        Codec::Avc(record) if !of.track.is_encrypted => Some((of, record.clone())),
-        _ => None,
-    })?;
-    let scale = track.track.scale;
-    let shot = |of: Sample| {
-        let shot = Shot {
-            shown: micros(of.shown, scale),
-            duration: micros(of.duration.into(), scale),
-            length: of.length,
-            is_sync: of.is_sync,
-        };
-        (of.at, shot)
+    let is_one = |of: &Codec| matches!(of, Codec::Avc(_));
+    let (track, samples) = isobmff::samples(file, is_one)?;
+    let Codec::Avc(record) = &track.codec else {
+        unreachable!("it was asked for");
     };
-    let mut shots: Vec<_> = track.samples().into_iter().flatten().map(shot).collect();
-    for (at, content) in isobmff::outer(file, b"moof") {
-        // What is behind one that is none is not shown.
-        let Ok(all) = fragment::samples(content, at, (movie, &tracks)) else {
-            break;
-        };
-        let own = all.into_iter().filter(|(id, _)| *id == track.track.id);
-        shots.extend(own.flat_map(|(_, all)| all).map(shot));
-    }
-    let is_countable = u32::try_from(shots.len()).is_ok();
-    is_countable.then_some((record, shots))
+    u32::try_from(samples.len()).ok()?;
+    Some((record.clone(), shots(&track, &samples)))
 }
 
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use apiclient_messages::films::{Kind, Shot, Stretch};
+    use apiclient_messages::{Bytes, List};
 
     /// 16 pictures, of which some are shown before others that are decoded first.
     pub const FILM: &[u8] = include_bytes!("../../../video/tests/films/arithmetic.mp4");
@@ -409,6 +291,14 @@ pub mod tests {
         assert_eq!((broken.shot.shown, broken.shot.length), (1_200_000, 139));
     }
 
+    fn laid(stretches: &[Stretch]) -> Does {
+        Does::Line {
+            of: Kind::Pictures,
+            stretches: List::new(stretches.to_vec()).expect("a few"),
+            is_last: true,
+        }
+    }
+
     /// A film as a page appends it: this one, the other behind it, and then this one's last eight pictures in place of some of that.
     #[test]
     fn pieces_are_a_film_in_the_order_of_their_line() {
@@ -417,29 +307,46 @@ pub mod tests {
         let mut line = Vec::new();
         for (number, file, by) in [(0, FILM, 0), (1, OTHER, 1_600_000)] {
             let (record, shots) = read(file).expect("a film");
-            film.has_head(number, &record);
+            film.does(&Does::Head {
+                of: Kind::Pictures,
+                head: number,
+                coding: Coding::Avc,
+                record: Bytes::new(&record[..]).expect("short"),
+            });
             let shots = shots.into_iter().map(|(at, shot)| {
                 let bytes = &file[at as usize..][..shot.length as usize];
                 let shown = shot.shown + by;
                 (Shot { shown, ..shot }, bytes)
             });
             let (shots, bytes): (Vec<Shot>, Vec<&[u8]>) = shots.unzip();
-            film.has_shots(number, number, &shots[..5]);
-            film.has_shots(number, number, &shots[5..]);
-            bytes.iter().for_each(|of| film.has_bytes(number, of));
+            for some in [&shots[..5], &shots[5..]] {
+                film.does(&Does::Shots {
+                    of: Kind::Pictures,
+                    piece: number,
+                    head: number,
+                    shots: List::new(some.to_vec()).expect("a few"),
+                });
+            }
+            for of in bytes {
+                film.does(&Does::Bytes {
+                    of: Kind::Pictures,
+                    piece: number,
+                    bytes: Bytes::new(of).expect("short"),
+                });
+            }
             wanted.extend(sums(&mut Reel::of_file(Box::new(file), budget())));
             line.push(Stretch {
                 piece: number,
                 from: 0,
                 to: 16,
             });
-            film.lays(&line, true);
+            film.does(&laid(&line));
             assert_eq!(sums(&mut film), wanted);
         }
         let last = film.name(31);
         assert!(film.picture(31).is_some());
         // The first is gone, and the decoder goes on where it was.
-        film.lays(&line[1..], true);
+        film.does(&laid(&line[1..]));
         assert_eq!((film.len(), film.name(15)), (16, last));
         assert_eq!(sums(&mut film), wanted[16..]);
     }

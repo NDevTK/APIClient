@@ -26,13 +26,16 @@ impl Field for Film {
 
 record! {
     /// From `since` on, in milliseconds since the page began, a film goes on from the place `at` of itself, so many times as fast as it is, up to `end`,
-    /// where it stands. Both places are in microseconds.
+    /// where it stands. Both places are in microseconds. Its sound is so loud, of which 1 is as it was made, and as high as it is, however fast it goes, or
+    /// `is_shifted`: as much higher as it is faster.
     #[derive(Copy)]
     pub struct Clock {
         pub since: u32,
         pub at: u64,
         pub end: u64,
         pub rate: Number,
+        pub loud: Number,
+        pub is_shifted: bool,
     }
 }
 
@@ -67,15 +70,35 @@ choice! {
         Opens = 4,
         /// The next bytes of its file, which the page has itself, and whether they are the last.
         Part { bytes: Bytes<{ Does::PART }>, is_last: bool, } = 9,
-        /// What an MP4 file has for the decoder of the pictures of the pieces that name this: ISO/IEC 14496-15 §5.3.3.1
-        /// AVCDecoderConfigurationRecord.
-        Head { head: u32, record: Bytes<{ Does::PART }>, } = 5,
-        /// The next pictures of a piece, whose first ones make it, in the order in which they are decoded.
-        Shots { piece: u32, head: u32, shots: List<Shot, { Does::SHOTS }>, } = 6,
-        /// The next bytes of a piece: those of one picture behind the other.
-        Bytes { piece: u32, bytes: Bytes<{ Does::PART }>, } = 7,
+        /// By what the samples of the pieces that name this are decoded, and what an MP4 file has for that decoder. Its pictures and its sound have pieces of their own.
+        Head { of: Kind, head: u32, coding: Coding, record: Bytes<{ Does::PART }>, } = 5,
+        /// The next samples of a piece, whose first ones make it, in the order in which they are decoded.
+        Shots { of: Kind, piece: u32, head: u32, shots: List<Shot, { Does::SHOTS }>, } = 6,
+        /// The next bytes of a piece: those of one sample behind the other.
+        Bytes { of: Kind, piece: u32, bytes: Bytes<{ Does::PART }>, } = 7,
         /// The next stretches of all that the film has from now on, and whether they are the last. A piece that none of them names is gone.
-        Line { stretches: List<Stretch, { Does::SHOTS }>, is_last: bool, } = 8,
+        Line { of: Kind, stretches: List<Stretch, { Does::SHOTS }>, is_last: bool, } = 8,
+    }
+}
+
+choice! {
+    #[derive(Copy, PartialOrd, Ord)]
+    pub enum Kind {
+        Pictures = 0,
+        Sound = 1,
+    }
+}
+
+choice! {
+    /// How samples are coded: see `media::track::Codec`, whose records these have.
+    #[derive(Copy)]
+    pub enum Coding {
+        Avc = 0,
+        Aac = 1,
+        Mp3 = 2,
+        Pcm = 4,
+        /// One that nothing here decodes.
+        Other = 3,
     }
 }
 
@@ -166,6 +189,8 @@ mod tests {
             at: 2_000_000,
             end: 5_000_000,
             rate: Number(2.0),
+            loud: Number(1.0),
+            is_shifted: false,
         };
         assert_eq!(clock.at(0.0), 2_000_000);
         assert_eq!(clock.at(600.0), 3_000_000);

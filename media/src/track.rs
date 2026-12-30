@@ -16,6 +16,8 @@ pub enum Codec {
     Opus(Box<[u8]>),
     /// Encapsulation of FLAC in ISOBMFF §3.3.2 FLAC Specific Box.
     Flac(Box<[u8]>),
+    /// The format chunk of a WAVE file, whose samples are not coded.
+    Pcm(Box<[u8]>),
 }
 
 impl Codec {
