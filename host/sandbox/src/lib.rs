@@ -69,6 +69,8 @@ pub enum Role {
     Fonts,
     /// What alone has the cookies of the profile, for which it answers the zone: under the renderer's policy.
     Cookies,
+    /// What makes the pictures of a page's films from their files, which the zone hands it: under the policy of a page's renderer.
+    Films,
 }
 
 /// How the OS shares a busy machine's cores with a process, set as it starts and inherited by all of its threads
@@ -220,6 +222,7 @@ fn role_name(role: Role) -> &'static str {
         Role::Network => "network",
         Role::Fonts => "fonts",
         Role::Cookies => "cookies",
+        Role::Films => "films",
     }
 }
 
@@ -337,7 +340,7 @@ pub fn lockdown(role: Role, read: &[&Path]) -> Locked {
 fn data_size_limit(role: Role, machine: u64) -> u64 {
     const GIB: u64 = 1 << 30;
     match (role, machine / GIB) {
-        (Role::Network | Role::Fonts | Role::Cookies, _) => 4 * GIB,
+        (Role::Network | Role::Fonts | Role::Cookies | Role::Films, _) => 4 * GIB,
         (Role::Renderer, 32..) => 32 * GIB,
         (Role::Renderer, 16..) => 16 * GIB,
         (Role::Renderer, _) => 8 * GIB,

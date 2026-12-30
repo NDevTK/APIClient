@@ -100,6 +100,52 @@ record! {
     }
 }
 
+impl Frame {
+    /// Whether each place among the parts of the frame that it names is one that it has: the window looks there without another look. Every field stands
+    /// here, so that one more is not forgotten. The others are numbers, of which the window takes any.
+    pub fn names_what_it_has(&self) -> bool {
+        let Frame {
+            scrollers,
+            layers,
+            tiles,
+            backdrops,
+            embeds,
+            groups,
+            number: _,
+            at: _,
+            width: _,
+            height: _,
+            left: _,
+            top: _,
+            wheels: _,
+            across: _,
+            down: _,
+            thumb: _,
+            track: _,
+            holds: _,
+            writes: _,
+            lines: _,
+            letters: _,
+            map: _,
+            ground: _,
+        } = self;
+        // Each is moved by one that is before it, so that no two move each other.
+        let stands = |on: &Ground, before: usize| match on {
+            Ground::Window | Ground::Page => true,
+            Ground::Scroller { at } => (*at as usize) < before,
+        };
+        let is_layer = |of: u32| (of as usize) < layers.len();
+        (scrollers.iter().enumerate()).all(|(at, of)| stands(&of.on, at))
+            && layers.iter().all(|of| stands(&of.on, scrollers.len()))
+            && (tiles.iter()).all(|of| (of.place as usize) < TILES && is_layer(of.layer))
+            && backdrops.iter().all(|of| is_layer(of.layer))
+            && embeds.iter().all(|of| is_layer(of.layer))
+            // Each group ends before the next begins.
+            && groups.is_sorted_by(|a, b| a.end <= b.first)
+            && groups.iter().all(|of| of.first < of.end && of.end as usize <= layers.len())
+    }
+}
+
 record! {
     pub struct Line {
         /// The id.

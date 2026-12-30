@@ -92,6 +92,18 @@ impl Field for i32 {
     }
 }
 
+impl Field for i64 {
+    const MOST: usize = u64::MOST;
+
+    fn write(&self, to: &mut Vec<u8>) {
+        self.cast_unsigned().write(to);
+    }
+
+    fn read(from: &mut Piece<'_>) -> Result<i64, Wrong> {
+        u64::read(from).map(u64::cast_signed)
+    }
+}
+
 impl Field for u64 {
     const MOST: usize = 2 * u32::MOST;
 
@@ -246,6 +258,12 @@ impl<T, const N: usize> List<T, N> {
     /// `None` where there are more.
     pub fn new(values: Vec<T>) -> Option<List<T, N>> {
         (values.len() <= N).then_some(List(values))
+    }
+}
+
+impl<T, const N: usize> Default for List<T, N> {
+    fn default() -> List<T, N> {
+        List(Vec::new())
     }
 }
 

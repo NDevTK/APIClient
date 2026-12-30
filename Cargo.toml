@@ -13,6 +13,7 @@ members = [
     "host/check",
     "host/compression",
     "host/cookies",
+    "host/films",
     "host/seal",
     "host/fonts",
     "host/images",
@@ -51,6 +52,7 @@ apiclient-check = { path = "host/check" }
 apiclient-compression = { path = "host/compression" }
 apiclient-cookies = { path = "host/cookies" }
 apiclient-seal = { path = "host/seal" }
+apiclient-films = { path = "host/films" }
 apiclient-fonts = { path = "host/fonts" }
 apiclient-images = { path = "host/images" }
 apiclient-messages = { path = "messages" }

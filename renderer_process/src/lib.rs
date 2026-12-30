@@ -119,7 +119,10 @@ fn listen(to: &Sender<Hears>, draw: Option<&Sender<Draws>>) {
                     draw.send(Draws::Shown(document, frame, wants)).is_ok()
                 }
                 ToRenderer::FontBytes { file, bytes } => {
-                    let map = |of: SharedFont| inbox.take_memory(&of.handle, of.length as usize);
+                    let map = |of: SharedFont| {
+                        let memory = inbox.take_memory(&of.handle, of.length as usize);
+                        memory.forever()
+                    };
                     to.send(Hears::Font(file, bytes.map(map))).is_ok()
                 }
                 message => to.send(Hears::Zone(message)).is_ok(),

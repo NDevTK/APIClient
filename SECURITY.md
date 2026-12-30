@@ -17,6 +17,7 @@ either the mechanism or its absence, and an absence is a finding about this file
 | Network process (`apiclient-net-process`, `host/net_process`) | untrusted input, sandboxed | handed one fully computed request by the zone and returning the reply's raw bytes; no renderer reaches it |
 | DNS socket process (`apiclient-net-process --type=dns-sockets`) | untrusted input, sandboxed | writes the zone's DNS queries and reads the replies over sockets the zone opened, each to one nameserver, and parses nothing; it is not the network process, so what that one reads cannot decide where a name resolves (`host/net_process/src/dns_sockets.rs`) |
 | Cookie process (`apiclient-host --type=cookies`, `host/cookies`) | untrusted input, sandboxed | alone has the cookies of the profile, without a file, a network or a window of its own; the zone asks it what one request carries, checks the answer, and holds the file as sealed bytes |
+| Film process (`apiclient-host --type=films`, `host/films`) | untrusted input, sandboxed | decodes the videos of one page's visit, whose bytes no other process reads: memory-safe Rust with no `unsafe` in it or its decoders (`video/`), without a file, a network or a window; what it says is checked as a renderer's word is: see "What a film process may do" |
 | Trusted zone (`apiclient-host`, `host/src`, `host/zone`, `host/modules`) | trusted | memory-safe Rust; sends every request, holds the HTTP cache and every document record |
 
 The sandbox backends (`host/sandbox`) follow Chromium's model per OS: on Linux namespaces, an empty root, no
@@ -38,6 +39,25 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
 - What a page finds as it opens is the zone's to say: the cookies that a script of its address may see, never an `HttpOnly` one, and
   the storage of its origin (`host/src/web_storage.rs`). What it says that it wrote is kept under the origin of the zone's record,
   within Chrome's quota, and a page that says that it stands at an address of another origin is ended.
+
+## What a film process may do
+
+- It is started for the visit of one page, once that has a video, and by no solver (`Solving::run_films` in `host/src/solving/films.rs`). It has the rights of
+  a renderer (`Role::Films` in `host/sandbox`): no file, no network, no window, 4 GiB of memory.
+- It is given the bytes of that page's own videos: of a file, the reply that the zone kept as it came for a request of that page for a video, as
+  memory that it can only read; of what a script made with Media Source Extensions, what the page's renderer said (`ToFilms` in `messages/src/films.rs`).
+  It is given the clock of each film, and what of its picture the window shows. It hears no address, no cookie and nothing of another page. The renderer
+  names a request of its own page or none, so it has no way to the file of another.
+- It draws into one memory that it shares with the zone, and says two things: that a frame stands there, and that a film is broken at a picture. The zone
+  (`Said::hear` in `host/films/src/lib.rs`) ends one that says anything else: bytes that are no message, a film that it was not given, a frame out of
+  its turn or more than two before the window took the first, a place outside its memory, a film broken twice, and a frame with
+  any of what only a document's has: where the person writes, what scrolls, what is embedded. `testing/native/film_process.rs` tells such lies.
+- What stays for one that lies, as after a video that took it over: other pixels, at other times, within the place that the page gave the video, over which
+  the window lays what the page has above it, and a click there is the page's; and that a video is broken where it is not. It has the bytes of the other
+  videos of the same page too, some of them of other origins. It can show them there, which no script reads, and can say them to the page only by the five numbers that go
+  with each broken video.
+- One that ends takes its pictures with it, and the page hears that its videos are broken; another is started once the page loads a video after that. Its work
+  is on its own threads, four at most, and the zone keeps at most 1 GiB for the films of a page (`MOST`).
 
 ## The person's logins on the disk
 
