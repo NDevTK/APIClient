@@ -685,6 +685,26 @@ fn a_member_of_json_in_an_address_runs() {
     }
 }
 
+/// What stands behind a text of several units, or between two of them, is the attacker's as what stands behind one is.
+#[test]
+fn a_part_behind_a_text_runs() {
+    let store = renderer_page::asked_store();
+    let visit = [("location.search", "?q"), ("location.hash", "")];
+    for script in [
+        "const o = JSON.parse(decodeURIComponent(location.search.split('o=')[1])); p.innerHTML = o.a",
+        "const of = location.hash.split('#!')[1]; if (of) p.innerHTML = decodeURIComponent(of.split('&&')[0])",
+        "const s = location.search, i = s.indexOf('of='); if (i > 0) p.innerHTML = decodeURIComponent(s.slice(i + 3))",
+    ] {
+        let explorer = solved(&store, script, &visit);
+        let mut found = explorer.findings.iter();
+        assert!(
+            found.any(|of| of.sink == Sink::InnerHtml),
+            "{script} {:?}",
+            explorer.unsought()
+        );
+    }
+}
+
 /// A text that the page has compiled, wherever in it the attacker's stands.
 #[test]
 fn a_text_that_is_compiled_runs() {
