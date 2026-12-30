@@ -303,3 +303,22 @@ fn what_has_an_identifier_is_found_by_it() {
     let of = |of: &str| all.iter().position(|(to, _)| to == of);
     assert!(of("some").is_some_and(|at| at <= 1), "{all:?}");
 }
+
+/// A library that asks any value whether it is one of its own finds no reply to be one, first, nor learns the page that its members are objects.
+#[test]
+fn a_mark_that_a_library_looks_for_is_in_no_reply() {
+    let script = "const own = v => v && v.isOwn ? v.held : v;
+        [{ a: 1 }, { b: 1 }, { c: 1 }, { d: 1 }, 'text', 5].forEach(own);
+        if (localStorage.getItem('seen')) fetch('me').then(r => r.json()).then(me => {
+            const [name, all] = [own(me.name), own(me.all)];
+            if (name === undefined || all === undefined) return fetch('marked');
+            all.map(one => fetch('of-one'));
+        })";
+    let all = asked(script, 60);
+    let of = |of: &str| all.iter().position(|(to, _)| to == of);
+    assert!(of("of-one").is_some(), "{all:?}");
+    assert!(
+        of("marked").is_none_or(|at| at > of("of-one").unwrap()),
+        "{all:?}"
+    );
+}
