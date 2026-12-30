@@ -26,6 +26,7 @@ use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{Path, example};
+pub use renderer_web::body::ahead as text_of_script;
 pub use renderer_web::caches::does as caches;
 pub use renderer_web::context_menu::Choice;
 use renderer_web::cookie;
@@ -511,7 +512,7 @@ impl<'s> Pages<'s> {
     fn feed_all(&mut self, world: &mut World, number: u32, visit: &Visit<'_>, markup: &str) {
         let whole = if loading::Comes::of(visit.kind) == Some(loading::Comes::Picture) {
             let reply = Reply {
-                body: visit.file.to_vec(),
+                body: visit.file[..].into(),
                 ..Reply::default()
             };
             body::reply(&self.interpreter, &mut world.mem, &reply)
@@ -985,6 +986,11 @@ impl<'s> Pages<'s> {
         self.at_top(world, |interpreter, mem| {
             tasks::has_given(interpreter, mem).is_none()
         })
+    }
+
+    /// Whether a link of the page's own document leads to this address: see [`links::lead_to`].
+    pub fn links_to(&self, world: &World, to: &url::Url) -> bool {
+        links::lead_to(self.store, &world.mem, Self::document(world), to)
     }
 
     /// The texts of what the page asks for, which say where their units came from.

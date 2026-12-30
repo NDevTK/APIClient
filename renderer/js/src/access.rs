@@ -2,6 +2,7 @@
 //! literals and classes. Each gives a value, or says why the instruction leaves the loop.
 
 use crate::assumed::Assumed;
+use crate::builtins::typed_array;
 use crate::call::{Args, Invoke};
 use crate::codes;
 use crate::convert::{self, Unary};
@@ -140,10 +141,7 @@ impl Interpreter<'_> {
 
     /// ECMAScript §13.4 Update Expressions: the number or the BigInt `a` with `by` added, which is 1 or -1.
     pub fn increase(&mut self, mem: &mut Mem, a: Value, by: i8) -> Slow<Value> {
-        let one = match operate::kind(a) {
-            Kind::BigInt(_) => crate::bigint::of_int(mem, i64::from(by)),
-            _ => Value::int(i32::from(by)),
-        };
+        let one = crate::convert::one_of(mem, a, by);
         // What `a` was converted to is no text.
         self.math(mem, Math::Add, a, one)
             .map_err(|fault| self.leave_with(mem, fault))
@@ -334,11 +332,28 @@ impl Interpreter<'_> {
         {
             return Err(Leave::Call(Machine::GetValue, operands([from, key])));
         }
+        if let (Some(r), Some(at @ 0..)) = (from.as_object(), key.as_int())
+            && mem.get(r).is(Class::TypedArray)
+        {
+            let element = typed_array::element_at(self.store, mem, r, at as u32);
+            return Ok(element.unwrap_or(Value::UNDEFINED));
+        }
+        if text::is_text(from)
+            && let Some(at @ 0..) = key.as_int()
+            && let Some(unit) = text::unit(self.store, mem, from, at as u32)
+        {
+            return Ok(text::short(mem, &[unit]));
+        }
         let key = self.key(mem, key);
         if let (Key::Index(index), true) = (key, text::is_text(from))
             && index < text::len(self.store, mem, from)
         {
             return self.unit_at(mem, from, index);
+        }
+        if let (Key::Name(name), Some(r)) = (key, from.as_object())
+            && let Some(Got::Value(value)) = self.ways.find(self.store, mem, r, name)
+        {
+            return Ok(value);
         }
         let got = self.get_of(mem, from, key);
         self.reached(mem, got, from, key)
@@ -478,6 +493,12 @@ impl Interpreter<'_> {
         value: Value,
         strict: bool,
     ) -> Slow<()> {
+        if let (Some(r), Some(at @ 0..)) = (into.as_object(), key.as_int())
+            && mem.get(r).is(Class::TypedArray)
+            && typed_array::set_number_at(mem, r, at as u32, value)
+        {
+            return Ok(());
+        }
         let is_key = !matches!(operate::kind(key), Kind::Object(_) | Kind::Unknown(_));
         let Some(r) = into.as_object().filter(|_| is_key) else {
             let given = [into, key, value, Value::boolean(strict)];
@@ -569,7 +590,7 @@ impl Interpreter<'_> {
             let map = crate::property::names_of(mem, r);
             Map::get(self.store, mem, map, Value::name(name.0))?.value
         } else {
-            let (cell, _) = self.store.find(shape, name)?;
+            let (cell, _) = self.ways.own(self.store, shape, name)?;
             Object::cell(mem, r, cell)
         };
         v.as_handle::<{ tag::STATE }, Lexical>()
@@ -1051,6 +1072,14 @@ pub fn decide(
     path: Ref<unknown::Path>,
     question: &Question,
 ) -> Decided {
+    let at_hand = match *question {
+        Question::Compare(compare, a, b) => operate::at_hand(store, mem, compare, a, b),
+        Question::Truth(v) if as_unknown(v).is_none() => operate::truthy(store, mem, v),
+        _ => None,
+    };
+    if let Some(yes) = at_hand {
+        return if yes { Decided::Yes } else { Decided::No };
+    }
     let answer = match question.known(mem) {
         Some(Question::Compare(compare, a, b)) if by_machine(store, mem, compare, a, b) => None,
         // A comparison that throws is the machine's to throw.
@@ -1085,6 +1114,9 @@ pub fn compared(
     a: Value,
     b: Value,
 ) -> Option<Value> {
+    if let Some(yes) = operate::at_hand(store, mem, compare, a, b) {
+        return Some(Value::boolean(yes));
+    }
     match Question::Compare(compare, a, b).known(mem) {
         Some(Question::Compare(compare, a, b)) if by_machine(store, mem, compare, a, b) => None,
         None if wants_primitive(mem, Question::Compare(compare, a, b)) => None,

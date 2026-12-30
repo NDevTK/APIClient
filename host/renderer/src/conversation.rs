@@ -29,8 +29,10 @@ pub enum Broken {
     /// An attack that it found opens no page.
     Attack(Document),
     /// It gave a request a number that is not greater than all before it, or did not say all of it in its order and nothing else,
-    /// or more than a request may have, or an address that is none.
+    /// or more than a request may have.
     Request(Request),
+    /// It gave a request this for an address, which is none.
+    Nowhere(Request, String),
     /// It gave a question about fonts a number that is not greater than those before it, or asked for a file that it was not given or
     /// has asked for.
     Font(u32),
@@ -350,6 +352,7 @@ impl Conversation {
             | ToRenderer::Pasted { .. }
             | ToRenderer::Compose { .. }
             | ToRenderer::ComposeStops { .. }
+            | ToRenderer::Visited { .. }
             | ToRenderer::File { .. }
             | ToRenderer::FileBytes { .. } => {
                 return;
@@ -780,7 +783,9 @@ impl Conversation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apiclient_messages::picture::{Area, Ground, Layer, Number, TILES, Tile, Wanted};
+    use apiclient_messages::picture::{
+        Area, Cut, Ground, Held, Layer, Number, Scroller, Sticky, TILES, Tile, Wanted,
+    };
     use apiclient_messages::sockets::{Hears, Says};
     use apiclient_messages::streams::{Ends, Wants};
     use apiclient_messages::visit::{Owner, Size, Zoom};
@@ -1029,6 +1034,7 @@ mod tests {
         ToHost::Gap {
             document: Document(document),
             what: Str::new("a").unwrap(),
+            of: Str::cut(""),
             on: On::Page,
         }
     }
@@ -1039,6 +1045,45 @@ mod tests {
             what: Str::new("a").unwrap(),
             on: On::Page,
         }
+    }
+
+    /// A frame with a box that scrolls in one that sticks to it.
+    fn circles() -> ToHost {
+        let mut said = drawn(1, 1, 0);
+        let ToHost::Drawn { frame, .. } = &mut said else {
+            unreachable!("it was just made");
+        };
+        let area = Area {
+            left: 0,
+            top: 0,
+            right: 1,
+            bottom: 1,
+        };
+        let scroller = Scroller {
+            number: 0,
+            on: Ground::Sticky { at: 0 },
+            port: area.clone(),
+            cut: Cut {
+                area,
+                corners: [Number(0.0); 4],
+            },
+            width: 1,
+            height: 1,
+            left: 0,
+            top: 0,
+        };
+        let held = Held {
+            end: None,
+            start: None,
+        };
+        let sticky = Sticky {
+            on: Ground::Scroller { at: 0 },
+            across: held.clone(),
+            down: held,
+        };
+        frame.scrollers = List::new(vec![scroller]).expect("one");
+        frame.stickies = List::new(vec![sticky]).expect("one");
+        said
     }
 
     fn drawn(document: u32, number: u32, place: u32) -> ToHost {
@@ -1067,6 +1112,7 @@ mod tests {
             thumb: 0,
             track: 0,
             scrollers: List::new(Vec::new()).expect("none"),
+            stickies: List::new(Vec::new()).expect("none"),
             layers: List::new(vec![layer]).expect("one"),
             tiles: List::new(vec![tile]).unwrap(),
             backdrops: List::new(Vec::new()).unwrap(),
@@ -1355,7 +1401,8 @@ mod tests {
         assert_eq!(hears(7, ""), Ok(()));
         assert_eq!(hears(0, "http://a.test/"), Ok(()));
         for to in ["", "nowhere"] {
-            assert_eq!(hears(0, to), Err(Broken::Request(Request(1))), "{to}");
+            let nowhere = Broken::Nowhere(Request(1), to.to_owned());
+            assert_eq!(hears(0, to), Err(nowhere));
         }
     }
 
@@ -1405,6 +1452,8 @@ mod tests {
             (vec![drawn(1, 0, 0)], Broken::Frame(0)),
             (vec![drawn(1, 2, 0)], Broken::Frame(2)),
             (vec![drawn(1, 1, TILES as u32)], Broken::Frame(1)),
+            // No two of its grounds are on each other.
+            (vec![circles()], Broken::Frame(1)),
             (
                 vec![drawn(1, 1, 0), drawn(1, 2, 0), drawn(1, 3, 0)],
                 Broken::Frame(3),

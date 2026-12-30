@@ -397,7 +397,11 @@ pub const NATIVES: &[Native] = &[
         Ok(Value::int(a.wrapping_mul(b)))
     })
     .takes(To::Any, &[To::Number, To::Number])
-    .gives(Sort::Number),
+    .gives(Sort::Number)
+    .short(|_, _, _, given| match given {
+        [a, b] => Value::ints(*a, *b).map(|(a, b)| Value::int(a.wrapping_mul(b))),
+        _ => None,
+    }),
     approximate!("log", math::log),
     approximate!("log1p", math::log1p),
     approximate!("log2", math::log2),

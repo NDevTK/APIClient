@@ -273,21 +273,27 @@ impl Tells {
     }
 }
 
-/// The pictures that it has from now on.
+/// The pictures and the sound that it has from now on.
 fn tells_line(mem: &Mem, r: Ref<Buffer>, tells: &mut Tells) {
-    let mut all = tracks_of(mem, &track_buffers(mem, r)).into_iter();
-    if let Some((_, track)) = all.find(|(is_video, _)| *is_video) {
+    for (is_video, track) in tracks_of(mem, &track_buffers(mem, r)) {
         let all = track.stretches.iter();
         let all = all.map(|of| [of.piece, of.from, of.to]);
-        tells.has(|| Does::Line(all.collect()));
+        tells.has(|| Does::Line {
+            is_sound: !is_video,
+            stretches: all.collect(),
+        });
     }
 }
 
-/// Whether its pictures are those that are shown: it is the first one of its MediaSource that has any.
-fn is_shown(mem: &Mem, r: Ref<Object>) -> bool {
+/// Whether its pictures are those that are shown, or its sound is that which is heard: it is the first one of its MediaSource that has any.
+fn is_heard(mem: &Mem, r: Ref<Object>, is_sound: bool) -> bool {
     let source = super::now(mem, source(mem, of(mem, r)));
     let mut all = super::members(mem, source.all).into_iter();
-    all.find(|of| size(mem, *of).is_some()) == Some(r)
+    let has_one = |r: &Ref<Object>| {
+        let mut tracks = track_buffers(mem, of(mem, *r)).into_iter();
+        tracks.any(|of| (mem.get(of).is_video == 0) == is_sound)
+    };
+    all.find(has_one) == Some(r)
 }
 
 /// Works on all of its track buffers, with the frames of their pieces.
@@ -355,6 +361,7 @@ fn family(codec: &Codec) -> (Family, &'static str) {
         Codec::Mp3 => (Family::Mp3, "mp3"),
         Codec::Opus(_) => (Family::Opus, "opus"),
         Codec::Flac(_) => (Family::Flac, "flac"),
+        Codec::Pcm(_) => (Family::Pcm, "pcm"),
     }
 }
 
@@ -454,13 +461,12 @@ fn parses(mem: &mut Mem, r: Ref<Buffer>, bytes: &[u8], tells: &mut Tells) -> Res
                     return Err(unparsed(mem.get(r)));
                 }
                 initialized(mem, r, &all)?;
+                let new = mem.edit(r);
+                new.first = new.pieces;
+                let head = new.first;
                 for of in &all {
-                    if let Codec::Avc(record) = &of.codec {
-                        let new = mem.edit(r);
-                        new.first = new.pieces;
-                        let (head, record) = (new.first, record.to_vec());
-                        tells.has(|| Does::Head { head, record });
-                    }
+                    let codec = of.codec.clone();
+                    tells.has(|| Does::Head { head, codec });
                 }
                 came.begins = Some(isobmff::duration(content));
                 content.clone_into(&mut movie);
@@ -550,7 +556,7 @@ fn enters(
     let mut pieces: Vec<Vec<(u32, Value)>> = vec![Vec::new(); all.len()];
     let head = mem.get(r).first;
     for (number, made) in (next..).zip(made) {
-        if tracks[made.track].0 {
+        {
             let own = made.places.iter().flat_map(|place| {
                 let (end, (_, of)) = (ends[*place as usize], &given[*place as usize]);
                 let end = (end - before) as usize;
@@ -564,6 +570,7 @@ fn enters(
                 is_sync: of.is_sync,
             });
             tells.has(|| Does::Piece {
+                is_sound: !tracks[made.track].0,
                 piece: number,
                 head,
                 bytes: own.copied().collect(),
@@ -657,8 +664,16 @@ pub fn run(s: &mut Step<'_, '_>) -> Next {
 /// Tells the film what came to its pictures.
 fn told(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>, all: Tells) {
     let element = mem.get(source(mem, of(mem, r))).element;
-    let all = all.0.unwrap_or_default();
-    if !all.is_empty() && is_shown(mem, r) {
+    let mut all = all.0.unwrap_or_default();
+    let is_its = [false, true].map(|is_sound| is_heard(mem, r, is_sound));
+    all.retain(|does| match does {
+        Does::Head { codec, .. } => is_its[usize::from(!codec.is_video())],
+        Does::Piece { is_sound, .. } | Does::Line { is_sound, .. } => {
+            is_its[usize::from(*is_sound)]
+        }
+        _ => true,
+    });
+    if !all.is_empty() {
         player::appended(interpreter, mem, element, all);
     }
 }

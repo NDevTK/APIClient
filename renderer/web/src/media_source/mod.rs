@@ -25,7 +25,7 @@ use renderer_js::object::{Object, ObjectValue, Row, tag};
 use renderer_js::text;
 
 record! {
-    pub struct Source = 186 {
+    pub struct Source = 191 {
         /// "readyState", by its number.
         state: u16,
         gap: u32,
@@ -222,6 +222,16 @@ fn both(one: &[[f64; 2]], other: &[[f64; 2]]) -> Vec<[f64; 2]> {
     let pairs = one.iter().flat_map(|a| other.iter().map(move |b| (*a, *b)));
     let all = pairs.map(|(a, b)| meets(a, b));
     all.filter(|[from, to]| from < to).collect()
+}
+
+/// Whether what a media element plays of it has any sound.
+pub fn has_sound(mem: &Mem, r: Ref<Object>) -> bool {
+    let mut all = members(mem, mem.get(of(mem, r)).active).into_iter();
+    all.any(|of| {
+        buffer::tracks(mem, of)
+            .iter()
+            .any(|(is_video, _)| !is_video)
+    })
 }
 
 /// §10 "buffered" of a media element, in seconds.

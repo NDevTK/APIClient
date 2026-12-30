@@ -8,7 +8,9 @@ publish.workspace = true
 [dependencies]
 apiclient-messages.workspace = true
 apiclient-sandbox.workspace = true
+math.workspace = true
 media.workspace = true
+sound.workspace = true
 video.workspace = true
 
 # The process in its sandbox: what it is refused, what it draws, and what the host does as it says what it must not.

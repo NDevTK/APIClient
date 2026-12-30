@@ -28,6 +28,7 @@ mod questions;
 mod replay;
 mod requests;
 mod rows;
+mod seen;
 mod serving;
 mod shapes;
 mod silent;
@@ -45,6 +46,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use apiclient_loudspeaker::Loudspeaker;
 use apiclient_messages::caches::{self, Does, Of};
 use apiclient_messages::databases;
 use apiclient_messages::locks;
@@ -101,7 +103,7 @@ use crate::visit;
 use apiclient_zone::chrome_request::CacheMode;
 
 pub use composing::{Composed, Renewed, Set};
-pub use dragging::{Drag, Given};
+pub use dragging::{Drag, Fell, ForBrowser, Given, Taken};
 pub use frames::Framed;
 use frames::{Around, Container, Far, Going};
 use history::Coming;
@@ -178,6 +180,11 @@ pub fn is_a_scripts(head: &caches::Head) -> bool {
     let mut here = ["data:", "blob:"].iter();
     head.status < 1000 && (is_made || here.any(|of| head.address.starts_with(of)))
 }
+
+/// How many bytes the solver of a page is told of what its visit asked for and kept, in all: `seen.rs`. A page may ask for ever, and each is read there.
+///
+/// A placeholder.
+const SEEN: usize = 16 << 20;
 
 /// How many replies of a page the zone says something of where a script has a cache keep them.
 const HEADS: usize = 4096;
@@ -546,6 +553,8 @@ struct Visited {
     visit: Option<Worker>,
     solver: Option<Worker>,
     replay: Replay,
+    /// How many bytes more the solver is told of what the visit asked for and kept.
+    told_room: usize,
     sockets: Sockets,
     streams: Streams,
     /// What its documents ask of what the session has: their caches, their service workers and the scripts of one. It was not told of these yet.
@@ -765,6 +774,8 @@ impl Zone<'_> {
 #[derive(Default)]
 pub struct Solving {
     last: u64,
+    /// Once a page has a film.
+    loudspeaker: Option<Loudspeaker>,
     pages: BTreeMap<PageId, Visited>,
     /// The last page whose solver was ended for its room while the person had it before them.
     paused: Option<PageId>,
@@ -792,6 +803,8 @@ pub struct Solving {
     drag: Option<Drag>,
     /// What the person let go of over a document that is to have its files first.
     falls: Option<Given>,
+    /// The last link that fell on a document, until that opens it.
+    fell: Option<Fell>,
     last_pointer: Option<(apiclient_messages::visit::Pointer, u32)>,
     /// What the person did with the pointer, and when, behind a press whose document is not known yet: see `Solving::keeps_behind`.
     behind: VecDeque<(Root, Input, Instant)>,
@@ -1805,6 +1818,7 @@ impl Solving {
             visit: Some(visit),
             solver,
             replay: Replay::default(),
+            told_room: SEEN,
             sockets: Sockets::default(),
             streams: Streams::default(),
             keeps: VecDeque::new(),
@@ -3449,7 +3463,7 @@ impl Solving {
                 && matches!(visit.state, State::Rests(_))
                 && !visit.has_more()
             {
-                page.replay.passes(page.at(Instant::now()));
+                page.replay.rests(page.at(Instant::now()));
             }
             let who = Who {
                 page: *id,
@@ -3457,6 +3471,11 @@ impl Solving {
             };
             let is_live = |of: &Worker| of.state != State::Ends;
             let has_solver = page.solver.as_ref().is_some_and(is_live);
+            if has_solver {
+                for seen in page.replay.untold() {
+                    page.tells_of_visit(&seen);
+                }
+            }
             let known = page.replay.known().into_iter();
             // A solver that is gone waits for nothing.
             for (asked, has) in known.filter(|_| has_solver) {
@@ -4061,6 +4080,15 @@ impl Visited {
         all.any(|site| site.host() == Some(host))
     }
 
+    /// The solver learns this of the visit, if one is there and has room for it.
+    fn tells_of_visit(&mut self, seen: &[u8]) {
+        let solver = self.solver.as_mut().filter(|of| of.state != State::Ends);
+        if let Some((solver, left)) = solver.zip(self.told_room.checked_sub(seen.len())) {
+            self.told_room = left;
+            solver.renderer.sees(DOCUMENT, seen);
+        }
+    }
+
     /// Whether its visit goes on.
     fn is_heard(&self) -> bool {
         let visit = self.visit.as_ref();
@@ -4454,7 +4482,9 @@ impl Visited {
             worker.news = worker.done;
         }
         let said = match event {
-            Event::Said(ToHost::Gap { what, on: at, .. }) => Said::Gap(rows::gap(&what), on(at)),
+            Event::Said(ToHost::Gap {
+                what, of, on: at, ..
+            }) => Said::Gap(rows::gap(&what, &of), on(at)),
             Event::Said(ToHost::Threw { what, on: at, .. }) => {
                 Said::Threw(what.to_string(), on(at))
             }
@@ -4661,6 +4691,9 @@ impl Visited {
                     return None;
                 }
                 Long::Did { at, did } => {
+                    if let Some(seen) = seen::kept(&did).filter(|_| is_visits) {
+                        self.tells_of_visit(&seen.bytes());
+                    }
                     let done = self.did(document, at, did);
                     return done.err().and_then(|why| self.breaks(is_visits, &why));
                 }

@@ -415,7 +415,11 @@ impl Explorer<'_> {
         if !self.takes_acts(here) {
             return;
         }
+        let is_over = stands == Stands::Over;
         self.finds_uncalled(here, stands);
+        if is_over && here.is_visits() {
+            self.sees_end(here);
+        }
         // What somebody does to the page behind a call that nobody made is nobody's either.
         if here.way.called().is_some() {
             return;

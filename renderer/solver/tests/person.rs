@@ -298,6 +298,38 @@ fn a_busy_page_answers_and_comes_to_its_own_work() {
     assert!(frames > 10.0 && slices > 200.0, "{asked:?}");
 }
 
+/// A script that came is read between what else the page does, and the page has it once it is read.
+#[test]
+fn a_page_hears_of_a_press_while_a_long_script_is_read() {
+    let store = renderer_page::asked_store();
+    let mut page = seen(
+        &store,
+        "<!doctype html><button style='position: fixed; inset: 0; width: 100px'></button><script>
+addEventListener('pointerdown', () => fetch('pressed'));
+</script><script src=long.js></script>",
+    );
+    page.clock(500.0);
+    runs(&mut page);
+    let [ask] = &page.asks()[..] else {
+        panic!("a script is asked for");
+    };
+    let text = format!("function f(){{{}}}fetch('ran')", "f({a:1});".repeat(50_000));
+    let answer = Answer::Reply(Reply {
+        status: 200,
+        body: text.into_bytes().into(),
+        ..Reply::default()
+    });
+    page.came(ask.number, Came::Answer { answer, took: 0.0 });
+    for _ in 0..4 {
+        assert_eq!(page.turn(RATE), Waits::New);
+    }
+    page.does(501.0, button(Act::Press(0, 1), 1));
+    page.clock(502.0);
+    runs(&mut page);
+    let names = Vec::from_iter(asks(&mut page).into_iter().map(|(name, _)| name));
+    assert_eq!(names, ["pressed", "ran"]);
+}
+
 #[test]
 fn a_press_waits_for_no_frame_that_is_due_before_it() {
     let store = renderer_page::asked_store();

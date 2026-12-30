@@ -690,6 +690,8 @@ choice! {
         Drags { data: Dragged, area: Option<Bounds>, at: Place, } = 60,
         /// What a drag does where it is by the act of this number, as one of `effect`, or 0.
         DragIs { act: u32, effect: u32, } = 61,
+        /// The document has no use for the link that fell on it by the act of this number: who runs the page opens it.
+        DropOpens { act: u32, } = 64,
     }
 }
 

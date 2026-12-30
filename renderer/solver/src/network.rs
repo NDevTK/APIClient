@@ -10,7 +10,7 @@
 
 use crate::attacked::Lead;
 use crate::breakout::NOTHING;
-use crate::explorer::{Did, Explorer, Here, Item, Waiting};
+use crate::explorer::{Did, Explorer, Here, Item, READS, Waiting};
 use crate::queue::{Rank, To};
 use crate::shared::Shared;
 use crate::stand::{Stand, drifts};
@@ -18,6 +18,9 @@ use crate::step::Step;
 use crate::table::Table;
 use crate::trail::Trail;
 use crate::way::Way;
+use renderer_base::Work;
+use renderer_compile::compiler::{Compiler, Step as Read};
+use renderer_content::source::Entry as Entered;
 use renderer_heap::Value;
 use renderer_js::store::Name;
 use renderer_page::caches::{Does, Done};
@@ -27,7 +30,7 @@ use renderer_page::service_workers;
 use renderer_page::source::{is_attackers, is_item};
 use renderer_page::{
     Aim, Answer, Asked, Comes, Destination, Ends, Filter, Happened, Heard, Leaves, Load, Own,
-    Pages, Reply, Says, Sent, TextPiece, Use, Wants, Weighs,
+    Pages, Reply, Says, Sent, TextPiece, Use, Wants, Weighs, text_of_script,
 };
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -86,8 +89,20 @@ pub enum Left {
     Go(u32, i32),
 }
 
+/// The answer to a request for a script on the visit that a person has before them, whose text is read before the page has it.
+pub(crate) struct Ahead {
+    number: u32,
+    came: Came,
+    text: Compiler,
+}
+
+/// The length of a text that is worth that, in units: a shorter one is read in less time than a frame takes.
+const LONG: usize = 1 << 16;
+
 struct Entry {
     marks: Marks,
+    /// Of a request for a script, what it is.
+    script: Option<Entered>,
     /// What came so far of one that has more than one answer, a socket's and one that comes in pieces, each so many milliseconds behind
     /// the asking. One that did not leave has `came` alone.
     heard: Vec<(Comes, f64)>,
@@ -342,6 +357,7 @@ impl Network {
         let is_one = is_whole && !sent.method.is_empty();
         self.entries.push(Entry {
             marks,
+            script: None,
             heard: Vec::new(),
             sent: sent.clone(),
             is_whole,
@@ -374,8 +390,10 @@ impl Network {
         &self.entries[entry as usize].sent
     }
 
-    /// The place of the entry for the request that goes in the place of one that was held back.
-    pub fn fills(&mut self, sent: Sent, at: (f64, usize), gone: f64) -> u32 {
+    /// The place of the entry for the request that goes in the place of this one, which was held back, and is asked for when that was: no path need run as
+    /// a value for it comes.
+    pub fn fills(&mut self, sent: Sent, (held, behind): (u32, usize), gone: f64) -> u32 {
+        let at = (self.entries[held as usize].at, behind);
         let marks = Marks {
             forced: true,
             pinned: false,
@@ -401,8 +419,41 @@ impl Explorer<'_> {
         self.network.entries[number as usize].load.sizes.encoded = length;
     }
 
-    /// Says what came of a request, once of each, and lets the paths go on that wait for it.
+    /// Says what came of a request, once of each, and lets the paths go on that wait for it. A long script is read first where a person has the
+    /// page before them, between the page's own work, as Chrome reads it on another thread: until then the page has frames and hears them.
     pub fn came(&mut self, number: u32, came: Came) {
+        let script = self.network.entries[number as usize].script.clone();
+        if let Some(entry) = script.filter(|_| self.person.is_some())
+            && let Came::Answer {
+                answer: Answer::Reply(reply),
+                ..
+            } = &came
+            && reply.body.len() >= LONG
+        {
+            let text = text_of_script(reply, matches!(entry, Entered::Module));
+            let text = Compiler::text(text.into(), entry);
+            self.ahead.push_back(Ahead { number, came, text });
+            return;
+        }
+        self.has_come(number, came);
+    }
+
+    /// Reads a piece of the first script that came and that the page has not yet, unless it is the page's turn.
+    pub(crate) fn reads_ahead(&mut self) -> bool {
+        let Some(first) = self.ahead.front_mut().filter(|_| self.ahead_first > 0) else {
+            return false;
+        };
+        self.ahead_first = self.ahead_first.saturating_sub(u64::from(READS));
+        let read = first.text.step(self.store, &mut Work::new(READS));
+        if !matches!(read, Read::More) {
+            // One that is wrong or not built is found so again by who evaluates it.
+            let Ahead { number, came, .. } = self.ahead.pop_front().expect("just seen");
+            self.has_come(number, came);
+        }
+        true
+    }
+
+    fn has_come(&mut self, number: u32, came: Came) {
         let mut came = came;
         if let Came::Answer { took, .. } = &mut came {
             *took = self.took(number, *took);
@@ -625,6 +676,12 @@ impl Explorer<'_> {
             (sent, lacking.is_none()),
             (asks.then_some((since, self.did.len())), self.gone),
         );
+        if let Some(entry) = entry.filter(|_| is_script) {
+            self.network.entries[entry as usize].script = Some(match asked.purpose {
+                Use::Module => Entered::Module,
+                _ => Entered::Script,
+            });
+        }
         if asks && is_served && !here.is_made_again() && asked.purpose != Use::FrameLoads {
             self.assumes(here);
             let is_new = self.record(here, asked, entry) && self.is_another(name);
@@ -764,7 +821,7 @@ impl Explorer<'_> {
                 header("Access-Control-Allow-Origin", &origin),
                 header("Access-Control-Allow-Credentials", "true"),
             ],
-            body: body.into_bytes(),
+            body: body.into_bytes().into(),
             ..Reply::default()
         };
         let answer = Answer::Reply(reply);
@@ -1148,7 +1205,7 @@ impl Explorer<'_> {
             status: 200,
             kind: if is_own { Filter::Basic } else { Filter::Cors },
             headers: vec![("Content-Type".to_owned(), kind.to_owned())],
-            body: body.as_bytes().to_vec(),
+            body: body.as_bytes().into(),
             is_made: true,
             ..Reply::default()
         }

@@ -8,6 +8,7 @@ use crate::custom::{self, Agent, Custom, Registry};
 use crate::focus::Focus;
 use crate::interface::element_interface;
 use crate::iterators;
+use crate::keyed::Keyed;
 use crate::name::{QName, Space};
 use crate::observe::{self, Watch};
 use crate::pointed::Pointed;
@@ -144,6 +145,8 @@ record! {
         log: List<u64>,
         /// Who observes nodes of the document, or none.
         watch: Ref<Watch>,
+        /// See `keyed`: the one that was asked for last.
+        keyed: Ref<Keyed>,
     }
 }
 
@@ -1513,6 +1516,15 @@ impl Changes {
     pub fn set_watch(mem: &mut Mem, document: Ref<Node>, watch: Ref<Watch>) {
         let changes = Changes::of(mem, document);
         mem.edit(changes).watch = watch;
+    }
+
+    pub(crate) fn keyed(mem: &Mem, document: Ref<Node>) -> Ref<Keyed> {
+        mem.get(Changes::of(mem, document)).keyed
+    }
+
+    pub(crate) fn set_keyed(mem: &mut Mem, document: Ref<Node>, keyed: Ref<Keyed>) {
+        let changes = Changes::of(mem, document);
+        mem.edit(changes).keyed = keyed;
     }
 
     /// Notes that a state of `r` changed, or that what it shows was loaded.

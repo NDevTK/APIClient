@@ -113,6 +113,7 @@ impl Emitter<'_> {
             to: method,
             from: method,
             count: 0,
+            is_bare: false,
         });
         self.emit(Op::Await {
             to: method,
@@ -303,6 +304,7 @@ impl Emitter<'_> {
                 to: value,
                 from: method,
                 count: 0,
+                is_bare: false,
             }),
             Task::Emit(Op::Await {
                 to: value,

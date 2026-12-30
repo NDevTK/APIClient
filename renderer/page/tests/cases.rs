@@ -118,7 +118,7 @@ fn good(url: String, kind: &str, body: Vec<u8>) -> Reply {
             ("content-type".to_owned(), kind.to_owned()),
             ("content-length".to_owned(), body.len().to_string()),
         ],
-        body,
+        body: body.into(),
         ..Reply::default()
     }
 }
@@ -893,7 +893,10 @@ fn at_once(address: &str, query: &str) -> Reply {
             Comes::Ends(_) | Comes::Socket(_) | Comes::Markup(_) | Comes::Forbidden(_) => {}
         }
     }
-    Reply { body, ..whole }
+    Reply {
+        body: body.into(),
+        ..whole
+    }
 }
 
 /// The server of `speak` and `streams` in chrome.mjs, as the one that says what comes of the page's sockets and event streams.
@@ -1366,6 +1369,11 @@ fn what_a_script_selects_in_a_list_box_comes_into_view() {
 #[test]
 fn scroll_bars_are_pressed_and_dragged_as_in_chrome() {
     check("scroll-bar-acts");
+}
+
+#[test]
+fn a_query_that_is_asked_again_finds_what_chrome_finds() {
+    check("queries-again");
 }
 
 #[test]
@@ -1857,6 +1865,7 @@ fn a_page_loads_in_the_order_of_chrome() {
 #[test]
 fn sheets_and_rules_are_changed_as_in_chrome() {
     check("sheets");
+    check("adopted-array");
 }
 
 #[test]

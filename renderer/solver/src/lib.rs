@@ -7,6 +7,7 @@ mod act;
 mod alike;
 mod attack;
 mod attacked;
+mod borrowed;
 mod breakout;
 mod callers;
 mod compose;
@@ -19,6 +20,8 @@ mod in_place;
 mod inside;
 mod kept;
 mod network;
+mod nowhere;
+mod opened;
 mod person;
 mod pictures;
 mod plan;
@@ -41,6 +44,7 @@ mod tally;
 mod trail;
 mod uncalled;
 mod units;
+mod visited;
 mod warm;
 mod way;
 
@@ -54,7 +58,7 @@ pub use person::{Finds, Input, Posted, Sender, Typed};
 pub use pictures::Shown;
 pub use renderer_heap::{Counting, rests, taken};
 pub use renderer_page::own_lines::Line as OwnLine;
-pub use renderer_page::picture::{Further, Picture, ScrollArea};
+pub use renderer_page::picture::{Further, Picture, ScrollArea, Sticks};
 pub use renderer_page::service_workers;
 pub use renderer_page::shared_worker;
 pub use renderer_page::{
@@ -66,3 +70,4 @@ pub use renderer_page::{
 };
 pub use renderer_page::{caches, databases, locks};
 pub use step::{Key, Step};
+pub use visited::{Seen, Visited};

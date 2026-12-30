@@ -174,6 +174,9 @@ choice! {
         } = 40,
         /// The next bytes of a `records::Compose` for the document, and whether they are the last, as `Content` has them. It causes no send.
         Compose { document: Document, bytes: Bytes<{ ToRenderer::BODY }>, last: bool, } = 44,
+        /// The next bytes of a `visited::Seen` for the document, which has all paths, and whether they are the last, as `Content` has them. It is no input
+        /// of a path.
+        Visited { document: Document, bytes: Bytes<{ ToRenderer::BODY }>, last: bool, } = 48,
         /// Nobody waits any more for the request of the `Compose` of this number. How far it came is said, if it was not made by now.
         ComposeStops { document: Document, number: u32, } = 45,
         /// The next bytes of a `visit::Clip` that the person pastes into the document, and whether they are the last. Nothing else brings a page what
@@ -215,6 +218,8 @@ choice! {
         Gap {
             document: Document,
             what: Str<256>,
+            /// Which of several things of the page it is about, or nothing: such are one gap of several.
+            of: Str<256>,
             on: On,
         } = 1,
         /// On a path of the document a script threw this and nothing caught it, so what lies behind was not run there. Said once

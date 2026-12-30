@@ -17,6 +17,7 @@ members = [
     "host/seal",
     "host/fonts",
     "host/images",
+    "host/loudspeaker",
     "host/modules/*",
     "host/net",
     "host/net_process",
@@ -37,6 +38,7 @@ members = [
     "request_headers",
     "unicode",
     "url",
+    "sound",
     "video",
 ]
 exclude = ["host/net_stack/fuzz", "host/renderer/fuzz"]
@@ -55,6 +57,7 @@ apiclient-seal = { path = "host/seal" }
 apiclient-films = { path = "host/films" }
 apiclient-fonts = { path = "host/fonts" }
 apiclient-images = { path = "host/images" }
+apiclient-loudspeaker = { path = "host/loudspeaker" }
 apiclient-messages = { path = "messages" }
 apiclient-net = { path = "host/net" }
 apiclient-net-stack = { path = "host/net_stack" }
@@ -103,6 +106,7 @@ renderer-string-domain = { path = "renderer/string_domain" }
 renderer-web = { path = "renderer/web" }
 unicode = { path = "unicode" }
 url = { path = "url" }
+sound = { path = "sound" }
 video = { path = "video" }
 libc = "0.2.191"
 serde_json = "1.0.145"

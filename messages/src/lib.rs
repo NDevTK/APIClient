@@ -24,10 +24,12 @@ pub mod routes;
 pub mod sealed;
 pub mod service_workers;
 pub mod sockets;
+pub mod sounds;
 pub mod standing;
 pub mod streams;
 pub mod timing;
 pub mod visit;
+pub mod visited;
 pub mod windows;
 
 pub use field::{Bytes, Field, List, Piece, Str, Wrong};

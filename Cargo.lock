@@ -68,7 +68,9 @@ version = "0.0.0"
 dependencies = [
  "apiclient-messages",
  "apiclient-sandbox",
+ "math",
  "media",
+ "sound",
  "video",
 ]
 
@@ -92,6 +94,7 @@ dependencies = [
  "apiclient-cookies",
  "apiclient-films",
  "apiclient-fonts",
+ "apiclient-loudspeaker",
  "apiclient-messages",
  "apiclient-net",
  "apiclient-net-stack",
@@ -120,6 +123,16 @@ version = "0.0.0"
 dependencies = [
  "apiclient-compression",
  "math",
+]
+
+[[package]]
+name = "apiclient-loudspeaker"
+version = "0.0.0"
+dependencies = [
+ "apiclient-messages",
+ "apiclient-sandbox",
+ "sound",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1796,6 +1809,14 @@ dependencies = [
  "web-sys",
  "windows-sys 0.61.2",
  "x11rb",
+]
+
+[[package]]
+name = "sound"
+version = "0.0.0"
+dependencies = [
+ "math",
+ "media",
 ]
 
 [[package]]

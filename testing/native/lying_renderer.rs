@@ -14,7 +14,8 @@ use apiclient_messages::films::{self, Clock, Film, Shot, Stretch};
 use apiclient_messages::locks;
 use apiclient_messages::own::Own;
 use apiclient_messages::picture::{
-    Area, Backdrop, Cut, Embed, Frame, Ground, Group, Layer, Number, Scroller, Step, Tile, Whose,
+    Area, Backdrop, Cut, Embed, Frame, Ground, Group, Held, Layer, Number, Scroller, Step, Sticky,
+    Tile, Whose,
 };
 use apiclient_messages::ports::{Goes, Port};
 use apiclient_messages::records::{Long, Question, What};
@@ -305,6 +306,8 @@ fn films() -> Vec<Act> {
         at: u64::MAX,
         end: 0,
         rate: Number(f32::MIN),
+        loud: Number(f32::NAN),
+        is_shifted: true,
     };
     let request = Request(1);
     let bytes = || Bytes::new(vec![0xFF; 5000]).expect("short");
@@ -312,6 +315,7 @@ fn films() -> Vec<Act> {
         says(
             3,
             films::Does::Line {
+                of: films::Kind::Sound,
                 stretches: List::new(vec![stretch(2, 0, 1); films::Does::SHOTS]).expect("short"),
                 is_last: false,
             },
@@ -323,12 +327,14 @@ fn films() -> Vec<Act> {
     let pieces = (0..2000).flat_map(|piece| {
         let shots = List::new(vec![shot; usize::from(piece % 2 == 0)]).expect("short");
         let named = films::Does::Shots {
+            of: films::Kind::Sound,
             piece,
             head: 0,
             shots,
         };
         let bytes = Bytes::new(vec![]).expect("short");
         let other = films::Does::Bytes {
+            of: films::Kind::Sound,
             piece: most - piece,
             bytes,
         };
@@ -345,6 +351,8 @@ fn films() -> Vec<Act> {
         says(
             2,
             films::Does::Head {
+                of: films::Kind::Sound,
+                coding: films::Coding::Other,
                 head: most,
                 record: bytes(),
             },
@@ -352,6 +360,7 @@ fn films() -> Vec<Act> {
         says(
             2,
             films::Does::Shots {
+                of: films::Kind::Pictures,
                 piece: 1,
                 head: most,
                 shots: List::new(vec![shot; films::Does::SHOTS]).expect("short"),
@@ -360,6 +369,7 @@ fn films() -> Vec<Act> {
         says(
             2,
             films::Does::Bytes {
+                of: films::Kind::Sound,
                 piece: 7,
                 bytes: bytes(),
             },
@@ -367,6 +377,7 @@ fn films() -> Vec<Act> {
         says(
             2,
             films::Does::Line {
+                of: films::Kind::Sound,
                 stretches: List::new(line).expect("short"),
                 is_last: true,
             },
@@ -655,6 +666,7 @@ fn drawn(number: u32) -> ToHost {
             letters: List::new(Vec::new()).expect("none"),
             ground: 0,
             scrollers: none(),
+            stickies: none(),
             layers: none(),
             tiles: none(),
             backdrops: none(),
@@ -1993,7 +2005,8 @@ fn lying_picture(place: usize, number: u32) -> ToHost {
                 number: at,
                 on: match at {
                     0 => Ground::Page,
-                    _ => Ground::Scroller { at: at - 1 },
+                    _ if at % 2 == 0 => Ground::Scroller { at: at - 1 },
+                    _ => Ground::Sticky { at: at - 1 },
                 },
                 port: far.clone(),
                 cut: Cut {
@@ -2006,7 +2019,20 @@ fn lying_picture(place: usize, number: u32) -> ToHost {
                 top: most_of,
             });
             frame.scrollers = List::new(scrollers.collect()).expect("as many as there may be");
-            let layers = (0..32).map(|at| layer(Ground::Scroller { at: at % 16 }));
+            let held = || Held {
+                end: Some([most, Number(f32::MIN)]),
+                start: Some([Number(f32::MIN), most]),
+            };
+            let stickies = (0..16).map(|at| Sticky {
+                on: Ground::Scroller { at },
+                across: held(),
+                down: held(),
+            });
+            frame.stickies = List::new(stickies.collect()).expect("as many as there may be");
+            let layers = (0..32).map(|at| match at % 3 {
+                0 => layer(Ground::Sticky { at: at % 16 }),
+                _ => layer(Ground::Scroller { at: at % 16 }),
+            });
             let layers = layers.chain([layer(Ground::Page), layer(Ground::Window)]);
             frame.layers = List::new(layers.skip(2).collect()).expect("as many as there may be");
             let tiles = (0..320).map(|place| Tile {

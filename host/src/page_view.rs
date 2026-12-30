@@ -12,6 +12,7 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use apiclient_messages::List as Few;
 use apiclient_messages::picture::{
@@ -165,6 +166,26 @@ enum Turned {
     Unknown,
 }
 
+/// What the turns of the wheel go on with though the pointer may be over something else by now, as `renderer_dom::pointed::latched` has it for
+/// the page: until there was none for a while, or the pointer is further away than its slop.
+#[derive(Clone, Copy)]
+struct Latch {
+    of: Turned,
+    from: (f64, f64),
+    last: Instant,
+}
+
+impl Latch {
+    const PAUSE: Duration = Duration::from_millis(500);
+    const SLOP: f64 = 10.0;
+
+    fn is_on(&self, over: (f64, f64), now: Instant) -> bool {
+        let (x, y) = (over.0 - self.from.0, over.1 - self.from.1);
+        let is_far = x * x + y * y > Self::SLOP * Self::SLOP;
+        !is_far && now.duration_since(self.last) < Self::PAUSE
+    }
+}
+
 /// What the window's pixels show, by which it is known what is another now.
 struct Shown {
     picture: Picture,
@@ -209,6 +230,11 @@ impl Shown {
             damage.add(old.clip);
             damage.add(new.clip);
         }
+        // What sticks may stand elsewhere though all that moves it is where it was.
+        let is_elsewhere = |at: usize| {
+            let on = &frame.layers[at].on;
+            matches!(on, Ground::Sticky { .. }) && self.stands.of(on) != new.stands.of(on)
+        };
         let opacity = |of: &Frame, at: usize| {
             let is_in = |of: &&Group| (of.first..of.end).contains(&(at as u32));
             let group = of.groups.iter().find(is_in).map(|of| of.opacity);
@@ -216,7 +242,7 @@ impl Shown {
         };
         let is_other = |tile: &Tile| {
             let at = tile.layer as usize;
-            opacity(old, at) != opacity(frame, at)
+            opacity(old, at) != opacity(frame, at) || is_elsewhere(at)
         };
         let area = |of: &Shown, tile: &Tile| {
             let on = &of.picture.frame.layers[tile.layer as usize].on;
@@ -241,7 +267,8 @@ impl Shown {
         };
         for at in 0..frame.layers.len() {
             let [was, is] = [old, frame].map(|of| embeds(of, at));
-            if was != is || is.is_some() && opacity(old, at) != opacity(frame, at) {
+            let is_other = opacity(old, at) != opacity(frame, at) || is_elsewhere(at);
+            if was != is || is.is_some() && is_other {
                 for (of, embed) in [(self, was), (new, is)] {
                     let stand = of.stands.of(&of.picture.frame.layers[at].on);
                     damage.add(embed.map(|of| stand.embed(&of).seen).unwrap_or_default());
@@ -252,9 +279,11 @@ impl Shown {
         let filters = [old, frame].map(|of| of.backdrops.iter());
         for of in filters.into_iter().flatten() {
             let on = &frame.layers[of.layer as usize].on;
-            let area = backdrop::placed(of, new.stands.of(on).origin).meet(room);
-            if damage.meets(area) || old.backdrops != frame.backdrops {
-                damage.add(area);
+            for stands in [&self.stands, &new.stands] {
+                let area = backdrop::placed(of, stands.of(on).origin).meet(room);
+                if damage.meets(area) || old.backdrops != frame.backdrops {
+                    damage.add(area);
+                }
             }
         }
         Some(damage)
@@ -283,6 +312,7 @@ pub struct PageView {
     /// How many turns of the wheel the page was told of, and what each moves that the picture is not behind yet.
     turns: u32,
     ahead: VecDeque<(Turned, [f64; 2])>,
+    latch: Option<Latch>,
     /// What the zone was told last.
     told: Option<Sees>,
     backdrops: backdrop::Kept<Key>,
@@ -301,7 +331,7 @@ impl PageView {
         let of = |of: &Option<Picture>| of.as_ref().map(|of| of.of);
         if of(&self.picture) != of(&new) {
             self.let_go = 0;
-            (self.turns, self.ahead) = (0, VecDeque::new());
+            (self.turns, self.ahead, self.latch) = (0, VecDeque::new(), None);
         }
         // It may say of turns that nobody made.
         let had = new.as_ref().map_or(0, |new| new.frame.wheels);
@@ -391,7 +421,15 @@ impl PageView {
         };
         let all = stands.scrollers.iter().rposition(|of| is_at(&of.clip));
         let mut next = all.map(|at| Ground::Scroller { at: at as u32 });
-        while let Some(Ground::Scroller { at }) = next {
+        while let Some(on) = next {
+            let at = match on {
+                Ground::Scroller { at } => at,
+                Ground::Sticky { at } => {
+                    next = Some(frame.stickies[at as usize].on.clone());
+                    continue;
+                }
+                Ground::Window | Ground::Page => break,
+            };
             let (of, own) = (&frame.scrollers[at as usize], self.inner[at as usize]);
             let most = Self::most(of);
             let goes = |axis: usize, by: f64| match by {
@@ -509,6 +547,10 @@ impl PageView {
 
     /// The person turned the wheel by so many pixels at this place of the window, which the page is told. Whether the picture moved.
     pub fn turn(&mut self, over: (f64, f64), delta: (f64, f64)) -> bool {
+        self.turn_at(Instant::now(), over, delta)
+    }
+
+    fn turn_at(&mut self, now: Instant, over: (f64, f64), delta: (f64, f64)) -> bool {
         let Some(picture) = &self.picture else {
             return false;
         };
@@ -527,10 +569,23 @@ impl PageView {
         };
         let is_held = picture.frame.holds.iter().any(is_in);
         self.turns += 1;
-        let of = match is_held {
-            true => Turned::Unknown,
-            false => self.turned(&picture.frame, over, delta),
+        let latch = self.latch.filter(|of| of.is_on(over, now));
+        let is_there = |of: &Latch| match of.of {
+            Turned::Scroller(number) => self.scroller(number).is_some(),
+            Turned::Page => true,
+            Turned::Unknown => false,
         };
+        let latch = latch.filter(is_there);
+        let of = match (is_held, latch) {
+            (true, _) => Turned::Unknown,
+            (false, Some(latch)) => latch.of,
+            (false, None) => self.turned(&picture.frame, over, delta),
+        };
+        self.latch = Some(Latch {
+            of,
+            from: latch.map_or(over, |latch| latch.from),
+            last: now,
+        });
         let inner = self.inner.clone();
         self.ahead.push_back((of, [delta.0, delta.1]));
         self.stands_again();
@@ -967,7 +1022,8 @@ pub mod tests {
     use super::*;
     use apiclient_messages::Document;
     use apiclient_messages::picture::{
-        Backdrop, Cut, FILTERED, LAYERS, Layer, MEMORY, Number, STEPS, Step, TILE_BYTES,
+        Backdrop, Cut, FILTERED, Held, LAYERS, Layer, MEMORY, Number, STEPS, Step, Sticky,
+        TILE_BYTES,
     };
 
     fn on(grounds: &[Ground]) -> Few<Layer, { LAYERS as usize }> {
@@ -1022,6 +1078,7 @@ pub mod tests {
                 holds: Few::new(holds).expect("a few"),
                 ground: 0x00AB_CDEF,
                 scrollers: Few::new(Vec::new()).expect("none"),
+                stickies: Few::new(Vec::new()).expect("none"),
                 layers: on(&[Ground::Page]),
                 tiles: Few::new(vec![tile]).expect("one"),
                 backdrops: Few::new(Vec::new()).expect("none"),
@@ -1385,8 +1442,10 @@ pub mod tests {
         assert_eq!(parts, [inner]);
         assert_eq!(at(&target, 40, 50), mixed(50, 40));
         assert!(view.turn((40.0, 50.0), (0.0, 90.0)));
-        // It ends there, and the next turn is for the one around it.
-        assert!(view.turn((40.0, 50.0), (0.0, 15.0)));
+        // It ends there, and the next turn is for the one around it once the person paused.
+        assert!(!view.turn((40.0, 50.0), (0.0, 15.0)));
+        let later = Instant::now() + Latch::PAUSE;
+        assert!(view.turn_at(later, (40.0, 50.0), (0.0, 15.0)));
         view.paint(&mut target, 300, true);
         assert_eq!(at(&target, 40, 50), mixed(85, 55));
         assert_eq!(view.scrolled(), [0, 0]);
@@ -1402,6 +1461,61 @@ pub mod tests {
             .iter()
             .map(|of| (of.scroller, of.seen.bottom));
         assert_eq!(seen.collect::<Vec<_>>(), [(7, 256), (9, 256)]);
+    }
+
+    /// A head that sticks once it is 50 pixels from the upper edge, as long as the box that it is in goes on for 100 more.
+    #[test]
+    fn what_sticks_stays_before_the_page_hears_of_a_turn() {
+        let new = picture(1, 1000, (0, 0), Vec::new());
+        new.memory.write(
+            4 * TILE_BYTES,
+            &vec![[0, 0, 255, 255]; (TILE * TILE) as usize],
+        );
+        let nothing = Held {
+            end: None,
+            start: None,
+        };
+        let tile = |place, layer, row| Tile {
+            place,
+            column: 0,
+            row,
+            layer,
+        };
+        let frame = Frame {
+            stickies: Few::new(vec![Sticky {
+                on: Ground::Page,
+                across: nothing,
+                down: Held {
+                    end: None,
+                    start: Some([Number(-50.0), Number(100.0)]),
+                },
+            }])
+            .expect("one"),
+            layers: on(&[Ground::Page, Ground::Sticky { at: 0 }]),
+            tiles: Few::new(vec![tile(3, 0, 2), tile(4, 1, 0)]).expect("two"),
+            ..Frame::clone(&new.frame)
+        };
+        let mut view = PageView::default();
+        view.place(Place {
+            width: 300,
+            height: 300,
+            ..Place::default()
+        });
+        view.show(Some(Picture {
+            frame: Arc::new(frame),
+            ..new
+        }));
+        let mut target = vec![0; 300 * 300];
+        // Where the tile of the head ends, which has its place at the page's beginning.
+        let ends = |view: &mut PageView, target: &mut [u32]| {
+            view.paint(target, 300, true);
+            (0..300).take_while(|y| target[y * 300] == 0xFF).count()
+        };
+        assert_eq!(ends(&mut view, &mut target), 256);
+        for (by, wanted) in [(30.0, 226), (50.0, 206), (70.0, 206), (40.0, 166)] {
+            assert!(view.turn((5.0, 5.0), (0.0, by)));
+            assert_eq!(ends(&mut view, &mut target), wanted, "{by}");
+        }
     }
 
     /// A frame that asks for more than the window does: each of its layers makes what is below it a little lighter.

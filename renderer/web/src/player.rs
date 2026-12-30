@@ -12,6 +12,8 @@
 //! that fails; and a server that gives no ranges, whose file Chrome cannot seek in. The next diff builds: the text tracks. Absence shows
 //! as: a player that asks for `textTracks` ends there.
 
+use std::sync::Arc;
+
 use crate::address::{self, Resolved};
 use crate::exception;
 use crate::frames;
@@ -29,6 +31,7 @@ use crate::tree::is_connected;
 use crate::visit::{self, Happened};
 use crate::window;
 use media::Facts;
+use media::track::Codec;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{QName, Tree, attributes};
 use renderer_heap::{Cells, List, Mem, Ref, Value, record};
@@ -84,6 +87,8 @@ record! {
         first: f64,
         pace: f64,
         stops: f64,
+        /// How loud it was said to be, and 2 more where it is higher as it is faster.
+        told: f64,
     }
 }
 
@@ -124,6 +129,10 @@ const NOTHING: u32 = 0;
 const METADATA: u32 = 1;
 const CURRENT: u32 = 2;
 const ENOUGH: u32 = 4;
+
+/// How many milliseconds after it begins to go on, or has another place, one with a sound does so, by which time its first sample can be heard. Chrome 159 waits for the device
+/// too: `currentTime` stands for 75 to 100 of them there, at the beginning of each turn of a `loop` as well.
+const LEAD: f64 = 80.0;
 
 /// Milliseconds between two events `timeupdate`.
 const BEAT: f64 = 250.0;
@@ -179,23 +188,30 @@ pub enum Does {
     /// It is new, and its pictures are in what follows.
     Opens,
     /// This is all of its file.
-    Whole(Vec<u8>),
-    /// What a decoder needs for the pictures of the pieces that name this: see `media::track::Codec`.
+    Whole(Arc<[u8]>),
+    /// By what the samples of the pieces that name this are decoded: of the pictures, or of the sound, which have pieces of their own.
     Head {
         head: u32,
-        record: Vec<u8>,
+        codec: Codec,
     },
-    /// Pictures that a page appended, with their bytes.
+    /// Samples of either that a page appended, with their bytes.
     Piece {
+        is_sound: bool,
         piece: u32,
         head: u32,
         shots: Vec<Shot>,
         bytes: Vec<u8>,
     },
-    /// Which pictures it has from now on, in the order in which they are decoded: of a piece, from one up to another.
-    Line(Vec<[u32; 3]>),
+    /// Which of either it has from now on, in the order in which they are decoded: of a piece, from one up to another.
+    Line {
+        is_sound: bool,
+        stretches: Vec<[u32; 3]>,
+    },
     /// At this time, in milliseconds since the page began, it is at this place, and goes on so fast up to another. Places are in seconds.
     Goes {
+        /// From 0 to 1, and whether it is as much higher as it is faster.
+        loud: f64,
+        is_shifted: bool,
         since: f64,
         at: f64,
         rate: f64,
@@ -204,7 +220,7 @@ pub enum Does {
     Ends,
 }
 
-/// A picture of a film: when it is shown and for how long, in microseconds, how many bytes it has and whether it needs no other.
+/// A picture of a film, or some of its sound: when it is shown and for how long, in microseconds, how many bytes it has and whether it needs no other.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Shot {
     pub shown: i64,
@@ -693,10 +709,10 @@ fn is_measured(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, d
         let facts = Row::at(mem.get(content).answer);
         if mem.get(facts).cells.get(mem, 0) != Some(Value::int(0)) {
             image::shows(interpreter, mem, r, content);
-            films(interpreter, mem, r, content);
         }
         fire(interpreter, mem, r, "resize");
     }
+    films(interpreter, mem, r, content);
     fire(interpreter, mem, r, "loadedmetadata");
 }
 
@@ -714,7 +730,7 @@ fn opens(
 
 /// Who shows the page has not the file of a video that is in its address, or that the page made.
 fn gives(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, content: Ref<Request>) {
-    if !is_video(mem, r) || !thread(interpreter).notes {
+    if !thread(interpreter).notes {
         return;
     }
     if let Some(file) = request::file_here(interpreter, mem, content) {
@@ -724,7 +740,7 @@ fn gives(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, content
     }
 }
 
-/// Its pictures are a film from now on, where who shows the page has the file.
+/// Its pictures and its sound are a film from now on, where who shows the page has the file.
 fn films(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, content: Ref<Request>) {
     let (film, request) = (mem.get(content).id, mem.get(content).number);
     let of = player(interpreter, mem, r);
@@ -808,16 +824,31 @@ fn tells(interpreter: &mut Interpreter<'_>, mem: &mut Mem, of: Ref<Player>) {
     }
     let (at, end) = (was.position(now), was.end());
     let rate = if was.moves() { was.rate } else { 0.0 };
-    let first = at - now / 1000.0 * rate;
-    let is_same = (rate, end) == (was.pace, was.stops) && (first - was.first).abs() < 1e-3;
-    if is_same {
+    // It may start in a while.
+    let waits = if rate == 0.0 {
+        0.0
+    } else {
+        (was.since - now).max(0.0)
+    };
+    let first = at - (now + waits) / 1000.0 * rate;
+    let loud = if was.has(flag::MUTED) {
+        0.0
+    } else {
+        was.volume
+    };
+    let is_shifted = was.has(flag::SHIFTS);
+    let told = loud + if is_shifted { 2.0 } else { 0.0 };
+    let is_same = (rate, end, told) == (was.pace, was.stops, was.told);
+    if is_same && (first - was.first).abs() < 1e-3 {
         return;
     }
     let film = was.film;
     let new = mem.edit(of);
-    (new.first, new.pace, new.stops) = (first, rate, end);
+    (new.first, new.pace, new.stops, new.told) = (first, rate, end, told);
     let does = Does::Goes {
-        since: tasks::time(interpreter, mem) - interpreter.start,
+        loud,
+        is_shifted,
+        since: tasks::time(interpreter, mem) - interpreter.start + waits,
         at,
         rate,
         end,
@@ -853,12 +884,14 @@ pub fn knows(
     if mem.get(of).ready != NOTHING {
         return;
     }
+    let stream = mem.get(of).stream;
+    let has_sound = !stream.is_none() && media_source::has_sound(mem, stream);
     // Its size is asked of it as that of a file is.
     let facts = Facts {
         duration,
         size,
         pictures: None,
-        has_sound: true,
+        has_sound,
     };
     let (address, answer) = (mem.get(of).address, request::media(mem, Some(facts)));
     // Pictures that came already have one.
@@ -990,7 +1023,7 @@ fn can_go_on(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     fire(interpreter, mem, r, "canplay");
     if mem.get(of).has(flag::PLAYS) {
         settle(interpreter, mem, r, None);
-        beats(interpreter, mem, r);
+        starts(interpreter, mem, r);
     }
     fire(interpreter, mem, r, "canplaythrough");
     if !was_loaded {
@@ -1065,7 +1098,7 @@ fn plays(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
         match is_ready {
             true => {
                 settle(interpreter, mem, r, None);
-                beats(interpreter, mem, r);
+                starts(interpreter, mem, r);
             }
             false => fire(interpreter, mem, r, "waiting"),
         }
@@ -1095,8 +1128,10 @@ fn stands(interpreter: &Interpreter<'_>, mem: &mut Mem, of: Ref<Player>) {
     let now = tasks::now(interpreter, mem);
     let was = mem.get(of);
     let (from, to, moves) = (was.position, was.position(now), was.moves());
+    let since = was.since;
     let new = mem.edit(of);
-    (new.position, new.since) = (to, now);
+    // One that is to start yet still is.
+    (new.position, new.since) = (to, if moves { since.max(now) } else { now });
     new.beat += 1;
     if moves {
         let played = *mem.get(of).played;
@@ -1124,6 +1159,17 @@ fn joined(all: impl Iterator<Item = f64>, mut from: f64, mut to: f64) -> Vec<f64
     before
 }
 
+/// It goes on from where it stood, once its sound can.
+fn starts(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
+    let now = tasks::now(interpreter, mem);
+    let of = player(interpreter, mem, r);
+    let content = mem.get(of).content;
+    let facts = *mem.get(Row::at(mem.get(content).answer)).cells;
+    let has_sound = facts.get(mem, request::SOUND) == Some(Value::TRUE);
+    mem.edit(of).since = now + if has_sound { LEAD } else { 0.0 };
+    beats(interpreter, mem, r);
+}
+
 /// The next time that the clock is looked at.
 fn beats(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     let of = player(interpreter, mem, r);
@@ -1133,7 +1179,8 @@ fn beats(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     if !now.moves() || now.rate == 0.0 {
         return;
     }
-    let left = ((now.end() - now.position) / now.rate * 1000.0).max(0.0);
+    let waits = (now.since - tasks::now(interpreter, mem)).max(0.0);
+    let left = waits + ((now.end() - now.position) / now.rate * 1000.0).max(0.0);
     let beat = Value::number(now.beat.into());
     queue(interpreter, mem, r, Then::Beats, beat, left.min(BEAT));
 }
@@ -1423,6 +1470,7 @@ pub const MEMBERS: &[Built] = &[
         |call| {
             let (of, shifts) = (this(call), call.given(0) == Value::FALSE);
             call.mem.edit(of).set(flag::SHIFTS, shifts);
+            tells(call.interpreter, call.mem, of);
             Ok(Value::UNDEFINED)
         },
     ),
@@ -1437,6 +1485,7 @@ pub const MEMBERS: &[Built] = &[
                 return Err(exception::throw(call, "IndexSizeError", &why));
             }
             if std::mem::replace(&mut call.mem.edit(of).volume, volume) != volume {
+                tells(call.interpreter, call.mem, of);
                 fire(call.interpreter, call.mem, r, "volumechange");
             }
             Ok(Value::UNDEFINED)
@@ -1450,6 +1499,7 @@ pub const MEMBERS: &[Built] = &[
             let is_muted = call.given(0) == Value::TRUE;
             if call.mem.get(of).has(flag::MUTED) != is_muted {
                 call.mem.edit(of).set(flag::MUTED, is_muted);
+                tells(call.interpreter, call.mem, of);
                 fire(call.interpreter, call.mem, r, "volumechange");
                 autoplays(call.interpreter, call.mem, r);
             }

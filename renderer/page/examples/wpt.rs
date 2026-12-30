@@ -132,7 +132,7 @@ fn run(root: &Path, path: &str) -> Vec<String> {
                         url: sent.address.clone(),
                         status: 200,
                         headers: vec![("content-type".to_owned(), kind_of(place).to_owned())],
-                        body,
+                        body: body.into(),
                         ..Reply::default()
                     }),
                     Err(_) => Answer::Failed,

@@ -625,6 +625,8 @@ pub enum Happened {
         act: u32,
         effect: u32,
     },
+    /// A link that fell by the act of this number is to be opened: see `drag::opens`.
+    DropOpens(u32),
     /// The act of this number is for the document that another renderer has in this window, at this place of the container's content box.
     /// `enters`: it was not over it before. `leaves`: it is over it no more.
     Passes {

@@ -5,7 +5,7 @@
 //! `COVERED`.
 
 use apiclient_messages::picture::{
-    Cut, Embed, Frame, Ground, Layer, Number, TILE, TILE_BYTES, Tile, covers,
+    Cut, Embed, Frame, Ground, Layer, Number, Sticky, TILE, TILE_BYTES, Tile, covers,
 };
 use apiclient_sandbox::region::Region;
 use raster::matrix::Matrix;
@@ -34,6 +34,7 @@ pub struct Stands {
     window: Stand,
     page: Stand,
     pub scrollers: Vec<Stand>,
+    stickies: Vec<Stand>,
 }
 
 /// The picture of a frame in the window.
@@ -87,6 +88,11 @@ pub fn bounds(map: &[Number; 6], of: Area) -> Area {
     }
 }
 
+/// So many pixels, no further than anything is.
+fn near(by: f64) -> i64 {
+    by.clamp(-(FAR as f64), FAR as f64) as i64
+}
+
 fn matrix(map: &[Number; 6]) -> Matrix {
     let [a, b, c, d, e, f] = map.map(|number| number.0);
     Matrix { a, b, c, d, e, f }
@@ -119,9 +125,30 @@ impl Stands {
             window: stand([0; 2]),
             page: stand(scrolled),
             scrollers: Vec::new(),
+            stickies: Vec::new(),
+        };
+        // Where what sticks stands, whose ground does so already.
+        let stuck = |all: &Stands, of: &Sticky| {
+            let by = match of.on {
+                Ground::Scroller { at } => inner[at as usize],
+                _ => scrolled,
+            };
+            let by = [of.across.moved(by[0].into()), of.down.moved(by[1].into())];
+            let on = all.of(&of.on).clone();
+            Stand {
+                origin: [0, 1].map(|axis: usize| on.origin[axis].saturating_add(near(by[axis]))),
+                ..on
+            }
         };
         for (of, at) in frame.scrollers.iter().zip(inner) {
-            let on = all.of(&of.on);
+            let own;
+            let on = match of.on {
+                Ground::Sticky { at } => {
+                    own = stuck(&all, &frame.stickies[at as usize]);
+                    &own
+                }
+                _ => all.of(&of.on),
+            };
             let port = placed(&of.port, on.origin);
             let Cut { area, corners } = &of.cut;
             let cut = placed(area, on.origin);
@@ -139,6 +166,8 @@ impl Stands {
                 rounds,
             });
         }
+        let stickies = frame.stickies.iter().map(|of| stuck(&all, of));
+        all.stickies = stickies.collect();
         all
     }
 
@@ -148,6 +177,7 @@ impl Stands {
             Ground::Window => &self.window,
             Ground::Page => &self.page,
             Ground::Scroller { at } => &self.scrollers[*at as usize],
+            Ground::Sticky { at } => &self.stickies[*at as usize],
         }
     }
 }
@@ -334,8 +364,12 @@ impl Drawing<'_> {
         let window = [room.width(), room.height()].map(|side| u32::try_from(side).unwrap_or(0));
         let counts = (0..).zip(&*frame.layers).map(|(at, layer)| {
             let own = frame.tiles.iter().filter(|tile| tile.layer == at);
-            let cut = match layer.on {
-                Ground::Window | Ground::Page => None,
+            let on = match &layer.on {
+                Ground::Sticky { at } => &frame.stickies[*at as usize].on,
+                on => on,
+            };
+            let cut = match *on {
+                Ground::Window | Ground::Page | Ground::Sticky { .. } => None,
                 Ground::Scroller { at } => Some(&frame.scrollers[at as usize].cut.area),
             };
             covers(own.count(), cut, window)

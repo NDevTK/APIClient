@@ -7,8 +7,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use apiclient_films::{Films, Gone, Heard};
-use apiclient_messages::films::{Break, Does, Film};
+use apiclient_films::{Films, Gone, Heard as Said};
+use apiclient_loudspeaker::Heard;
+use apiclient_messages::films::{Break, Does, Film, Kind};
 use apiclient_messages::picture::{Frame, Whose};
 use apiclient_messages::visit::Input;
 use apiclient_messages::{Destination, Document, Request};
@@ -48,6 +49,8 @@ pub struct Reels {
     /// The page that the window has the films under, and their process, once there is one.
     name: Option<PageId>,
     process: Option<Films>,
+    /// That what the process mixes is heard.
+    heard: Option<Heard>,
     films: BTreeMap<Film, Own>,
     /// What the visit said that the process was not told.
     waiting: Vec<(Document, Film, Does)>,
@@ -61,10 +64,10 @@ struct Own {
     /// The request that its file came by, where it is one.
     request: Option<Request>,
     /// What each of its pieces weighs, and those that are named by the part of a line that came.
-    pieces: BTreeMap<u32, u64>,
-    named: BTreeSet<u32>,
-    /// What its line weighs, and the parts of the next one.
-    line: [u64; 2],
+    pieces: BTreeMap<(Kind, u32), u64>,
+    named: BTreeSet<(Kind, u32)>,
+    /// What its line of pictures weighs and that of its sound, and the parts of the next one of each.
+    lines: [[u64; 2]; 2],
     weight: u64,
 }
 
@@ -75,7 +78,7 @@ impl Own {
             request,
             pieces: BTreeMap::new(),
             named: BTreeSet::new(),
-            line: [0; 2],
+            lines: [[0; 2]; 2],
             weight: ENTRY,
         }
     }
@@ -85,37 +88,44 @@ impl Own {
         match does {
             Does::Head { record, .. } => self.weight += ENTRY + record.len() as u64,
             Does::Part { bytes, .. } => self.weight += bytes.len() as u64,
-            Does::Shots { piece, shots, .. } => {
+            Does::Shots {
+                of, piece, shots, ..
+            } => {
                 let more = shots.len() as u64 * SHOT;
                 let new = || {
                     self.weight += ENTRY;
                     ENTRY
                 };
-                *self.pieces.entry(*piece).or_insert_with(new) += more;
+                *self.pieces.entry((*of, *piece)).or_insert_with(new) += more;
                 self.weight += more;
             }
-            Does::Bytes { piece, bytes } => {
-                let Some(weight) = self.pieces.get_mut(piece) else {
+            Does::Bytes { of, piece, bytes } => {
+                let Some(weight) = self.pieces.get_mut(&(*of, *piece)) else {
                     return false;
                 };
                 *weight += bytes.len() as u64;
                 self.weight += bytes.len() as u64;
             }
-            Does::Line { stretches, is_last } => {
-                let all = stretches.iter().map(|of| of.piece);
+            Does::Line {
+                of,
+                stretches,
+                is_last,
+            } => {
+                let all = stretches.iter().map(|stretch| (*of, stretch.piece));
                 self.named
                     .extend(all.filter(|of| self.pieces.contains_key(of)));
                 let size = stretches.len() as u64 * STRETCH;
-                self.line[1] += size;
+                let line = &mut self.lines[*of as usize];
+                line[1] += size;
                 self.weight += size;
                 if *is_last {
-                    let [old, new] = self.line;
-                    self.line = [new, 0];
+                    let [old, new] = *line;
+                    *line = [new, 0];
                     self.weight -= old;
-                    let named = std::mem::take(&mut self.named);
-                    let gone = self
-                        .pieces
-                        .extract_if(.., |piece, _| !named.contains(piece));
+                    let is_named = |piece: &(Kind, u32)| piece.0 == *of;
+                    let named: BTreeSet<_> = self.named.extract_if(.., is_named).collect();
+                    let gone = |piece: &(Kind, u32)| piece.0 == *of && !named.contains(piece);
+                    let gone = self.pieces.extract_if(.., |piece, _| gone(piece));
                     self.weight -= gone.map(|(_, weight)| weight).sum::<u64>();
                 }
             }
@@ -130,7 +140,7 @@ impl Reels {
     pub fn came(&mut self, asked: &Asked, answer: &Answer) {
         let Answer::Reply(reply) = answer else { return };
         let size = reply.body.len() as u64;
-        let is_one = asked.destination == Destination::Video
+        let is_one = matches!(asked.destination, Destination::Video | Destination::Audio)
             && (200..300).contains(&reply.status)
             && size > 0;
         if !is_one {
@@ -286,7 +296,11 @@ impl Solving {
                     let process = Films::start(pump, &program(), room, &[]);
                     self.last += 1;
                     reels.name = Some(PageId(self.last));
-                    reels.process = Some(process.unwrap_or_else(|why| crate::refused(&why)));
+                    let process = process.unwrap_or_else(|why| crate::refused(&why));
+                    let loudspeaker = self.loudspeaker.get_or_insert_default();
+                    let memory = process.memory().clone();
+                    reels.heard = Some(loudspeaker.hears(memory, page.began));
+                    reels.process = Some(process);
                     reels.weight += room;
                 }
                 let file = request.map(|request| reels.files.get(&request));
@@ -310,6 +324,10 @@ impl Solving {
             // It may say more of one that was ended here.
             let Some((own, process)) = own else { continue };
             if let Does::Goes { clock } = does {
+                if clock.rate.0 > 0.0 && clock.loud.0 > 0.0 {
+                    let loudspeaker = self.loudspeaker.as_ref();
+                    loudspeaker.expect("each process is heard").wakes();
+                }
                 process.goes(film, now, clock);
                 continue;
             }
@@ -353,8 +371,8 @@ impl Solving {
             Ok(all) => {
                 for heard in all {
                     match heard {
-                        Heard::Drawn(film, frame) => reels.frames.push_back((film, frame)),
-                        Heard::Breaks(film, at) => {
+                        Said::Drawn(film, frame) => reels.frames.push_back((film, frame)),
+                        Said::Breaks(film, at) => {
                             let of = reels.films.get(&film);
                             broken.extend(of.map(|of| (of.document, film, at)));
                         }
@@ -487,6 +505,7 @@ mod tests {
             is_sync: true,
         };
         let shots = |piece, count| Does::Shots {
+            of: Kind::Pictures,
             piece,
             head: 0,
             shots: List::new(vec![shot; count]).expect("short"),
@@ -498,10 +517,15 @@ mod tests {
                 to: 1,
             };
             let stretches = List::new(pieces.iter().map(stretch).collect()).expect("short");
-            Does::Line { stretches, is_last }
+            Does::Line {
+                of: Kind::Pictures,
+                stretches,
+                is_last,
+            }
         };
         let mut own = Own::new(Document(1), None);
         let more = Does::Bytes {
+            of: Kind::Pictures,
             piece: 1,
             bytes: bytes(100),
         };

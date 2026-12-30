@@ -291,8 +291,9 @@ side makes room for; a download is a request whose answer the zone keeps for the
 - **The renderer rasters.** Threads, one less than there are processors and four at most, read a finished display list and draw it into
   tiles of shared memory: first the tiles that are seen, with a row of them above and below, and the others for a frame of their own if the
   page has no other picture by then. They begin before the process seals itself, and the solver's renderer has none. `Drawn` names the
-  tiles, by layers from below, each with what moves it: the page, the window, or a box of the page that scrolls, which has a place, a part of it
-  that is seen, with round corners, and an offset. A layer of its own has what is fixed, what is in such a box, and an element whose transform or
+  tiles, by layers from below, each with what moves it: the page, the window, a box of the page that scrolls, which has a place, a part of it
+  that is seen, with round corners, and an offset, or a box that sticks to one of these, which has how far it may be moved and from where on
+  (`Sticky`). A layer of its own has what is fixed, what is in such a box, and an element whose transform or
   opacity is animated; what else is painted goes with what is below it, unless something between them may lie over it. The host moves a layer by
   whole pixels, cuts it, lets it be seen by its opacity, and filters what is below it where the frame says so (filter-effects-2 §2.1), and
   nothing more: what turns, is scaled or stands in 3D the renderer draws into its tiles. So no list crosses the edge, no renderer's matrix is
@@ -304,6 +305,9 @@ side makes room for; a download is a request whose answer the zone keeps for the
 - **A video's clock is path state, and its pictures are not.** The element's position is a function of its path's clock (`renderer/web/src/player.rs`), and which picture
   belongs to a time is one of the file alone. So the visit says when the one is no more what its last word comes to, a process of the zone's
   decodes and draws (`host/films`), and the frame has a layer that names the film. A solver plays the same film by the same clock and draws none.
+- **A sound follows the page's clock, not the other way round.** The device's own is another one, so its reader (`host/loudspeaker`) takes the samples of the moment that the
+  device is at, a thousandth faster or slower where the two drift apart. A path needs no word of a device, plays the same with none, and starts a sound so
+  much later as a device needs (`LEAD` in `renderer/web/src/player.rs`).
 - **Shared memory and its writer.** What the zone parses it reads only once the writer can change it no more: Linux seals the memory; on
   Windows and macOS the zone copies it once and checks the copy. Tiles need neither. The zone reads them as bytes, with bounds from its own
   record, and by volatile or atomic reads, never as a `&[u8]` over memory another process writes; a writer that changes one spoils its own

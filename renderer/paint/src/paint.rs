@@ -1826,7 +1826,8 @@ impl Drawing {
         let attached = attached(laid, found, of, style);
         let is_fixed = attached.window.is_some() || attached.scrolled.is_some();
         self.painted.scrolls.is_fixed |= is_fixed;
-        if is_fixed {
+        // Whether it is so goes by the transforms around the box, which no part says.
+        if !is(style.named("background-attachment"), "scroll") {
             self.part_is_not_kept();
         }
         attached

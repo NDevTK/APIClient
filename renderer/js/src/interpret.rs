@@ -465,9 +465,9 @@ impl<'s> Interpreter<'s> {
     #[inline(never)]
     pub fn get_at(&mut self, mem: &mut Mem, from: Ref<Object>, name: Name, site: usize) -> Got {
         let shape = mem.get(from).shape();
-        if let Some(got) = self.ways.find(mem, from, name) {
+        if let Some(got) = self.ways.find(self.store, mem, from, name) {
             if let Some(way) = self.ways.to_value(shape, name) {
-                let [first, second] = way.above;
+                let [first, second, ..] = way.above;
                 self.seen[site] = Seen {
                     shape,
                     how: [How::Own, How::First, How::Second][usize::from(way.climbs)],
@@ -508,7 +508,7 @@ impl<'s> Interpreter<'s> {
                 return Got::Ask(question);
             }
             if let Some(property) = self.own(mem, at, Key::Name(name)) {
-                if let Place::Cell(cell) = property.place {
+                if let Place::Cell(cell) | Place::Entry(_, cell) = property.place {
                     let found = Some((cell, property.is_accessor()));
                     self.ways.note(mem, (from, name), depth, found);
                 }
@@ -604,7 +604,7 @@ impl<'s> Interpreter<'s> {
             && object.shape() != DICTIONARY
             && !object.is(Class::TypedArray)
             && name != Name::PROTO;
-        let found = is_said.then(|| self.store.find(object.shape(), name))?;
+        let found = is_said.then(|| self.ways.own(self.store, object.shape(), name))?;
         let (cell, attributes) = found?;
         (attributes & (WRITABLE | ACCESSOR) == WRITABLE).then_some(cell)
     }
@@ -675,7 +675,14 @@ impl<'s> Interpreter<'s> {
     /// Residual: a long text is read in one step, since interning it is one act of the store. The diff that gives the
     /// store a reader of pieces makes a machine of it; until then a key of a million units takes one step.
     pub fn key(&self, mem: &Mem, v: Value) -> Key {
-        let Some(v) = unknown::known(mem, v) else {
+        if let Some(at @ 0..) = v.as_int() {
+            return Key::Index(at as u32);
+        }
+        let known = match v.as_name() {
+            Some(_) => Some(v),
+            None => unknown::known(mem, v),
+        };
+        let Some(v) = known else {
             return Key::Open(v);
         };
         if let Some(name) = v.as_name() {
@@ -1185,6 +1192,28 @@ impl<'s> Interpreter<'s> {
                     }
                 }};
             }
+            macro_rules! compares_to {
+                ($compare:expr, $a:expr, $b:expr) => {{
+                    let (compare, a, b) = ($compare, $a, $b);
+                    match compared(store, mem, compare, a, b) {
+                        Some(v) => v,
+                        None => machine!(Machine::Compare, [a, b, Value::int(compare as i32)]),
+                    }
+                }};
+            }
+            macro_rules! compares {
+                ($compare:expr, $a:expr, $b:expr) => {{
+                    let (compare, a, b) = ($compare, $a, $b);
+                    match (compare, Value::ints(a, b)) {
+                        (Compare::StrictEqual, _) => equal!(a, b),
+                        (Compare::Less, Some((a, b))) => a < b,
+                        (Compare::LessEqual, Some((a, b))) => a <= b,
+                        (Compare::Greater, Some((a, b))) => a > b,
+                        (Compare::GreaterEqual, Some((a, b))) => a >= b,
+                        _ => answer!(Question::Compare(compare, a, b)),
+                    }
+                }};
+            }
             // After an instruction that made records.
             macro_rules! made {
                 () => {
@@ -1201,6 +1230,61 @@ impl<'s> Interpreter<'s> {
                         Err(leave) => break 'run Ok(leave),
                     }
                 };
+            }
+            // The property of the object in a cell, into another one, and the next instruction.
+            macro_rules! gets {
+                ($to:expr, $object:expr, $site:expr) => {{
+                    let (to, from, site) = ($to, at!($object), $site);
+                    let slot = (code.first_site + site) as usize;
+                    if let Some(r) = from.as_object() {
+                        let object = mem.get(r);
+                        let seen = &self.seen[slot];
+                        if object.shape() == seen.shape {
+                            let found = match seen.how {
+                                How::Own => Some(object.at(mem, seen.cell)),
+                                How::First if object.prototype == seen.first => {
+                                    let first = mem.get(seen.first);
+                                    if first.shape() == seen.first_shape {
+                                        Some(first.at(mem, seen.cell))
+                                    } else {
+                                        None
+                                    }
+                                }
+                                How::Second if object.prototype == seen.first => {
+                                    let first = mem.get(seen.first);
+                                    if first.shape() == seen.first_shape
+                                        && first.prototype == seen.second
+                                    {
+                                        let second = mem.get(seen.second);
+                                        if second.shape() == seen.second_shape {
+                                            Some(second.at(mem, seen.cell))
+                                        } else {
+                                            None
+                                        }
+                                    } else {
+                                        None
+                                    }
+                                }
+                                _ => None,
+                            };
+                            if let Some(value) = found.filter(|v| *v != Value::HOLE) {
+                                at!(to) = value;
+                                continue;
+                            }
+                        }
+                        if object.is(Class::Array) && code.sites[site as usize].name == Name::LENGTH
+                        {
+                            let elements = mem.get(array_elements(object));
+                            if elements.spot.is_none() {
+                                at!(to) = Value::number(f64::from(elements.length));
+                                continue;
+                            }
+                        }
+                    }
+                    let name = code.sites[site as usize].name;
+                    at!(to) = done!(self.property(mem, from, name, slot));
+                    made!();
+                }};
             }
             // An operator on values that its fast form does not take.
             macro_rules! math {
@@ -1311,21 +1395,30 @@ impl<'s> Interpreter<'s> {
                             (Some((a, b)), Math::And) => Value::int(a & b),
                             (Some((a, b)), Math::Or) => Value::int(a | b),
                             (Some((a, b)), Math::Xor) => Value::int(a ^ b),
-                            _ => math!(math, a, b),
+                            _ => match (a.as_number(), b.as_number()) {
+                                (Some(a), Some(b)) => operate::numbers(math, a, b),
+                                _ => math!(math, a, b),
+                            },
                         };
                     }
                     Op::AddInt { to, a, value } => {
                         let a = at!(a);
                         at!(to) = match a.as_int().and_then(|a| a.checked_add(value)) {
                             Some(v) => Value::int(v),
-                            None => math!(Math::Add, a, Value::int(value)),
+                            None => match a.as_number() {
+                                Some(a) => Value::number(a + f64::from(value)),
+                                None => math!(Math::Add, a, Value::int(value)),
+                            },
                         };
                     }
                     Op::SubInt { to, a, value } => {
                         let a = at!(a);
                         at!(to) = match a.as_int().and_then(|a| a.checked_sub(value)) {
                             Some(v) => Value::int(v),
-                            None => math!(Math::Sub, a, Value::int(value)),
+                            None => match a.as_number() {
+                                Some(a) => Value::number(a - f64::from(value)),
+                                None => math!(Math::Sub, a, Value::int(value)),
+                            },
                         };
                     }
                     Op::MathInt { math, to, a, value } => {
@@ -1338,22 +1431,39 @@ impl<'s> Interpreter<'s> {
                             }
                             (Some(a), Math::Sar) => Value::int(a.wrapping_shr(value as u32)),
                             (Some(a), Math::Shl) => Value::int(a.wrapping_shl(value as u32)),
-                            _ => math!(math, a, Value::int(value)),
+                            _ => match a.as_number() {
+                                Some(a) => operate::numbers(math, a, f64::from(value)),
+                                None => math!(math, a, Value::int(value)),
+                            },
                         };
                     }
                     Op::Increase { to, a, by } => {
                         let a = at!(a);
                         at!(to) = match a.as_int().and_then(|a| a.checked_add(i32::from(by))) {
                             Some(v) => Value::int(v),
-                            None => done!(self.increase(mem, a, by)),
+                            None => {
+                                let a = match self.unary(mem, Unary::Numeric, a) {
+                                    Ok(value) => value,
+                                    Err(Fault::Object) => {
+                                        let how = if by > 0 { Unary::Up } else { Unary::Down };
+                                        machine!(Machine::Unary, [a, Value::int(how as i32)])
+                                    }
+                                    Err(fault) => break 'run Ok(self.leave_with(mem, fault)),
+                                };
+                                done!(self.increase(mem, a, by))
+                            }
                         };
                     }
                     Op::Compare { compare, to, a, b } => {
-                        let (a, b) = (at!(a), at!(b));
-                        match compared(store, mem, compare, a, b) {
-                            Some(v) => at!(to) = v,
-                            None => machine!(Machine::Compare, [a, b, Value::int(compare as i32)]),
-                        }
+                        at!(to) = compares_to!(compare, at!(a), at!(b));
+                    }
+                    Op::CompareConstant {
+                        compare,
+                        to,
+                        a,
+                        index,
+                    } => {
+                        at!(to) = compares_to!(compare, at!(a), code.constants[index as usize]);
                     }
                     Op::Not { to, a } => {
                         at!(to) = match at!(a) {
@@ -1467,6 +1577,24 @@ impl<'s> Interpreter<'s> {
                     Op::JumpUnless { compare, a, b, at } => {
                         let (a, b) = (at!(a), at!(b));
                         let yes = answer!(Question::Compare(compare, a, b));
+                        jump!(!yes, at);
+                    }
+                    Op::JumpIfConstant {
+                        compare,
+                        a,
+                        index,
+                        at,
+                    } => {
+                        let yes = compares!(compare, at!(a), code.constants[index as usize]);
+                        jump!(yes, at);
+                    }
+                    Op::JumpUnlessConstant {
+                        compare,
+                        a,
+                        index,
+                        at,
+                    } => {
+                        let yes = compares!(compare, at!(a), code.constants[index as usize]);
                         jump!(!yes, at);
                     }
 
@@ -1700,58 +1828,10 @@ impl<'s> Interpreter<'s> {
                         Environment::set(mem, r, index, value);
                     }
 
-                    Op::GetProperty { to, object, site } => {
-                        let from = at!(object);
-                        let slot = (code.first_site + site) as usize;
-                        if let Some(r) = from.as_object() {
-                            let object = mem.get(r);
-                            let seen = &self.seen[slot];
-                            if object.shape() == seen.shape {
-                                let found = match seen.how {
-                                    How::Own => Some(object.at(mem, seen.cell)),
-                                    How::First if object.prototype == seen.first => {
-                                        let first = mem.get(seen.first);
-                                        if first.shape() == seen.first_shape {
-                                            Some(first.at(mem, seen.cell))
-                                        } else {
-                                            None
-                                        }
-                                    }
-                                    How::Second if object.prototype == seen.first => {
-                                        let first = mem.get(seen.first);
-                                        if first.shape() == seen.first_shape
-                                            && first.prototype == seen.second
-                                        {
-                                            let second = mem.get(seen.second);
-                                            if second.shape() == seen.second_shape {
-                                                Some(second.at(mem, seen.cell))
-                                            } else {
-                                                None
-                                            }
-                                        } else {
-                                            None
-                                        }
-                                    }
-                                    _ => None,
-                                };
-                                if let Some(value) = found.filter(|v| *v != Value::HOLE) {
-                                    at!(to) = value;
-                                    continue;
-                                }
-                            }
-                            if object.is(Class::Array)
-                                && code.sites[site as usize].name == Name::LENGTH
-                            {
-                                let elements = mem.get(array_elements(object));
-                                if elements.spot.is_none() {
-                                    at!(to) = Value::number(f64::from(elements.length));
-                                    continue;
-                                }
-                            }
-                        }
-                        let name = code.sites[site as usize].name;
-                        at!(to) = done!(self.property(mem, from, name, slot));
-                        made!();
+                    Op::GetProperty { to, object, site } => gets!(to, object, site),
+                    Op::GetMethod { to, object, site } => {
+                        at!(to + 1) = at!(object);
+                        gets!(to, object, site);
                     }
                     Op::SetProperty {
                         object,
@@ -2115,7 +2195,15 @@ impl<'s> Interpreter<'s> {
                         }
                     }
 
-                    Op::Call { to, from, count } => {
+                    Op::Call {
+                        to,
+                        from,
+                        count,
+                        is_bare,
+                    } => {
+                        if is_bare {
+                            at!(from + 1) = Value::UNDEFINED;
+                        }
                         let callee = at!(from);
                         let r = callee.as_object();
                         let object = r.map(|r| mem.get(r));
