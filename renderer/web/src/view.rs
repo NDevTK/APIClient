@@ -12,7 +12,8 @@ use crate::member::{Built, attribute_of_steps, does, steps};
 use crate::state::{States, is_disabled_control};
 use crate::tree::{is_connected, or_null};
 use crate::{
-    document, geometry, node, platform, range, rendering, scroll_bar, svg_geometry, window,
+    document, geometry, node, platform, range, rendering, scroll_anchor, scroll_bar, svg_geometry,
+    window,
 };
 use renderer_base::Work;
 use renderer_css::style::Style;
@@ -205,7 +206,10 @@ fn client<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
             false => node::document_element(mem, mem.get(r).owner()),
         };
         if of == r {
-            return boxes::whole_side(view.window().size[AXIS].pixels() as f32, view.zoom());
+            // As in Chrome 159 with the room for a scroll bar that is not there.
+            let (run, size) = (view.laid().run, view.window().size[AXIS]);
+            let size = size + run.bars()[AXIS] - run.shown_bars()[AXIS];
+            return boxes::whole_side(size.pixels() as f32, view.zoom());
         }
         // Of a table Chrome 159 has it with the borders.
         rounded(view.own_pixels(
@@ -367,6 +371,7 @@ pub fn scroll(
     let promise = s.interpreter.new_promise(s.mem);
     if !is_smooth {
         boxes::keep(s.interpreter, s.mem, of, to);
+        scroll_anchor::is_scrolled(s, of);
     }
     rendering::scrolled(s.interpreter, s.mem, of, to, promise);
     Ok(Some(promise))
@@ -382,6 +387,7 @@ pub fn scroll_on(
         return Ok(false);
     };
     boxes::keep(s.interpreter, s.mem, of, to);
+    scroll_anchor::is_scrolled(s, of);
     rendering::scrolled(s.interpreter, s.mem, of, to, Value::UNDEFINED);
     Ok(true)
 }
@@ -688,10 +694,10 @@ pub fn on_top(s: &mut Step<'_, '_>, point: [f64; 2]) -> Early<Option<Top>> {
     let document = window::document(s.interpreter, s.mem);
     let mut looked = Work::new(u32::MAX);
     let found = asked_with(s, document, |view, faces| {
-        let on_bar = |element: Ref<Node>, bar| Top {
+        let on_bar = |element: Ref<Node>, bar: scroll_bar::Place| Top {
             element,
             cursor: "default",
-            part: 0,
+            part: bar.part,
             bar: Some(bar),
         };
         if !view.window().sees(point) {
@@ -924,7 +930,7 @@ pub fn show(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// css-scroll-snap-1 §4.2 `scroll-padding` and §6.1 `scroll-margin`: that of each side of an element's box, a share being of `whole`.
-fn edges(view: &View<'_>, r: Ref<Node>, name: &str, whole: [LayoutUnit; 2]) -> Rect {
+pub fn edges(view: &View<'_>, r: Ref<Node>, name: &str, whole: [LayoutUnit; 2]) -> Rect {
     let style = view.style(r);
     let of = |(side, axis): (&str, usize)| {
         let length = length(style.named(&format!("{name}-{side}")));

@@ -60,8 +60,8 @@ impl Held {
 #[derive(Clone, Debug)]
 pub(crate) struct Wanted {
     pub held: Rc<Held>,
-    /// The values that it stands in, the outermost first, and itself.
-    pub all: Vec<Rc<Held>>,
+    /// The values whose text its JSON is made of, those that others stand in first.
+    pub around: Box<[Rc<Held>]>,
     pub what: Asks,
     pub yes: bool,
     pub given: bool,
@@ -100,11 +100,20 @@ pub(crate) enum Learned {
 }
 
 impl Learned {
-    /// The values in JSON that it is about, those that others stand in first.
+    /// The values in JSON whose texts it is about, those that others stand in first. A value that is no text has no source of its own: a path asks
+    /// one at each round of a loop, and what it learned of it is all that it knows.
     pub fn held(&self) -> &[Rc<Held>] {
         match self {
             Learned::Text(fact) => &fact.held,
-            Learned::Value(wanted) => &wanted.all,
+            Learned::Value(wanted) => &wanted.around,
+        }
+    }
+
+    /// The value in JSON that it is about.
+    pub fn member(&self) -> Option<Name> {
+        match self {
+            Learned::Text(fact) => fact.held.last().map(|of| of.name),
+            Learned::Value(wanted) => Some(wanted.held.name),
         }
     }
 }
@@ -657,9 +666,10 @@ fn wanted(store: &Store, mem: &Mem, question: Question, yes: bool) -> Option<Wan
     let is = unknown::example(mem, v).and_then(|v| literal(store, mem, v));
     let mut all = Named::default();
     all.name(store, mem, spot);
+    let held = all.all.pop().expect("it is named last");
     Some(Wanted {
-        held: all.of[&spot].clone(),
-        all: all.all,
+        held,
+        around: all.all.into(),
         what,
         yes,
         given: false,

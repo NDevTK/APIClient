@@ -179,6 +179,18 @@ impl Sheet {
         self.put(Shape::Path(path, Rule::NonZero), Paint::Color(pixel(color)));
     }
 
+    /// The same with a radius for each corner, clockwise from the upper left one.
+    pub fn fill_corners(&mut self, area: Rect, radii: [f32; 4], color: u32) {
+        let shape = Shape::Path(rounded(area, radii), Rule::NonZero);
+        self.put(shape, Paint::Color(pixel(color)));
+    }
+
+    /// Such an area in a black so dense, of 255.
+    pub fn shade(&mut self, area: Rect, radii: [f32; 4], alpha: u8) {
+        let shape = Shape::Path(rounded(area, radii), Rule::NonZero);
+        self.put(shape, Paint::Color([0, 0, 0, alpha]));
+    }
+
     pub fn fill_path(&mut self, path: Path, color: u32) {
         self.put(Shape::Path(path, Rule::NonZero), Paint::Color(pixel(color)));
     }

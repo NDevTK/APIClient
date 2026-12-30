@@ -7,6 +7,7 @@ use crate::flow::{Layouter, Run};
 use crate::fragment::{Away, Extent, Fragment, FragmentId, Line, Parts, Piece, Point, Shows};
 use crate::justify::widened;
 use crate::lines::Units;
+use crate::space::{self, Deep, Scene};
 use crate::stood::{Known, Passed, Stand, Stood};
 use crate::store::{BoxId, Contents};
 use crate::style::{self, BOTTOM, BoxStyle, Holds, LEFT, Outer, Position, RIGHT, TOP, TextStyle};
@@ -14,7 +15,7 @@ use crate::tree::{self, Boxes, Content, Inline, InnerSize, Item, Natural, Path, 
 use crate::unit::LayoutUnit;
 use renderer_base::hash::Seeded;
 use renderer_css::style::Style;
-use renderer_css::transform::{self, Flat};
+use renderer_css::transform::{self, Flat, Matrix};
 use renderer_dom::node::Node;
 use renderer_dom::{Kind, Tree, shadow};
 use renderer_heap::{Mem, Ref};
@@ -233,6 +234,35 @@ pub(crate) struct Stage {
     /// Where the two are without any transform.
     at: Point,
     around: Point,
+    /// The same map in space, where that is more: see `order::Transform`.
+    deep: Option<Deep>,
+}
+
+/// Each stage of one plane, from the innermost on, with those that it stands in the same space as put together to one.
+fn planes(stages: &[Stage]) -> impl Iterator<Item = Stage> {
+    let mut left = stages.iter().rev().peekable();
+    std::iter::from_fn(move || {
+        let mut own = *left.next()?;
+        while let Some(deep) = own.deep
+            && deep.joins
+        {
+            let outer = left.next().expect("it joins what is there");
+            let by = [0, 1].map(|axis: usize| (own.around[axis] - outer.at[axis]).pixels());
+            let around = outer.deep.map_or(outer.map.in_space(), |deep| deep.matrix);
+            let whole = around.after(&Matrix::shift([by[0], by[1], 0.0]));
+            let whole = whole.after(&deep.matrix);
+            own = Stage {
+                map: whole.flat(),
+                at: own.at,
+                around: outer.around,
+                deep: outer.deep.map(|outer| Deep {
+                    matrix: whole,
+                    ..outer
+                }),
+            };
+        }
+        Some(own)
+    })
 }
 
 /// The rectangle around what transforms make of one, the innermost last, from a corner on the page. Each makes single floats of it, as in
@@ -244,7 +274,7 @@ fn staged([at, size]: Area, stages: &[Stage], corner: Point) -> Rect {
     let moved = |p: [f32; 2], by: [f32; 2]| [p[0] + by[0], p[1] + by[1]];
     let mut from = at;
     let mut corners = corners.map(|p| moved(p, [0.0; 2]));
-    for stage in stages.iter().rev() {
+    for stage in planes(stages) {
         let by = float(from, stage.at);
         let map = |p: [f32; 2]| stage.map.point(moved(p, by).map(f64::from));
         corners = corners.map(|p| map(p).map(|side| side as f32));
@@ -484,7 +514,7 @@ impl<'a> Laid<'a> {
                 Some(found @ Found::Box(..)) => {
                     for found in [found].into_iter().chain(finds) {
                         if let Found::Box(own, mut stages) = found {
-                            let stage = self.stage(&own, r);
+                            let stage = self.stage(&own, r, stages.last());
                             stages.extend(stage);
                             all.push(rect(own.area, &stages));
                         }
@@ -508,12 +538,13 @@ impl<'a> Laid<'a> {
         let Found::Box(own, mut stages) = self.find(element)? else {
             return None;
         };
-        stages.extend(self.stage(&own, element));
+        let own_stage = self.stage(&own, element, stages.last());
+        stages.extend(own_stage);
         let far = |from: Point, to: Point| {
             Flat::shift([0, 1].map(|axis: usize| (from[axis] - to[axis]).pixels()))
         };
         let (mut map, mut from) = (Flat::IDENTITY, own.area[0]);
-        for stage in stages.iter().rev() {
+        for stage in planes(&stages) {
             map = stage.map.after(&far(from, stage.at)).after(&map);
             from = stage.around;
         }
@@ -1188,30 +1219,54 @@ impl<'a> Laid<'a> {
 
     /// What the styles of an element turn its box by, from its corner. An anonymous one has none, and one in a drawing has another.
     pub fn turned(self, of: Ref<Node>, style: &BoxStyle, fragment: &Fragment) -> Option<Flat> {
+        Some(self.matrix(of, style, fragment)?.flat())
+    }
+
+    fn matrix(self, of: Ref<Node>, style: &BoxStyle, fragment: &Fragment) -> Option<Matrix> {
         if style.is_anonymous || style.is_drawn || style.holds != Holds::All {
             return None;
         }
-        let matrix = transform::of(&(self.style)(of), fragment.size.map(LayoutUnit::pixels))?;
-        Some(matrix.flat())
+        transform::of(&(self.style)(of), fragment.size.map(LayoutUnit::pixels))
     }
 
-    /// The transform of an element's own box, which stands `by` so far from what is around it. An anonymous one has none.
-    fn stage(self, own: &Own<'_>, of: Ref<Node>) -> Option<Stage> {
+    /// The transform of an element's own box, which stands `by` so far from what is around it, in those of which `last` is the innermost. An
+    /// anonymous one has none.
+    fn stage(self, own: &Own<'_>, of: Ref<Node>, last: Option<&Stage>) -> Option<Stage> {
         let Own {
             style, fragment, ..
         } = own;
         if self.is_resting {
             return None;
         }
-        let map = match style.is_drawn && !style.is_anonymous && style.holds == Holds::All {
-            true => (self.drawn)(self, of, own.around[1])?,
-            false => self.turned(of, style, fragment)?,
+        let is_drawn = style.is_drawn && !style.is_anonymous && style.holds == Holds::All;
+        let (map, deep) = match is_drawn {
+            true => ((self.drawn)(self, of, own.around[1])?, None),
+            false => {
+                let shares = self.scene(own, of).is_some_and(|scene| scene.shares);
+                let matrix = self.matrix(of, style, fragment);
+                let matrix = matrix.or(shares.then_some(Matrix::IDENTITY))?;
+                let around = last.and_then(|last| last.deep?.of);
+                let joins = around.is_some_and(|around| space::joins(self, (of, false), around));
+                let deep = Deep {
+                    matrix,
+                    joins,
+                    shares,
+                    is_one_sided: false,
+                    of: shares.then_some(of),
+                };
+                (matrix.flat(), (joins || shares).then_some(deep))
+            }
         };
         let (at, by) = (own.area[0], own.by.map(LayoutUnit::pixels));
+        let from = Matrix::shift([by[0], by[1], 0.0]);
         Some(Stage {
             map: Flat::shift(by).after(&map),
             at,
             around: [0, 1].map(|axis: usize| at[axis] - LayoutUnit::of(by[axis] as f32)),
+            deep: deep.map(|deep| Deep {
+                matrix: from.after(&deep.matrix),
+                ..deep
+            }),
         })
     }
 
@@ -1242,10 +1297,39 @@ impl<'a> Laid<'a> {
 
     /// The transforms around what is in a box of the element.
     fn enter(self, stand: &Stand, of: Ref<Node>) -> Option<u32> {
-        let own = self.stage(&self.own_of(stand), of);
-        own.map_or(stand.stages, |own| {
-            Some(self.known.stage(own, stand.stages))
-        })
+        let own = self.own_of(stand);
+        let mut stages = stand.stages;
+        let last = stages.map(|at| self.known.last_of(at));
+        if let Some(own) = self.stage(&own, of, last.as_ref()) {
+            stages = Some(self.known.stage(own, stages));
+        }
+        if let Some(scene) = self.scene(&own, of)
+            && let Some(matrix) = scene.perspective
+        {
+            let deep = Deep {
+                matrix,
+                joins: scene.shares,
+                shares: scene.shares,
+                is_one_sided: false,
+                of: Some(of),
+            };
+            let own = Stage {
+                map: Flat::IDENTITY,
+                at: stand.at,
+                around: stand.at,
+                deep: Some(deep),
+            };
+            stages = Some(self.known.stage(own, stages));
+        }
+        stages
+    }
+
+    fn scene(self, own: &Own<'_>, of: Ref<Node>) -> Option<Scene> {
+        if self.is_resting {
+            return None;
+        }
+        let size = own.fragment.size.map(LayoutUnit::pixels);
+        space::scene(self, &(self.style)(of), own.style, size)
     }
 
     /// Notes that a way goes through a box of the element to the next of this number, and says the transforms around that.

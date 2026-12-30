@@ -38,6 +38,68 @@ fn an_arm_takes_what_it_adds() {
     );
 }
 
+/// The bytes that are taken when a loop over a list that nobody gave comes to each of these rounds, and the requests of those that left it by then.
+/// `forgets`: what waits goes every so many turns.
+fn at_rounds(rounds: [u32; 2], forgets: Option<u32>) -> ([usize; 2], Vec<String>) {
+    let store = renderer_page::asked_store();
+    let [few, many] = rounds;
+    let markup = format!(
+        "<script>window.walks = list => {{ let i = 0; for (; i < list.length; i++) if (i === {few} || i === {many}) fetch('/at'); fetch('/left?' + i); }};</script>"
+    );
+    let mut explorer = Explorer::new(
+        &store,
+        &markup,
+        &Visit::of(&[("location.href", "https://a.test/")]),
+    );
+    let (mut all, mut at, mut turns) = (Vec::new(), Vec::new(), 0);
+    while at.len() < 2 {
+        turns += 1;
+        if forgets.is_some_and(|each| turns % each == 0) {
+            explorer.limit(1);
+            explorer.limit(1 << 33);
+        }
+        explorer.turn(1000);
+        for ask in explorer.asks() {
+            let address = format!("{:?}", ask.sent.address);
+            match address.contains("/at") {
+                true => at.push(taken()),
+                false => all.push(address),
+            }
+            explorer.came(ask.number, Came::Unsent);
+        }
+    }
+    (at.try_into().expect("two rounds"), all)
+}
+
+/// A path that goes round a loop leaves one that ends it there at each round, and most of these wait for ever. A round takes what the path learned in it
+/// and a line of what waits, and nothing of the path so far.
+#[test]
+fn a_round_of_a_loop_takes_little() {
+    let ([few, many], left) = at_rounds([1000, 9000], None);
+    let each = (many - few) / 8000;
+    println!("{each} bytes for each round, {} left it", left.len());
+    assert!(each < 3000, "{each} bytes for each round");
+}
+
+/// Those that wait as one have each their turn, once, also where all of them went.
+#[test]
+fn each_that_leaves_a_loop_has_its_turn() {
+    for forgets in [None, Some(50)] {
+        let mut left = at_rounds([10, 3000], forgets).1;
+        let count = left.len();
+        left.sort();
+        left.dedup();
+        assert_eq!(left.len(), count, "one had two turns");
+        for round in 0..25 {
+            let address = format!("{:?}", format!("https://a.test/left?{round}"));
+            assert!(
+                left.contains(&address),
+                "none left at {round} of {count}, {forgets:?}"
+            );
+        }
+    }
+}
+
 /// Each path is short and there are 2^60, so what waits outgrows the one that runs.
 #[test]
 fn a_page_with_more_paths_than_memory_ends_with_what_was_found() {

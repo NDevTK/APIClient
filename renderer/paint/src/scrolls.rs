@@ -58,6 +58,8 @@ pub struct Scrolls {
     thumbs: Vec<Thumb>,
     /// Something is painted by how far it is scrolled that no transform moves.
     pub is_fixed: bool,
+    /// The transforms whose move the window does not make by itself: what is in a space with it goes by its depth as well.
+    apart: Vec<u32>,
 }
 
 #[derive(Debug)]
@@ -94,7 +96,16 @@ impl Scrolls {
     }
 
     pub fn stuck(&self) -> Vec<Sticks> {
-        self.of.stuck().collect()
+        let own = self.of.stuck();
+        own.filter(|of| !self.apart.contains(&of.transform))
+            .collect()
+    }
+
+    /// The window moves nothing by one of these.
+    pub(crate) fn keeps(&mut self, all: &[u32]) {
+        let stuck = self.of.stuck().map(|of| of.transform);
+        self.apart = stuck.filter(|of| all.contains(of)).collect();
+        self.is_fixed |= !self.apart.is_empty();
     }
 
     /// The transforms of the list have other numbers.
@@ -102,8 +113,9 @@ impl Scrolls {
         for of in &mut self.thumbs {
             of.transform = number(of.transform);
         }
-        self.of
-            .numbered(|of| number(Some(of)).expect("it has another"));
+        let number = |of| number(Some(of)).expect("it has another");
+        self.apart.iter_mut().for_each(|of| *of = number(*of));
+        self.of.numbered(number);
     }
 
     /// Has the list be of the page as its boxes and the window are scrolled now. Whether that is all that a scroll makes of it.
@@ -123,7 +135,7 @@ impl Scrolls {
             let [first, _] = own.ends;
             let seen = Seen {
                 at: [at[0] - first[0], at[1] - first[1]],
-                ..of.seen
+                ..of.seen.clone()
             };
             let [x, y] = along(&seen, of.axis);
             let transform = of.transform.expect("it is in the list");

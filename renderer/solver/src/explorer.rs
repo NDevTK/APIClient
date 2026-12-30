@@ -20,6 +20,7 @@ use crate::plan::Plan;
 use crate::queue::{BESIDE, Queue, Rank, To, Turn};
 use crate::record::{self, Better, Record};
 use crate::recorder::Recorder;
+use crate::rounds::Rounds;
 use crate::shorter::Asks;
 use crate::sources::{Read, Source};
 use crate::stand::{Parts, Replay, Stand, drifts};
@@ -270,6 +271,8 @@ pub(crate) enum Item {
     Attack(Box<Attack>),
     /// A path or a side without what it was made of.
     Gone(Box<Gone>),
+    /// Several sides of one path without theirs, of which the first has its turn next.
+    Rounds(Box<Rounds>),
     /// What stands in the place of one while that goes.
     None,
 }
@@ -287,6 +290,7 @@ impl Item {
                 has_items: false,
             },
             Item::Gone(gone) => gone.lane,
+            Item::Rounds(all) => all.side().lane,
             Item::None => unreachable!("it is there but while it goes"),
         }
     }
@@ -295,7 +299,7 @@ impl Item {
     pub fn is_attack(&self) -> bool {
         let aim = match self {
             Item::World(path) => path.aim.as_ref(),
-            Item::Side(_) => return false,
+            Item::Side(_) | Item::Rounds(_) => return false,
             Item::Gone(gone) => gone.aim.as_deref(),
             Item::None => unreachable!("it is there but while it goes"),
             Item::Seek(seek) => Some(&seek.aim),
@@ -311,6 +315,7 @@ impl Item {
             Item::Seek(seek) => &seek.aim.rank,
             Item::Attack(attack) => &attack.rank,
             Item::Gone(gone) => &gone.rank,
+            Item::Rounds(all) => all.rank(),
             Item::None => unreachable!("it is there but while it goes"),
         }
     }
@@ -322,6 +327,7 @@ impl Item {
             Item::Seek(seek) => &mut seek.aim.rank,
             Item::Attack(attack) => &mut attack.rank,
             Item::Gone(gone) => &mut gone.rank,
+            Item::Rounds(_) => unreachable!("each has its own"),
             Item::None => unreachable!("it is there but while it goes"),
         }
     }
@@ -941,7 +947,7 @@ impl<'s> Explorer<'s> {
         let mut work = Work::new(self.begun.left);
         match next {
             None | Some(Turn::Visitor) => {}
-            Some(Turn::Of(Item::Side(_) | Item::Gone(_) | Item::None)) => {
+            Some(Turn::Of(Item::Side(_) | Item::Gone(_) | Item::Rounds(_) | Item::None)) => {
                 unreachable!("it was opened")
             }
             Some(Turn::Of(Item::World(waiting)))
@@ -1266,16 +1272,21 @@ impl<'s> Explorer<'s> {
         })));
     }
 
+    /// Another world that stands where this one does, if one does.
+    pub(crate) fn other_of(&mut self, stands: &mut Option<Root>) -> Option<Root> {
+        let other = stands.as_ref()?.beside();
+        other.or_else(|| {
+            self.enter(stands.take().expect("just seen"));
+            let other = self.world.fork();
+            *stands = Some(self.leave());
+            Some(other)
+        })
+    }
+
     /// Another path that goes on from where this one stands.
     pub(crate) fn beside(&mut self, stand: &mut Stand) -> Stand {
-        let root = stand.root.take().map(|root| {
-            self.enter(root);
-            let other = self.world.fork();
-            stand.root = Some(self.leave());
-            other
-        });
         Stand {
-            root,
+            root: self.other_of(&mut stand.root),
             tells: stand.tells,
             way: stand.way.clone(),
             replay: stand.replay.clone(),
@@ -1287,14 +1298,12 @@ impl<'s> Explorer<'s> {
     pub(crate) fn back(&mut self, of: &Way, source: Name, held: Text) -> Stand {
         let read = of.source(source).expect("a plan is for a source");
         let read = read.read.clone();
-        let Some(kept) = read.root.borrow_mut().take() else {
+        let Some(other) = self.other_of(&mut read.root.borrow_mut()) else {
             return Stand::behind(&read.way, of, source, held);
         };
-        self.enter(kept);
-        let other = self.world.fork();
+        self.enter(other);
         self.find(held.clone());
         let root = self.leave();
-        *read.root.borrow_mut() = Some(other);
         let mut way = read.way.clone();
         // The sources it read later hold what the path found there, not what they held on the visit.
         way.later = Later::behind(&way, of, source, held.clone());
@@ -2399,8 +2408,7 @@ impl<'s> Explorer<'s> {
                 return Forked::Repeats;
             }
         }
-        let member = other.iter().flat_map(Learned::held).last();
-        let member = member.map(|of| of.name);
+        let member = other.as_ref().and_then(Learned::member);
         if number >= here.from
             && let Some(visitor) = beside.filter(|_| self.kept.parts(place, member, !answer))
         {

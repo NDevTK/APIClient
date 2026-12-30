@@ -16,6 +16,7 @@ pub mod fact {
     pub const BARE: u32 = 3;
     pub const GROUND: u32 = 4;
     pub const FAR: u32 = 5;
+    pub const PLANE: u32 = 6;
 }
 
 /// CSS 2 §9.9.1 `z-index`: none for `auto`.

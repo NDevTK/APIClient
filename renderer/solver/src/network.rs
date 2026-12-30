@@ -172,7 +172,7 @@ const MADE_BEHIND: f64 = 1.0;
 pub(crate) const MADE: &str = "{}";
 
 /// A request that has no answer on its path yet.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct Open {
     /// Its number in the page.
     id: u32,
@@ -303,14 +303,16 @@ impl Requests {
 fn refused(sent: &Sent) -> Option<String> {
     // These have headers and addresses of their own kinds, which no script gives, and what the page has itself no server is asked for.
     let is_special = matches!(sent.destination, Destination::Socket | Destination::Events);
-    if is_special || sent.own.is_some() || sent.loads != 0 {
+    // Where a document of another renderer has its frame go, the zone alone knows: what is asked for has the number of that and no address.
+    let goes = sent.frame.as_ref().is_some_and(|frame| frame.goes != 0);
+    if is_special || goes || sent.own.is_some() || sent.loads != 0 {
         return None;
     }
     let bytes = |text: &str| request_headers::byte_string(text);
     let mut all = Vec::new();
     for (name, value) in &sent.headers {
         let Some(value) = bytes(value) else {
-            return Some(format!("the header {name:?} with {value:?}"));
+            return Some(format!("the value of the header {name:?}"));
         };
         all.push((name.as_bytes(), value));
     }
@@ -378,7 +380,11 @@ impl Network {
         let is_one = is_whole && !sent.method.is_empty();
         let why = refused(&sent).filter(|_| is_one);
         if let Some(why) = &why {
-            debug_assert!(false, "a request that no script can make: {why}");
+            let headers = &sent.headers;
+            debug_assert!(
+                false,
+                "a request that no script can make: {why} of {headers:?}"
+            );
             renderer_base::check::reached(
                 file!(),
                 line!(),

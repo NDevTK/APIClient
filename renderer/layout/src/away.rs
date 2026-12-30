@@ -457,7 +457,7 @@ impl Layouter {
             || [&style.size[0], &style.least[0], &style.most[0]]
                 .into_iter()
                 .any(is_content);
-        let bar = bars(style.overflow, style.bar, [false; 2])[0];
+        let bar = bars(style.overflow, &style.bars, [false; 2])[0];
         let content = match asks {
             true => self.wanted_widths(frames, id)?,
             false => [LayoutUnit::ZERO; 2],

@@ -236,9 +236,10 @@ impl Element {
         (self, if is_said { argument } else { 0 })
     }
 
-    /// Whether it is a box that the browser has in a control, which has states of its own.
-    pub fn is_of_control(self) -> bool {
+    /// Whether it is a box that the browser has in a control or a part of a scroll bar, which have states of their own.
+    pub fn has_states(self) -> bool {
         matches!(self, Element::Webkit | Element::FileSelectorButton)
+            || self.groups() & SCROLLBAR != 0
     }
 
     pub fn argument(self) -> Argument {
@@ -279,24 +280,41 @@ impl Element {
     }
 }
 
-/// The states of the parts of a control, a bit each: selectors-4 §3.6.2 "Pseudo-classing Pseudo-elements".
+/// The states of the parts of a control and of a scroll bar, a bit each: selectors-4 §3.6.2 "Pseudo-classing Pseudo-elements". The parser has those
+/// from `HORIZONTAL` on behind a part of a bar alone.
 pub mod state {
     use super::State;
     use crate::selector::Simple;
 
-    pub const HOVER: u8 = 1;
-    pub const ACTIVE: u8 = 1 << 1;
-    pub const FOCUS: u8 = 1 << 2;
-    pub const FOCUS_VISIBLE: u8 = 1 << 3;
+    pub const HOVER: u16 = 1;
+    pub const ACTIVE: u16 = 1 << 1;
+    pub const FOCUS: u16 = 1 << 2;
+    pub const FOCUS_VISIBLE: u16 = 1 << 3;
+    pub const HORIZONTAL: u16 = 1 << 4;
+    pub const VERTICAL: u16 = 1 << 5;
+    pub const DECREMENT: u16 = 1 << 6;
+    pub const INCREMENT: u16 = 1 << 7;
+    pub const START: u16 = 1 << 8;
+    pub const END: u16 = 1 << 9;
+    pub const SINGLE_BUTTON: u16 = 1 << 10;
+    pub const ENABLED: u16 = 1 << 11;
 
     /// All that stand in a compound, or none where another thing does.
-    pub(crate) fn all(parts: &[Simple]) -> Option<u8> {
+    pub(crate) fn all(parts: &[Simple]) -> Option<u16> {
         parts.iter().try_fold(0, |all, part| {
             let own = match part {
                 Simple::State(State::Hover) => HOVER,
                 Simple::State(State::Active) => ACTIVE,
                 Simple::State(State::Focus) => FOCUS,
                 Simple::State(State::FocusVisible) => FOCUS_VISIBLE,
+                Simple::State(State::Horizontal) => HORIZONTAL,
+                Simple::State(State::Vertical) => VERTICAL,
+                Simple::State(State::Decrement) => DECREMENT,
+                Simple::State(State::Increment) => INCREMENT,
+                Simple::State(State::Start) => START,
+                Simple::State(State::End) => END,
+                Simple::State(State::SingleButton) => SINGLE_BUTTON,
+                Simple::State(State::Enabled) => ENABLED,
                 _ => return None,
             };
             Some(all | own)

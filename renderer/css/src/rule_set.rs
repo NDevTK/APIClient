@@ -62,7 +62,7 @@ pub(crate) struct Entry {
     /// The key is all it asks, but of a tag name in a document that is not HTML's, where its case counts.
     pub whole: bool,
     /// See `Found::states`.
-    pub states: u8,
+    pub states: u16,
 }
 
 /// A `@container` rule that others stand in: by the number of its sheet and by its place there.
@@ -542,8 +542,8 @@ impl RuleSet {
             let skipped = parts.iter().rposition(pseudo).map_or(0, |at| at as u32 + 1);
             let states = match parts[..skipped.saturating_sub(1) as usize] {
                 [] | [_] => 0,
-                // Of a pseudo-element of another, or of one in a state that no part of a control is in, neither is here to ask.
-                [Simple::Element(element, _), ref states @ ..] if element.is_of_control() => {
+                // Of a pseudo-element of another, or of one in a state that no part of a control or a bar is in, neither is here to ask.
+                [Simple::Element(element, _), ref states @ ..] if element.has_states() => {
                     match pseudo::state::all(states) {
                         Some(states) => states,
                         None => continue,
