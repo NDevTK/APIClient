@@ -21,9 +21,9 @@ const MOST: u64 = 16 << 20;
 const LONGEST: u64 = 200_000;
 /// How many are kept beside those.
 const KEPT: usize = 3;
-/// A film that goes on is drawn with the last picture that is there, where that was shown no longer ago than this, and the page does not wait: Chrome too draws the
-/// last one that came.
-const LATE: u64 = 100_000;
+/// How much later than its time a picture may come that is asked for: a page that draws a film at each frame has the last one that is there until then, as in
+/// Chrome, and does not wait.
+const LATE: u64 = 50_000;
 
 /// The pixels of a picture whose tiles have these places, row by row.
 pub fn pixels(sheet: &Region, size: &Size, places: &[u32]) -> Vec<Pixel> {
@@ -53,9 +53,10 @@ enum What {
 }
 
 struct Picture {
-    /// The time that it was asked for with, and that of the film as it was.
+    /// The time that it was asked for with, that of the film as it was, and how many were asked for and not there.
     asked: u64,
     since: u64,
+    before: u64,
     /// When it is shown: as the pictures before it let us think until it is there.
     times: Times,
     what: What,
@@ -78,8 +79,12 @@ struct Line {
     /// The time that was asked for last, and whether somebody waits for its picture.
     last: Option<u64>,
     is_waited_for: bool,
-    /// How much of the film goes by until a picture comes, by the last ones that did, and when that began which was drawn last.
-    lead: u64,
+    /// How much of the film went by until the last picture came, and how many had to come before it.
+    lead: [u64; 2],
+    /// How much of it goes by from one that comes to the next, and when the last one did.
+    pace: Option<u64>,
+    came: u64,
+    /// When the picture begins that was drawn last.
     drawn: u64,
     /// Whether somebody waited for this one, and for the one before.
     has_waited: [bool; 2],
@@ -100,12 +105,24 @@ struct All {
 
 impl Line {
     fn asks(&mut self, asked: u64, times: Times) {
+        let before = self.pending();
         self.pictures.push(Picture {
             asked,
             since: self.last.unwrap_or(asked),
+            before,
             times,
             what: What::Waits,
         });
+    }
+
+    fn pending(&self) -> u64 {
+        self.pictures.iter().filter(|of| !of.is_there()).count() as u64
+    }
+
+    /// How much of the film goes by until one comes that is asked for now.
+    fn long(&self) -> u64 {
+        let ([lead, before], pace) = (self.lead, self.pace.unwrap_or(0));
+        (lead + self.pending() * pace).saturating_sub(before * pace)
     }
 
     /// Asks for what is shown behind the picture of these times, so many at most: those that follow it, or of a film that goes by faster than the page draws one for each of its frames.
@@ -126,7 +143,14 @@ impl Line {
             false if is_fast => (step, at + step),
             false => (long, place(at) + long),
         };
-        let mut pending = self.pictures.iter().filter(|of| !of.is_there()).count() as u64;
+        // Two until it is known how fast they come.
+        let most = if self.pace.is_none() {
+            most.min(2)
+        } else {
+            most
+        };
+        let waits = self.pictures.iter().filter(|of| !of.is_there());
+        let behind = waits.map(|of| of.times.ends).max().unwrap_or(0);
         for of in 0..(AHEAD / step).clamp(1, most) {
             let next = place(first + of * step);
             if self.pictures.iter().any(|own| own.is_at(next + long / 2)) {
@@ -134,11 +158,12 @@ impl Line {
             }
             // Pictures are mostly as long as those before them.
             let (begins, ends) = (next, next + long);
-            // The film makes no more in that time: what would come too late has none of it.
-            if pending >= most || pending > 0 && ends + LATE / 2 < at + self.lead {
+            // They come one behind the other. So none is asked for behind a later one, nor one that would come when it is not drawn any more.
+            let pending = self.pending();
+            let is_late = pending > 0 && ends + LATE < at + self.long();
+            if pending >= most || begins < behind || is_late {
                 continue;
             }
-            pending += 1;
             self.asks(next + long / 2, Times { begins, ends });
         }
     }
@@ -169,18 +194,15 @@ impl Pictures {
     pub fn shown(&self, of: FilmPicture, goes_on: bool) -> Poll<Option<u64>> {
         let mut all = self.all();
         let line = all.lines.entry((of.film, of.size)).or_default();
-        if line.last.is_some_and(|last| of.at < last) {
-            line.drawn = 0;
-        }
-        let there = line.pictures.iter().filter(|own| own.is_there());
-        let late = there.filter(|own| {
-            let times = own.times;
-            goes_on
+        let step = line.last.and_then(|last| of.at.checked_sub(last));
+        let is_drawn_on = goes_on && step.is_some_and(|step| step < LONGEST);
+        let there = line.pictures.iter().filter(|own| {
+            own.is_there()
                 && own.what != What::Nothing
-                && (line.drawn..of.at).contains(&times.begins)
-                && times.ends.saturating_add(LATE) > of.at
+                && (line.drawn..of.at).contains(&own.times.begins)
         });
-        let late = late.max_by_key(|own| own.times.begins);
+        let late = there.max_by_key(|own| own.times.begins);
+        let late = late.filter(|_| is_drawn_on);
         let mut own = line.pictures.iter().find(|own| own.is_at(of.at));
         if own.is_none_or(|own| !own.is_there()) {
             own = late.or(own);
@@ -292,8 +314,13 @@ impl Pictures {
             return;
         };
         if let Some(last) = line.last {
-            let own = last.saturating_sub(line.pictures[at].since);
-            line.lead = (3 * line.lead + own) / 4;
+            let own = &line.pictures[at];
+            line.lead = [last.saturating_sub(own.since), own.before];
+            if own.before > 0 {
+                let own = last.saturating_sub(line.came).min(LONGEST);
+                line.pace = Some(line.pace.map_or(own, |pace| (7 * pace + own) / 8));
+            }
+            line.came = last;
         }
         let Some((times, pixels)) = shown else {
             // There may have been no room for one that was asked for ahead. Who waits for it asks once more.
@@ -369,10 +396,10 @@ mod tests {
     }
 
     /// How many pictures of a film a page has seen that draws 600 times, one frame in 16.7 ms, if each comes so long after it was asked for, and one no sooner than so long
-    /// after another, and how many it asked for. The page stands while it waits.
-    fn drawn(long: u64, delay: u64, each: u64) -> [usize; 2] {
+    /// after another, how many it asked for, and how late the latest was. The page stands while it waits.
+    fn drawn(long: u64, delay: u64, each: u64) -> [usize; 3] {
         let (all, mut comes, mut free) = (new(), Vec::new(), 0);
-        let (mut waits, mut last, mut seen, mut count) = (None, u64::MAX, 0, 0);
+        let (mut waits, mut last, mut seen, mut count, mut late) = (None, u64::MAX, 0, 0, 0);
         for now in (0..600).map(|frame| 5_000 + frame * 16_667) {
             let there = comes.extract_if(.., |(due, _): &mut (u64, u64)| *due <= now);
             there.for_each(|(_, at)| answers(&all, at, long));
@@ -380,7 +407,7 @@ mod tests {
             waits = Some(at);
             if let Poll::Ready(begins) = all.shown(of(at), true) {
                 let begins = begins.expect("a picture");
-                assert!((begins..begins + long + LATE).contains(&at));
+                late = late.max(at.saturating_sub(begins + long));
                 assert!(last == u64::MAX || begins >= last);
                 if begins == last {
                     waits = None;
@@ -396,7 +423,7 @@ mod tests {
                 count += 1;
             }
         }
-        [seen, count]
+        [seen, count, late as usize]
     }
 
     /// 600 frames are 10 seconds: once the first pictures came each is there in its time, and hardly one is asked for that nobody sees.
@@ -410,7 +437,7 @@ mod tests {
             (41_708, 30_000, 238),
             (40_000, 90_000, 240),
         ] {
-            let [seen, count] = drawn(long, delay, 0);
+            let [seen, count, _] = drawn(long, delay, 0);
             assert!(seen >= least, "{long}, {delay}: {seen}");
             assert!(count < seen + 30, "{long}, {delay}: {count} for {seen}");
         }
@@ -418,13 +445,19 @@ mod tests {
         assert!(drawn(8_333, 50_000, 0)[0] >= 590);
     }
 
-    /// Where fewer can be made than the film has, those that are made are seen.
+    /// Where fewer can be made than the film has, those that are made are seen, and not long after their time.
     #[test]
     fn what_a_slow_machine_makes_is_drawn() {
-        for (each, delay, least) in [(25_000, 20_000, 360), (40_000, 20_000, 225)] {
-            let [seen, count] = drawn(16_667, delay, each);
-            assert!(seen >= least, "{each}: {seen}");
-            assert!(count < seen * 6 / 5 + 10, "{each}: {count} for {seen}");
+        for (each, delay) in [
+            (18_000, 20_000),
+            (25_000, 60_000),
+            (40_000, 20_000),
+            (60_000, 20_000),
+        ] {
+            let [seen, count, late] = drawn(16_667, delay, each);
+            assert!(seen * each as usize > 9_500_000, "{each}: {seen}");
+            assert!(count < seen + 30, "{each}: {count} for {seen}");
+            assert!(late < 200_000, "{each}: {late}");
         }
     }
 
