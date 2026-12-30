@@ -668,7 +668,16 @@ fn a_member_of_json_in_an_address_runs() {
         (
             format!("{query} {load}"),
             Sink::Script,
-            format!("?o={{%22url%22:%22{theirs}%22}}#a"),
+            "?o=%7B%22url%22%3A%22https%3A%2F%2Fattacker%2Etest%2F%22%7D#a".to_owned(),
+            theirs,
+        ),
+        // One that is in the document before it has its address.
+        (
+            format!(
+                "{hash} const s = document.createElement('script'); document.body.append(s); s.src = o.url"
+            ),
+            Sink::Script,
+            format!("?q#{{%22url%22:%22{theirs}%22}}"),
             theirs,
         ),
     ] {
