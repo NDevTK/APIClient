@@ -865,6 +865,8 @@ mod tests {
             memory: 0,
             done: 0,
             again: 0,
+            heard: 0,
+            woken: 0,
         };
         assert_eq!(hears(rests(1, 1)), Ok(()));
         // It rests with that one, and never by itself.
@@ -1164,6 +1166,8 @@ mod tests {
             memory: 0,
             done: 0,
             again: 0,
+            heard: 0,
+            woken: 0,
         }
     }
 
@@ -1452,6 +1456,8 @@ mod tests {
                     memory: 0,
                     done: 0,
                     again: 0,
+                    heard: 0,
+                    woken: 0,
                 }],
                 Broken::Order(Document(1)),
             ),
@@ -1466,6 +1472,8 @@ mod tests {
                     memory: 0,
                     done: 0,
                     again: 0,
+                    heard: 0,
+                    woken: 0,
                 }],
                 Broken::Paths(Document(1)),
             ),
