@@ -451,6 +451,14 @@ fn a_function_that_asked_for_nothing_is_called_again_later() {
     assert_eq!(records(script), ["get: GET v2/late/api/{}"]);
 }
 
+/// Who makes a function anew has another object for it, and that is called where it stands: here the first one never comes to its request.
+#[test]
+fn a_function_that_threw_is_called_as_it_was_made_later() {
+    let script = "const client = base => ({ list(id) { return fetch(base.join('/') + '/list/' + id); } });
+        window.api = client(); setTimeout(() => { window.api = client(['v2', 'late']); const made = () => 1; made(); }, 3000);";
+    assert_eq!(records(script), ["list: GET v2/late/list/{}"]);
+}
+
 /// Where the page takes something else for an argument that it was not given, that is what the other path has there.
 #[test]
 fn an_argument_has_what_the_page_takes_for_none() {

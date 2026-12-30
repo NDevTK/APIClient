@@ -51,7 +51,7 @@ impl Closure {
 /// What walks of whole worlds found, the last first: of each code the first function. Worlds that parted behind the place of one have the same
 /// functions where it found them, so that one walk answers for all of them.
 #[derive(Default)]
-pub struct Walks(VecDeque<HashMap<u32, Closure>>);
+pub struct Walks(VecDeque<(u32, HashMap<u32, Closure>)>);
 
 /// How many walks are kept.
 const WALKS: usize = 8;
@@ -68,15 +68,38 @@ impl Walks {
             found.is_in(&world.mem).then(|| found.clone())
         };
         let known = self.0.iter().enumerate();
-        if let Some((at, found)) = known.filter_map(|(at, of)| Some((at, there(of)?))).next() {
+        if let Some((at, found)) = known
+            .filter_map(|(at, of)| Some((at, there(&of.1)?)))
+            .next()
+        {
             self.0.swap(0, at);
             return Some(found);
         }
+        there(self.walk(world, 0))
+    }
+
+    /// The function of this code that something leads to in this very world, or in one that was made again as it. `number`: that of the world, which is not 0
+    /// and which no other has.
+    pub fn reaches(&mut self, world: &World, number: u32, code: u32) -> Option<Closure> {
+        debug_assert_ne!(number, 0, "the walks of `find` have none");
+        if let Some(at) = self.0.iter().position(|(of, _)| *of == number) {
+            self.0.swap(0, at);
+            let found = self.0[0].1.get(&code)?;
+            if found.is_in(&world.mem) {
+                return Some(found.clone());
+            }
+            // One that was made again has its records at other places in a build with asserts.
+            self.0.pop_front();
+        }
+        self.walk(world, number).get(&code).cloned()
+    }
+
+    fn walk(&mut self, world: &World, number: u32) -> &HashMap<u32, Closure> {
         let (all, _) = closures(world, 0, None, |_| true, &mut |_, _| ());
         let all = all.into_iter().map(|found| (found.code, found));
-        self.0.push_front(all.collect());
+        self.0.push_front((number, all.collect()));
         self.0.truncate(WALKS);
-        there(&self.0[0])
+        &self.0[0].1
     }
 }
 

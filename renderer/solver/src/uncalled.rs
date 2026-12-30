@@ -45,9 +45,9 @@ pub(crate) struct Called {
     pub place: Place,
     /// Where it is called in the place of another, the number of that one's code.
     pub instead: Option<u32>,
-    /// Where it is called, whether it was called elsewhere first, and whether it threw there.
+    /// Where it is called, the number of the world there if it was called elsewhere first, and whether it threw there.
     pub ground: Ground,
-    pub is_again: bool,
+    pub again: Option<u32>,
     pub threw: bool,
     /// Its name in the object that held it as it was found.
     pub name: Option<Name>,
@@ -91,6 +91,8 @@ pub(crate) struct Base {
     pub by: Option<Stage>,
     /// When that is: see `Explorer::moment`.
     pub at: u32,
+    /// Each has its own, for [`Walks::reaches`](renderer_js::closures::Walks::reaches).
+    pub number: u32,
 }
 
 /// What a function was called for.
@@ -124,6 +126,10 @@ pub(crate) enum For {
 #[derive(Default)]
 pub(crate) struct Uncalled {
     pub bases: Vec<Base>,
+    /// How many there were, with those at sites.
+    numbers: u32,
+    /// What had come to the visit as it stood last: see `Explorer::news`.
+    news: usize,
     /// The number of that of the visit as it stood last, and of one where it stood before that and functions were found.
     last: Option<usize>,
     /// The visit stood there, and was not looked through so soon behind the last time: see [`Explorer::walks_late`].
@@ -206,6 +212,12 @@ const METHODS: [&str; 9] = [
 const WALK: u64 = 4;
 
 impl Uncalled {
+    /// For one more world that others go on from.
+    pub fn number(&mut self) -> u32 {
+        self.numbers += 1;
+        self.numbers
+    }
+
     /// The next: of one that is far from all that were called, and of one beside a function that led to a request, that of which more is said.
     fn next(&mut self, tally: &Tally) -> Option<(For, Place)> {
         let waits = |place: &Place| matches!(self.all[place], Of::Waits(_));
@@ -393,7 +405,7 @@ impl Called {
     pub fn to(&self) -> To {
         match self.instead {
             None if self.inside.is_some() => To::Inside(self.code()),
-            None if self.is_again => To::Again(self.closure.code, self.ground),
+            None if self.again.is_some() => To::Again(self.closure.code, self.ground),
             None => To::Call(self.closure.code),
             Some(other) => To::InPlace(self.closure.code, other),
         }
@@ -424,12 +436,21 @@ impl Explorer<'_> {
         }
         if here.is_visits() {
             let of = self.base(here);
+            let news = self.news(&here.way);
             let bases = &mut self.uncalled.bases;
             let is_first = self.uncalled.last.is_none();
             let last = *self.uncalled.last.get_or_insert(bases.len());
             match bases.get_mut(last) {
-                Some(last) => *last = of,
-                None => bases.push(of),
+                Some(base) => {
+                    *base = of;
+                    if std::mem::replace(&mut self.uncalled.news, news) < news {
+                        self.uncalled.in_place.goes_on(Ground::Moment(last));
+                    }
+                }
+                None => {
+                    bases.push(of);
+                    self.uncalled.news = news;
+                }
             }
             let uncalled = &mut self.uncalled;
             if is_first {
@@ -670,19 +691,20 @@ impl Explorer<'_> {
         Base {
             at: self.moment(here),
             by: None,
+            number: self.uncalled.number(),
             stand: Stand::at(other, way),
         }
     }
 
-    /// The path as it stands there, for another to go on from, and when that is. `None` where the function is not there.
+    /// The path as it stands there, for another to go on from, and when that is. `None` where nothing leads to a function of this code there.
     pub(crate) fn there(&mut self, base: &mut Base, closure: &Closure) -> Option<(Stand, u32)> {
-        let is_in = base.stand.root.take().is_none_or(|root| {
+        let is_there = base.stand.root.take().is_none_or(|root| {
             self.enter(root);
-            let is_in = closure.is_in(&self.world.mem);
+            let found = self.walks.reaches(&self.world, base.number, closure.code);
             base.stand.root = Some(self.leave());
-            is_in
+            found.is_some()
         });
-        is_in.then(|| (self.beside(&mut base.stand), base.at))
+        is_there.then(|| (self.beside(&mut base.stand), base.at))
     }
 
     pub(crate) fn waits_to_call(&mut self) {
@@ -747,7 +769,7 @@ impl Explorer<'_> {
             place,
             instead: None,
             ground: Ground::Moment(base),
-            is_again: false,
+            again: None,
             threw,
             name,
             by: self.uncalled.bases[base].by,
@@ -945,11 +967,20 @@ impl Explorer<'_> {
         place.is_some_and(|place| !matches!(self.uncalled.all[&place], Of::Asked))
     }
 
+    /// The function in this world, where the call is due.
+    pub(crate) fn finds(&mut self, called: &Called) -> Option<Closure> {
+        match called.again {
+            // Who makes a client or a component anew has another object for it, and the first may still lie there with nothing that leads to it.
+            Some(base) => self.walks.reaches(&self.world, base, called.closure.code),
+            None => self.walks.find(&self.world, &called.closure),
+        }
+    }
+
     /// The path calls it. What the page does with that is of a forced path. Whether it is there: a world that was made again has functions of its
     /// own.
     pub(crate) fn call(&mut self, here: &mut Here, called: &Called) -> bool {
         let before = self.world.fork();
-        let Some(of) = self.walks.find(&self.world, &called.closure) else {
+        let Some(of) = self.finds(called) else {
             return false;
         };
         here.way.before = Rc::new(Some(before).into());
