@@ -533,6 +533,7 @@ pub struct Explorer<'s> {
     painted: u64,
     /// How many arms a text has led to that ran, or waited, with their answers given.
     pub(crate) marked: u32,
+    pub(crate) spent_all: u64,
     /// The work of all turns, and how far trails were walked in them.
     pub(crate) worked: u64,
     pub(crate) walked: u64,
@@ -739,6 +740,7 @@ impl<'s> Explorer<'s> {
             looked: 0,
             longest: 0,
             marked: 0,
+            spent_all: 0,
             queue: Queue::default(),
             ahead: VecDeque::new(),
             ahead_first: 0,
@@ -975,6 +977,7 @@ impl<'s> Explorer<'s> {
             }
         }
         self.spent = work.charged() + std::mem::take(&mut self.copied);
+        self.spent_all += self.spent;
         self.ahead_first = self.spent.max(u64::from(READS));
         self.checks_walks();
         self.longest = self.longest.max(std::mem::take(&mut self.looked));
@@ -2056,6 +2059,24 @@ impl<'s> Explorer<'s> {
         if here.way.composing.of.is_some() {
             drop(self.leave());
             return self.never_comes(&here, Some(entry));
+        }
+        if here.is_visits() {
+            let to = self
+                .network
+                .sent(entry)
+                .address
+                .chars()
+                .take(110)
+                .collect::<String>();
+            self.threw.push((
+                format!(
+                    "VISIT waits at {} for {entry} {to} until {until:?} work {} all {}",
+                    self.since(),
+                    here.way.work,
+                    self.spent_all
+                ),
+                false,
+            ));
         }
         self.looks_past(&here, false);
         here.rank.had_turn(here.brings, here.ticks);
