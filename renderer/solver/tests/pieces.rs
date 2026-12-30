@@ -10,7 +10,7 @@ fn came(ask: &Ask) -> Came {
         url: ask.sent.address.clone(),
         status: 200,
         headers: vec![("content-type".to_owned(), "text/javascript".to_owned())],
-        body: b"print('script')".to_vec(),
+        body: b"print('script')"[..].into(),
         ..Reply::default()
     });
     Came::Answer { answer, took: 30.0 }

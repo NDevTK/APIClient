@@ -100,7 +100,7 @@ use crate::visit;
 use apiclient_zone::chrome_request::CacheMode;
 
 pub use composing::{Composed, Renewed, Set};
-pub use dragging::{Drag, Given};
+pub use dragging::{Drag, Fell, ForBrowser, Given, Taken};
 pub use frames::Framed;
 use frames::{Around, Container, Far, Going};
 use history::Coming;
@@ -790,6 +790,8 @@ pub struct Solving {
     drag: Option<Drag>,
     /// What the person let go of over a document that is to have its files first.
     falls: Option<Given>,
+    /// The last link that fell on a document, until that opens it.
+    fell: Option<Fell>,
     last_pointer: Option<(apiclient_messages::visit::Pointer, u32)>,
     /// What the person did with the pointer, and when, behind a press whose document is not known yet: see `Solving::keeps_behind`.
     behind: VecDeque<(Root, Input, Instant)>,
@@ -3447,7 +3449,7 @@ impl Solving {
                 && matches!(visit.state, State::Rests(_))
                 && !visit.has_more()
             {
-                page.replay.passes(page.at(Instant::now()));
+                page.replay.rests(page.at(Instant::now()));
             }
             let who = Who {
                 page: *id,
@@ -4449,7 +4451,9 @@ impl Visited {
             worker.news = worker.done;
         }
         let said = match event {
-            Event::Said(ToHost::Gap { what, on: at, .. }) => Said::Gap(rows::gap(&what), on(at)),
+            Event::Said(ToHost::Gap {
+                what, of, on: at, ..
+            }) => Said::Gap(rows::gap(&what, &of), on(at)),
             Event::Said(ToHost::Threw { what, on: at, .. }) => {
                 Said::Threw(what.to_string(), on(at))
             }

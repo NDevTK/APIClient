@@ -29,8 +29,10 @@ pub enum Broken {
     /// An attack that it found opens no page.
     Attack(Document),
     /// It gave a request a number that is not greater than all before it, or did not say all of it in its order and nothing else,
-    /// or more than a request may have, or an address that is none.
+    /// or more than a request may have.
     Request(Request),
+    /// It gave a request this for an address, which is none.
+    Nowhere(Request, String),
     /// It gave a question about fonts a number that is not greater than those before it, or asked for a file that it was not given or
     /// has asked for.
     Font(u32),
@@ -1067,6 +1069,7 @@ mod tests {
         ToHost::Gap {
             document: Document(document),
             what: Str::new("a").unwrap(),
+            of: Str::cut(""),
             on: On::Page,
         }
     }
@@ -1393,7 +1396,8 @@ mod tests {
         assert_eq!(hears(7, ""), Ok(()));
         assert_eq!(hears(0, "http://a.test/"), Ok(()));
         for to in ["", "nowhere"] {
-            assert_eq!(hears(0, to), Err(Broken::Request(Request(1))), "{to}");
+            let nowhere = Broken::Nowhere(Request(1), to.to_owned());
+            assert_eq!(hears(0, to), Err(nowhere));
         }
     }
 

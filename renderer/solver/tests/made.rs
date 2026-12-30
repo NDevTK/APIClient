@@ -34,7 +34,7 @@ fn within<T>(
         for ask in asks {
             let answer = Answer::Reply(Reply {
                 status,
-                body: body.as_bytes().to_vec(),
+                body: body.as_bytes().into(),
                 ..Reply::default()
             });
             let came = match ask.marks == Default::default() {

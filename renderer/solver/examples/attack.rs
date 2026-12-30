@@ -41,8 +41,8 @@ fn main() {
     for gap in gaps {
         println!("gap {gap}");
     }
-    for what in explorer.unsought() {
-        println!("not sought: {what}");
+    for (what, on) in explorer.unsought() {
+        println!("not sought: {what} ({on})");
     }
     for (what, is_visits) in explorer.threw {
         println!("threw {what}, on the visit: {is_visits}");

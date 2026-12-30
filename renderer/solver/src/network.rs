@@ -374,8 +374,10 @@ impl Network {
         &self.entries[entry as usize].sent
     }
 
-    /// The place of the entry for the request that goes in the place of one that was held back.
-    pub fn fills(&mut self, sent: Sent, at: (f64, usize), gone: f64) -> u32 {
+    /// The place of the entry for the request that goes in the place of this one, which was held back, and is asked for when that was: no path need run as
+    /// a value for it comes.
+    pub fn fills(&mut self, sent: Sent, (held, behind): (u32, usize), gone: f64) -> u32 {
+        let at = (self.entries[held as usize].at, behind);
         let marks = Marks {
             forced: true,
             pinned: false,
@@ -764,7 +766,7 @@ impl Explorer<'_> {
                 header("Access-Control-Allow-Origin", &origin),
                 header("Access-Control-Allow-Credentials", "true"),
             ],
-            body: body.into_bytes(),
+            body: body.into_bytes().into(),
             ..Reply::default()
         };
         let answer = Answer::Reply(reply);
@@ -1148,7 +1150,7 @@ impl Explorer<'_> {
             status: 200,
             kind: if is_own { Filter::Basic } else { Filter::Cors },
             headers: vec![("Content-Type".to_owned(), kind.to_owned())],
-            body: body.as_bytes().to_vec(),
+            body: body.as_bytes().into(),
             is_made: true,
             ..Reply::default()
         }

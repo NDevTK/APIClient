@@ -52,9 +52,10 @@ fn identity(kind: Kind, fields: &[&[u8]]) -> Identity {
     Identity { kind, digest }
 }
 
-pub fn gap(what: &str) -> Construct {
+pub fn gap(what: &str, of: &str) -> Construct {
     Construct {
         message: what.to_owned(),
+        of: of.to_owned(),
     }
 }
 

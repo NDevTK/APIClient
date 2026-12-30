@@ -4,7 +4,7 @@ use std::io;
 use std::ptr::{null, null_mut};
 use std::time::Duration;
 
-use windows_sys::Win32::Foundation::{GlobalFree, HANDLE, HWND};
+use windows_sys::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard,
     RegisterClipboardFormatW, SetClipboardData,
@@ -114,18 +114,27 @@ fn png_format() -> Option<u32> {
     (format != 0).then_some(format)
 }
 
-/// Puts this there, which ends in a NUL where it is a text.
-fn put<T: Copy>(_open: &Open, format: u32, all: &[T]) -> Result<(), String> {
-    // SAFETY: the block has room for all of it, nobody else knows it until SetClipboardData, and whoever has it then frees it.
+/// A block of memory with this in it, which is the caller's to free.
+pub fn block(all: &[u8]) -> Result<HGLOBAL, String> {
+    // SAFETY: the block has room for all of it, and nobody else knows it yet.
     unsafe {
-        let block = GlobalAlloc(GMEM_MOVEABLE, size_of_val(all));
+        let block = GlobalAlloc(GMEM_MOVEABLE, all.len());
         if block.is_null() {
             return Err(failed("no memory for the clipboard"));
         }
-        let to = GlobalLock(block).cast::<T>();
+        let to = GlobalLock(block).cast::<u8>();
         assert!(!to.is_null(), "a block just made is locked");
         to.copy_from_nonoverlapping(all.as_ptr(), all.len());
         GlobalUnlock(block);
+        Ok(block)
+    }
+}
+
+/// Puts this there, which ends in a NUL where it is a text.
+fn put(_open: &Open, format: u32, all: &[u8]) -> Result<(), String> {
+    let block = block(all)?;
+    // SAFETY: the block is this one's until SetClipboardData took it.
+    unsafe {
         if SetClipboardData(format, block as HANDLE).is_null() {
             let why = failed("the clipboard took nothing");
             GlobalFree(block);
@@ -135,9 +144,29 @@ fn put<T: Copy>(_open: &Open, format: u32, all: &[T]) -> Result<(), String> {
     Ok(())
 }
 
+/// What has its forms as blocks of memory: the clipboard, or what is dragged over a window (windows_drops.rs).
+pub trait Blocks {
+    /// Has `does` read the block of this form, if there is one, which stands for so long.
+    fn read(&self, format: u32, does: &mut dyn FnMut(HGLOBAL));
+}
+
+impl Blocks for Open {
+    fn read(&self, format: u32, does: &mut dyn FnMut(HGLOBAL)) {
+        // SAFETY: the clipboard is open, and keeps the block while it is.
+        let block = unsafe { GetClipboardData(format) };
+        if !block.is_null() {
+            does(block);
+        }
+    }
+}
+
 /// What is there up to a NUL. None where there is nothing in this form, or more than `most` of it.
-fn units<T: Copy + Default + PartialEq>(open: &Open, format: u32, most: usize) -> Option<Vec<T>> {
-    let mut all = all::<T>(open, format, most + 1)?;
+pub fn units<T: Copy + Default + PartialEq>(
+    of: &dyn Blocks,
+    format: u32,
+    most: usize,
+) -> Option<Vec<T>> {
+    let mut all = all::<T>(of, format, most + 1)?;
     let end = all.iter().position(|unit| *unit == T::default());
     let is_whole = end.is_some() || all.len() <= most;
     all.truncate(end.unwrap_or(all.len()));
@@ -145,28 +174,61 @@ fn units<T: Copy + Default + PartialEq>(open: &Open, format: u32, most: usize) -
 }
 
 /// The first units that are there, no more than `most`.
-fn all<T: Copy>(_open: &Open, format: u32, most: usize) -> Option<Vec<T>> {
-    // SAFETY: the clipboard keeps the block while it is open, and it is read within the size that the system says. Each pattern of bits is a T,
-    // which is a byte or a unit of UTF-16.
-    unsafe {
-        let block = GetClipboardData(format);
-        if block.is_null() {
-            return None;
+fn all<T: Copy>(of: &dyn Blocks, format: u32, most: usize) -> Option<Vec<T>> {
+    let mut found = None;
+    of.read(format, &mut |block| {
+        // SAFETY: the block stands for this call, and is read within the size that the system says. Each pattern of bits is a T, which is a byte or
+        // a unit of UTF-16.
+        unsafe {
+            let count = GlobalSize(block) / size_of::<T>();
+            let from = GlobalLock(block).cast::<T>();
+            if !from.is_null() {
+                found = Some(std::slice::from_raw_parts(from, count.min(most)).to_vec());
+                GlobalUnlock(block);
+            }
         }
-        let count = GlobalSize(block) / size_of::<T>();
-        let from = GlobalLock(block).cast::<T>();
-        if from.is_null() {
-            return None;
-        }
-        let found = std::slice::from_raw_parts(from, count.min(most)).to_vec();
-        GlobalUnlock(block);
-        Some(found)
+    });
+    found
+}
+
+/// The text there, the markup, and the types of a site's own.
+pub fn contents(of: &dyn Blocks) -> Contents {
+    // A unit is a byte of UTF-8 at least.
+    let text = units(of, CF_UNICODETEXT, MOST);
+    let text = text.map(|units: Vec<u16>| String::from_utf16_lossy(&units));
+    let html = html_format().and_then(|format| units::<u8>(of, format, MOST_MARKUP));
+    let html = html.and_then(|bytes| cf_html::read(&bytes));
+    let custom = custom_format().and_then(|format| all::<u8>(of, format, MOST_CUSTOM + 1));
+    Contents {
+        text: text.filter(|text| text.len() <= MOST),
+        html: html.filter(|html| html.text.len() <= MOST_MARKUP),
+        picture: None,
+        custom: custom.filter(|of| of.len() <= MOST_CUSTOM),
     }
 }
 
 /// Blink's ReplaceNewlinesWithWindowsStyleNewlines, which SystemClipboard::WritePlainText asks for here.
 fn with_line_ends(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\n', "\r\n")
+}
+
+/// All but its picture, each by its format. The text is there without the others too.
+pub fn forms(of: &Contents) -> Vec<(u32, Vec<u8>)> {
+    let mut all = Vec::new();
+    if let Some(text) = &of.text {
+        let units = with_line_ends(text);
+        let units = units.encode_utf16().chain([0]);
+        all.push((CF_UNICODETEXT, units.flat_map(u16::to_ne_bytes).collect()));
+    }
+    if let Some((html, format)) = of.html.as_ref().zip(html_format()) {
+        let mut bytes = cf_html::write(&html.text);
+        bytes.push(0);
+        all.push((format, bytes));
+    }
+    if let Some((custom, format)) = of.custom.as_ref().zip(custom_format()) {
+        all.push((format, custom.clone()));
+    }
+    all
 }
 
 pub fn write(on: Selection, contents: Contents) -> Result<(), String> {
@@ -179,19 +241,8 @@ pub fn write(on: Selection, contents: Contents) -> Result<(), String> {
     if unsafe { EmptyClipboard() } == 0 {
         return Err(failed("the clipboard was not emptied"));
     }
-    if let Some(text) = contents.text {
-        let units = with_line_ends(&text);
-        let units: Vec<u16> = units.encode_utf16().chain([0]).collect();
-        put(&open, CF_UNICODETEXT, &units)?;
-    }
-    // The text is there without it too.
-    if let Some((html, format)) = contents.html.zip(html_format()) {
-        let mut bytes = cf_html::write(&html.text);
-        bytes.push(0);
+    for (format, bytes) in forms(&contents) {
         put(&open, format, &bytes)?;
-    }
-    if let Some((custom, format)) = contents.custom.zip(custom_format()) {
-        put(&open, format, &custom)?;
     }
     // As in Chromium the file is before the bitmap, for programs that take the first that they know.
     if let Some(picture) = contents.picture {
@@ -232,17 +283,10 @@ pub fn read(on: Selection, of: Stamp, done: Done) {
             // Nobody changes it while it is open here.
             && of.stands(Stamp(stamp(on)))
         {
-            // A unit is a byte of UTF-8 at least.
-            let text = units(&open, CF_UNICODETEXT, MOST);
-            let text = text.map(|units: Vec<u16>| String::from_utf16_lossy(&units));
-            contents.text = text.filter(|text| text.len() <= MOST);
-            let html = html_format().and_then(|format| units::<u8>(&open, format, MOST_MARKUP));
-            let html = html.and_then(|bytes| cf_html::read(&bytes));
-            contents.html = html.filter(|html| html.text.len() <= MOST_MARKUP);
-            contents.picture = picture(&open);
-            let custom =
-                custom_format().and_then(|format| all::<u8>(&open, format, MOST_CUSTOM + 1));
-            contents.custom = custom.filter(|of| of.len() <= MOST_CUSTOM);
+            contents = Contents {
+                picture: picture(&open),
+                ..self::contents(&open)
+            };
         }
         done(contents);
     };

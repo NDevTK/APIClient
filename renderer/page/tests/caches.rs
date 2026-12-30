@@ -13,7 +13,7 @@ fn reply(url: &str, kind: Filter, body: &str) -> Reply {
         url: url.to_owned(),
         status: 200,
         kind,
-        body: body.as_bytes().to_vec(),
+        body: body.as_bytes().into(),
         ..Reply::default()
     }
 }

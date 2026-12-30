@@ -4,22 +4,26 @@
 // and of its service worker end. A wrong password asks for nothing either, and no page of another site brings the question up. A page can draw the
 // browser's box in its own area and no pixel above that. The time that a try takes is said, for GitHub as an annotation too.
 //
-//   node testing/window_locks_native.mjs --host <apiclient-host> [--opens <opens_profile, which is built where none is given>]
+// Where nothing was built, as beside a package, the rows that read the files need `--opens`, and are said to be not run without it.
+//
+//   node testing/window_locks_native.mjs --host <apiclient-host> [--opens <opens_profile>]
 "use strict";
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hostExample } from '../tools/host_build.mjs';
+import { hasBuild, hostExample } from '../tools/host_build.mjs';
 import { hostArguments, killsLate, report } from './host_session.mjs';
 import { MIDDLE, TOP, click, command, go as goes, type } from './window_places.mjs';
 
 const args = hostArguments('window_locks_native.mjs', ['host'], ' [--opens <opens_profile>]');
-const opens = args.opens ?? hostExample('apiclient-host', 'opens_profile');
+const opens = args.opens ?? (hasBuild() ? hostExample('apiclient-host', 'opens_profile') : null);
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
 const rows = [], told = [], asked = [];
 const holds = (what, wanted, found) => rows.push([what, found === wanted, found === wanted ? String(found) : `${found}, and it is to be ${wanted}`]);
+/** The same of what the files have, which nobody can say here without `opens`. */
+const unread = [], keeps = (what, wanted, found) => (opens ? holds(what, wanted, found()) : unread.push(what));
 
 const TELLS = 'const tells = (what) => fetch("/told?" + encodeURIComponent(what));';
 /* Another site draws all that it can, and asks the locked one for what it can. */
@@ -124,6 +128,8 @@ first.acts(go(at('bank', '/account')));
 const NAMED = 'Cookies, Isolated Sites, Local Storage/1, Protected Sites, Site Storage/Sites';
 /** What was read once the site's name stands in these files, or after ten seconds. */
 async function reads(names) {
+  // As long as the stores write behind what happens.
+  if (!opens) return nap(3000);
   for (const end = Date.now() + 10000;; await nap(500)) {
     const all = read();
     if (named(all) === names || Date.now() > end) return all;
@@ -133,8 +139,8 @@ const NEW = ALL.replace('had', 'new');
 holds('the site before it has a password', NEW, await comes(told, NEW));
 /* The stores write some time behind what happens, and the cookies so late that they are looked for at the end alone. */
 const MISSES = 'secret-2: none; secret-4: none', misses = () => kept(read()).split('; ').filter((of) => of.endsWith(': none')).join('; ');
-for (const end = Date.now() + 20000; misses() !== MISSES && Date.now() < end;) await nap(500);
-holds("the system's key opens what it kept", MISSES, misses());
+for (const end = Date.now() + 20000; opens && misses() !== MISSES && Date.now() < end;) await nap(500);
+keeps("the system's key opens what it kept", MISSES, misses);
 first.acts(box(2), type('one'), TAB, type('two'), ENTER);
 await nap(1500);
 holds('two passwords that differ are none', false, first.text().includes('@PASSWORD'));
@@ -166,8 +172,8 @@ holds('it is asked for nothing any more', '', asked.join('; '));
 holds('the processes of its pages are gone', 'some, and 0 now', `${before.length ? 'some' : 'none'}, and ${before.filter(isAlive).length} now`);
 
 const shut = await reads(NAMED);
-holds("then the system's key opens nothing of what it kept", NONE, kept(shut));
-holds('but its name', NAMED, named(shut));
+keeps("then the system's key opens nothing of what it kept", NONE, () => kept(shut));
+keeps('but its name', NAMED, () => named(shut));
 
 /* A page of another site leads there. What its solver asks for is stopped as well, and is no navigation. */
 const stopped = () => [...first.text().matchAll(/@ISOLATED .*"for":"document"/g)].length;
@@ -238,9 +244,9 @@ holds('its tab opens by the password', ALL, await comes(told, ALL));
 const NAMES = NAMED.replace('Site ', 'Session, Site ');
 await reads(NAMES);
 await first.kills();
-const left = read();
-holds("the system's key opens nothing of what it kept", NONE, kept(left));
-holds('but its name, and that a tab had it', NAMES, named(left));
+const left = opens && read();
+keeps("the system's key opens nothing of what it kept", NONE, () => kept(left));
+keeps('but its name, and that a tab had it', NAMES, () => named(left));
 told.length = asked.length = 0;
 const again = starts(at('other', '/other'));
 await comes(told, 'other');
@@ -256,7 +262,7 @@ again.acts(box(1), type('open'), ENTER);
 await again.says('@PASSWORD', 2);
 await nap(1500);
 await again.ends();
-holds("then the system's key opens all of it", '', misses());
+keeps("then the system's key opens all of it", '', misses);
 told.length = 0;
 const free = starts(at('other', '/other'));
 await comes(told, 'other');
@@ -265,9 +271,9 @@ holds('taken from behind it, it opens by itself', ALL, await comes(told, ALL));
 await free.ends();
 
 const took = [...last.text.matchAll(/@PASSWORD (\d+)/g)].map(([, ms]) => Number(ms));
-const said = `one try of a password took ${took.join(', ')} ms`;
-console.log(said);
-if (process.env.GITHUB_ACTIONS) console.log(`::notice title=The password of a site::${said}, on ${process.platform}`);
+const said = [`one try of a password took ${took.join(', ')} ms on ${process.platform}`];
+if (unread.length) said.push(`not run, because nothing is built here that reads a profile: ${unread.join('; ')}`);
+for (const line of said) console.log(process.env.GITHUB_ACTIONS ? `::notice title=The password of a site::${line}` : line);
 server.close();
 server.closeAllConnections();
 rmSync(profile, { recursive: true, force: true });

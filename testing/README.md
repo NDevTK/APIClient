@@ -23,7 +23,7 @@ node testing/window_native.mjs --host out/apiclient-host
 
 `testing/window_tests.mjs --host <apiclient-host> [--chrome <binary>]` runs every `testing/window_*_native.mjs` that there is, several at a time, and
 counts what passed, what is red and what cannot run where it is, which says why (`notRun` of `testing/host_session.mjs`). `tests.yml` has it on Linux
-and Windows before a landing, with Chrome, and `testing/ci/smoke_package.sh` on the three systems for a package, without.
+and Windows before a landing, with Chrome, and `packages.yml` on macOS once a night, without.
 
 `--window-size=<width>,<height>` gives that window its size, the toolbar in it, before the first page loads; a `resize` comes behind that. The
 solver panel is shut where `--disable-solver` leaves it nothing to show, and else as the profile has it. `testing/window_size_native.mjs` starts
@@ -64,7 +64,7 @@ off its strip and into that of another window, and looks that its page goes on a
 come back to; each row has the same act without the isolation beside it, where it does reach the site.
 `testing/window_cookies_native.mjs` has two tabs of one site read what the other set, ends the process that has the cookies, and starts the browser again. Then the person takes away what the site keeps, and
 the next request, the open page and the next start find nothing.
-`testing/window_drags_native.mjs` drags elements, links and texts in a page and its frame, and files from outside, beside Chrome's window, and compares what each document hears.
+`testing/window_drags_native.mjs` drags elements, links and texts in a page and its frame, and files, texts and links from outside, beside Chrome's window, and compares what each document hears.
 `testing/window_full_screen_native.mjs` has elements of a page, and of one in its frames, take the whole screen, and looks at who gets it, what the browser
 says over it and what ends it, and that each document hears of it with its size by that, however late the window or the page around it has its own.
 

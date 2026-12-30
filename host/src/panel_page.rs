@@ -542,11 +542,27 @@ fn came(mark: &Mark) -> &'static str {
 
 /// The parts of a request that have a name, a line for each place that a request has them in.
 fn fields(page: &mut Page, fields: &[Field]) {
-    /// How many a line shows: a row is read at a glance, and its detail has all.
-    const SHOWN: usize = 12;
+    /// How many letters of them all a row shows, some three lines: it is read at a glance, and its detail has all.
+    const SHOWN: usize = 200;
+    let letters = |field: &Field| {
+        let own = field.example.iter().filter(|_| field.values.is_empty());
+        let texts = own.chain(&field.values);
+        // With the space around each, as wide as some letters.
+        field.name.len() + 6 + texts.map(|of| short(of).len() + 3).sum::<usize>()
+    };
+    let mut left = SHOWN;
     for of in fields.chunk_by(|a, b| a.part == b.part) {
         put!(page, "<div class=fields><i>{}</i>", of[0].part);
-        for field in &of[..of.len().min(SHOWN)] {
+        let mut shown = 0;
+        for field in of {
+            let wide = letters(field);
+            // An attacker's is why somebody looks.
+            if shown > 0 && left < wide && field.attacker.is_none() {
+                left = 0;
+                continue;
+            }
+            left = left.saturating_sub(wide);
+            shown += 1;
             if field.name.is_empty() {
                 let by = Plain(field.attacker.as_deref().unwrap_or_default());
                 put!(
@@ -598,8 +614,8 @@ fn fields(page: &mut Page, fields: &[Field]) {
             }
             put!(page, "</span>");
         }
-        if of.len() > SHOWN {
-            put!(page, "<i>and {} more</i>", of.len() - SHOWN);
+        if shown < of.len() {
+            put!(page, "<i>and {} more</i>", of.len() - shown);
         }
         put!(page, "</div>");
     }

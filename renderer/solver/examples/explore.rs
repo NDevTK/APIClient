@@ -350,10 +350,10 @@ fn main() {
             let in_directory = |of: &PathBuf| served(of, &origin, address);
             let file = listed.map(|(file, ..)| file.clone());
             let file = file.or_else(|| directory.as_ref().and_then(in_directory));
-            let reply = |status, kind: &str, body| {
+            let reply = |status, kind: &str, body: Vec<u8>| {
                 Answer::Reply(Reply {
                     status,
-                    body,
+                    body: body.into(),
                     url: address.clone(),
                     headers: vec![("content-type".to_owned(), kind.to_owned())],
                     ..Reply::default()

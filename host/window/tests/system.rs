@@ -2,8 +2,21 @@
 //! it stands where it is told to. On Linux it runs where there is an X server (`xvfb-run`), and says so where there is none.
 
 #[cfg(windows)]
+#[path = "system/windows_drags.rs"]
+mod windows_drags;
+#[cfg(windows)]
+#[path = "system/windows_drops.rs"]
+mod windows_drops;
+#[cfg(windows)]
 #[path = "system/windows_frame.rs"]
 mod windows_frame;
+
+#[cfg(target_os = "linux")]
+#[path = "system/x11_drags.rs"]
+mod x11_drags;
+#[cfg(target_os = "linux")]
+#[path = "system/x11_drops.rs"]
+mod x11_drops;
 
 use std::process::ExitCode;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -62,6 +75,10 @@ impl Shell for Says {
 
     fn cursor(&self) -> Cursor {
         Cursor::Named(CursorIcon::Default)
+    }
+
+    fn drag_does(&self) -> u32 {
+        apiclient_window::effect::LINK
     }
 
     fn is_whole(&mut self) -> bool {
@@ -127,114 +144,6 @@ impl Heard {
 
 fn titled(name: char) -> String {
     format!("window {name}")
-}
-
-/// Another program has files dragged over the middle of the window of this title, and lets them go a little beside that: XDND, version 5.
-#[cfg(target_os = "linux")]
-fn carries(title: &str, heard: &mut Heard) {
-    use x11rb::connection::Connection;
-    use x11rb::protocol::Event;
-    use x11rb::protocol::xproto::{
-        AtomEnum, ClientMessageEvent, ConnectionExt, CreateWindowAux, EventMask,
-        MOTION_NOTIFY_EVENT, PropMode, SELECTION_NOTIFY_EVENT, SelectionNotifyEvent, WindowClass,
-    };
-    use x11rb::protocol::xtest::ConnectionExt as _;
-    use x11rb::wrapper::ConnectionExt as _;
-
-    // winit has those alone that are there.
-    let dir = std::env::temp_dir().join(format!("moving-files-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("a directory");
-    let wanted = ["a b", "c"].map(|name| dir.join(name));
-    wanted
-        .iter()
-        .for_each(|path| std::fs::write(path, "x").expect("a file"));
-    let (server, screen) = x11rb::connect(None).expect("an X server");
-    let root = server.setup().roots[screen].root;
-    let atom = |name: &str| {
-        let atom = server.intern_atom(false, name.as_bytes()).expect("sent");
-        atom.reply().expect("an atom").atom
-    };
-    let all = server.query_tree(root).expect("sent").reply();
-    let name = |of| {
-        let asked = server.get_property(false, of, AtomEnum::WM_NAME, AtomEnum::ANY, 0, 64);
-        asked
-            .expect("sent")
-            .reply()
-            .is_ok_and(|of| of.value == title.as_bytes())
-    };
-    let to = all
-        .expect("the windows")
-        .children
-        .into_iter()
-        .find(|of| name(*of));
-    let to = to.expect("a window of the title");
-    let own = server.generate_id().expect("a number");
-    let (class, aux) = (WindowClass::INPUT_OUTPUT, CreateWindowAux::new());
-    let made = server.create_window(0, own, root, 0, 0, 1, 1, 0, class, 0, &aux);
-    made.expect("sent").check().expect("a window");
-    let list = atom("text/uri-list");
-    let set = server.set_selection_owner(own, atom("XdndSelection"), x11rb::CURRENT_TIME);
-    set.expect("sent").check().expect("the selection");
-    let at = server
-        .translate_coordinates(to, root, 0, 0)
-        .expect("sent")
-        .reply();
-    let at = at.expect("where it stands");
-    let moves = |x: i16, y: i16| {
-        let (x, y) = (at.dst_x + x, at.dst_y + y);
-        let sent = server.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, x, y, 0);
-        sent.expect("sent").check().expect("the server has XTEST");
-        ((x as u32) << 16) | y as u32
-    };
-    let says = |name: &str, data: [u32; 5]| {
-        let of = ClientMessageEvent::new(32, to, atom(name), data);
-        let sent = server.send_event(false, to, EventMask::NO_EVENT, of);
-        sent.expect("sent").check().expect("it is there");
-    };
-    let place = moves(40, 50);
-    says("XdndEnter", [own, 5 << 24, list, 0, 0]);
-    says("XdndPosition", [own, 0, place, 0, atom("XdndActionCopy")]);
-    loop {
-        let Event::SelectionRequest(asked) = server.wait_for_event().expect("the server") else {
-            continue;
-        };
-        let names = ["a%20b", "c"].map(|name| format!("file://{}/{name}\r\n", dir.display()));
-        let bytes = names.concat();
-        let (window, property) = (asked.requestor, asked.property);
-        let put =
-            server.change_property8(PropMode::REPLACE, window, property, list, bytes.as_bytes());
-        put.expect("sent").check().expect("it is there");
-        let told = SelectionNotifyEvent {
-            response_type: SELECTION_NOTIFY_EVENT,
-            sequence: 0,
-            time: asked.time,
-            requestor: asked.requestor,
-            selection: asked.selection,
-            target: asked.target,
-            property,
-        };
-        let sent = server.send_event(false, window, EventMask::NO_EVENT, told);
-        sent.expect("sent").check().expect("it is there");
-        break;
-    }
-    heard.until("the files are over it", |said| match said {
-        Said::Hears(_, Input::Files(files)) => (*files == wanted).then_some(()),
-        _ => None,
-    });
-    let moved = |to: (f64, f64)| {
-        move |said: &Said| match said {
-            Said::Hears(_, Input::PointerMoved { x, y, .. }) => ((*x, *y) == to).then_some(()),
-            _ => None,
-        }
-    };
-    heard.until("at the pointer's place", moved((40.0, 50.0)));
-    moves(60, 70);
-    heard.until("and go with it", moved((60.0, 70.0)));
-    says("XdndDrop", [own, 0, 0, 0, 0]);
-    heard.until("until they are let go", |said| {
-        matches!(said, Said::Hears(_, Input::Falls)).then_some(())
-    });
-    std::fs::remove_dir_all(&dir).expect("it is ours");
 }
 
 /// What a window manager does as a program asks for its window of this title to be the active one, where the X server has none, as one that
@@ -359,9 +268,20 @@ fn drives(windows: &Windows<Says>) {
         _ => None,
     });
     #[cfg(windows)]
-    windows_frame::holds(&titled('B'), &b, &mut heard);
+    {
+        windows_frame::holds(&titled('B'), &b, &mut heard);
+        let place = windows_frame::middle(&titled('B'));
+        // Over the windows of who runs the tests.
+        heard.types_in('B', &b);
+        windows_drops::falls(place, &mut heard);
+        heard.types_in('B', &b);
+        windows_drags::goes(place, &b, &mut heard);
+    }
     #[cfg(target_os = "linux")]
-    carries(&titled('B'), &mut heard);
+    {
+        x11_drops::falls(&titled('B'), &mut heard);
+        x11_drags::goes(&titled('B'), &b, &mut heard);
+    }
     b.close();
 }
 
