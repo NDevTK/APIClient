@@ -15,7 +15,7 @@ use crate::pattern;
 use crate::property::{Descriptor, Key, array_elements};
 use crate::realm::Intrinsic::*;
 use crate::spot::{self, Sort, Spot};
-use crate::store::{Name, PLAIN};
+use crate::store::{Name, PLAIN, Store};
 use crate::text::{self, Flat, View};
 use crate::unknown::{self, Question, as_unknown};
 use renderer_heap::{List, Mem, Ref, Value};
@@ -899,9 +899,9 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
             let v = s.at(VALUE);
             // JSON has a text for what nobody gave, of which nothing is known, whatever a replacer would take that for: one that writes "$WINDOW" for a window
             // looks for members, and each would be one of the value from then on. It has the text to look at.
-            let is_nobodys = spot::of(s.mem, v).is_some()
-                && unknown::known(s.mem, v).is_none()
-                && spot::may_be_function(store, s.mem, v);
+            let is_open = spot::of(s.mem, v).is_some() && unknown::known(s.mem, v).is_none();
+            let is_nobodys = is_open && spot::may_be_function(store, s.mem, v)
+                || spot::is_given_object(store, s.mem, v);
             if !is_nobodys {
                 return s.call(s.at(REPLACER), s.at(HOLDER), &[key, v], VALUE, 13);
             }
@@ -1056,6 +1056,20 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
         18 => {
             let open = s.row(OPEN);
             let array = s.at(NOW) == Value::HOLE;
+            if s.at(LENGTH).as_number() == Some(0.0)
+                && let Some(of) = nobodys(store, s.mem, s.at(VALUE))
+            {
+                // The brackets are of what nobody has, and none of the page's own.
+                let brackets = text::of_str(s.mem, if array { "[]" } else { "{}" });
+                let piece = unknown::derived_text(s.mem, &[of], brackets);
+                need!(append(s, OUT, BEFORE, piece));
+                let inside = s.at(INSIDE).as_handle::<{ tags::STATE }, Map>();
+                let inside = inside.expect("what is open");
+                let position = Map::find(store, s.mem, inside, s.at(VALUE));
+                Map::remove(store, s.mem, inside, position.expect("it was put there"));
+                s.set(ANY, Value::TRUE);
+                return s.to(20);
+            }
             for v in [s.at(VALUE), s.at(NOW), s.at(LENGTH), Value::int(0)] {
                 Row::push(s.mem, open, v);
             }
@@ -1108,6 +1122,13 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
             s.to(20)
         }
     }
+}
+
+/// The value as an unknown that stands where it does, of an object or an array which a path goes on with in the place of one that nobody gave.
+fn nobodys(store: &Store, mem: &mut Mem, v: Value) -> Option<Value> {
+    let of = spot::stands_at(mem, v).or_else(|| spot::elements_at(mem, v))?;
+    let of = spot::held(mem, of, Value::HOLE);
+    spot::may_be_function(store, mem, of).then_some(of)
 }
 
 /// The text up to here: what stands in the cell `before`, if anything does, and the units in `out`.

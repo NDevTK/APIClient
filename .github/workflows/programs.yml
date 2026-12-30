@@ -14,9 +14,9 @@ on:
 permissions:
   contents: read
 jobs:
-  programs:
+  profile:
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,10 +25,35 @@ jobs:
       - run: |
           [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ] \
             || sudo bash host/sandbox/apparmor/install.sh "/tmp/heard-*/**"
-      - run: bash testing/pgo/try.sh
+      - run: bash testing/pgo/linux.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: pgo
+          name: profile
           path: ${{ runner.temp }}/res
+          retention-days: 3
+  windows:
+    needs: profile
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - run: rustup toolchain install && cargo --version
+      - uses: actions/download-artifact@v4
+        with:
+          name: profile
+          path: ${{ runner.temp }}/profile
+      - run: bash testing/pgo/windows.sh "$RUNNER_TEMP/profile"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows
+          path: |
+            ${{ runner.temp }}/res/*.txt
+            ${{ runner.temp }}/res/heard.*
           retention-days: 3

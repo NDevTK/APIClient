@@ -525,7 +525,7 @@ fn check_address(script: &str, sink: Sink, opened: &str, served: &str) {
         panic!("one finding: {found:?} {:?}\n{script}", explorer.unsought());
     };
     assert_eq!((finding.sink, &finding.steps), (sink, &steps), "{script}");
-    assert_eq!(explorer.unsought(), [""; 0], "{script}");
+    assert!(explorer.unsought().is_empty(), "{script}");
 }
 
 #[test]
@@ -640,7 +640,8 @@ fn a_text_that_is_compiled_runs() {
         let gaps: Vec<_> = explorer.ended.iter().filter_map(|end| end.gap).collect();
         let mut unsought = explorer.unsought();
         // What the page clicks itself nobody clicked.
-        unsought.retain(|what| sink != Sink::Handler || !what.contains("a click of the person"));
+        unsought
+            .retain(|(what, _)| sink != Sink::Handler || !what.contains("a click of the person"));
         if (&found, &unsought, &gaps) != (&vec![(sink, set)], &Vec::new(), &Vec::new()) {
             wrong.push(format!("{script}: {found:?} {unsought:?} {gaps:?}"));
         }
@@ -880,8 +881,10 @@ fn what_nobody_can_click_is_said() {
     ] {
         let script = format!("var text = name; {script}; p.firstChild.onclick = () => eval(text)");
         let explorer = solved(&store, &script, VISIT);
-        let said = format!(
-            "a click does something at #p > {on}:nth-of-type(1), and neither a pointer nor the keys come to it"
+        let said = (
+            "a click does something at an element that neither a pointer nor the keys come to"
+                .to_owned(),
+            format!("#p > {on}:nth-of-type(1)"),
         );
         let found = &explorer.findings;
         assert!(found.is_empty(), "{script}: {found:?}");
@@ -997,15 +1000,16 @@ fn what_is_not_sought_is_said() {
         assert!(explorer.findings.is_empty(), "{script}");
         explorer.unsought()
     };
+    let one = |what: &str, on: &str| [(what.to_owned(), on.to_owned())];
     let load = "var s = document.createElement('script'); s.src = '/p/' + name; p.append(s);";
-    assert_eq!(of(load), [""; 0]);
+    assert_eq!(of(load), []);
     let framed = "var f = document.createElement('iframe'); f.src = name.slice(0, 5); p.append(f);";
-    assert_eq!(of(framed), [""; 0]);
+    assert_eq!(of(framed), []);
     let comes =
-        "an attacker's text comes to innerHTML, and none was found that runs a program there";
-    assert_eq!(of("p.innerHTML = name.toUpperCase()"), [comes]);
-    assert_eq!(
-        of("p.onkeydown = print; p.onclick = print"),
-        ["the page hears keydown, which only a person causes and the solver cannot do"]
-    );
+        "an attacker's text comes to where a program could run, and none was found that does";
+    let found = of("p.innerHTML = name.toUpperCase()");
+    assert_eq!(found, one(comes, "innerHTML"));
+    let hears = "the page hears what only a person does, and the solver cannot do it";
+    let found = of("p.onkeydown = print; p.onclick = print");
+    assert_eq!(found, one(hears, "keydown"));
 }

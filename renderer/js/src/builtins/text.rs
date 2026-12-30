@@ -160,10 +160,10 @@ pub const NATIVES: &[Native] = &[
     )
     .gives(Sort::Boolean),
     counted("indexOf", 1, &[To::Text, To::Integer], |call| {
-        let what = call.units(call.argument(0));
+        let what = call.argument(0);
         let from = call.number(1).clamp(0.0, call.length()) as u32;
         let store = call.interpreter.store;
-        Ok(index(find_in(store, call.mem, call.this, &what, from)))
+        Ok(index(find_in(store, call.mem, call.this, what, from)))
     }),
     method("isWellFormed", 0, &[], |call| {
         let units = call.units(call.this);
@@ -172,15 +172,16 @@ pub const NATIVES: &[Native] = &[
     })
     .gives(Sort::Boolean),
     counted("lastIndexOf", 1, &[To::Text, To::MaybeNumber], |call| {
-        let (what, length) = (call.units(call.argument(0)), call.length() as u32);
+        let (what, length) = (call.argument(0), call.length() as u32);
+        let store = call.interpreter.store;
         let from = match call.argument(1).as_number() {
             Some(v) if !v.is_nan() => v.trunc().clamp(0.0, f64::from(length)) as u32,
             _ => length,
         };
-        let Some(last) = length.checked_sub(what.len() as u32) else {
+        let Some(last) = length.checked_sub(text::len(store, call.mem, what)) else {
             return Ok(Value::int(-1));
         };
-        let store = call.interpreter.store;
+        let what = call.units(what);
         let last = last.min(from);
         Ok(index(find_last_in(store, call.mem, call.this, &what, last)))
     }),
@@ -447,31 +448,28 @@ pub fn find<U: Copy + PartialEq>(units: &[U], what: &[U], from: usize) -> Option
 const WINDOW: usize = 512;
 const NEAR: usize = 128;
 
-/// `find` in a text, of which it reads no more than it looks at.
-fn find_in(store: &Store, mem: &Mem, of: Value, what: &[u16], from: u32) -> Option<u32> {
+/// `find` in a text, of which it reads no more than it looks at, and nothing of a longer one that is looked for.
+fn find_in(store: &Store, mem: &Mem, of: Value, what: Value, from: u32) -> Option<u32> {
     let all = text::len(store, mem, of) as usize;
-    let left = all
-        .checked_sub(from as usize + what.len())
-        .map(|_| all - from as usize)?;
+    if from as usize + text::len(store, mem, what) as usize > all {
+        return None;
+    }
     if let Some(bytes) = text::bytes_of(store, mem, of) {
-        let mut near = [0; NEAR];
         let far: Vec<u8>;
-        let narrow = |unit: &u16| u8::try_from(*unit).ok();
-        let what = match near.get_mut(..what.len()) {
-            Some(near) => {
-                for (into, unit) in near.iter_mut().zip(what) {
-                    // A text of bytes has no wider unit.
-                    *into = narrow(unit)?;
-                }
-                &*near
-            }
+        let what = match text::bytes_of(store, mem, what) {
+            Some(what) => what,
             None => {
-                far = what.iter().map(narrow).collect::<Option<_>>()?;
+                // A text of bytes has no wider unit.
+                let units = text::units(store, mem, what);
+                let narrow = units.iter().map(|unit| u8::try_from(*unit).ok());
+                far = narrow.collect::<Option<_>>()?;
                 &far
             }
         };
         return find(bytes, what, from as usize).map(|at| at as u32);
     }
+    let what = &text::units(store, mem, what)[..];
+    let left = all - from as usize;
     let (mut near, mut far) = ([0; NEAR], Vec::new());
     let units = match near.get_mut(..left) {
         Some(units) => units,
@@ -666,8 +664,7 @@ impl Where {
 
 /// Whether the text `what` is there in `this`, which is in one piece, from an integer or undefined on, and what the look costs.
 fn found_at(store: &Store, mem: &Mem, at: Where, [this, what, from]: [Value; 3]) -> (bool, u64) {
-    let what = text::units(store, mem, what);
-    let (length, count) = (text::len(store, mem, this), what.len() as u32);
+    let [length, count] = [this, what].map(|of| text::len(store, mem, of));
     let from = from.as_number();
     let from = from.map(|v| v.clamp(0.0, f64::from(length)) as u32);
     let from = match at {
@@ -678,13 +675,16 @@ fn found_at(store: &Store, mem: &Mem, at: Where, [this, what, from]: [Value; 3])
         return (false, 0);
     };
     if at == Where::Anywhere {
-        let found = find_in(store, mem, this, &what, from);
+        let found = find_in(store, mem, this, what, from);
         let end = found.unwrap_or(length);
         return (found.is_some(), 1 + u64::from((end - from) / 16));
     }
-    let mut units = vec![0; what.len()];
+    let mut units = vec![0; count as usize];
     text::read(store, mem, this, from, &mut units);
-    (units == what, 1 + u64::from(count / 16))
+    (
+        units == text::units(store, mem, what),
+        1 + u64::from(count / 16),
+    )
 }
 
 fn search_quickly(call: &mut Call<'_, '_>, at: Where) -> Option<Value> {
@@ -934,9 +934,8 @@ fn replace(s: &mut Step<'_, '_>, all: bool) -> Next {
         // The next place, and the text up to it.
         8 => {
             let store = s.interpreter.store;
-            let sought = text::units(store, s.mem, what);
             let from = s.number(AT) as u32;
-            let found = find_in(store, s.mem, s.at(THIS), &sought, from);
+            let found = find_in(store, s.mem, s.at(THIS), what, from);
             let end = found.unwrap_or_else(|| text::len(store, s.mem, s.at(THIS)));
             s.work.charge(1 + u64::from(end.saturating_sub(from) / 16));
             let done = s.number(DONE) as u32;
@@ -947,7 +946,7 @@ fn replace(s: &mut Step<'_, '_>, all: bool) -> Next {
             let before = text::cut(store, s.mem, s.frame[THIS], done, found - done);
             let text = need!(s.join(s.frame[OWN], before));
             s.set(OWN, text);
-            let count = sought.len() as u32;
+            let count = text::len(store, s.mem, what);
             s.set_number(DONE, f64::from(found + count));
             s.set_number(AT, f64::from(found + count.max(1)));
             let place = Value::number(f64::from(found));

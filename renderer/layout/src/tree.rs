@@ -141,6 +141,10 @@ pub enum Pictured {
     Unbuilt(&'static str),
     /// An image, by the number that who draws it knows it by.
     Image(u32),
+    /// The same before a film is played, whose size the element has: with that of the image itself.
+    Poster(u32, [u32; 2]),
+    /// A film, by the number that the page has for it.
+    Film(u32),
     /// Another document.
     Document,
     /// The sign that an image is missing.

@@ -1,7 +1,7 @@
 # The browser as a person downloads it, for Linux, Windows and macOS: built, opened on a system of its own, and made the newest release
 # (testing/ci/release.mjs). Once a night after a change to what is shipped. By hand it does the same for any revision, and releases only
-# one that main holds. Macs are few, so there one does it all, with the tests of its sandbox behind the package; where none is had, the package of macOS that
-# was there last stays.
+# one that main holds. So a red run is a package that does not open: what the browser does is tests.yml's. Macs are few and slow, so there one does it all,
+# once a night, with the tests of its window and its sandbox behind the package; in every other release the package of macOS that was there last stays.
 name: packages
 run-name: "packages ${{ inputs.ref || github.sha }}"
 
@@ -168,7 +168,7 @@ jobs:
   # The package of macOS: built, opened as README.md tells a person to, and kept before the rest is tried.
   macos:
     needs: ask
-    if: needs.ask.outputs.run == 'true'
+    if: needs.ask.outputs.run == 'true' && github.event_name == 'schedule'
     runs-on: macos-latest
     timeout-minutes: 90
     defaults:
@@ -213,6 +213,12 @@ jobs:
       - name: What the sandbox refuses
         if: "!cancelled()"
         run: bash testing/ci/sandbox_checks.sh "$RUNNER_TEMP/result/sandbox.md"
+      # Residual. Not covered: window_form and window_lines, which are red on macOS alone. The next diff builds: what each is red by. Absence shows as: this
+      # step's note, which counts them, on a run that is green.
+      - name: Tests of the window
+        if: "!cancelled()"
+        continue-on-error: true
+        run: node testing/window_tests.mjs --host "$RUNNER_TEMP/unpacked/apiclient-macos-arm64/apiclient-host"
       - name: What each said
         if: always()
         run: cat "$RUNNER_TEMP"/result/*.md | tee -a "$GITHUB_STEP_SUMMARY"

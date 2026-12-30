@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<body><script>
+// A file whose pictures nobody decodes: MPEG-4 Part 2 for Chrome, and any for this browser as long as it has no decoder of them.
+const EVENTS = "abort canplay canplaythrough durationchange emptied ended error loadeddata loadedmetadata loadstart pause play playing progress ratechange resize seeked seeking stalled suspend volumechange waiting".split(" ");
+const rest = time => new Promise(done => setTimeout(done, time));
+const state = v => [v.networkState, v.readyState, v.paused, v.duration, v.currentSrc.replace(/.*\//, ""), v.videoWidth, v.videoHeight, v.clientWidth, v.clientHeight, v.error && v.error.code + " " + v.error.message].join();
+const all = { src: "<video src=old.mp4>", poster: "<video src=old.mp4 poster=photo.png>", source: "<video poster=photo.png><source src=old.mp4><source src=old.mp4 type='video/mp4; codecs=\"hvc1.1.6.L93.B0\"'></video>", auto: "<video src=old.mp4 autoplay muted loop poster=photo.png></video>", next: "<video><source src=old.mp4><source src=silent.wav></video>" };
+addEventListener("load", async () => {
+  for (const plays of [false, true]) for (const [name, html] of Object.entries(all)) {
+    const log = [], div = document.createElement("div"); document.body.append(div); div.innerHTML = html; const v = div.firstChild; v.muted = true;
+    for (const type of EVENTS) v.addEventListener(type, () => log.push(type)); for (const [i, s] of [...v.children].entries()) s.addEventListener("error", () => log.push("source " + i + " error"));
+    await 0; if (plays) v.play().then(() => log.push("played"), error => log.push(error.name + ": " + error.message));
+    await rest(300); print(name, plays, state(v)); print(log.join()); div.remove(); }
+});
+</script>

@@ -1,0 +1,16 @@
+<!doctype html>
+<!-- person size 600x500; move 100 100; move 100 101; move 100 100; move 100 101; move 100 100; move 100 101; wheel 0 90; move 100 101; move 100 100; move 100 101; move 100 100; move 100 101; wheel 0 90; move 100 101; move 100 100; move 100 101; move 100 100; move 100 101; wheel 0 90; move 300 60; move 300 61; move 300 60; move 300 61; move 300 60; move 300 61; wheel 0 90; move 300 61; move 300 60; move 300 61; move 300 60; move 300 61; wheel 0 90; move 300 61; move 300 60; move 300 61; move 300 60; move 300 61; wheel 0 90; move 500 60; move 500 61; move 500 60; move 500 61; move 500 60; move 500 61; wheel 0 70; move 500 260; move 500 261; move 500 260; move 500 261; move 500 260; move 500 261; wheel 0 70; move 300 260; move 300 261; move 300 260; move 300 261; move 300 260; move 300 261; wheel 0 70; move 300 261; move 300 260; move 300 261; move 300 260; move 300 261; wheel 0 -70; move 100 300; move 100 301; move 100 300; move 100 301; move 100 300; move 100 301; wheel 0 70; move 100 301; move 100 300; move 100 301; move 100 300; move 100 301; wheel 0 -90 -->
+<title>what a wheel scrolls that is turned once</title>
+<style>body { margin: 0; height: 4000px } .b { position: fixed; width: 150px; height: 150px; overflow: auto; background: #ccc } p { margin: 0; height: 350px }</style>
+<div class=b id=a style="left:10px;top:10px"><p></div>
+<iframe class=b id=f style="left:210px;top:10px;border:0" srcdoc="<body style='margin:0;height:330px'>"></iframe>
+<div class=b id=c style="left:410px;top:10px;overscroll-behavior:contain"></div>
+<div class=b id=d style="left:410px;top:210px;overflow:hidden"><p></div>
+<div class=b id=e style="left:210px;top:210px;overflow:hidden;overscroll-behavior-y:none"></div>
+<script>/*print*/
+const says = () => setTimeout(() => print([scrollY, a.scrollTop, f.contentWindow.scrollY, c.scrollTop, d.scrollTop].join(" ")), 100);
+// A test has its next act once no timer waits, and a turn of the wheel is a new one behind half a second.
+const waits = () => setTimeout(() => {}, 600), listens = (w) => { w.addEventListener("wheel", says, { passive: true }); w.addEventListener("pointermove", waits); };
+listens(window);
+onload = () => listens(f.contentWindow);
+</script>

@@ -719,6 +719,7 @@ impl Mouth {
             let gap = |of: String| ToHost::Gap {
                 document,
                 what: Str::cut(&format!("{CHANGED}{of}")),
+                of: Str::cut(""),
                 on: On::Visit,
             };
             says.splice(0..0, self.places.drain(..).map(gap));
@@ -891,7 +892,6 @@ fn run(
     };
     let has = Has {
         solver: !seed.is_multiple_of(3),
-        grants: seed.is_multiple_of(2),
         window: seed.is_multiple_of(5),
         by_hand: false,
     };

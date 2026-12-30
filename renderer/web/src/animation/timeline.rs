@@ -330,7 +330,9 @@ fn now(view: &View<'_>, owner: Ref<Node>, line: &Line, range: &[Edge; 2]) -> Now
         Line::Document | Line::None => return Now::Nowhere,
         Line::Named(name) => match declared(view, owner, name) {
             Some((r, Declared::Scroll(axis))) => along(view, own_scroller(view, r), axis),
-            Some((r, Declared::View(axis, insets))) => return seen(view, r, (axis, insets), range),
+            Some((r, Declared::View(axis, insets))) => {
+                return seen(view, r, (axis, &insets), range);
+            }
             None => return Now::Nowhere,
         },
         Line::Scroll(scroller, axis) => {
@@ -341,7 +343,7 @@ fn now(view: &View<'_>, owner: Ref<Node>, line: &Line, range: &[Edge; 2]) -> Now
             };
             along(view, of, *axis)
         }
-        Line::View(axis, insets) => return seen(view, owner, (*axis, *insets), range),
+        Line::View(axis, insets) => return seen(view, owner, (*axis, insets), range),
     };
     let Some(along) = found.filter(|of| of.most > 0.0) else {
         return Now::Inactive;
@@ -351,8 +353,8 @@ fn now(view: &View<'_>, owner: Ref<Node>, line: &Line, range: &[Edge; 2]) -> Now
 }
 
 /// Where an offset is in a part of a timeline.
-fn offset(of: Offset, [from, to]: Sides) -> f64 {
-    from + of.pixels + (to - from) * of.percent / 100.0
+fn offset(of: &Offset, [from, to]: Sides) -> f64 {
+    from + of.within(to - from)
 }
 
 /// How far it is in the whole, and the edges of an animation's range, each in its part.
@@ -360,8 +362,8 @@ fn placed(along: &Along, whole: Sides, edges: [(&Edge, Sides); 2]) -> Now {
     let [from, to] = whole;
     let share = |at: f64| (at - from) / (to - from) * SPAN;
     let [(first, start), (last, end)] = edges;
-    let first = first.at.map_or(start[0], |at| offset(at, start));
-    let last = last.at.map_or(end[1], |at| offset(at, end));
+    let first = (first.at.as_ref()).map_or(start[0], |at| offset(at, start));
+    let last = (last.at.as_ref()).map_or(end[1], |at| offset(at, end));
     let at = along.at;
     let is_at_limit = at <= 0.0 && at == first || at >= along.most && at == last;
     Now::At(share(along.at), [share(first), share(last)], is_at_limit)
@@ -371,7 +373,7 @@ fn placed(along: &Along, whole: Sides, edges: [(&Edge, Sides); 2]) -> Now {
 fn seen(
     view: &View<'_>,
     subject: Ref<Node>,
-    (axis, insets): (Axis, [Option<Offset>; 2]),
+    (axis, insets): (Axis, &[Option<Offset>; 2]),
     range: &[Edge; 2],
 ) -> Now {
     let Some(along) = along(view, nearest(view, subject), axis) else {
@@ -395,7 +397,7 @@ fn seen(
     };
     let style = view.style(of);
     // Where nothing is said it is the scroll padding.
-    let inset = |at: usize| match insets[at] {
+    let inset = |at: usize| match &insets[at] {
         Some(inset) => offset(inset, [0.0, along.seen]),
         None => {
             let own = length(style.named(&format!("scroll-padding-{}", sides[at])));

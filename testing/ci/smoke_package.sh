@@ -3,8 +3,8 @@
 # package directory $1, as a person would: headless, then in its window by the program and an address alone where
 # the runner has a display (Linux under Xvfb), and with nothing at all. Each run is stopped after $3 seconds; it passed when the host shows
 # the seed's page, which the network process fetched (@SEED), and gave it to a renderer (@SOLVING), whose process is still
-# there. Last, a second start on the profile of a running one, and the tests of the window (testing/window_tests.mjs). The result file is $4 (testing/ci/report.sh), with a file `opens` beside it
-# where the package started and showed the seed.
+# there. Last, a second start on the profile of a running one. The result file is $4 (testing/ci/report.sh), with a file `opens` beside it
+# where the package started and showed the seed. What the browser does is tested before it lands (.github/workflows/tests.yml), and not here again.
 set -u
 pkg="$(cd "$1" && pwd)" seed="$2" seconds="$3" out="$4"
 cd "$(dirname "$0")/../.." || exit 2
@@ -61,7 +61,7 @@ esac
 display=()
 [ "${RUNNER_OS:-}" = "Linux" ] && display=(xvfb-run -a -s "-screen 0 1280x800x24")
 step "a start with no arguments" ${display[@]+"${display[@]}"} node testing/ci/window_on_screen.mjs "$pkg/apiclient-host$exe" "$(dirname "$out")/screen.png" "$data/ended"
-# What a person needs of a download: it starts, its sandbox holds and it shows a page. The steps behind this are tests of the browser.
+# What a person needs of a download: it starts, its sandbox holds and it shows a page. The steps behind this are what else is of a package.
 [ "$red" -ne 0 ] || touch "$(dirname "$out")/opens"
 # Its window was closed, or it was asked to end by SIGTERM.
 step "that start ends as it is asked to" bash -c 'cat "$1" && grep -qx 0 "$1"' - "$data/ended"
@@ -82,5 +82,4 @@ window=("$pkg/apiclient-host$exe" --user-data-dir "$data/two" --window)
 # The function goes in the command's text: xvfb-run's shell passes no exported function on.
 # The bash of macOS, 3.2, takes an empty list for one that is not set.
 step "a second start on one profile" ${display[@]+"${display[@]}"} bash -c "$(declare -f two_starts); two_starts \"\$@\"" - "${window[@]}"
-step "the tests of the window" ${display[@]+"${display[@]}"} node testing/window_tests.mjs --host "$pkg/apiclient-host$exe"
 report_close

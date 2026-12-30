@@ -17,6 +17,7 @@ names=(
   pickers:page
   pickers:slides
   pickers:suggestions
+  videos
   wire_caches
   wire_clear_site_data
   wire_clusters

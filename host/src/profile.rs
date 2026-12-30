@@ -42,17 +42,14 @@ impl Profile {
         // What a build that solved in the C engine kept of the person's pages, which nothing reads any more.
         let _ = std::fs::remove_dir_all(dir.join("Park Documents"));
         let _ = std::fs::remove_file(dir.join("Park Documents Lock"));
+        // What a build that asked the person for each server let the solver send.
+        let _ = std::fs::remove_file(dir.join("Egress Grants"));
         Profile { dir }
     }
 
     /// Which guesses of the solver's list the person split (apiclient_zone::splits).
     pub fn splits(&self) -> PathBuf {
         self.dir.join("Record Store").join("profile.splits")
-    }
-
-    /// The person's per-origin egress grants (grant_store.rs).
-    pub fn egress_grants(&self) -> PathBuf {
-        self.dir.join("Egress Grants")
     }
 
     /// The cookies, sealed (apiclient_cookies).
@@ -92,6 +89,15 @@ impl Profile {
     /// The sites that are behind the person's password (protected_sites.rs).
     pub fn protected_sites(&self) -> PathBuf {
         self.dir.join("Protected Sites")
+    }
+
+    /// It is there while the solver is off, and the sites that it is off for (solver_switch.rs).
+    pub fn solver_off(&self) -> PathBuf {
+        self.dir.join("Solver Off")
+    }
+
+    pub fn unsolved_sites(&self) -> PathBuf {
+        self.dir.join("Unsolved Sites")
     }
 
     /// What the person writes before the address of an origin (marker.rs).

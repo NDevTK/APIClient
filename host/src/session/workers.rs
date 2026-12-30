@@ -2,10 +2,12 @@
 //! the renderers (`solving::Solving::begins_service`) and the profile. A request comes here from `ZoneFetch::take_at_workers`, and goes back there with
 //! what the worker answered, or without.
 
+use apiclient_net::address_space::Space;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::fetch::Asker;
 use apiclient_messages::caches::{self, Head, Kind};
 use apiclient_messages::service_workers::{
     AHEAD, Beside, Change, Does, Done, Event, Of, Registration, Says,
@@ -16,9 +18,6 @@ use apiclient_messages::{Bytes, Credentials, List, Request, Str};
 use apiclient_net::Header;
 use apiclient_net::stream::FromStream;
 use apiclient_zone::chrome_request::CacheMode;
-use apiclient_zone::egress_policy::{
-    Actor, Body, Bytes as Holds, DocRecord, Driven, Pinned, Reach, Role,
-};
 use csp::sandbox::Flags;
 use fetch_metadata::{Destination, Mode, potentially_trustworthy};
 use url::Url;
@@ -191,7 +190,11 @@ impl Serving {
 }
 
 /// The document that a worker's requests are of: at this address, for this storage key.
-pub(super) fn record_of(key: &str, address: &str) -> Option<(DocumentRecord, Site)> {
+pub(super) fn record_of(
+    zone: &super::ZoneFetch,
+    key: &str,
+    address: &str,
+) -> Option<(DocumentRecord, Site)> {
     let url = Url::parse(address, None)?;
     let origin = origin_of_url(&url);
     let site = match key.split_once('^') {
@@ -199,15 +202,11 @@ pub(super) fn record_of(key: &str, address: &str) -> Option<(DocumentRecord, Sit
         None => Site::of_origin(&origin),
     };
     let prohibits_mixed = url.scheme() == "https";
+    let space = zone.space_of(&origin);
     let record = DocumentRecord {
         name: "p1".to_owned(),
         place: DocumentPlace::new(address.to_owned(), origin),
         referrer_policy: Default::default(),
-        record: DocRecord {
-            reach: Reach::Observed,
-            driven: false,
-            pinned: false,
-        },
         is_worker: false,
         is_cross_site: key.contains('^'),
         is_without_same_site: false,
@@ -216,6 +215,7 @@ pub(super) fn record_of(key: &str, address: &str) -> Option<(DocumentRecord, Sit
         is_secure: true,
         prohibits_mixed,
         permissions: Arc::default(),
+        space,
     };
     Some((record, site))
 }
@@ -251,13 +251,7 @@ fn request(asks: &Asks, client: DocumentRecord) -> FetchRequest {
         Wants::Module => (Destination::ServiceWorker, Mode::Cors, Credentials::Omit),
     };
     let is_itself = matches!(asks.wants, Wants::Itself { .. });
-    let name = is_itself.then(|| {
-        (
-            b"Service-Worker".to_vec(),
-            b"script".to_vec(),
-            Holds::Concrete,
-        )
-    });
+    let name = is_itself.then(|| (b"Service-Worker".to_vec(), b"script".to_vec()));
     FetchRequest {
         method: "GET".to_owned(),
         url: asks.address.clone(),
@@ -268,12 +262,6 @@ fn request(asks: &Asks, client: DocumentRecord) -> FetchRequest {
         referrer_policy: client.referrer_policy,
         page_headers: name.into_iter().collect(),
         body: None,
-        body_class: Body::None,
-        provenance: Reach::Derived,
-        pinned: Pinned::Unpinned,
-        driven: Driven::Undriven,
-        address: Holds::Concrete,
-        actor: Actor::Page,
         use_cors_preflight: false,
         integrity: String::new(),
         cache_mode: match asks.is_fresh {
@@ -292,8 +280,10 @@ fn request(asks: &Asks, client: DocumentRecord) -> FetchRequest {
         travels: None,
         around: Arc::new([]),
         is_attack: false,
+        budget: None,
+        target: None,
         user_activation: false,
-        asker: Role::Person.into(),
+        asker: Asker::Person,
         asks_redirects: is_itself,
         is_prefetch: false,
         guards: Arc::new([]),
@@ -376,6 +366,7 @@ fn response(of: &Script) -> Response {
         fetch: None,
         is_by_worker: false,
         is_credentialed: false,
+        space: Space::Public,
         length: of.body.len() as u64,
     }
 }
@@ -870,7 +861,7 @@ impl Session {
             (Wants::Itself { .. }, Some(by)) => Some(by.clone()),
             _ => None,
         };
-        let of = record_of(&asks.key, &asks.worker);
+        let of = record_of(&self.zone, &asks.key, &asks.worker);
         let (record, site) = of.expect("the address of a worker was looked at");
         let request = request(&asks, own.unwrap_or(record));
         let fetch = self.zone.begin(&mut self.net, request, Some(site));
@@ -930,7 +921,7 @@ impl Session {
         let Some(runs) = self.serving.all.opens(at) else {
             return false;
         };
-        let Some((document, site)) = record_of(&at.key, &runs.worker.address) else {
+        let Some((document, site)) = record_of(&self.zone, &at.key, &runs.worker.address) else {
             return false;
         };
         let is_isolated = self.serving.all.embedder(at).isolates();
@@ -962,11 +953,11 @@ impl Session {
         };
         let room = platform::commit_room();
         let opens = opens().filter(|_| room > RESERVE);
-        let of = (document, site);
         let script = self.serving.all.digest(at);
+        let script = script.filter(|_| self.is_solved(&site));
         let room = room.saturating_sub(RESERVE);
         self.solving
-            .begins_service(&self.pump, (at, script), of, opens, room)
+            .begins_service(&self.pump, (at, script), (document, site), opens, room)
     }
 
     pub(super) fn loses(&mut self, at: &At) {

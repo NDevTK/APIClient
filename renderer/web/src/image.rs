@@ -726,6 +726,13 @@ pub fn shown(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Option<(Image
     Some((file, density))
 }
 
+/// The image of a video's `poster`, once that is there. `key`: `Thread::image`.
+pub fn poster(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Option<ImageFile> {
+    let kept = property::kept(store, mem, r, key)?;
+    let kept: Ref<Loader> = kept.as_handle::<{ tag::STATE }, _>()?;
+    ImageFile::of_answer(mem, mem.get(kept).content).filter(|of| of.name != 0)
+}
+
 /// A picture as `largest_paint` weighs it.
 pub struct Painted {
     pub address: Value,
@@ -949,8 +956,16 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request
     let kept = loader(interpreter, mem, element);
     if let Some(kept) = kept.filter(|kept| mem.get(*kept).content == r) {
         let now = tasks::time(interpreter, mem);
+        // A video whose size is known has that and not its poster's.
+        let shown = mem.get(kept).shown;
+        let has_film = shown
+            .some()
+            .is_some_and(|of| mem.get(of).purpose() == Use::Media);
         let of = mem.edit(kept);
-        (of.shown, of.since) = (r, now);
+        of.since = now;
+        if !has_film {
+            of.shown = r;
+        }
         Changes::note(mem, element);
         picture_document::is_answered(interpreter, mem, element);
     }

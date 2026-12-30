@@ -1,0 +1,21 @@
+# Google Chrome for Testing 159.0.8154.112
+src false 3,0,true,NaN,old.mp4,0,0,300,150,4 PipelineStatus::DEMUXER_ERROR_NO_SUPPORTED_STREAMS: FFmpegDemuxer: no supported streams
+volumechange,loadstart,progress,suspend,error
+poster false 3,0,true,NaN,old.mp4,0,0,300,150,4 PipelineStatus::DEMUXER_ERROR_NO_SUPPORTED_STREAMS: FFmpegDemuxer: no supported streams
+volumechange,loadstart,progress,suspend,error
+source false 3,0,true,NaN,old.mp4,0,0,300,150,
+volumechange,loadstart,progress,suspend,source 0 error
+auto false 3,0,true,NaN,old.mp4,0,0,300,150,4 PipelineStatus::DEMUXER_ERROR_NO_SUPPORTED_STREAMS: FFmpegDemuxer: no supported streams
+loadstart,progress,suspend,error
+next false 1,4,true,0.4,silent.wav,0,0,300,150,
+volumechange,loadstart,progress,suspend,source 0 error,progress,suspend,durationchange,resize,loadedmetadata,loadeddata,canplay,canplaythrough
+src true 3,0,true,NaN,old.mp4,0,0,300,150,4 PipelineStatus::DEMUXER_ERROR_NO_SUPPORTED_STREAMS: FFmpegDemuxer: no supported streams
+volumechange,play,waiting,loadstart,progress,suspend,error,NotSupportedError: Failed to load because no supported source was found.,pause
+poster true 3,0,true,NaN,old.mp4,0,0,300,150,4 PipelineStatus::DEMUXER_ERROR_NO_SUPPORTED_STREAMS: FFmpegDemuxer: no supported streams
+volumechange,play,waiting,loadstart,progress,suspend,error,NotSupportedError: Failed to load because no supported source was found.,pause
+source true 3,0,false,NaN,old.mp4,0,0,300,150,
+volumechange,play,waiting,loadstart,progress,suspend,source 0 error
+auto true 3,0,true,NaN,old.mp4,0,0,300,150,4 PipelineStatus::DEMUXER_ERROR_NO_SUPPORTED_STREAMS: FFmpegDemuxer: no supported streams
+play,waiting,loadstart,progress,suspend,error,NotSupportedError: Failed to load because no supported source was found.,pause
+next true 1,4,false,0.4,silent.wav,0,0,300,150,
+volumechange,play,waiting,loadstart,progress,suspend,source 0 error,progress,suspend,durationchange,resize,loadedmetadata,loadeddata,canplay,playing,played,canplaythrough

@@ -56,6 +56,26 @@ fn href(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Value> {
     .then_some(href)
 }
 
+/// Whether a link of the document that a person can follow leads to this address, whatever the query and the fragment of either are: HTML §4.6.1.
+pub fn lead_to(store: &Store, mem: &Mem, document: Ref<Node>, to: &Url) -> bool {
+    let own = Some(node::address(mem, document)).filter(|own| text::is_text(*own));
+    let own = own.and_then(|own| Url::parse(&text::whole(store, mem, own).to_string(), None));
+    let last = to.path().rsplit('/').next().unwrap_or_default();
+    let leads = |r: &Ref<Node>| {
+        let node = mem.get(*r);
+        let names = [Name::A, Name::AREA].map(QName::html);
+        if !node.is_a(Kind::Element) || !names.contains(&node.name()) {
+            return false;
+        }
+        let href = href(store, mem, *r).map(|href| text::whole(store, mem, href).to_string());
+        let href = href.filter(|href| href.contains(last));
+        let link = href.and_then(|href| Url::parse(&href, own.as_ref()));
+        link.is_some_and(|link| link.path() == to.path() && link.origin().is_same(&to.origin()))
+    };
+    let next = |r: &Ref<Node>| node::after(mem, document, *r).map(|(r, _)| r);
+    std::iter::successors(Some(document), next).any(|r| leads(&r))
+}
+
 /// HTML §4.6.7.20 Link type "preload": what is asked for, if the link says what it is and that is of a type that may be used.
 /// Chrome 159 knows these words of `as`, and no others.
 fn preload(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<Wanted> {

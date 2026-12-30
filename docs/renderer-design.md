@@ -236,7 +236,7 @@ its own agent cluster's data, and the sandbox is judged as if the renderer were 
 
 ## 12. The edge to the host
 
-The messages start from what a page, egress and the window need, divided as Chromium's Mojo interfaces divide it (`NavigationClient`,
+The messages start from what a page, its requests and the window need, divided as Chromium's Mojo interfaces divide it (`NavigationClient`,
 `LocalFrameHost`, `URLLoaderFactory`, `WidgetInputHandler`, `StorageArea`, `RemoteFrame`).
 
 - **Messages between two processes, both ways, and no calls.** The renderer runs its own loop and sends what it has. No handler of the
@@ -255,8 +255,7 @@ The messages start from what a page, egress and the window need, divided as Chro
 - **Neither side fills the other.** The host reads no more ahead of itself than one process may have waiting, and holds back what it
   sends to a process that does not read.
 - **Time travel sees none of it.** A message in is an input of the paths it reaches, written to the journal; a message out names the
-  world it left and how that world came to be (forced, driven, pinned), which is the renderer's claim: egress judges from it whether the
-  message goes further than the record, and it permits nothing. An answer reaches every path that asked the same, so the renderer asks
+  world it left and how that world came to be (forced, driven, pinned), which is the renderer's claim and permits nothing. An answer reaches every path that asked the same, so the renderer asks
   once for them.
 - **An answer has its moment on each path**: so long after the path asked as the answer took, whichever path ran first, and a path that
   is made again has each when it had it. A request that did not leave has no answer: its path goes on with its timers and waits.
@@ -273,6 +272,7 @@ The messages start from what a page, egress and the window need, divided as Chro
 | The machine's fonts | `Face`: which font, or none; `FontBytes`: its tables alone, as memory that nobody can write | `AskFace`: a family, a generic one, a face's own name or a character; `AskFont`, once of each font |
 | Input and the window | `Input`, with its moment on the page's clock: the window's sizes, the pointer, the wheel and the keys so far; editing command, display, visibility | `Resting`: how many inputs it had by then; the cursor, as what the page did; `Took` (which input, prevented or not), menu, dialog, an ask for the clipboard |
 | Frames | `Shown`: which frame the window shows, and which part of the page and of each box that scrolls is wanted | `Drawn`: a frame with its number, the moment of the page's clock, the page's size and its tiles, its layers and the boxes in it that scroll, how many turns of the wheel it has, and where another may be for something else in the page; `Moves`: when something that the person sees is another by an animation alone |
+| Films (`messages/src/films.rs`) | | `Film`: a video has a new film, which the zone has the file of by the number of its request, or whose bytes and order the page says itself (Media Source Extensions); where it stands and how fast it goes from there on; it is there no more |
 | Findings and the API's records | the names already known | `Record`, `Found`, `Gap`, `Threw`, `Reached` |
 | Parked paths | `Resume`, `Rest` | `Parked`: its value, what it waits for, its bytes |
 | Other renderers, of a page's frames or its popups | `Posted`, with the zone's stamp and its moment; `Tree`: a navigable is there, has another name, or is gone | `Frame`: what a document did to a frame of its own, with its name, sandbox, permissions and content box; `Post`; `Goes`: a navigation of another window; `Focuses`; `Passes`: an input is the frame's |
@@ -291,8 +291,9 @@ side makes room for; a download is a request whose answer the zone keeps for the
 - **The renderer rasters.** Threads, one less than there are processors and four at most, read a finished display list and draw it into
   tiles of shared memory: first the tiles that are seen, with a row of them above and below, and the others for a frame of their own if the
   page has no other picture by then. They begin before the process seals itself, and the solver's renderer has none. `Drawn` names the
-  tiles, by layers from below, each with what moves it: the page, the window, or a box of the page that scrolls, which has a place, a part of it
-  that is seen, with round corners, and an offset. A layer of its own has what is fixed, what is in such a box, and an element whose transform or
+  tiles, by layers from below, each with what moves it: the page, the window, a box of the page that scrolls, which has a place, a part of it
+  that is seen, with round corners, and an offset, or a box that sticks to one of these, which has how far it may be moved and from where on
+  (`Sticky`). A layer of its own has what is fixed, what is in such a box, and an element whose transform or
   opacity is animated; what else is painted goes with what is below it, unless something between them may lie over it. The host moves a layer by
   whole pixels, cuts it, lets it be seen by its opacity, and filters what is below it where the frame says so (filter-effects-2 §2.1), and
   nothing more: what turns, is scaled or stands in 3D the renderer draws into its tiles. So no list crosses the edge, no renderer's matrix is
@@ -301,6 +302,9 @@ side makes room for; a download is a request whose answer the zone keeps for the
   could by any other way.
   The host asks for tiles beyond the view, to scroll while the renderer is busy. The rasterizer is one crate in Rust, which the window's own
   drawing uses too. Were a graphics processor to raster, this is decided again.
+- **A video's clock is path state, and its pictures are not.** The element's position is a function of its path's clock (`renderer/web/src/player.rs`), and which picture
+  belongs to a time is one of the file alone. So the visit says when the one is no more what its last word comes to, a process of the zone's
+  decodes and draws (`host/films`), and the frame has a layer that names the film. A solver plays the same film by the same clock and draws none.
 - **Shared memory and its writer.** What the zone parses it reads only once the writer can change it no more: Linux seals the memory; on
   Windows and macOS the zone copies it once and checks the copy. Tiles need neither. The zone reads them as bytes, with bounds from its own
   record, and by volatile or atomic reads, never as a `&[u8]` over memory another process writes; a writer that changes one spoils its own
@@ -344,7 +348,7 @@ is in its world (section 3).
 - The documents of one origin have one storage area only where each has the same place in the page: in one bit of the storage key Chrome 159
   tells one that a document of another site is around from one that none is (measured), and the areas, the databases, the caches, the locks and
   the channels of the two are apart in the same world.
-- All renderers of a page's visit have one budget that the zone counts: their memory, against a share of the machine's. An idle one has
+- All renderers of a page's visit have one budget that the zone counts: their memory and that of its films, against a share of the machine's. An idle one has
   about 20 MB of its own (measured, a page of one line, Linux, 27 December 2026). Where the next does not fit, the frame is not loaded: its
   container hears `load` as for a frame whose server failed, its place shows the browser's own sign for that, and the page's result names it.
   Nothing of the page waits for room, so no page hangs by asking for many frames. A page has 1,000 frames at the most: beyond that a
@@ -488,8 +492,8 @@ person chose reaches the page in the field's renderer alone, and is an input of 
   the document's own refusals and with the cookies that it has there, which needs nothing of the container; or through a relay of its container.
 - Such a document is a document of Level 1 as any other, of its own site, with its solver begun behind that of the page that the person sees and
   within the same share. It is found and named in the results under its own origin, with the page that holds it.
-- Egress is as for any request: the document of a frame on the visit's path is the page's own act. A solver is given the visit's reply for it, and
-  a frame that only another path makes is recorded and loaded by nobody, unless the person widened its origin.
+- The document of a frame on the visit's path is the page's own act. A solver is given the visit's reply for it, and
+  a frame that only another path makes is recorded and loaded by nobody.
 
 **In which order the rest of it is built.** Each is whole for what it covers, and names at its site what the next adds.
 
@@ -559,7 +563,7 @@ version of the longest scope that the address begins with, unless the person loa
 controls it, and of a dedicated worker that of its own address. Where a worker redirects one it is asked for the next address too, and behind a
 server's redirect none is but for a document or a worker. None has a request of a service worker itself, nor a script or an import of one, a socket,
 a request of a worker of a `data:` address or of the solver, or one that the person sends from the panel.
-- One that the worker answers never leaves. It is judged by no egress policy, has no cookie, and stands in the records at the page's
+- One that the worker answers never leaves. It has no cookie, and stands in the records at the page's
   endpoint, which says so in a field of its own; where the worker asks the same endpoint of the server, that is one with both facts. A document so
   answered has its origin and address by the request, and its policies by the head that the worker gave.
 - One that it leaves alone goes on as if there were no worker, from the zone's own copy. So it does where the worker does not begin, or there is
@@ -712,7 +716,7 @@ which writes down what no one could make again. A world's maps go with its last 
 
 ## 14. What the person had and has not got back
 
-The sandbox, the network stack, the egress decision, the history, the record store's rules, the confirmations and the window were
+The sandbox, the network stack, the history, the record store's rules, the confirmations and the window were
 designed for the browser and stand. Some of what they had was lost for a while with the engine before this one,
 and it comes back from the history at `a76bbe4347`, not written anew, each with the message of section 12 that it works on. A row leaves
 this list in the commit that brings it back.

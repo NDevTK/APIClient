@@ -36,14 +36,18 @@ body { timeline-scope: --seen, --side }
 #crosses { animation-timeline: --seen; animation-range: entry-crossing 10px exit-crossing 50% }
 #scrolls { animation-timeline: --seen; animation-range: scroll }
 #only { animation-timeline: --seen; animation-range: entry 100% cover 300px }
+#least { animation-timeline: --seen; animation-range: cover 0px cover min(50%, 160px) }
+#most { animation-timeline: --seen; animation-range: exit max(0%, 100% - 120px) }
+#sum { animation-timeline: scroll(root); animation-range: calc(10% + 20px) clamp(10%, 50% + 5px, 400px) }
+#insets { position: absolute; top: 700px; left: 240px; height: 100px; width: 50px; animation: goes linear both; animation-timeline: view(max(5%, 60px) calc(10% - 5px) y) }
 </style>
 <div class="of"><p id="root"><p id="plain"><p id="lengths"><p id="parts"><p id="from"><p id="seconds"><p id="twice"><p id="nothing"><p id="none"><p id="across"><p id="still"><p id="back"><p id="rests"><p id="missing">
-<p id="cover"><p id="contain"><p id="entry"><p id="exit"><p id="crosses"><p id="scrolls"><p id="only"></div>
+<p id="cover"><p id="contain"><p id="entry"><p id="exit"><p id="crosses"><p id="scrolls"><p id="only"><p id="least"><p id="most"><p id="sum"></div>
 <div id="box"><div id="tall"><div id="inner"></div><div id="named"></div><div id="inline"></div></div></div>
-<div id="seen"></div><div id="self"></div><div id="inset"></div><div id="high"></div>
+<div id="seen"></div><div id="self"></div><div id="inset"></div><div id="high"></div><div id="insets"></div>
 <script>/*print*/
 const all = ["root", "plain", "lengths", "parts", "from", "seconds", "twice", "nothing", "none", "across", "still", "back", "rests", "missing", "inner", "named", "inline",
-  "cover", "contain", "entry", "exit", "crosses", "scrolls", "only", "self", "inset", "high"];
+  "cover", "contain", "entry", "exit", "crosses", "scrolls", "only", "self", "inset", "high", "least", "most", "sum", "insets"];
 const say = when => print(when, all.map(id => id + " " + Math.round(parseFloat(getComputedStyle(document.getElementById(id)).marginLeft) * 10) / 10).join(", "));
 const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
 for (const kind of ["animationstart", "animationend", "animationcancel"]) addEventListener(kind, event => { if (["root", "from", "entry"].includes(event.target.id)) print("  " + kind, event.target.id); });

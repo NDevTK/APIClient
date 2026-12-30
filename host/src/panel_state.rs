@@ -1,9 +1,11 @@
 //! What the solver panel shows: the state the zone keeps of it, which panel_page.rs writes as a document, and what the person asks of it by
 //! an act on a part of it. A selected record's detail stands in the place of the list (record_detail.rs).
 
-use apiclient_view::endpoint::GroupKey;
-use apiclient_view::surface::{Construct, RowKey};
+use apiclient_view::surface::RowKey;
 
+use apiclient_view::endpoint::Sender;
+
+use crate::fetch::pace::Fetched;
 use crate::record_detail::{CopyForm, DetailLine};
 
 /// Which list the panel shows.
@@ -13,17 +15,14 @@ pub enum Tab {
     Findings,
     /// The requests the page's code composes, and the ways another party hands it input.
     Api,
-    /// The requests the egress decision held back.
-    NotSent,
     /// The engine code runs crossed that is not built, which what they computed after it rests on.
     Gaps,
 }
 
 /// Each tab with the word its elements carry and its name.
-pub const TABS: [(Tab, &str); 4] = [
+pub const TABS: [(Tab, &str); 3] = [
     (Tab::Findings, "Findings"),
     (Tab::Api, "API"),
-    (Tab::NotSent, "Not sent"),
     (Tab::Gaps, "Gaps"),
 ];
 
@@ -37,12 +36,14 @@ pub enum Section {
     Assets,
 }
 
-/// Whose servers a section's requests go to, the page's own first.
+/// Whose servers a section's requests go to, the page's own first, and of those apart what nobody is known to have the page send.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Site {
     Own,
-    /// The registrable domain of another, or its host where that has none.
-    Other(String),
+    /// Its own too, of requests that stand behind a check which this visit did not pass.
+    Checked,
+    /// Any other: each address has its host.
+    Other,
     /// The address begins with what no run worked out.
     Unknown,
 }
@@ -58,7 +59,7 @@ pub struct Heading {
 pub fn section_words(s: Section) -> (&'static str, &'static str) {
     match s {
         Section::Proven => ("Proven", "the solver ran each of these in this browser"),
-        Section::Requests => ("Requests", "what the page's code asks its own site"),
+        Section::Requests => ("Requests", "what the page asks its own site as you use it"),
         Section::Pages => ("Pages", "documents the page was or can be taken to"),
         Section::Undetermined => (
             "Address unknown",
@@ -79,25 +80,14 @@ pub enum Sort {
     Learned,
 }
 
-/// What a row shows: a row of the store, the refused requests to one endpoint, a gap construct runs crossed, or a section's heading.
+/// What a row shows: a row of the store, a gap construct runs crossed, or a section's heading.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum RowRef {
     Row(RowKey),
-    Refused(RefusedAt),
-    Gap(Construct),
+    /// By its words.
+    Gap(String),
     Section(Heading),
 }
-
-/// Where requests went that the zone kept back.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum RefusedAt {
-    Endpoint(GroupKey),
-    /// By the method: no record names an endpoint that takes it, or several operations have it.
-    Address(String, String),
-}
-
-/// The requests that one signal value had the zone keep back at one origin: that, the signal and its value.
-pub type Refusal = (String, String, String);
 
 /// What a row's colour says beside its words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,17 +125,13 @@ pub struct Field {
     pub among: Option<(usize, usize)>,
 }
 
-/// What became of a request.
+/// Who had the request sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Mark {
-    /// The person's page sent it, with what came back, each kind once.
-    Sent(Vec<String>),
-    /// The page's code sends it, and did not on this visit.
-    Unsent,
-    /// It stands behind a check that this visit did not pass.
-    Checked,
-    /// The zone kept it back.
-    Held,
+    /// The first of the senders in the order of `Sender`, with what came back, each kind once.
+    Sent(Sender, Vec<String>),
+    /// Nobody did yet: `Send` does.
+    NotYet,
 }
 
 /// One row, and what it is.
@@ -177,8 +163,6 @@ pub struct Detail {
     pub lists: Vec<RowKey>,
     /// Whether the record has left the store since it was selected.
     pub gone: bool,
-    /// The refusal group whose grant the detail's Grant control asks the zone to confirm; None hides it.
-    pub grant: Option<Refusal>,
     /// The forms its request can be copied in; none hides the row of buttons.
     pub copies: Vec<CopyForm>,
     /// The Send button's word; None hides it.
@@ -203,7 +187,7 @@ pub type Count = (usize, usize);
 pub struct PanelState {
     pub tab: Tab,
     /// Per tab in TABS' order.
-    pub counts: [Count; 4],
+    pub counts: [Count; TABS.len()],
     /// The filter's text, and the text around the caret while the person types it.
     pub filter: String,
     pub typing: Option<(String, String)>,
@@ -212,13 +196,13 @@ pub struct PanelState {
     /// Whether the list holds only what an attacker chooses a part of, where the tab offers that.
     pub attacker: Option<bool>,
     pub rows: Vec<RowView>,
-    /// What holds for them but where one says something else, or nothing.
-    pub above: String,
     /// The place of the selected row among them.
     pub selected: Option<usize>,
     /// The selected row's detail, shown in place of the list; None while the list is shown.
     pub detail: Option<Detail>,
     pub solver: Solver,
+    /// What the solver had fetched for the page, once its budget for that is spent.
+    pub spent: Option<Fetched>,
 }
 
 /// Where the work on the page in view stands.
@@ -237,12 +221,25 @@ pub enum Solver {
     Stands,
     /// The solver had more to run than there is memory for, as it had so many bytes.
     Full(u64),
+    /// The person has it off, everywhere or for the site of the page (solver_switch.rs).
+    Off,
+    OffHere,
+    /// It is on again, and the page was opened, or its solver ended, while it was off.
+    Unsolved,
 }
 
 impl Solver {
+    /// Whether nobody solves the page, by the person's choice.
+    pub fn is_off(self) -> bool {
+        matches!(self, Solver::Off | Solver::OffHere | Solver::Unsolved)
+    }
+
     /// Whether it ended before it had run what it could reach.
     pub fn is_early(self) -> bool {
-        !matches!(self, Solver::None | Solver::Running | Solver::Done)
+        matches!(
+            self,
+            Solver::Stopped | Solver::Paused | Solver::Stands | Solver::Full(_)
+        )
     }
 }
 
@@ -267,18 +264,29 @@ impl PanelState {
     pub fn of(tab: Tab, rows: Vec<RowView>) -> PanelState {
         PanelState {
             tab,
-            counts: [(0, 0); 4],
+            counts: [(0, 0); TABS.len()],
             filter: String::new(),
             typing: None,
             sort: None,
             attacker: None,
-            above: String::new(),
             selected: None,
             rows,
             detail: None,
             solver: Solver::Done,
+            spent: None,
         }
     }
+}
+
+/// What the person does with the solver by the head of the panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Switch {
+    /// Turns it on or off everywhere.
+    Everywhere(bool),
+    /// Turns it on for the site of the page before them.
+    Here,
+    /// Loads that page again.
+    Reload,
 }
 
 /// What a part of the panel asks of the zone.
@@ -296,8 +304,7 @@ pub enum PanelIntent {
     Row(usize),
     /// Back from a detail to the list.
     List,
-    /// The grant a refusal group's detail offers, which the zone confirms on its own surface.
-    Grant,
+    Switch(Switch),
     /// The person's page navigated to the address that proves the shown finding, as if they had typed it.
     Open,
     /// The shown record's request put on the clipboard.

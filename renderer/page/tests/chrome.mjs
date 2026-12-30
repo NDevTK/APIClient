@@ -31,7 +31,7 @@ const PRINT = milliseconds => `const store = origin === "null" ? { getItem() {},
 // The tests' font is one of the machine's for this Chrome, so a page has it from its first line on.
 const FONTS = `<fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include><dir>${
   fileURLToPath(new URL("../../layout/tests/", import.meta.url))}</dir><cachedir prefix="xdg">fontconfig</cachedir></fontconfig>`;
-const TYPES = { css: "text/css", json: "application/json", html: "text/html", js: "text/javascript", wrong: "text/javascript", png: "image/png", svg: "image/svg+xml", wav: "audio/wav", webm: "video/webm", txt: "text/plain", xhtml: "application/xhtml+xml", xml: "text/xml" };
+const TYPES = { css: "text/css", json: "application/json", html: "text/html", js: "text/javascript", wrong: "text/javascript", png: "image/png", svg: "image/svg+xml", wav: "audio/wav", webm: "video/webm", mp4: "video/mp4", txt: "text/plain", xhtml: "application/xhtml+xml", xml: "text/xml" };
 
 // Does the acts to the page by Chrome's DevTools protocol over two pipes: messages that end in a zero byte.
 async function act(browser, acts) {
@@ -212,7 +212,7 @@ async function load(name, [zoom, scale] = [1, 1]) {
         response.writeHead(206, { "accept-ranges": "bytes", "content-range": `bytes ${range[1]}-${bytes.length - 1}/${bytes.length}` });
         return response.end(bytes.subarray(Number(range[1])));
       }
-      if (file.endsWith(".png")) return response.end(readFileSync(file));
+      if (/\.(png|mp4)$/.test(file)) return response.end(readFileSync(file));
       for (const [, name, value] of readFileSync(file, "utf8").matchAll(/^(?:<!--|\/\/) header ([\w-]+): (.*?)(?: -->)?$/gm)) response.appendHeader(name, value);
       response.end(readFileSync(file, "utf8").replace("/*print*/", () => `{${print}}`));
     }, Number(search.slice(1)));

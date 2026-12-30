@@ -1,26 +1,28 @@
 //! What of a picture moves in the window together, from its own tiles, which the window puts together (docs/renderer-design.md §12). What is
-//! fixed in the window (css-position-3 §2.1), what is in a box that scrolls, and an element whose transform or opacity an animation changes
+//! fixed in the window (css-position-3 §2.1), what is in a box that scrolls or sticks, and an element whose transform or opacity an animation changes
 //! have a layer of their own. What is painted behind something of another layer goes with its own below that, unless the two may lie over
 //! each other, as in Blink's PaintArtifactCompositor. The box of a frame whose document another renderer has is a layer of its own as well.
 //!
-//! What takes more of the window than a frame may is drawn with fewer: without the animations, then without the boxes that scroll, and then as
-//! one picture with all that is below it, which stands still and is drawn again as the page is scrolled.
+//! What takes more of the window than a frame may is drawn with fewer, and then as one picture with all below it, drawn anew at each scroll.
 //!
 //! A group with an opacity that has such a frame beside other things is as many layers, which the window puts together before they are seen as far as
-//! that says. One without such a frame, that has some of two layers, goes with what is first in it.
+//! that says. One that is there for the blending of something in it alone, as that around a page with `mix-blend-mode` is, is none here where it has
+//! things that move apart. Another that has things of two grounds makes one picture of all, as does what blends with something of another layer.
 //!
-//! Residual. Not covered: a box that sticks, which the window does not move; a box that scrolls in a transform, in a group, or in a round box that
-//! cuts it off; and a frame of another renderer in a group with filters, a mode or a backdrop, or in two groups. The next diff builds: a box that
-//! sticks as a ground of its own. Absence shows as: a header that jumps back as a page is scrolled whose scripts keep it from drawing.
+//! Residual. Not covered: a box that scrolls in a transform, in a group, or in a round box that cuts it off; one that sticks in a transform or in
+//! another that does, in a group with something else, or cut off by a box that it scrolls by; and a frame of another renderer in a group with
+//! filters, a mode or a backdrop, or in two groups. The next diff builds: a transform and what cuts a box off as grounds of their own. Absence
+//! shows as: a header that jumps back as a page is scrolled whose scripts keep it from drawing.
 
 use apiclient_messages::picture::{
-    Area, COVERED, FILTERED, GROUP, Ground, LAYERS, SCROLLERS, STEPS, TILE, covers,
+    Area, COVERED, FILTERED, GROUP, Ground, Held, LAYERS, Number, SCROLLERS, STEPS, STICKIES,
+    Sticky, TILE, covers,
 };
 use raster::filter::Filter;
-use raster::list::{List, Node, Part, Place, Run, Shape};
+use raster::list::{Elsewhere, List, Node, Part, Place, Run, Shape};
 use raster::matrix::Matrix;
 use raster::path::Rect;
-use renderer_solver::ScrollArea;
+use renderer_solver::{ScrollArea, Sticks};
 use std::ops::Range;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -32,8 +34,8 @@ pub struct Layer {
     pub backdrop: Option<u32>,
     /// The group whose opacity is the layer's, which the list has at 1.
     pub fades: Option<u32>,
-    /// The number of the picture that it shows, where that is another renderer's: it has one run, of a `Paint::Place`.
-    pub shows: Option<u32>,
+    /// The picture that it shows, where that is another process's: it has one run, of a `Paint::Place`.
+    pub shows: Option<Elsewhere>,
 }
 
 /// A box that scrolls with layers of its own.
@@ -49,11 +51,27 @@ pub struct Scroller {
     pub corners: [f32; 4],
 }
 
+/// What sticks with layers of its own: by which each is moved, and the transforms that this moves, more than one where several boxes stick as
+/// one does.
+#[derive(Clone, PartialEq, Default, Debug)]
+pub struct Stuck {
+    pub all: Vec<Sticky>,
+    pub transforms: Vec<(u32, u32)>,
+}
+
+impl Stuck {
+    pub fn of(&self, transform: u32) -> Option<u32> {
+        let mut all = self.transforms.iter();
+        all.find(|of| of.0 == transform).map(|of| of.1)
+    }
+}
+
 /// The layers of a picture, from below.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Layers {
     pub all: Vec<Layer>,
     pub scrollers: Vec<Scroller>,
+    pub stuck: Stuck,
     /// The groups that are several layers, whose opacity is the window's, which the list has at 1.
     pub groups: Vec<(u32, Range<usize>)>,
     /// The first has things of both kinds and stands still: it is the page as it is scrolled, and another where it is scrolled further.
@@ -77,7 +95,7 @@ pub struct Moving<'a> {
     pub areas: &'a [ScrollArea],
     /// Of what is animated.
     pub moving: &'a [[Node; 2]],
-    pub stuck: &'a [u32],
+    pub stuck: &'a [Sticks],
 }
 
 /// Where what is in a transform may be on the page while nothing is painted.
@@ -85,6 +103,8 @@ pub struct Moving<'a> {
 enum Extent {
     /// Where it is now.
     Own,
+    /// So far from there at the least and at the most.
+    Slides([[f32; 2]; 2]),
     /// In the box that scrolls it.
     In(Rect),
     Anywhere,
@@ -100,10 +120,13 @@ struct Row {
     /// The first group around it that is several layers, if that is one, and the first in that, or of all.
     within: Node,
     root: Node,
-    /// Where it may be on the page, or none for anywhere.
+    /// Where it may be on the page, or none for anywhere, and where it is on its ground.
     around: Option<Rect>,
+    takes: Option<Rect>,
+    /// It is laid on what is below it in another way than over that.
+    blends: bool,
     /// See `Layer`.
-    shows: Option<u32>,
+    shows: Option<Elsewhere>,
 }
 
 struct Making {
@@ -113,6 +136,7 @@ struct Making {
     rows: Vec<usize>,
     /// Where something of it may be, or none for anywhere.
     around: Option<Vec<Rect>>,
+    takes: Option<Rect>,
 }
 
 /// So many rectangles are looked at for a layer, before it is one around all of them.
@@ -132,22 +156,33 @@ impl Making {
             }
             _ => None,
         };
+        self.takes = match self.rows.len() {
+            1 => row.takes,
+            _ => self.takes.zip(row.takes).map(|(a, b)| a.with(b)),
+        };
     }
 
     /// How many pixels it covers in a window at most.
-    fn covers(&self, list: &List, scrollers: &[Scroller], window: [u32; 2]) -> u64 {
+    fn covers(
+        &self,
+        list: &List,
+        (scrollers, stuck): (&[Scroller], &[Sticky]),
+        window: [u32; 2],
+    ) -> u64 {
         if self.layer.shows.is_some() {
             return covers_as(list, &list.runs[self.layer.runs.start], window);
         }
-        let all = self.around.as_ref().map(|all| {
-            let one = all.iter().copied().reduce(|one, more| one.with(more));
-            let one = one.unwrap_or_default();
-            // It may lie across the edge of a tile more wherever it is.
-            let count = |from: f32, to: f32| ((to - from).max(0.0) / TILE as f32) as usize + 2;
+        let all = self.takes.map(|one| {
+            let tile = TILE as f32;
+            let count = |from: f32, to: f32| match under(&self.layer.on, stuck) {
+                Ground::Page => ((to / tile).ceil() - (from / tile).floor()).max(0.0) as usize,
+                // It may lie across the edge of a tile more wherever it is.
+                _ => ((to - from).max(0.0) / tile) as usize + 2,
+            };
             count(one.left, one.right).saturating_mul(count(one.top, one.bottom))
         });
-        let cut = match self.layer.on {
-            Ground::Window | Ground::Page => None,
+        let cut = match *under(&self.layer.on, stuck) {
+            Ground::Window | Ground::Page | Ground::Sticky { .. } => None,
             Ground::Scroller { at } => Some(area(scrollers[at as usize].cut)),
         };
         covers(all.unwrap_or(usize::MAX), cut.as_ref(), window)
@@ -158,6 +193,14 @@ impl Making {
             (Some(all), Some(new)) => all.iter().any(|of| meets(*of, new)),
             _ => true,
         }
+    }
+}
+
+/// What a ground is on that sticks, or itself.
+pub fn under<'a>(on: &'a Ground, stuck: &'a [Sticky]) -> &'a Ground {
+    match on {
+        Ground::Sticky { at } => &stuck[*at as usize].on,
+        on => on,
     }
 }
 
@@ -187,17 +230,52 @@ fn meets(a: Rect, b: Rect) -> bool {
     a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
 }
 
-/// The first group around each.
-fn roots(list: &List) -> Vec<usize> {
-    let mut roots: Vec<usize> = Vec::with_capacity(list.groups.len());
+/// The groups in no other that say nothing of all that is in them, but that it blends with nothing below, and that have things which move apart.
+fn open(list: &List, of: Moving<'_>) -> Vec<bool> {
+    let is_mover = |at: &u32| {
+        let is = |own: Node| own == Some(*at);
+        is(of.still)
+            || of.areas.iter().any(|of| of.transform == *at)
+            || of.stuck.iter().any(|of| of.transform == *at)
+            || of.moving.iter().any(|[own, _]| is(*own))
+    };
+    let mut by: Vec<Node> = Vec::with_capacity(list.transforms.len());
+    for (number, own) in (0..).zip(&list.transforms) {
+        let around = own.parent.and_then(|parent| by[parent as usize]);
+        by.push(is_mover(&number).then_some(number).or(around));
+    }
+    let none = vec![false; list.groups.len()];
+    let whole = roots(list, &none);
+    let mut first: Vec<Option<Node>> = vec![None; list.groups.len()];
+    let mut open = none;
+    for Run { place, .. } in list.runs.iter() {
+        let Some(root) = root(&whole, *place) else {
+            continue;
+        };
+        let by = place.transform.and_then(|at| by[at as usize]);
+        open[root as usize] |= *first[root as usize].get_or_insert(by) != by;
+    }
+    let fades = |group: u32| of.moving.iter().any(|[_, own]| *own == Some(group));
+    for (group, open) in (0..).zip(&mut open) {
+        let own = &list.groups[group as usize];
+        *open &= is_plain(list, group) && own.opacity == 1.0 && own.clip.is_none();
+        *open &= !fades(group);
+    }
+    open
+}
+
+/// The first group around each, but for those that are `open`.
+fn roots(list: &List, open: &[bool]) -> Vec<Node> {
+    let mut roots: Vec<Node> = Vec::with_capacity(list.groups.len());
     for (number, of) in list.groups.iter().enumerate() {
-        roots.push(of.parent.map_or(number, |parent| roots[parent as usize]));
+        let around = of.parent.and_then(|parent| roots[parent as usize]);
+        roots.push(around.or((!open[number]).then_some(number as u32)));
     }
     roots
 }
 
-fn root(roots: &[usize], of: Place) -> Node {
-    Some(roots[of.group? as usize] as u32)
+fn root(roots: &[Node], of: Place) -> Node {
+    roots[of.group? as usize]
 }
 
 /// The transforms from one to the first that it is in.
@@ -205,40 +283,152 @@ fn chain(list: &List, from: Node) -> impl Iterator<Item = u32> + '_ {
     std::iter::successors(from, |at| list.transforms[*at as usize].parent)
 }
 
-/// The boxes that scroll whose layers the window can move and cut.
-fn scrollers(list: &List, of: Moving<'_>, roots: &[usize]) -> Vec<Scroller> {
-    // Whether all of a group that something in the box is in is in the box as well.
-    let is_in = |of: Place, transform: u32| chain(list, of.transform).any(|at| at == transform);
-    let is_whole = |transform: u32| {
-        let own = list.runs.iter().map(|run| run.place);
-        let own = own.filter(|of| is_in(*of, transform));
-        let mut groups: Vec<u32> = own.filter_map(|of| root(roots, of)).collect();
+/// Those of the page's transforms by which the window moves layers, as they are found: each behind the one that it is in.
+struct Grounds<'a> {
+    list: &'a List,
+    of: Moving<'a>,
+    roots: &'a [Node],
+    scrollers: Vec<Scroller>,
+    stuck: Stuck,
+}
+
+/// The boxes that scroll whose layers the window can move and cut, and of those that stick so many of the first.
+fn grounds(list: &List, of: Moving<'_>, roots: &[Node], sticks: usize) -> (Vec<Scroller>, Stuck) {
+    let mut grounds = Grounds {
+        list,
+        of,
+        roots,
+        scrollers: Vec::new(),
+        stuck: Stuck::default(),
+    };
+    let areas = of.areas.iter().enumerate();
+    let areas = areas.map(|(at, area)| (area.transform, Ok(at)));
+    let mut all: Vec<(u32, Result<usize, &Sticks>)> = areas.collect();
+    let stuck = of.stuck.iter().take(sticks);
+    all.extend(stuck.map(|of| (of.transform, Err(of))));
+    all.sort_by_key(|(transform, _)| *transform);
+    for (_, own) in all {
+        match own {
+            Ok(area) => grounds.scrolls(area),
+            Err(own) => grounds.sticks(own),
+        }
+    }
+    (grounds.scrollers, grounds.stuck)
+}
+
+impl Grounds<'_> {
+    /// The ground whose space a transform makes, the clip that is all of it, and where it begins in the space of what is on it.
+    fn made_by(&self, transform: Node) -> Option<(Ground, Node, [f32; 2])> {
+        let Some(own) = transform else {
+            return Some((Ground::Page, None, [0.0; 2]));
+        };
+        if transform == self.of.still {
+            return Some((Ground::Window, None, [0.0; 2]));
+        }
+        if let Some(at) = self.stuck.of(own) {
+            let whole = match self.stuck.all[at as usize].on {
+                Ground::Scroller { at } => {
+                    self.made_by(Some(self.scrollers[at as usize].transform))
+                }
+                _ => self.made_by(None),
+            };
+            let (_, whole, origin) = whole.expect("it is on one");
+            return Some((Ground::Sticky { at }, whole, origin));
+        }
+        let at = self.scrollers.iter().position(|of| of.transform == own)?;
+        let of = &self.of.areas[self.scrollers[at].area];
+        Some((
+            Ground::Scroller { at: at as u32 },
+            Some(of.clip),
+            origin(of),
+        ))
+    }
+
+    /// Whether what is in the transform is in no group with something that is not.
+    fn is_whole(&self, transform: u32) -> bool {
+        let is_in = |of: Place| chain(self.list, of.transform).any(|at| at == transform);
+        let own = self.list.runs.iter().map(|run| run.place);
+        let own = own.filter(|of| is_in(*of));
+        let mut groups: Vec<u32> = own.filter_map(|of| root(self.roots, of)).collect();
         groups.sort_unstable();
         groups.dedup();
-        let is_of = |of: Place| root(roots, of).is_some_and(|of| groups.binary_search(&of).is_ok());
-        let mut all = list.runs.iter().map(|run| run.place);
-        groups.is_empty() || all.all(|of| !is_of(of) || is_in(of, transform))
-    };
-    let mut all: Vec<Scroller> = Vec::new();
-    for (number, area) in of.areas.iter().enumerate() {
-        if all.len() == SCROLLERS {
-            break;
-        }
-        let parent = list.transforms[area.transform as usize].parent;
-        let around = all.iter().position(|of| Some(of.transform) == parent);
-        // The clip that is all of the ground, and where the ground begins in the space of what is on it.
-        let (on, whole, [x, y]) = match (around, parent) {
-            (Some(at), _) => {
-                let of = &of.areas[all[at].area];
-                let on = Ground::Scroller { at: at as u32 };
-                (on, Some(of.clip), origin(of))
-            }
-            (None, None) => (Ground::Page, None, [0.0; 2]),
-            (None, still) if still == of.still => (Ground::Window, None, [0.0; 2]),
-            _ => continue,
+        let is_of =
+            |of: Place| root(self.roots, of).is_some_and(|of| groups.binary_search(&of).is_ok());
+        let mut all = self.list.runs.iter().map(|run| run.place);
+        groups.is_empty() || all.all(|of| !is_of(of) || is_in(of))
+    }
+
+    /// Whether nothing cuts off what is in the transform that is not in it as well, but for the clip `whole`.
+    fn is_uncut(&self, transform: u32, whole: Node) -> bool {
+        let is_in = |of: Node| chain(self.list, of).any(|at| at == transform);
+        let mut known = vec![None; self.list.clips.len()];
+        let mut is_free = |from: Node| {
+            let clips = std::iter::successors(from, |at| self.list.clips[*at as usize].parent);
+            let mut first = clips.skip_while(|at| {
+                let own = known[*at as usize]
+                    .get_or_insert_with(|| is_in(self.list.clips[*at as usize].transform));
+                *own
+            });
+            first.next() == whole
         };
-        let Some(corners) = area.corners else {
-            continue;
+        let mut last = None;
+        self.list.runs.iter().all(|run| {
+            let of = run.place;
+            if last.replace(of) == Some(of) || !is_in(of.transform) {
+                return true;
+            }
+            let groups =
+                std::iter::successors(of.group, |at| self.list.groups[*at as usize].parent);
+            let mut cuts = groups.filter_map(|at| self.list.groups[at as usize].clip);
+            is_free(of.clip) && cuts.all(|of| is_free(Some(of)))
+        })
+    }
+
+    fn sticks(&mut self, own: &Sticks) {
+        let parent = self.list.transforms[own.transform as usize].parent;
+        let Some((on, whole, _)) = self.made_by(parent) else {
+            return;
+        };
+        let is_by = match on {
+            Ground::Page => own.by.is_none(),
+            Ground::Scroller { .. } => own.by == parent,
+            Ground::Window | Ground::Sticky { .. } => false,
+        };
+        if !is_by || !self.is_whole(own.transform) || !self.is_uncut(own.transform, whole) {
+            return;
+        }
+        // What scrolls it says how far from where all that is in it begins.
+        let from = match on {
+            Ground::Scroller { at } => self.of.areas[self.scrollers[at as usize].area].first,
+            _ => [0.0; 2],
+        };
+        let [across, down] = [0, 1].map(|axis: usize| {
+            let further = |[over, room]: [f64; 2]| {
+                [over + f64::from(from[axis]), room].map(|at| Number(at as f32))
+            };
+            let [end, start] = own.held[axis].map(|of| of.map(further));
+            Held { end, start }
+        });
+        let new = Sticky { on, across, down };
+        let at = self.stuck.all.iter().position(|of| *of == new);
+        if at.is_none() && self.stuck.all.len() == STICKIES {
+            return;
+        }
+        let at = at.unwrap_or_else(|| {
+            self.stuck.all.push(new);
+            self.stuck.all.len() - 1
+        });
+        self.stuck.transforms.push((own.transform, at as u32));
+    }
+
+    fn scrolls(&mut self, number: usize) {
+        let (list, area) = (self.list, &self.of.areas[number]);
+        let parent = list.transforms[area.transform as usize].parent;
+        let Some((on, whole, [x, y])) = self.made_by(parent) else {
+            return;
+        };
+        let Some(corners) = area.corners.filter(|_| self.scrollers.len() < SCROLLERS) else {
+            return;
         };
         // What cuts the box off on its ground, each of it a rectangle.
         let (mut cut, mut is_cut) = (area.port, false);
@@ -263,12 +453,12 @@ fn scrollers(list: &List, of: Moving<'_>, roots: &[usize]) -> Vec<Scroller> {
         // One that begins before its ground is seen in part, and few are.
         let is_ahead = port.left < 0.0 || port.top < 0.0;
         if next != whole || is_cut && !is_square || is_ahead || cut.is_empty() {
-            continue;
+            return;
         }
-        if !is_whole(area.transform) {
-            continue;
+        if !self.is_whole(area.transform) {
+            return;
         }
-        all.push(Scroller {
+        self.scrollers.push(Scroller {
             area: number,
             transform: area.transform,
             on,
@@ -277,7 +467,6 @@ fn scrollers(list: &List, of: Moving<'_>, roots: &[usize]) -> Vec<Scroller> {
             corners,
         });
     }
-    all
 }
 
 /// Where all that is in a box that scrolls begins, in the space of the box.
@@ -286,7 +475,11 @@ pub fn origin(of: &ScrollArea) -> [f32; 2] {
 }
 
 /// What moves what is in each transform, and where it may be.
-fn kinds(list: &List, of: Moving<'_>, scrollers: &[Scroller]) -> Vec<(Kind, Extent)> {
+fn kinds(
+    list: &List,
+    of: Moving<'_>,
+    (scrollers, stuck): (&[Scroller], &Stuck),
+) -> Vec<(Kind, Extent)> {
     let mut all: Vec<(Kind, Extent)> = Vec::with_capacity(list.transforms.len());
     for (number, own) in (0..).zip(&list.transforms) {
         let ((on, moves), around) = match own.parent {
@@ -296,27 +489,60 @@ fn kinds(list: &List, of: Moving<'_>, scrollers: &[Scroller]) -> Vec<(Kind, Exte
         let area = of.areas.iter().find(|area| area.transform == number);
         let scroller = scrollers.iter().position(|of| of.transform == number);
         let is_moving = of.moving.iter().position(|[own, _]| *own == Some(number));
+        let sticky = stuck.of(number);
         let on = match scroller {
             Some(at) => Ground::Scroller { at: at as u32 },
+            None if sticky.is_some() => Ground::Sticky {
+                at: sticky.expect("it has a place"),
+            },
             None if of.still == Some(number) => Ground::Window,
             None => on,
         };
         let around = match around {
-            _ if on == Ground::Window || is_moving.is_some() || of.stuck.contains(&number) => {
-                Extent::Anywhere
+            _ if on == Ground::Window || is_moving.is_some() => Extent::Anywhere,
+            Extent::Own if let Some(at) = sticky => {
+                let own = &stuck.all[at as usize];
+                let is = [own_shift(list, number, 0), own_shift(list, number, 1)];
+                let reach = [own.across.reach(), own.down.reach()];
+                Extent::Slides(
+                    [0, 1].map(|end| [0, 1].map(|axis: usize| reach[axis][end] as f32 - is[axis])),
+                )
             }
-            Extent::Own => match area {
-                Some(area) => {
-                    let port = raster::path::Path::rect(area.port).mapped(&list.matrix(own.parent));
-                    port.bounds().map_or(Extent::Anywhere, Extent::In)
+            around if sticky.is_none() && of.stuck.iter().any(|of| of.transform == number) => {
+                match around {
+                    Extent::In(port) => Extent::In(port),
+                    _ => Extent::Anywhere,
                 }
-                None => Extent::Own,
-            },
+            }
+            Extent::Own | Extent::Slides(_) if let Some(area) = area => {
+                let port = raster::path::Path::rect(area.port).mapped(&list.matrix(own.parent));
+                let port = port.bounds().map(|port| slid(port, &around));
+                port.map_or(Extent::Anywhere, Extent::In)
+            }
             around => around,
         };
         all.push(((on, moves.or(is_moving)), around));
     }
     all
+}
+
+/// How far the transform of what sticks has moved it.
+fn own_shift(list: &List, transform: u32, axis: usize) -> f32 {
+    let own = &list.transforms[transform as usize].matrix;
+    [own.e, own.f][axis]
+}
+
+/// All that something that is there now may be in.
+fn slid(of: Rect, extent: &Extent) -> Rect {
+    let Extent::Slides([[left, top], [right, bottom]]) = extent else {
+        return of;
+    };
+    Rect::new(
+        of.left + left,
+        of.top + top,
+        of.right + right,
+        of.bottom + bottom,
+    )
 }
 
 /// `bounds`: where a run is on the page now, or none for one that may be anywhere. `cost`: what the backdrop of a group costs the window.
@@ -326,7 +552,7 @@ pub fn layers(
     bounds: &[Option<Rect>],
     cost: impl Fn(&List, u32) -> u64,
 ) -> Layers {
-    let roots = roots(list);
+    let roots = roots(list, &open(list, of));
     let of = Moving {
         moving: &of.moving[..of.moving.len().min(ANIMATED)],
         ..of
@@ -336,17 +562,38 @@ pub fn layers(
         moving: &[],
         ..of
     };
-    let all = scrollers(list, of, &roots);
-    let has_more = !all.is_empty() || !of.moving.is_empty();
-    let fewer = Moving { moving: &[], ..of };
-    let tries = [Some(of), (!of.moving.is_empty()).then_some(fewer)];
-    let mut tries = tries.into_iter().flatten().filter(|_| has_more);
-    let made = tries.find_map(|of| {
-        let made = layered(list, of, all.clone(), (&roots, bounds), &cost);
+    // With what moves by itself and with what sticks, then with fewer of each: a page's head is the first of the latter as a rule.
+    const FEW: usize = 3;
+    let (moves, sticks) = (!of.moving.is_empty(), of.stuck.len());
+    let few = sticks.min(FEW);
+    let tries = [
+        (moves, sticks),
+        (moves, few),
+        (false, sticks),
+        (false, few),
+        (moves, 0),
+        (false, 0),
+    ];
+    let count = if moves || sticks > 0 || !of.areas.is_empty() {
+        tries.len()
+    } else {
+        0
+    };
+    let is_first = |at: &usize| !tries[..*at].contains(&tries[*at]);
+    let made = (0..count).filter(is_first).find_map(|at| {
+        let (moves, sticks) = tries[at];
+        let of = if moves {
+            of
+        } else {
+            Moving { moving: &[], ..of }
+        };
+        let grounds = grounds(list, of, &roots, sticks);
+        let made = layered(list, of, grounds, (&roots, bounds), &cost);
         (!made.0.is_flat).then_some(made)
     });
+    let none = || (Vec::new(), Stuck::default());
     let (made, order) =
-        made.unwrap_or_else(|| layered(list, nothing, Vec::new(), (&roots, bounds), &cost));
+        made.unwrap_or_else(|| layered(list, nothing, none(), (&roots, bounds), &cost));
     if let Some(order) = order {
         let next = |at: usize| list.runs[at].clone();
         list.runs = order.into_iter().map(next).collect();
@@ -361,6 +608,9 @@ pub fn layers(
         let own = &mut list.clips[area.clip as usize];
         (own.parent, own.transform) = (None, None);
         own.shape = Shape::Rect(Rect::new(-FAR, -FAR, FAR, FAR));
+    }
+    for (transform, _) in &made.stuck.transforms {
+        list.transforms[*transform as usize].matrix = Matrix::IDENTITY;
     }
     let faded = made.all.iter().filter_map(|layer| layer.fades);
     for group in faded.chain(made.groups.iter().map(|of| of.0)) {
@@ -388,7 +638,7 @@ fn is_plain(list: &List, group: u32) -> bool {
 }
 
 /// The groups that are in no other and have the picture of another renderer beside something else.
-fn shared(list: &List, roots: &[usize]) -> Vec<bool> {
+fn shared(list: &List, roots: &[Node]) -> Vec<bool> {
     let (mut has, mut count) = (vec![false; list.groups.len()], vec![0; list.groups.len()]);
     for Run { place, part } in list.runs.iter() {
         let Some(root) = root(roots, *place) else {
@@ -406,34 +656,34 @@ fn shared(list: &List, roots: &[usize]) -> Vec<bool> {
 fn layered(
     list: &List,
     of: Moving<'_>,
-    scrollers: Vec<Scroller>,
-    known: (&[usize], &[Option<Rect>]),
+    grounds: (Vec<Scroller>, Stuck),
+    known: (&[Node], &[Option<Rect>]),
     cost: impl Fn(&List, u32) -> u64,
 ) -> (Layers, Option<Vec<usize>>) {
     let mut shared = shared(list, known.0);
-    let made = layered_by(list, of, scrollers.clone(), known, &cost, &shared);
+    let made = layered_by(list, of, grounds.clone(), known, &cost, &shared);
     if !made.0.is_flat || !shared.contains(&true) {
         return made;
     }
     // What is one picture has all of a group.
     shared.fill(false);
-    layered_by(list, of, scrollers, known, &cost, &shared)
+    layered_by(list, of, grounds, known, &cost, &shared)
 }
 
 fn layered_by(
     list: &List,
     of: Moving<'_>,
-    scrollers: Vec<Scroller>,
-    (roots, bounds): (&[usize], &[Option<Rect>]),
+    (scrollers, stuck): (Vec<Scroller>, Stuck),
+    (roots, bounds): (&[Node], &[Option<Rect>]),
     cost: impl Fn(&List, u32) -> u64,
     shared: &[bool],
 ) -> (Layers, Option<Vec<usize>>) {
-    let kinds = kinds(list, of, &scrollers);
+    let kinds = kinds(list, of, (&scrollers, &stuck));
     let kind = |of: Place| match of.transform {
         Some(at) => kinds[at as usize].clone(),
         None => ((Ground::Page, None), Extent::Own),
     };
-    let mut rows: Vec<Row> = Vec::new();
+    let (mut rows, mut is_mixed): (Vec<Row>, bool) = (Vec::new(), false);
     for (number, Run { place, part }) in list.runs.iter().enumerate() {
         let (mut kind, extent) = kind(*place);
         let root = root(roots, *place);
@@ -456,15 +706,28 @@ fn layered_by(
         let around = match extent {
             _ if kind.1.is_some() || is_wider => None,
             Extent::Own => bounds[number],
+            Extent::Slides(_) => bounds[number].map(|of| slid(of, &extent)),
             Extent::In(port) => Some(port),
             Extent::Anywhere => None,
+        };
+        let takes = match (&kind.0, around) {
+            (Ground::Sticky { at }, Some(_)) if extent != Extent::Own => {
+                let by = stuck.transforms.iter().find(|of| of.1 == *at);
+                let by = by.map(|of| list.transforms[of.0 as usize].matrix);
+                let [x, y] = by.map_or([0.0; 2], |by| [by.e, by.f]);
+                bounds[number]
+                    .map(|of| Rect::new(of.left - x, of.top - y, of.right - x, of.bottom - y))
+            }
+            _ => around,
         };
         match rows.last_mut() {
             // All of a group goes with what is first in it.
             Some(last) if root.is_some() && last.root == root && last.within == within => {
+                is_mixed |= last.kind.0 != kind.0;
                 last.runs.end = number + 1;
                 last.shows = None;
                 last.around = last.around.zip(around).map(|(a, b)| a.with(b));
+                last.takes = last.takes.zip(takes).map(|(a, b)| a.with(b));
             }
             _ => rows.push(Row {
                 runs: number..number + 1,
@@ -472,6 +735,16 @@ fn layered_by(
                 within,
                 root,
                 around,
+                takes,
+                blends: match root {
+                    Some(root) => {
+                        let own = &list.groups[root as usize];
+                        own.parent.is_some() && own.mode != raster::mode::Mode::SrcOver
+                    }
+                    None => part
+                        .iter()
+                        .any(|item| item.mode != raster::mode::Mode::SrcOver),
+                },
                 shows: part.shows(),
             }),
         }
@@ -514,11 +787,12 @@ fn layered_by(
         kind: kind.clone(),
         rows: Vec::new(),
         around: Some(Vec::new()),
+        takes: Some(Rect::default()),
     };
     let window = u64::from(of.window[0]) * u64::from(of.window[1]);
     let covered = |all: &[Making]| {
         let own = all.iter();
-        let own = own.map(|layer| layer.covers(list, &scrollers, of.window));
+        let own = own.map(|layer| layer.covers(list, (&scrollers, &stuck.all), of.window));
         let mut groups: Vec<u32> = all.iter().filter_map(|of| of.within).collect();
         groups.dedup();
         own.sum::<u64>() + groups.len() as u64 * window * GROUP
@@ -542,6 +816,8 @@ fn layered_by(
                     break;
                 }
             }
+            let is_alone = |at: usize| !all[..at].iter().any(|of| of.may_meet(row));
+            let place = place.filter(|at| !is_mixed && (!row.blends || is_alone(*at)));
             if let Some(at) = place {
                 all[at].has(number, row);
                 if covered(&all) <= window * COVERED {
@@ -549,6 +825,8 @@ fn layered_by(
                 }
             }
         }
+        // What it blends with is of another layer.
+        let is_apart = row.blends && all.iter().any(|of| of.may_meet(row));
         let more = backdrop.map_or(0, |group| cost(list, group));
         let mut new = making(&row.kind, row.within, backdrop, fades(row));
         new.has(number, row);
@@ -558,15 +836,17 @@ fn layered_by(
             new.layer.fades = row.root;
         }
         // Those that are there may each cover the window by what comes to them, but the first, which is the page.
-        let more_covered = covered(&all) + new.covers(list, &scrollers, of.window);
-        if all.len() == LAYERS as usize
+        let more_covered = covered(&all) + new.covers(list, (&scrollers, &stuck.all), of.window);
+        if is_mixed
+            || is_apart
+            || all.len() == LAYERS as usize
             || more_covered > window * COVERED
             || backdrop.is_some_and(|of| !fits(of) || spent + more > FILTERED)
         {
             (is_flat, spent) = (true, 0);
             let mut one = making(&(Ground::Window, None), None, None, None);
             (0..=number).for_each(|at| one.rows.push(at));
-            one.around = None;
+            (one.around, one.takes) = (None, None);
             all = vec![one];
             continue;
         }
@@ -593,6 +873,7 @@ fn layered_by(
     let layers = Layers {
         all: done,
         scrollers,
+        stuck,
         groups,
         is_flat,
     };
@@ -603,7 +884,7 @@ fn layered_by(
 mod tests {
     use super::*;
     use raster::filter::{Backdrop, Filters};
-    use raster::list::{Group, Item, Paint, Transform};
+    use raster::list::{Elsewhere, Group, Item, Paint, Transform};
     use raster::matrix::Matrix;
     use raster::mode::Mode;
     use std::sync::Arc;
@@ -773,7 +1054,7 @@ mod tests {
                 item(None, None),
                 item(Some(2), None),
                 item(Some(1), Some(1)),
-                item(None, Some(0)),
+                item(Some(0), Some(0)),
             ]
             .into(),
             ..List::default()
@@ -818,7 +1099,9 @@ mod tests {
         ];
         assert_eq!(seen(all), wanted);
         list.runs.drain(..4);
-        list.runs[0].place.transform = None;
+        for run in &mut list.runs[..2] {
+            run.place.transform = None;
+        }
         let all = still(&list, 1);
         assert_eq!(seen(all), [(false, 0, 2, None), (true, 2, 3, None)]);
     }
@@ -852,7 +1135,7 @@ mod tests {
             }])),
         };
         let own = |group| item(Paint::Color([0, 0, 0, 255]), group);
-        let frame = |number, group| item(Paint::Place(number), group);
+        let frame = |number, group| item(Paint::Place(Elsewhere::Window(number)), group);
         let mut list = List {
             groups: vec![group(None), group(None), group(Some(Box::new(blurred)))],
             runs: vec![
@@ -882,10 +1165,10 @@ mod tests {
             .map(|of| (of.runs.clone(), of.shows, of.fades));
         let wanted = [
             (0..1, None, None),
-            (1..2, Some(5), None),
+            (1..2, Some(Elsewhere::Window(5)), None),
             (2..3, None, None),
-            (3..4, Some(6), Some(0)),
-            (4..5, Some(7), None),
+            (3..4, Some(Elsewhere::Window(6)), Some(0)),
+            (4..5, Some(Elsewhere::Window(7)), None),
             (5..6, None, None),
             (6..7, None, None),
         ];
@@ -954,6 +1237,159 @@ mod tests {
     }
 
     /// A card that fades, with a frame between its ground and a sign that lies over it.
+    /// A page with text, a head that sticks with a list in it, text that goes below the head, and a list in the page with two cells that stick
+    /// alike and one that sticks to nothing the window knows.
+    #[test]
+    fn what_sticks_has_a_layer_with_what_scrolls_in_it() {
+        let shift = |parent, x, y| Transform {
+            parent,
+            matrix: Matrix::shift(x, y),
+        };
+        let clip = |transform, [left, top, right, bottom]: [f32; 4]| raster::list::Clip {
+            parent: None,
+            transform,
+            shape: Shape::Rect(Rect::new(left, top, right, bottom)),
+        };
+        let at = |transform, clip, [left, top]: [f32; 2]| {
+            let place = Place {
+                transform,
+                clip,
+                group: None,
+            };
+            run(place, Rect::new(left, top, left + 10.0, top + 10.0))
+        };
+        let mut list = List {
+            transforms: vec![
+                shift(None, 0.0, 70.0),
+                shift(Some(0), 0.0, -5.0),
+                shift(None, 0.0, -20.0),
+                shift(Some(2), 0.0, 20.0),
+                shift(Some(2), 0.0, 20.0),
+                shift(Some(3), 0.0, 1.0),
+            ],
+            clips: vec![
+                clip(Some(0), [10.0, 30.0, 60.0, 50.0]),
+                clip(None, [100.0, 200.0, 300.0, 300.0]),
+            ],
+            runs: vec![
+                at(None, None, [0.0, 0.0]),
+                at(Some(0), None, [0.0, 100.0]),
+                at(Some(1), Some(0), [10.0, 100.0]),
+                at(None, None, [0.0, 600.0]),
+                at(None, None, [0.0, 170.0]),
+                at(Some(3), Some(1), [100.0, 220.0]),
+                at(Some(4), Some(1), [120.0, 220.0]),
+                at(Some(5), Some(1), [130.0, 220.0]),
+            ]
+            .into(),
+            ..List::default()
+        };
+        let area = |transform, clip, [left, top, right, bottom]: [f32; 4]| ScrollArea {
+            of: renderer_heap::Ref::of_number(u64::from(transform) + 1),
+            transform,
+            clip,
+            port: Rect::new(left, top, right, bottom),
+            corners: Some([0.0; 4]),
+            first: [0.0; 2],
+            size: [50.0, 500.0],
+        };
+        let areas = [
+            area(1, 0, [10.0, 30.0, 60.0, 50.0]),
+            area(2, 1, [100.0, 200.0, 300.0, 300.0]),
+        ];
+        let sticks = |transform, by, over, room| Sticks {
+            transform,
+            by,
+            held: [[None; 2], [None, Some([over, room])]],
+        };
+        let stuck = [
+            sticks(0, None, -30.0, 300.0),
+            sticks(3, Some(2), 0.0, 100.0),
+            sticks(4, Some(2), 0.0, 100.0),
+            sticks(5, Some(2), 0.0, 100.0),
+        ];
+        let of = Moving {
+            window: [1000, 1000],
+            still: None,
+            areas: &areas,
+            moving: &[],
+            stuck: &stuck,
+        };
+        let bounds = raster::list::all_bounds(&list);
+        let own = layers(&mut list, of, &bounds, |_, _| 0);
+        let all = own.all.iter().map(|of| (of.on.clone(), of.runs.clone()));
+        assert_eq!(
+            all.collect::<Vec<_>>(),
+            [
+                // The text that is far from the head goes with that below it.
+                (Ground::Page, 0..2),
+                (Ground::Sticky { at: 0 }, 2..3),
+                (Ground::Scroller { at: 0 }, 3..4),
+                (Ground::Page, 4..5),
+                (Ground::Sticky { at: 1 }, 5..8),
+            ]
+        );
+        assert_eq!(own.scrollers[0].on, Ground::Sticky { at: 0 });
+        assert_eq!(own.stuck.all[1].on, Ground::Scroller { at: 1 });
+        assert_eq!(own.stuck.transforms, [(0, 0), (3, 1), (4, 1)]);
+        // In its layer each stands as if it did not stick.
+        assert_eq!(list.matrix(Some(0)), Matrix::IDENTITY);
+        assert_eq!(list.matrix(Some(3)), list.matrix(Some(2)));
+    }
+
+    /// A page in a group for something in it that blends, with a bar that stands still: the bar has a layer of its own as long as what blends has all
+    /// that it blends with in its own, and a group that is more than that is one picture.
+    #[test]
+    fn a_group_for_blending_is_parted() {
+        let group = |parent, opacity, mode| Group {
+            parent,
+            opacity,
+            begins_below: false,
+            is_light: false,
+            filters: None,
+            backdrop: None,
+            mode,
+            clip: None,
+        };
+        let layers_of = |opacity, transforms: [Option<u32>; 4]| {
+            let [page, below, blends, above] = transforms;
+            let list = List {
+                transforms: vec![Transform {
+                    parent: None,
+                    matrix: Matrix::IDENTITY,
+                }],
+                groups: vec![
+                    group(None, opacity, Mode::SrcOver),
+                    group(Some(0), 1.0, Mode::Multiply),
+                ],
+                runs: vec![
+                    item(page, Some(0)),
+                    item(below, Some(0)),
+                    item(blends, Some(1)),
+                    item(above, Some(0)),
+                ]
+                .into(),
+                ..List::default()
+            };
+            let all = still(&list, 1);
+            let runs = all.all.iter().map(|of| (of.on.clone(), of.runs.clone()));
+            runs.collect::<Vec<_>>()
+        };
+        let (page, bar) = (None, Some(0));
+        assert_eq!(
+            layers_of(1.0, [page, page, page, bar]),
+            [(Ground::Page, 0..3), (Ground::Window, 3..4)]
+        );
+        // What is above that goes with its own ground again.
+        assert_eq!(
+            layers_of(1.0, [page, bar, page, page]),
+            [(Ground::Window, 0..3), (Ground::Page, 3..4)]
+        );
+        let one = [(Ground::Window, 0..4)];
+        assert_eq!(layers_of(0.5, [page, page, page, bar]), one);
+        assert_eq!(layers_of(0.5, [page; 4]), [(Ground::Page, 0..4)]);
+    }
+
     #[test]
     fn a_group_with_a_frame_is_as_many_layers() {
         let group = |opacity| Group {
@@ -978,7 +1414,7 @@ mod tests {
             }
         };
         let card = |group| painted(group, Paint::Color([0; 4]));
-        let place = |group| painted(group, Paint::Place(4));
+        let place = |group| painted(group, Paint::Place(Elsewhere::Window(4)));
         let mut list = List {
             groups: vec![group(0.5)],
             runs: vec![
@@ -1003,7 +1439,7 @@ mod tests {
         let runs: Vec<_> = own.all.iter().map(|of| of.runs.clone()).collect();
         assert_eq!(runs, [0..1, 1..2, 2..3, 3..4, 4..5]);
         assert_eq!(own.groups, [(0, 1..4)]);
-        assert_eq!(own.all[2].shows, Some(4));
+        assert_eq!(own.all[2].shows, Some(Elsewhere::Window(4)));
         assert_eq!(list.groups[0].opacity, 1.0);
         // One in a group that is not the window's is empty.
         let mut list = List {

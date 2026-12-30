@@ -70,7 +70,7 @@ async function told(run) {
 
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^https?_proxy$/i.test(k))), stdio = ['ignore', 'ignore', 'pipe'];
 const [chrome] = await told((profile, address) => spawn(args.chrome, ['--headless', '--no-sandbox', '--no-first-run', '--no-proxy-server', `--user-data-dir=${profile}`, '--host-resolver-rules=MAP * 127.0.0.1', address], { stdio, env }));
-const [ours, last] = await told((profile, address) => spawn(args.host, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', '--seed', address], { stdio, env }));
+const [ours, last] = await told((profile, address) => spawn(args.host, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', '--disable-solver', '--seed', address], { stdio, env }));
 const rows = [...new Set([...chrome.keys(), ...ours.keys()])].map((what) => {
   const [want, got] = [chrome, ours].map((of) => of.get(what));
   return [what, want === got, want === got ? want : `Chrome ${want}, host ${got}`];

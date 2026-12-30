@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::fetch::Asker;
 use apiclient_messages::caches::{Head, Header as Kept, Kind};
 use apiclient_messages::own::Own;
 use apiclient_messages::service_workers;
@@ -11,16 +12,16 @@ use apiclient_messages::streams::{Ends, Wants};
 use apiclient_messages::timing::{Load, Routed};
 use apiclient_messages::visit::NavigationType;
 use apiclient_messages::{
-    Cache, Client, Credentials, Destination, Filter, Mode, Policy, Redirect, Request, Str,
+    AddressSpace, Cache, Client, Credentials, Destination, Filter, Mode, Policy, Redirect, Request,
+    Str,
 };
+use apiclient_net::address_space::Space;
 use apiclient_renderer::{Answer, Asked, Comes, Reply};
 use apiclient_zone::chrome_request::{CacheMode, SUBPROTOCOLS};
 use apiclient_zone::cors::{exposed_names, exposed_response_header};
-use apiclient_zone::egress_policy::{Actor, Body, Bytes, Driven, Pinned, Reach, Role};
 use apiclient_zone::request_referrer::ReferrerPolicy;
 use csp::sandbox::Flags;
 use fetch_metadata::Origin;
-use request_headers::forbidden_request_header;
 
 use url::Url;
 
@@ -29,19 +30,6 @@ use super::streams::{Begun, is_sniffed};
 use crate::document_place::DocumentPlace;
 use crate::fetch::{DocumentRecord, FetchRequest, Outcome, Response, origin_of_url, stated_policy};
 use apiclient_net::Header;
-
-/// Fetch §2.2.1 Methods and §2.2.2 Headers: whether bytes are an HTTP token, as a method and a header's name are.
-fn is_token(bytes: &[u8]) -> bool {
-    let is_one = |byte: &u8| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(byte);
-    !bytes.is_empty() && bytes.iter().all(is_one)
-}
-
-/// Fetch §2.2.2: whether bytes are a header value, which neither begins nor ends with an "HTTP tab or space".
-fn is_value(bytes: &[u8]) -> bool {
-    let is_blank = |byte: Option<&u8>| matches!(byte, Some(b' ' | b'\t'));
-    let is_bad = |byte: &u8| b"\0\r\n".contains(byte);
-    !bytes.iter().any(is_bad) && !is_blank(bytes.first()) && !is_blank(bytes.last())
-}
 
 /// The most "inflight keepalive bytes": Fetch §4.6 HTTP-network-or-cache fetch.
 ///
@@ -76,12 +64,6 @@ pub fn request(
     not_before: Instant,
     opaque: u64,
 ) -> Result<FetchRequest, String> {
-    let mut forbidden = ["CONNECT", "TRACE", "TRACK"].iter();
-    if !is_token(asked.method.as_bytes())
-        || forbidden.any(|of| asked.method.eq_ignore_ascii_case(of))
-    {
-        return Err(format!("the method {:?}", asked.method));
-    }
     // Fetch §4.6 HTTP-network-or-cache fetch has such a one leave with "no-store", where Chrome 159 says `Cache-Control: max-age=0` with it
     // and freshens what it keeps by a 304.
     let is_conditional = asked.headers.iter().any(|(name, _)| {
@@ -109,13 +91,10 @@ pub fn request(
         false => None,
     };
     let fields = asked.headers.iter().filter(|_| !is_events);
-    for (name, value) in fields.clone().filter(|_| !is_socket) {
-        if !is_token(name.as_bytes()) || !is_value(value) {
-            return Err(format!("the header {name:?}"));
-        }
-        if forbidden_request_header(name.as_bytes(), value) {
-            return Err(format!("the header {name:?}, which the browser sets"));
-        }
+    let scripts = fields.clone().filter(|_| !is_socket);
+    let scripts = scripts.map(|(name, value)| (name.as_bytes(), &value[..]));
+    if let Some(why) = request_headers::refused(&asked.method, scripts) {
+        return Err(why);
     }
     if asked.body.is_some() && matches!(&asked.method[..], "GET" | "HEAD") {
         return Err(format!("a body with the method {}", asked.method));
@@ -159,11 +138,8 @@ pub fn request(
         is_worker: document.is_worker || matches!(asked.client, Client::Blob | Client::Data),
         ..document.clone()
     };
-    let role = if own { Role::Person } else { Role::Solving };
-    // What a path computed from a text that is not the visit's holds an example.
-    let bytes = if own { Bytes::Concrete } else { Bytes::Example };
     let page_headers = fields
-        .map(|(name, value)| (name.clone().into_bytes(), value.clone(), bytes))
+        .map(|(name, value)| (name.clone().into_bytes(), value.clone()))
         .collect();
     Ok(FetchRequest {
         method: asked.method.clone(),
@@ -192,24 +168,6 @@ pub fn request(
         },
         page_headers,
         body: asked.body.clone(),
-        body_class: match (&asked.body, own) {
-            (None, _) => Body::None,
-            (Some(_), true) => Body::Concrete,
-            (Some(_), false) => Body::Example,
-        },
-        provenance: if asked.way.forced {
-            Reach::Forced
-        } else {
-            Reach::Derived
-        },
-        pinned: if asked.way.pinned {
-            Pinned::Pinned
-        } else {
-            Pinned::Unpinned
-        },
-        driven: Driven::Undriven,
-        address: bytes,
-        actor: Actor::Page,
         use_cors_preflight: false,
         integrity: asked.integrity.clone(),
         cache_mode: match asked.cache {
@@ -231,7 +189,7 @@ pub fn request(
         is_behind: false,
         client: Some(client),
         user_activation: false,
-        asker: role.into(),
+        asker: if own { Asker::Person } else { Asker::Solver },
         asks_redirects: asked.redirect != Redirect::Follow,
         is_prefetch: asked.is_prefetch,
         guards,
@@ -239,6 +197,12 @@ pub fn request(
         travels: None,
         around: Arc::new([]),
         is_attack: false,
+        budget: None,
+        target: asked.target.map(|of| match of {
+            AddressSpace::Loopback => Space::Loopback,
+            AddressSpace::Local => Space::Local,
+            AddressSpace::Public => Space::Public,
+        }),
         keepalive: asked.keepalive
             && is_visits
             && asked.body.as_ref().is_none_or(|of| of.len() <= KEPT),
@@ -284,7 +248,7 @@ fn opens_events(asked: &Asked) -> Option<Vec<u8>> {
 fn is_handshake(asked: &Asked) -> bool {
     let is_list = |value: &[u8]| {
         let mut names = value.split(|byte| *byte == b',');
-        names.all(|name| is_token(name.trim_ascii_start()))
+        names.all(|name| request_headers::is_token(name.trim_ascii_start()))
     };
     let is_its = match &asked.headers[..] {
         [] => true,
@@ -683,7 +647,6 @@ pub mod tests {
     use super::*;
     use apiclient_messages::{Cache, Document, FrameOf, Request, Str, Way};
     use apiclient_net::Header;
-    use apiclient_zone::egress_policy::DocRecord;
 
     #[test]
     fn a_server_has_what_is_at_an_address_of_its_scheme() {
@@ -705,11 +668,6 @@ pub mod tests {
                 crate::fetch::origin_of_url(&url::Url::parse(address, None).expect("an address")),
             ),
             referrer_policy: apiclient_zone::request_referrer::ReferrerPolicy::default(),
-            record: DocRecord {
-                reach: Reach::Observed,
-                driven: false,
-                pinned: false,
-            },
             is_worker: false,
             is_cross_site: false,
             is_without_same_site: false,
@@ -718,6 +676,7 @@ pub mod tests {
             is_secure: true,
             prohibits_mixed: true,
             permissions: Arc::default(),
+            space: Space::Public,
         }
     }
 
@@ -743,6 +702,7 @@ pub mod tests {
             policy: Policy::Unstated,
             is_prefetch: false,
             keepalive: false,
+            target: None,
             frame: None,
             integrity: String::new(),
             guards: Vec::new(),
@@ -785,49 +745,30 @@ pub mod tests {
             fetch: None,
             is_by_worker: false,
             is_credentialed: false,
+            space: Space::Public,
             timing: crate::fetch_timing::FetchTiming::now(),
             length: 0,
         }
     }
 
-    /// Whose request it is, and how its path came to be, is what the egress decision reads.
+    /// Whose request it is goes by whose path the zone has asked for, whatever its renderer says of that path.
     #[test]
-    fn a_request_is_judged_by_its_way() {
+    fn a_request_is_of_whom_the_zone_knows() {
         let now = Instant::now();
-        let own = request(&asked(), (&document(), None), true, now, 7).expect("a request");
-        assert_eq!(
-            (own.provenance, own.pinned),
-            (Reach::Derived, Pinned::Unpinned)
-        );
-        assert_eq!(
-            (own.address, own.body_class),
-            (Bytes::Concrete, Body::Concrete)
-        );
-        assert_eq!(own.asker, Role::Person.into());
-        assert_eq!(own.client.expect("its document").url(), document().url());
-        let way = Way {
-            forced: true,
-            pinned: true,
-        };
-        let other = request(
-            &Asked { way, ..asked() },
-            (&document(), None),
-            false,
-            now,
-            7,
-        )
-        .expect("a request");
-        assert_eq!(
-            (other.provenance, other.pinned),
-            (Reach::Forced, Pinned::Pinned)
-        );
-        assert_eq!(other.asker, Role::Solving.into());
-        let left = request(&asked(), (&document(), None), false, now, 7).expect("a request");
-        assert_eq!(left.asker, Role::Solving.into());
-        assert_eq!(
-            (other.address, other.body_class),
-            (Bytes::Example, Body::Example)
-        );
+        for (own, forced, asker) in [
+            (true, false, Ok(Asker::Person)),
+            (true, true, Err(())),
+            (false, false, Ok(Asker::Solver)),
+            (false, true, Ok(Asker::Solver)),
+        ] {
+            let way = Way {
+                forced,
+                pinned: forced,
+            };
+            let of = Asked { way, ..asked() };
+            let of = request(&of, (&document(), None), own, now, 7);
+            assert_eq!(of.map(|of| of.asker).map_err(|_| ()), asker);
+        }
     }
 
     /// What a style sheet names says that sheet as where it comes from, by the zone's record of it.

@@ -1,6 +1,7 @@
 //! Explores a saved document as the solver does and says how its paths ended:
-//! `explore <file> [name=text]... [@<list>] [^<directory>] [+<memory>] [%<cookie>]... [!<gone>] [~<seed>] [visit] [json] [<work>]`, with the sources and the list of `visit`, and as much work in
-//! millions of units, in turns as long as the product's. What the list does not name fails, and what is only a forced path's does not leave.
+//! `explore <file> [name=text]... [@<list>] [^<directory>] [+<memory>] [%<cookie>]... [!<gone>] [~<seed>] [visit] [visited] [json] [<work>]`, with the sources and the list of `visit`, and as much work in
+//! millions of units, in turns as long as the product's. A line of the list has an address, a file, and where they are known the status, the type and the method of the reply. What it does not name fails.
+//! With `visited` it is told of all that the list has a query, a body or JSON for as what the person's visit asked, once it did two millions of units.
 //! With a directory, the document's origin serves the files of that to every path, or with `visit` to the visit and of its scripts to every path, and refuses whatever else the visit asks for with a 401.
 //! What comes of a request comes behind some work, as in the product, and of two that are asked one after the other the second may come first: in
 //! another order with another seed. A turn is longer by as many units as the number of the seed, so that each path stands elsewhere where another goes on.
@@ -13,7 +14,7 @@ mod ahem;
 use renderer_js::store::Store;
 use renderer_page::Visit;
 use renderer_solver::record::{Body, Field, Hole, Node, Record, Runs, Value, Why, Wired};
-use renderer_solver::{Answer, Ask, Came, Destination, Explorer, Reply, Waits};
+use renderer_solver::{Answer, Ask, Came, Destination, Explorer, Reply, Seen, Visited, Waits};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -258,11 +259,23 @@ fn main() {
     let (mut directory, mut memory, mut says_json) = (None, None, false);
     let (mut is_visits_alone, mut cookies, mut gone) = (false, Vec::new(), None);
     let mut late = Late::default();
+    let (mut is_visited, mut visited) = (false, Vec::new());
     for given in given {
         if let Some(list) = given.strip_prefix('@') {
             let list = std::fs::read_to_string(list).expect("a list that is read");
-            let pairs = list.lines().filter_map(|line| line.split_once('\t'));
-            files.extend(pairs.map(|(address, file)| (address.to_owned(), file.to_owned())));
+            for line in list.lines() {
+                let mut parts = line.split('\t');
+                let [Some(address), Some(file)] = [parts.next(), parts.next()] else {
+                    continue;
+                };
+                let status = parts.next().map(|status| status.parse::<u16>());
+                let status = status.map(|status| status.expect("a number"));
+                let kind = parts.next().map(str::to_owned);
+                let method = parts.next().unwrap_or("GET");
+                visited.push((method.to_owned(), address.to_owned(), PathBuf::from(file)));
+                let of = (PathBuf::from(file), status.unwrap_or(200), kind);
+                files.insert(format!("{method} {address}"), of);
+            }
         } else if let Some(of) = given.strip_prefix('^') {
             directory = Some(PathBuf::from(of));
         } else if let Some(megabytes) = given.strip_prefix('+') {
@@ -277,6 +290,8 @@ fn main() {
             says_json = true;
         } else if given == "visit" {
             is_visits_alone = true;
+        } else if given == "visited" {
+            is_visited = true;
         } else if let Some((name, text)) = given.split_once('=') {
             sources.push((name.to_owned(), text.to_owned()));
         } else {
@@ -319,6 +334,21 @@ fn main() {
         }
         let waits = explorer.turn(QUANTUM + late.seed as u32);
         done += explorer.spent();
+        if is_visited && done > 2_000_000 {
+            is_visited = false;
+            for (method, address, file) in &visited {
+                let reply = std::fs::read_to_string(file).ok();
+                let reply = reply.filter(|text| text.starts_with(['{', '[']));
+                if reply.is_some() || method != "GET" || address.contains('?') {
+                    explorer.sees(&Seen::Asked(Visited {
+                        method: method.clone(),
+                        address: address.clone(),
+                        reply,
+                        ..Visited::default()
+                    }));
+                }
+            }
+        }
         let asks = explorer.asks();
         let mut is_idle = asks.is_empty()
             && matches!(
@@ -336,8 +366,9 @@ fn main() {
         }
         for ask in asks {
             let address = &ask.sent.address;
-            let file = files.get(address).map(PathBuf::from);
+            let listed = files.get(&format!("{} {address}", ask.sent.method));
             let in_directory = |of: &PathBuf| served(of, &origin, address);
+            let file = listed.map(|(file, ..)| file.clone());
             let file = file.or_else(|| directory.as_ref().and_then(in_directory));
             let reply = |status, kind: &str, body: Vec<u8>| {
                 Answer::Reply(Reply {
@@ -358,8 +389,11 @@ fn main() {
                 ask.sent.destination,
                 Destination::Script | Destination::Worker | Destination::SharedWorker
             );
+            // As the product has it, which sends what a script only asks a server for, whoever runs that, and begins neither a document nor a socket of a forced path.
+            let is_safe = matches!(&ask.sent.method[..], "GET" | "HEAD" | "OPTIONS")
+                && !matches!(ask.sent.mode, "navigate" | "websocket");
             let is_sent = !ask.marks.forced && !ask.marks.pinned
-                || file.is_some() && (is_script || !is_visits_alone);
+                || (is_safe || file.is_some()) && (is_script || !is_visits_alone);
             let answer = match file {
                 _ if is_shown => Answer::Failed,
                 Some(file) => {
@@ -370,7 +404,10 @@ fn main() {
                     if is_sent {
                         came.insert(path.to_owned(), file);
                     }
-                    reply(200, kind_of(&kind), body)
+                    match listed {
+                        Some((_, status, Some(kind))) => reply(*status, kind, body),
+                        _ => reply(200, kind_of(&kind), body),
+                    }
                 }
                 None if directory.is_some() && address.starts_with(&origin) => {
                     let says = b"{\"detail\":\"Not authenticated\"}".to_vec();

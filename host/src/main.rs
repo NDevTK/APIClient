@@ -1,6 +1,6 @@
 //! The native host: the trusted zone and the browser's window. A page is solved in a renderer process of its own (solving/), and
-//! every request leaves from the network process, once the zone allows it. The same binary is the font process when started
-//! with `--type=fonts`.
+//! every request leaves from the network process, once the zone allows it. The same binary is the font process, that of the cookies or that of a
+//! page's films when started with `--type=`.
 //!
 //! The network process and the renderer are the programs beside this one.
 
@@ -24,7 +24,6 @@ mod download_name;
 mod downloads;
 mod drag_picture;
 mod edit_line;
-mod egress_list;
 mod embedder_policy;
 mod embeds;
 mod fetch;
@@ -35,7 +34,6 @@ mod find_bar;
 mod font_service;
 mod full_screen;
 mod gap_list;
-mod grant_store;
 mod history_page;
 mod history_store;
 mod hover;
@@ -86,6 +84,7 @@ mod site_box;
 mod site_data_page;
 mod site_settings_page;
 mod site_store;
+mod solver_switch;
 mod solving;
 mod suggestions;
 mod tab_icon;
@@ -107,6 +106,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use apiclient_cookies::{CookieStore, cookie_process, password};
+use apiclient_films::film_process;
 use apiclient_fonts::{FontTable, font_process};
 use apiclient_net::NetProcess;
 use apiclient_sandbox::os_crypt::{self, Keys, NoKey};
@@ -123,6 +123,7 @@ use process_singleton::{Asked, ProcessSingleton};
 use search_engine::SearchEngine;
 use session::Session;
 use session_store::SessionStore;
+use solver_switch::SolverSwitch;
 
 /// `--window-size=<width>,<height>`, as Chromium has it: the window's inner area in its own pixels, the toolbar in it.
 fn window_size() -> Option<[u32; 2]> {
@@ -162,6 +163,9 @@ fn main() {
     apiclient_sandbox::enter_reaper_if_requested();
     if std::env::args().nth(1).as_deref() == Some(font_process::SWITCH) {
         font_process::main(&std::env::args().collect::<Vec<_>>());
+    }
+    if std::env::args().nth(1).as_deref() == Some(film_process::SWITCH) {
+        film_process::main(&std::env::args().collect::<Vec<_>>());
     }
     if std::env::args().nth(1).as_deref() == Some(cookie_process::SWITCH) {
         cookie_process::main(&std::env::args().collect::<Vec<_>>());
@@ -479,17 +483,15 @@ fn host_main(
         }
     };
     let net = net.unwrap_or_else(|r| refused(&r));
-    // The person's egress grants, which the zone states before any request is judged.
     let says = link.as_ref().map(|((link, _), _)| &link.say);
     let keys = profile_keys(&profile, says);
     let files = ProfileFiles::start();
     let with = (&files, &keys);
-    let grants = grant_store::GrantStore::at(profile.egress_grants(), with);
     let (splits_file, splits) = StoreFile::open(profile.splits(), with, Splits::read);
     let store = RecordStore::with(splits.unwrap_or_default());
     let key = os_crypt::key_of(&keys, cookie_process::STORE);
     let cookies = CookieStore::start(profile.cookies(), key, has("--restore-last-session"));
-    let mut zone = fetch::ZoneFetch::new(grants, cookies);
+    let mut zone = fetch::ZoneFetch::new(cookies);
     zone.isolation = isolation::Isolation::at(profile.isolated_sites(), with);
     zone.strict = StrictTransport::at(profile.strict_hosts(), with, history_store::now());
     zone.protected = protected_sites::ProtectedSites::at(profile.protected_sites(), with);
@@ -504,7 +506,17 @@ fn host_main(
     let engine = SearchEngine::at(&profile.search_engine());
     let permissions = permission_store::PermissionStore::at(profile.permissions(), with);
     let markers = marker::MarkerStore::at(profile.markers(), with);
-    let kept = (zooms, visited, windows, engine, permissions, markers);
+    let solver = [profile.solver_off(), profile.unsolved_sites()];
+    let solver = SolverSwitch::at([&solver[0], &solver[1]], with);
+    let kept = (
+        zooms,
+        visited,
+        windows,
+        engine,
+        permissions,
+        markers,
+        solver,
+    );
     let key = os_crypt::key_of(&keys, site_store::STORE).ok();
     let sites = site_store::SiteStore::start(profile.site_storage(), key, pump.waker());
     let key = os_crypt::key_of(&keys, local_storage::STORE);
@@ -513,7 +525,7 @@ fn host_main(
     drop(keys);
     let own = (fonts, sites, local, (profile.key(), files, splits_file));
     let mut session = Session::new(pump, net, zone, store, own, downloads, kept);
-    // A test switch: pages run as the person has them and nothing solves them (testing/wpt).
+    // The solver is off for this run, as testing/wpt has it, and the profile keeps what it has.
     if has("--disable-solver") {
         session.disable_solver();
     }

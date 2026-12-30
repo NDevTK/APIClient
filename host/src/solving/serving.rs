@@ -59,7 +59,8 @@ impl Solving {
         all.find(|(_, of)| **of == page).map(|(at, _)| at)
     }
 
-    /// Begins the renderer of a worker, whose document has this record. Whether it is there.
+    /// Begins the renderer of a worker, whose document has this record. `script`: the digest of its script, where the person has its site solved. Whether it is
+    /// there.
     pub fn begins_service(
         &mut self,
         pump: &Pump,
@@ -80,11 +81,12 @@ impl Solving {
             is_for_own_site: false,
             is_unstored: false,
             reached: Reached::default(),
+            is_solved: script.is_some(),
         });
         let begun = page.and_then(|page| {
             let tab = self.windows.tab();
             let is_new = |script: &[u8; 32]| !self.services.solved.contains(script);
-            let script = script.filter(is_new).filter(|_| !self.is_disabled);
+            let script = script.filter(is_new);
             // No page's solver ends for it.
             let memory = script.and_then(|_| self.makes_room(room, true));
             let solver = memory.and_then(|memory| {
