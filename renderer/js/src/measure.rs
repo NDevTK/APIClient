@@ -219,22 +219,22 @@ fn not((source, negated): (String, bool)) -> (String, bool) {
 /// A pattern of the texts in which the first place of `a` and `more` is less than that of `b`, or its length where that is `None`, or
 /// of all others if so. A text that stands nowhere has the place -1.
 fn is_less(a: Option<&str>, b: Option<&str>, more: i64) -> (String, bool) {
-    let (Some(a), 0..) = (a, more) else {
+    match (a, b) {
+        (Some(a), Some(b)) if more >= 0 => (goes_before(a, b, more), false),
         // The numbers are whole: a + more < b where b - more - 1 < a is not.
-        return match (a, b) {
-            (Some(a), None) => (longer(a, more), false),
-            (None, Some(b)) => (longer(b, -more - 1), true),
-            _ => not(is_less(b, a, -more - 1)),
-        };
-    };
-    let Some(b) = b else {
-        return (longer(a, more), false);
-    };
-    let source = format!(
+        (Some(a), Some(b)) => (goes_before(b, a, -more - 1), true),
+        (Some(a), None) => (longer(a, more), false),
+        (None, Some(b)) => (longer(b, -more - 1), true),
+        (None, None) => unreachable!("one of them is a place"),
+    }
+}
+
+/// A pattern of the texts in which the first place of `a` and `more`, which is not less than 0, is less than that of `b`.
+fn goes_before(a: &str, b: &str, more: i64) -> String {
+    format!(
         "^(?:(?:(?!{a}|{b})[^])*(?={a})(?:(?!{b})[^]){{{}}}|(?![^]*{a})(?:(?!{b})[^]){{{more}}})[^]*{b}",
         more + 1
-    );
-    (source, false)
+    )
 }
 
 /// A pattern of the texts in which the first place of `a` and `more` is less than the length.

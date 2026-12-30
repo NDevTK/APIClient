@@ -21,14 +21,16 @@ use crate::strip::Held;
 pub enum Heard {
     Opens(Option<Held>),
     Does(Does),
-    /// Its clock, and the time of the page as that was said.
-    Goes(Clock, u32, Instant),
+    Goes(Clock),
     Ends,
 }
 
-/// How much is written at once, and how far ahead of the page's clock, in milliseconds. What becomes another is so from `LEAD` on, which the zone does not read by then.
+/// How much is written at once.
 const BLOCK: usize = RATE as usize / 100;
-const AHEAD: f64 = 200.0;
+/// How far ahead of the page's clock it is written, and how much of that is left when more is, in milliseconds: a device takes its samples up to 64 before they are heard
+/// (host/loudspeaker/src/pulse.rs), and this thread may have to wait for a processor. What becomes another is so from `LEAD` on.
+const AHEAD: f64 = 300.0;
+const LEFT: f64 = 200.0;
 const LEAD: f64 = 20.0;
 
 /// Speeds beyond which Chrome plays no sound.
@@ -139,8 +141,8 @@ impl Playing {
 struct Mixer {
     memory: Arc<Region>,
     films: BTreeMap<Film, Playing>,
-    /// A time of the page, and when that was.
-    page: (u32, Instant),
+    /// When the time of the page did.
+    began: Instant,
     /// From which moment on there is sound in the memory, and up to which.
     from: u64,
     to: u64,
@@ -148,8 +150,7 @@ struct Mixer {
 
 impl Mixer {
     fn now(&self) -> f64 {
-        let (at, since) = self.page;
-        f64::from(at) + since.elapsed().as_secs_f64() * 1000.0
+        self.began.elapsed().as_secs_f64() * 1000.0
     }
 
     fn says(&self) {
@@ -174,8 +175,7 @@ impl Mixer {
                 }
             }
             Heard::Does(does) => own.track.does(&does),
-            Heard::Goes(clock, now, since) => {
-                self.page = (now, since);
+            Heard::Goes(clock) => {
                 own.clock = Some(clock);
                 own.stretcher = None;
             }
@@ -200,9 +200,7 @@ impl Mixer {
         while self.films.values().any(|of| of.is_heard(now)) {
             let millis = self.to as f64 * 1000.0 / f64::from(RATE);
             if millis >= now + AHEAD {
-                return Some(Duration::from_secs_f64(
-                    (millis - now - AHEAD / 2.0) / 1000.0,
-                ));
+                return Some(Duration::from_secs_f64((millis - now - LEFT) / 1000.0));
             }
             let mut block = [Pair::default(); BLOCK];
             for film in self.films.values_mut() {
@@ -224,11 +222,11 @@ impl Mixer {
 }
 
 /// Runs it until nobody tells it anything any more.
-pub fn mixes(from: &Receiver<(Film, Heard)>, memory: Arc<Region>) {
+pub fn mixes(from: &Receiver<(Film, Heard)>, began: Instant, memory: Arc<Region>) {
     let mut mixer = Mixer {
         memory,
         films: BTreeMap::new(),
-        page: (0, Instant::now()),
+        began,
         from: 0,
         to: 0,
     };
@@ -292,34 +290,33 @@ mod tests {
         let mut mixer = Mixer {
             memory: Arc::new(Region::new(sounds::MEMORY)),
             films: BTreeMap::new(),
-            page: (0, Instant::now()),
+            began: Instant::now(),
             from: 0,
             to: 0,
         };
         let film = Film(1);
         mixer.hears(film, Heard::Opens(Some(Box::new(SOUND))));
         assert!(mixer.writes(true).is_none(), "it stands");
-        let now = Instant::now();
-        mixer.hears(film, Heard::Goes(clock(100_000, 1.0, 1.0), 0, now));
+        mixer.hears(film, Heard::Goes(clock(100_000, 1.0, 1.0)));
         assert!(mixer.writes(true).is_some());
         let (from, to) = (mixer.from, mixer.to);
-        assert!(to - from >= 17 * BLOCK as u64 && to < 15_000, "{from} {to}");
+        assert!(to - from >= 27 * BLOCK as u64 && to < 20_000, "{from} {to}");
         let loud = heard(&mixer, from, 15);
         assert!(loud > 1.0, "{loud}");
-        mixer.hears(film, Heard::Goes(clock(100_000, 1.0, 0.5), 0, now));
+        mixer.hears(film, Heard::Goes(clock(100_000, 1.0, 0.5)));
         mixer.writes(true);
         let less = heard(&mixer, mixer.to - 12 * BLOCK as u64, 12);
         let was = less / heard(&mixer, mixer.from, 15);
         assert!(was > 0.0 && less < 0.6 * loud, "{less} of {loud}");
         for speed in [2.0, 0.5] {
-            mixer.hears(film, Heard::Goes(clock(100_000, speed, 1.0), 0, now));
+            mixer.hears(film, Heard::Goes(clock(100_000, speed, 1.0)));
             assert!(mixer.writes(true).is_some());
             assert!(
-                heard(&mixer, mixer.to - 10 * BLOCK as u64, 10) > 1.0,
+                heard(&mixer, mixer.to - 20 * BLOCK as u64, 10) > 1.0,
                 "{speed}"
             );
         }
-        mixer.hears(film, Heard::Goes(clock(100_000, 0.0, 1.0), 0, now));
+        mixer.hears(film, Heard::Goes(clock(100_000, 0.0, 1.0)));
         assert!(mixer.writes(true).is_none());
         assert!(mixer.to <= sounds::moment(mixer.now() + LEAD));
     }

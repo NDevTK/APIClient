@@ -168,6 +168,13 @@ pub fn has_message(interpreter: &mut Interpreter<'_>, mem: &mut Mem, name: &str,
     }
 }
 
+/// Whether the partition of the realm that runs has a channel.
+pub fn is_there(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    !mem.get(root::partition(interpreter, mem))
+        .channels
+        .is_empty()
+}
+
 /// The realm is of nobody any more: nothing comes to its channels.
 pub fn is_left(interpreter: &mut Interpreter<'_>, mem: &mut Mem, realm: Ref<Realm>) {
     let of = frames::within(interpreter, mem, realm, |interpreter, mem| {
