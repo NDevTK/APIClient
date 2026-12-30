@@ -3,6 +3,7 @@
 
 mod apart;
 mod away;
+pub mod bars;
 mod breaks;
 pub mod caret;
 pub mod caret_flow;

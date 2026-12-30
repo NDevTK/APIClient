@@ -790,7 +790,7 @@ impl Layouter {
             true => {
                 let bar = style
                     .scrolls()
-                    .then_some(style.bar)
+                    .then_some(style.bars.wide[0])
                     .filter(|_| style.overflow[1] == Overflow::Scroll);
                 let around = own[0] + bar.unwrap_or_default();
                 self.wanted_widths(waits, id)
