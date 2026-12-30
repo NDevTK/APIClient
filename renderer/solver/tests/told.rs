@@ -38,7 +38,8 @@ fn asked(script: &str, told: Vec<(f64, Input)>, (is_late, forgets): (bool, bool)
     let markup = format!(
         "<!doctype html><button id=b>b</button><iframe src='https://b.test/f'></iframe><script>{script}</script>"
     );
-    let visit = [("location.href", ADDRESS), ("window.name", "")];
+    let address = format!("{ADDRESS}#7");
+    let visit = [("location.href", &address[..]), ("window.name", "")];
     let mut explorer = Explorer::new(&store, &markup, &Visit::of(&visit));
     explorer.measures_with(Box::new(ahem::Ahem::read()));
     explorer.forgets = forgets;
@@ -119,4 +120,50 @@ fn a_page_that_was_clicked_hears_it() {
         onmessage = e => { if (is_open && e.source === frames[0]) fetch('open/' + e.data); };";
     let told = || vec![(20.0, shows()), (30000.0, says("t7", 0))];
     check(script, told, &["open/t7"]);
+}
+
+/// Whatever of a value that a page posts is unknown goes as its example, of each kind that has a part of its own.
+#[test]
+fn a_page_posts_what_is_unknown() {
+    let made = [
+        "of",
+        "n",
+        "[of, n]",
+        "{ [of]: of, n }",
+        "Object(of)",
+        "Object(n)",
+        "Object(n === 7)",
+        "Object(BigInt(n))",
+        "new Date(n)",
+        "new Error(of, { cause: of })",
+        "new TypeError(of)",
+        "new DOMException(of, of)",
+        "new RegExp(of, 'g')",
+        "new Map([[of, n], [n, of]])",
+        "new Set([of, n])",
+        "new Uint8Array(n)",
+        "new Uint8Array([n]).subarray(n - 6)",
+        "new DataView(new ArrayBuffer(n), n - 7)",
+        "new ArrayBuffer(n, { maxByteLength: n + 1 })",
+        "Object.assign([], { length: n })",
+        "new File([of], of, { type: of, lastModified: n })",
+        "new Blob([of], { type: 'a/' + of })",
+        "new ImageData(n, 1)",
+    ];
+    for one in made {
+        let script = format!(
+            "document.querySelector('iframe').onload = () => {{
+                const of = location.hash.slice(1), n = +of, one = {one};
+                frames[0].postMessage(one, '*'); frames[0].postMessage({{ one, all: [one] }}, '*');
+                fetch('posted');
+            }};
+            onmessage = e => {{ if (e.source === frames[0]) fetch('said/' + e.data); }};"
+        );
+        let told = vec![(20.0, shows()), (30.0, says("t7", 2))];
+        assert_eq!(
+            asked(&script, told, (false, false)),
+            ["posted", "said/t7"],
+            "{one}"
+        );
+    }
 }
