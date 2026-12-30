@@ -1,6 +1,7 @@
 //! What layout reads of a style, as numbers and words of its own. Two styles that differ in nothing here lay a box out alike, so a box
 //! goes by these and not by its style (docs/renderer-design.md §15).
 
+use crate::bars::Bars;
 use crate::columns::style::{Breaks, ColumnStyle};
 use crate::counters::{self, Says};
 use crate::drawing::Port;
@@ -330,8 +331,7 @@ pub struct BoxStyle {
     pub overflow: [Overflow; 2],
     /// Where it cuts what both axes have `Overflow::Clip` for.
     pub clip_edge: ClipEdge,
-    /// css-scrollbars-1 §3: how wide a scroll bar is.
-    pub bar: LayoutUnit,
+    pub bars: Bars,
     pub ratio: Option<(Float, bool)>,
     pub align: VerticalAlign,
     /// css-inline-3 §4.2.1 `baseline-source`: which baseline it has as a box in a line, the first or the last. None: its lower edge.
@@ -753,6 +753,13 @@ impl Styles {
         of.own = self.boxes.put(own);
     }
 
+    /// With other bars than its style says.
+    pub fn with_bars(&mut self, of: &mut Styled, bars: Bars) {
+        let mut own = BoxStyle::clone(&of.own);
+        own.bars = bars;
+        of.own = self.boxes.put(own);
+    }
+
     /// For a box of the top layer.
     pub fn on_top(&mut self, of: &mut Styled) {
         let mut own = BoxStyle::clone(&of.own);
@@ -891,7 +898,7 @@ pub fn length(value: &Computed) -> Option<Length> {
     }
 }
 
-fn size(value: &Computed) -> Size {
+pub(crate) fn size(value: &Computed) -> Size {
     match each_word(value).next() {
         Some("min-content" | "-webkit-min-content") => Size::MinContent,
         Some("max-content" | "-webkit-max-content") => Size::MaxContent,
@@ -1080,15 +1087,7 @@ impl BoxStyle {
                 true => ClipEdge::of(style),
                 false => ClipEdge::default(),
             },
-            // As Chrome 159 has them on Linux.
-            bar: bar_width(
-                match word(style, "scrollbar-width") {
-                    "none" => 0.0,
-                    "thin" => 10.0,
-                    _ => BAR,
-                },
-                style.scale,
-            ),
+            bars: Bars::of(style),
             ratio: ratio(own("aspect-ratio")),
             fills: false,
             is_anonymous: false,
@@ -1231,7 +1230,7 @@ impl BoxStyle {
             by_border: false,
             overflow: [Overflow::Visible; 2],
             clip_edge: ClipEdge::default(),
-            bar: LayoutUnit::ZERO,
+            bars: Bars::default(),
             ratio: None,
             fills: false,
             is_anonymous: true,

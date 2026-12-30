@@ -31,7 +31,7 @@ mod swatches;
 mod table;
 mod through;
 
-pub use bars::{Seen, colors as bar_colors};
+pub use bars::{OwnBars, Seen, Thumb, colors as bar_colors};
 pub use paint::{Canvases, Changing, Filled, Hole, Moving, NEAR, Page, Painted, Painter};
 pub use parts::Parts;
 pub use scrolls::{Area, Scrolls};

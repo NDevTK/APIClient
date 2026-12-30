@@ -1,0 +1,16 @@
+# Google Chrome for Testing 159.0.8154.112
+::-webkit-scrollbar { width: 6px; height: 4px } 6 4 0
+body::-webkit-scrollbar { width: 6px; height: 4px } 6 4 0
+html::-webkit-scrollbar { width: 6px; height: 4px } 6 4 0
+body::-webkit-scrollbar { width: 6px; height: 4px } html::-webkit-scrollbar { width: 9px } 6 4 0
+::-webkit-scrollbar { width: 6px; height: 4px } html { scrollbar-width: thin } 10 10 0
+::-webkit-scrollbar { width: 6px; height: 4px } body { scrollbar-width: thin } 6 4 0
+::-webkit-scrollbar { width: 6px; height: 4px } html { overflow: scroll } body { overflow: scroll; height: 50px } 6 4 6
+body::-webkit-scrollbar { display: none } 0 0 0
+::-webkit-scrollbar { width: 6px; height: 4px } html { zoom: 2 } 12 8 0
+::-webkit-scrollbar { width: 6px; height: 4px } body { display: none } 0 0 0
+body::-webkit-scrollbar { width: 6px; height: 4px } body { display: contents } 15 15 0
+later 12 4 0
+none 0 0 0
+colours of the body 15 15 0
+colours 15 15 0

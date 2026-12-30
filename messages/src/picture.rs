@@ -25,6 +25,8 @@ pub const LAYERS: u32 = 32;
 pub const SCROLLERS: usize = 16;
 /// The same of boxes that stick.
 pub const STICKIES: usize = 16;
+/// How many parts the scroll bars of a window have that the page says something of: what is below the thumb of each, the thumbs, and the corner.
+pub const BARS: usize = 5;
 /// How much the window puts together for a picture at most, so many times the pixels that it shows of the page: the thread that does it has
 /// the close button too. Both sides count by `covers`: a renderer has fewer layers before a page would go beyond it, by which that page is
 /// slower and shows the same, and the zone leaves out what one that lies has above it. A placeholder as `SCROLLERS` is.
@@ -78,6 +80,8 @@ record! {
         /// Their colours, that of the thumb and the arrows and that of the track, as `ground` has it.
         pub thumb: u32,
         pub track: u32,
+        /// What the page has for them instead of these.
+        pub bars: Option<Bars>,
         /// Where a turn may be for something else than the page: a box that scrolls, or all of it where a script may cancel one.
         pub holds: List<Area, HOLDS>,
         /// Where the next text goes that the person writes, if they write in the document.
@@ -101,6 +105,44 @@ record! {
         pub backdrops: List<Backdrop, { LAYERS as usize }>,
         /// The layers that show documents of other renderers, each in one of its own.
         pub embeds: List<Embed, { LAYERS as usize }>,
+    }
+}
+
+record! {
+    /// The scroll bars of the window as the page says how they look, whose pixels are in a place for a tile of the shared memory.
+    pub struct Bars {
+        pub place: u32,
+        /// From below.
+        pub parts: List<Bar, BARS>,
+    }
+}
+
+record! {
+    /// A part of one, as lines of pixels across the bar: each is over so many pixels along it as four bytes say, the least first, and has its pixels
+    /// behind that, whose colours are multiplied by their alpha.
+    pub struct Bar {
+        pub is_down: bool,
+        /// Where it is in the window, a thumb as nothing is scrolled, and how wide the bar is.
+        pub left: u32,
+        pub top: u32,
+        pub wide: u32,
+        /// How far it goes until the page is at its end. Nothing for what stands still.
+        pub goes: u32,
+        /// Behind how many fours of bytes of the place its lines begin, and how many there are.
+        pub first: u32,
+        pub lines: u32,
+    }
+}
+
+impl Bar {
+    /// How many fours of bytes its lines are.
+    pub fn count(&self) -> u64 {
+        u64::from(self.lines) * (u64::from(self.wide) + 1)
+    }
+
+    /// Whether all of them are in the place.
+    pub fn is_whole(&self) -> bool {
+        u64::from(self.first).saturating_add(self.count()) <= u64::from(TILE * TILE)
     }
 }
 

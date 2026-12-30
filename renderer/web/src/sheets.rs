@@ -1689,7 +1689,7 @@ impl Styled {
         &self,
         answers: &Answers<'_>,
         element: Ref<Node>,
-        (part, states): (&Part, u8),
+        (part, states): (&Part, u16),
         around: &Arc<Style>,
     ) -> Arc<Style> {
         let (resolver, mut maker) = (held(&self.resolver), held(&self.maker));
@@ -1839,6 +1839,23 @@ impl Styled {
     /// Whether a rule is about this pseudo-element of an element that has its style.
     pub fn has_pseudo(&self, element: Ref<Node>, pseudo: Pseudo) -> bool {
         held(&self.resolver).has_pseudo(element, pseudo)
+    }
+
+    /// The style of it in these of `pseudo::state`, if a rule is about it then.
+    pub fn pseudo_in(
+        &self,
+        answers: &Answers<'_>,
+        element: Ref<Node>,
+        (pseudo, states): (Pseudo, u16),
+    ) -> Option<Arc<Style>> {
+        let (resolver, mut maker) = (held(&self.resolver), held(&self.maker));
+        if !resolver.has_pseudo_in(element, pseudo, states) {
+            return None;
+        }
+        let of = self.matching(answers);
+        let around = resolver.shown(element).expect("the element's style");
+        let name = ((pseudo, 0), states, None);
+        Some(resolver.pseudo_in(&mut maker, &self.scopes, of, (element, around), name))
     }
 
     /// Whether a rule declares the `content` of this pseudo-element of an element that has its style.

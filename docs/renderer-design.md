@@ -432,6 +432,9 @@ renderer always reads its channel, whatever it has not sent, so two that send ea
   renderer the rest with what it wants (`Wanted.map`): that one draws its tiles as they are seen, with its scroll bars, so letters are as sharp
   as if they were the page's own, and says in the frame by which map they are. The zone uses the matrix for the place and
   the size, for where a pointer is that a document in the frame holds, and for how far a wheel scrolls that.
+- The scroll bars of the window the zone draws by itself, from how large the page is and two colours. Where the page says how they look, by
+  `::-webkit-scrollbar`, the renderer draws their parts and the zone lays them there (`Bars`): the thumbs apart, so that they go with a scroll that
+  the renderer has not heard of.
 - A group with an opacity that has a frame beside other things is several layers (`Group`), of which so much is seen as it says once they are
   laid. The renderer and the zone both count it with what layers cover.
 - The window moves pictures by whole pixels and cuts them. It tells a frame's renderer which part of it is seen, behind all clips around it: a

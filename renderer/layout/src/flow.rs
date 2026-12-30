@@ -5,6 +5,7 @@
 //! diffs build: each of them. Absence shows as: a page whose rows and cells stand one below the other.
 
 use crate::away::{Placed, Placing, Waits, ends};
+use crate::bars::Bars;
 use crate::columns::page::{Broke, Broken, Page, Turn};
 use crate::fields::{Field, Rows, Wide};
 use crate::floats::{Beside, BesideId, Floats};
@@ -21,8 +22,8 @@ use crate::lists;
 use crate::place::Area;
 use crate::store::{BoxId, Contents, One};
 use crate::style::{
-    Align, Aligned, BAR, BOTTOM, BoxStyle, Holds, Inner, LEFT, Length, Overflow, Part, Position,
-    RIGHT, Side, Sides, Size, Standing, TOP, TextAlign, TextStyle, bar_width,
+    Align, Aligned, BOTTOM, BoxStyle, Holds, Inner, LEFT, Length, Overflow, Part, Position, RIGHT,
+    Side, Sides, Size, Standing, TOP, TextAlign, TextStyle,
 };
 use crate::tree::{BoxNode, Content, Inline, InnerSize, Item, Natural};
 use crate::unit::LayoutUnit;
@@ -161,11 +162,11 @@ pub struct Run {
 }
 
 /// What the page is seen through.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Window {
     pub size: Point,
     pub overflow: [Overflow; 2],
-    pub bar: LayoutUnit,
+    pub bars: Bars,
     /// The document is in quirks mode.
     pub is_quirky: bool,
     /// Its text goes from the right.
@@ -179,7 +180,7 @@ impl Default for Window {
         Window {
             size: [LayoutUnit::ZERO; 2],
             overflow: [Overflow::Visible; 2],
-            bar: bar_width(BAR, 1.0),
+            bars: Bars::plain(1.0),
             is_quirky: false,
             is_rtl: false,
             is_bar_left: false,
@@ -478,7 +479,7 @@ impl Run {
             Overflow::Visible => Overflow::Auto,
             of => of,
         });
-        bars(overflow, self.window.bar, self.is_over)
+        bars(overflow, &self.window.bars, self.is_over)
     }
 
     /// Whether the first of them is at the left.
@@ -1378,7 +1379,7 @@ impl Layouter {
         let own = &style;
         let style: &BoxStyle = &style;
         let edges = edges(style, space.whole());
-        let bars = bars(style.overflow, style.bar, is_over);
+        let bars = bars(style.overflow, &style.bars, is_over);
         let across = edges[LEFT] + edges[RIGHT];
         let margins = margin(style, LEFT, space.width) + margin(style, RIGHT, space.width);
         let rest = (space.width - margins - space.taken).max(across);
@@ -1409,7 +1410,7 @@ impl Layouter {
         // What a fieldset has of its content box is with the bars that are always there.
         let bar = style.inside.as_ref().map_or(bars[0], |inside| {
             let is_new = is_over[1] && inside.overflow[1] == Overflow::Auto;
-            inside.bar.of_many(u32::from(is_new))
+            inside.bars.wide[0].of_many(u32::from(is_new))
         });
         let content = content.map(|width| width + across + bar);
         let fitting = content[1].min(content[0].max(rest));
@@ -1581,7 +1582,7 @@ impl Layouter {
             let width = LayoutUnit::of((own.average * columns as f32).ceil() + more);
             let scrolls = matches!(node.style.overflow[1], Overflow::Auto | Overflow::Scroll);
             let bar = if scrolls {
-                node.style.bar
+                node.style.bars.wide[0]
             } else {
                 LayoutUnit::ZERO
             };
@@ -1758,7 +1759,7 @@ impl Layouter {
         let zero = LayoutUnit::ZERO;
         let edges = edges(style, [zero; 2]);
         let across = edges[LEFT] + edges[RIGHT];
-        let bar = bars(style.overflow, style.bar, [false; 2])[0];
+        let bar = bars(style.overflow, &style.bars, [false; 2])[0];
         let margins = margin(style, LEFT, zero) + margin(style, RIGHT, zero);
         let fixed = |size: &Size| match size {
             Size::Of(length) if !length.asks() => Some(bordered(style, length.get(zero), across)),
@@ -1980,10 +1981,10 @@ fn is_more(whole: LayoutUnit, size: LayoutUnit) -> bool {
 }
 
 /// The widths and heights of scroll bars by what of the box is over its edge, across and down: that at its right scrolls down.
-pub(crate) fn bars(overflow: [Overflow; 2], width: LayoutUnit, is_over: [bool; 2]) -> Point {
+pub(crate) fn bars(overflow: [Overflow; 2], bars: &Bars, is_over: [bool; 2]) -> Point {
     [1, 0].map(|axis: usize| match overflow[axis] {
-        Overflow::Scroll => width,
-        Overflow::Auto if is_over[axis] => width,
+        Overflow::Scroll => bars.wide[1 - axis],
+        Overflow::Auto if is_over[axis] => bars.wide[1 - axis],
         _ => LayoutUnit::ZERO,
     })
 }

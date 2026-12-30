@@ -441,6 +441,15 @@ fn frames_and_boxes_have_their_bars_where_their_text_begins() {
 }
 
 #[test]
+fn scroll_bars_are_what_the_page_has_for_them() {
+    let markup = include_str!("pictures/own-bars.html");
+    // The edges of a round thumb whose radius is that of its width, as `frame-bars` has them.
+    check(markup, include_str!("pictures/own-bars.txt"), 6);
+    let markup = include_str!("pictures/own-window-bars.html");
+    check(markup, include_str!("pictures/own-window-bars.txt"), 6);
+}
+
+#[test]
 fn canvases_show_what_was_drawn_on_them() {
     let markup = include_str!("pictures/canvas.html");
     // Chrome lays the picture of a canvas on a page by SkRasterPipeline, which rounds the products of what can be seen through otherwise.

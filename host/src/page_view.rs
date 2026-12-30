@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 
 use apiclient_messages::List as Few;
 use apiclient_messages::picture::{
-    Area, COVERED, Embed, Frame, GROUP, Ground, Group, Number, Scroller, TILE, TILES, Tile, Wanted,
-    Within,
+    Area, COVERED, Embed, Frame, GROUP, Ground, Group, Number, Scroller, TILE, TILE_BYTES, TILES,
+    Tile, Wanted, Within,
 };
 use apiclient_messages::windows::Navigable;
 use apiclient_sandbox::region::Region;
@@ -25,6 +25,7 @@ use apiclient_sandbox::region::Region;
 use crate::backdrop;
 use crate::compose::{self, Damage, Drawing, Placed, Stands, side};
 use crate::embeds::{Cover, Embeds, Onto};
+use crate::page_bars;
 use crate::solving::{PageId, Root};
 use raster::list::{self, List};
 use raster::scroll_bar::{self, Colors};
@@ -210,6 +211,7 @@ impl Shown {
             && (self.place, self.seen, self.width) == (new.place, new.seen, new.width)
             && self.stands.of(&Ground::Page) == new.stands.of(&Ground::Page)
             && bars(old) == bars(frame)
+            && old.bars == frame.bars
             && old.map == frame.map
             && of_layers(old) == of_layers(frame)
             && numbers(old) == numbers(frame);
@@ -631,12 +633,25 @@ impl PageView {
     /// Draws them where they are in some of these parts of the window.
     fn paint_bars(
         &self,
-        frame: &Frame,
+        Picture { frame, memory, .. }: &Picture,
         parts: &[raster::path::Area],
         target: &mut [u32],
         across: u32,
     ) {
         let ([width, height], raster::path::Area { left, top, .. }) = (self.size(), self.place);
+        if let Some(bars) = &frame.bars {
+            let place = bars.place as usize * TILE_BYTES;
+            let read = |from: usize, to: &mut [[u8; 4]]| {
+                memory.read(place + from * size_of::<[u8; 4]>(), to);
+            };
+            let page = page_bars::Page {
+                whole: [frame.width, frame.height],
+                seen: self.room(),
+                scrolled: self.scrolled(),
+            };
+            let target = (target, across as usize);
+            return page_bars::draw(&bars.parts, &read, &page, parts, [left, top], target);
+        }
         let list = self.bars(frame);
         let side = |v: u32| i32::try_from(v).unwrap_or(i32::MAX);
         let whole = raster::path::Area {
@@ -997,7 +1012,7 @@ impl PageView {
             compose::fade((&mut *target, width), &inside, kept, of.opacity);
         }
         if inside != parts {
-            self.paint_bars(frame, parts, target, width);
+            self.paint_bars(&shown.picture, parts, target, width);
         }
         self.shown = Some(shown);
         left[1]
@@ -1059,6 +1074,7 @@ pub mod tests {
                 down: 0,
                 thumb: 0,
                 track: 0,
+                bars: None,
                 writes: None,
                 lines: Few::new(Vec::new()).expect("none"),
                 letters: Few::new(Vec::new()).expect("none"),

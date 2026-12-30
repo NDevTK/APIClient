@@ -688,10 +688,10 @@ pub fn on_top(s: &mut Step<'_, '_>, point: [f64; 2]) -> Early<Option<Top>> {
     let document = window::document(s.interpreter, s.mem);
     let mut looked = Work::new(u32::MAX);
     let found = asked_with(s, document, |view, faces| {
-        let on_bar = |element: Ref<Node>, bar| Top {
+        let on_bar = |element: Ref<Node>, bar: scroll_bar::Place| Top {
             element,
             cursor: "default",
-            part: 0,
+            part: bar.part,
             bar: Some(bar),
         };
         if !view.window().sees(point) {
