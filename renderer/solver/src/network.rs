@@ -441,6 +441,24 @@ impl Network {
     }
 }
 
+/// What a path hears of a reply that is there whole, where it heard this piece of the one before: all of it with the head, since that one's pieces say
+/// nothing of how long this is.
+fn in_its_place(reply: Reply, comes: &Comes) -> Vec<Comes> {
+    match comes {
+        Comes::Head(_) => {
+            let body = reply.body.to_vec();
+            let head = Reply {
+                body: Vec::new().into(),
+                ..reply
+            };
+            vec![Comes::Head(head), Comes::Bytes(body)]
+        }
+        Comes::Bytes(_) => Vec::new(),
+        Comes::Ends(_) | Comes::Forbidden(_) => vec![Comes::Ends(Ends::Whole)],
+        Comes::Socket(_) | Comes::Markup(_) => unreachable!("neither is of a reply"),
+    }
+}
+
 impl Explorer<'_> {
     /// The requests that were made since this was asked last. Each wants [`Explorer::came`].
     pub fn asks(&mut self) -> Vec<Ask> {
@@ -1209,6 +1227,13 @@ impl Explorer<'_> {
         of.count += 1;
         let (id, at) = (given.open.id, given.at);
         self.pages.passes_to(&mut self.world, id, at);
+        let renewed = way.composing.renewed(id).cloned().map(|reply| {
+            let is_own = self.is_own(&reply.url);
+            Reply {
+                kind: if is_own { Filter::Basic } else { Filter::Cors },
+                ..reply
+            }
+        });
         let of = &mut way.requests;
         let entry = &mut self.network.entries[given.open.entry as usize];
         if let Some((comes, _)) = entry.heard.get_mut(given.open.heard as usize) {
@@ -1230,8 +1255,14 @@ impl Explorer<'_> {
                 }
                 comes => {
                     let (which, load) = ((given.open.id, given.open.entry + 1), &entry.load);
-                    self.pages
-                        .hears_with(&mut self.world, which, &comes, Some(load));
+                    let all = match renewed {
+                        Some(reply) => in_its_place(reply, &comes),
+                        None => vec![comes],
+                    };
+                    for comes in all {
+                        self.pages
+                            .hears_with(&mut self.world, which, &comes, Some(load));
+                    }
                 }
             }
             return;
@@ -1243,16 +1274,8 @@ impl Explorer<'_> {
         }
         let entry = &self.network.entries[given.open.entry as usize];
         let is_unsent = matches!(entry.came, Some(Came::Unsent));
-        let renewed = way.composing.renewed(given.open.id).cloned();
         let answer = match &entry.came {
-            _ if renewed.is_some() => {
-                let reply = renewed.expect("just seen");
-                let is_own = self.is_own(&reply.url);
-                Answer::Reply(Reply {
-                    kind: if is_own { Filter::Basic } else { Filter::Cors },
-                    ..reply
-                })
-            }
+            _ if let Some(reply) = renewed => Answer::Reply(reply),
             Some(Came::Answer { answer, .. }) if !given.is_made => answer.clone(),
             Some(Came::Unsent) if given.open.behind == Behind::File => Answer::Failed,
             Some(Came::Unsent) if given.open.behind == Behind::Sheet => {
