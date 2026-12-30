@@ -46,6 +46,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use apiclient_loudspeaker::Loudspeaker;
 use apiclient_messages::caches::{self, Does, Of};
 use apiclient_messages::databases;
 use apiclient_messages::locks;
@@ -773,6 +774,8 @@ impl Zone<'_> {
 #[derive(Default)]
 pub struct Solving {
     last: u64,
+    /// Once a page has a film.
+    loudspeaker: Option<Loudspeaker>,
     pages: BTreeMap<PageId, Visited>,
     /// The last page whose solver was ended for its room while the person had it before them.
     paused: Option<PageId>,

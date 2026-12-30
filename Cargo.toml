@@ -17,6 +17,7 @@ members = [
     "host/seal",
     "host/fonts",
     "host/images",
+    "host/loudspeaker",
     "host/modules/*",
     "host/net",
     "host/net_process",
@@ -56,6 +57,7 @@ apiclient-seal = { path = "host/seal" }
 apiclient-films = { path = "host/films" }
 apiclient-fonts = { path = "host/fonts" }
 apiclient-images = { path = "host/images" }
+apiclient-loudspeaker = { path = "host/loudspeaker" }
 apiclient-messages = { path = "messages" }
 apiclient-net = { path = "host/net" }
 apiclient-net-stack = { path = "host/net_stack" }

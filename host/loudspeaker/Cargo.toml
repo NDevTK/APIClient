@@ -1,0 +1,25 @@
+# The way out of all sound: the zone reads what the sandboxed processes of the pages wrote into the memory that they share with it, puts it together and gives it to the
+# system. It decodes nothing.
+[package]
+name = "apiclient-loudspeaker"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+apiclient-messages.workspace = true
+apiclient-sandbox.workspace = true
+sound.workspace = true
+
+# Declarations of the system's own waiting and events. Those of its sound are its COM interfaces, which stand in src/windows.rs.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Performance",
+    "Win32_System_Threading",
+] }
+
+[lints]
+workspace = true

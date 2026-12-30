@@ -13,6 +13,7 @@ use apiclient_messages::films::{Break, Clock, Film, FromFilms};
 use apiclient_messages::picture::{
     Area, Frame, Ground, Layer, Number, TILE, TILE_BYTES, TILES, Tile, Wanted, Writes,
 };
+use apiclient_messages::sounds;
 use apiclient_messages::visit::Size;
 use apiclient_messages::{List, frame};
 use apiclient_sandbox::pump::{Next, Pump};
@@ -186,6 +187,8 @@ fn two_films_are_drawn(pump: &Pump) {
         at: 0,
         end: 1_600_000,
         rate: Number(rate),
+        loud: Number(1.0),
+        is_shifted: false,
     };
     for (film, rate) in [(Film(1), 1.0), (Film(2), 0.0)] {
         films.opens(film, &file);
@@ -233,6 +236,8 @@ fn a_broken_film_is_said(pump: &Pump) {
         at: 1_500_000,
         end: 1_600_000,
         rate: Number(0.0),
+        loud: Number(1.0),
+        is_shifted: false,
     };
     films.goes(Film(1), 0, clock);
     loop {
@@ -246,6 +251,55 @@ fn a_broken_film_is_said(pump: &Pump) {
             }
         }
     }
+}
+
+/// A film with sound alone: it stands in the memory a while before it is heard, and no more once the film stands.
+fn a_sound_is_there_before_its_moment(pump: &Pump) {
+    const SOUND: &[u8] = include_bytes!("../../sound/tests/sounds/lc.mp4");
+    let mut films = start(pump, &[]);
+    films.opens(Film(1), &ReadOnlyMemory::of(SOUND).expect("memory"));
+    let clock = |rate: f32| Clock {
+        since: 1000,
+        at: 0,
+        end: 600_000,
+        rate: Number(rate),
+        loud: Number(1.0),
+        is_shifted: false,
+    };
+    // From which moment on and up to which there is some, modulo 2^32, and how loud it is.
+    let there = |films: &Films| {
+        let mut ends = [[0; 4]; 2];
+        films.memory().read(sounds::AT, &mut ends);
+        let [from, to] = ends.map(u32::from_ne_bytes);
+        let mut loud = 0.0f32;
+        for at in from..to {
+            let mut sample = [[0; 4]; 2];
+            films.memory().read(sounds::place(at), &mut sample);
+            loud += sample
+                .map(f32::from_ne_bytes)
+                .map(|of| of * of)
+                .iter()
+                .sum::<f32>();
+        }
+        (from, to, loud)
+    };
+    let wait = |films: &Films, is: &dyn Fn((u32, u32, f32)) -> bool| {
+        let by = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !is(there(films)) {
+            assert!(std::time::Instant::now() < by, "{:?}", there(films));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    let began = std::time::Instant::now();
+    films.goes(Film(1), 1000, clock(1.0));
+    wait(&films, &|(from, to, loud)| {
+        from > 48_000 && to > 55_000 && loud > 1.0
+    });
+    let now = 1000 + began.elapsed().as_millis() as u32;
+    films.goes(Film(1), now, clock(0.0));
+    let most = (now + 200) * 48;
+    wait(&films, &|(_, to, _)| to < most);
+    films.stop();
 }
 
 fn one_that_lies_is_ended(pump: &Pump) {
@@ -288,6 +342,8 @@ fn main() {
     println!("ok: two films are drawn");
     a_broken_film_is_said(&pump);
     println!("ok: a broken film is said");
+    a_sound_is_there_before_its_moment(&pump);
+    println!("ok: a sound is there before its moment");
     one_that_lies_is_ended(&pump);
     println!("ok: one that lies is ended");
 }
