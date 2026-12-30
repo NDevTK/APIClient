@@ -2771,7 +2771,8 @@ fn search(plan: &Plan, held: &Text, arm: &Way, aim: &Aim, work: &mut Work) -> Se
     // Each has the text once.
     work.charge((questions.len() * (1 + held.len() / COPIED)) as u64);
     let search = Search::new(Alphabet::any(), questions);
-    match &aim.attack {
+    // Of JSON that holds the payload each sign is spelled as the source has it, so the payload may stand there in no other way.
+    match aim.attack.as_ref().filter(|_| !plan.says_all()) {
         Some(attack) => search.with_payload(attack.payload.clone()),
         None => search,
     }
