@@ -455,6 +455,23 @@ impl Cells<Value> {
 }
 
 /// Bytes, eight to a word, the lowest first.
+impl Cells<u8> {
+    /// The eight from `at` on, which are inside the list, the first of them the lowest.
+    #[inline]
+    pub fn eight(self, mem: &Mem, at: u32) -> u64 {
+        assert!(
+            at.checked_add(8).is_some_and(|end| end <= self.len),
+            "a read past a list's end"
+        );
+        let (place, shift) = (self.place + u64::from(at / 8), at % 8 * 8);
+        let word = mem.word(place) >> shift;
+        match shift {
+            0 => word,
+            _ => word | mem.word(place + 1) << (64 - shift),
+        }
+    }
+}
+
 impl Cells<u64> {
     fn lengthened(self, len: u32) -> Cells<u64> {
         assert!(
