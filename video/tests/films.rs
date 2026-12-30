@@ -1,6 +1,7 @@
 //! Small films of our own beside what ffmpeg 6.1 makes of them (`ffmpeg -i <film> -f framecrc -`): a sum of all samples of each picture.
 
 use media::track::Codec;
+use video::Budget;
 use video::h264::{Decoder, Frame};
 
 /// Adler-32 as `framecrc` has it, which begins at 0.
@@ -39,7 +40,7 @@ fn check(film: &[u8], sums: &str) {
     let Codec::Avc(record) = &film_track.track.codec else {
         panic!("a film of H.264");
     };
-    let mut decoder = Decoder::new(record).expect("its parameters");
+    let mut decoder = Decoder::new(record, Budget::new(1 << 28)).expect("its parameters");
     let samples = film_track.samples().expect("its samples");
     let mut shown: Vec<(i64, u32)> = samples
         .map(|of| {
@@ -94,7 +95,7 @@ fn a_broken_film_ends_nothing() {
             let place = at + seed as usize % (film.len() - at);
             film[place] ^= 1 << (seed >> 29);
         }
-        let mut decoder = Decoder::new(record).expect("its parameters");
+        let mut decoder = Decoder::new(record, Budget::new(1 << 28)).expect("its parameters");
         for of in samples.iter().take(6) {
             _ = decoder.decode(&film[of.at as usize..][..of.length as usize]);
         }

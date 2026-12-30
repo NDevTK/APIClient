@@ -21,7 +21,7 @@ mod transform;
 
 pub use frame::Frame;
 
-use crate::Wrong;
+use crate::{Budget, Wrong};
 use bits::Bits;
 use deblock::Filter;
 use macroblock::{Macroblock, NONE, Slice};
@@ -45,6 +45,7 @@ pub struct Decoder {
     orders: Orders,
     /// Frames that were given out, whose room is used again once nobody has them.
     room: Vec<Arc<Frame>>,
+    budget: Budget,
     macroblocks: Vec<Macroblock>,
     differences: [Vec<[u8; 2]>; 2],
     /// The number of the last frame.
@@ -62,7 +63,8 @@ struct Picture {
 
 impl Decoder {
     /// ISO/IEC 14496-15 §5.3.3.1 AVCDecoderConfigurationRecord, of what an MP4 file says of its track.
-    pub fn new(record: &[u8]) -> Result<Decoder, Wrong> {
+    /// `budget`: what its frames may have.
+    pub fn new(record: &[u8], budget: Budget) -> Result<Decoder, Wrong> {
         let mut new = Decoder {
             wide: usize::from(record.get(4).ok_or(Wrong::Broken)? & 3) + 1,
             sequences: vec![None; 32],
@@ -70,6 +72,7 @@ impl Decoder {
             held: Vec::new(),
             orders: Orders::default(),
             room: Vec::new(),
+            budget,
             macroblocks: Vec::new(),
             differences: [Vec::new(), Vec::new()],
             number: 0,
@@ -153,10 +156,10 @@ impl Decoder {
                 let new = Self::begins(
                     &mut self.held,
                     &mut self.orders,
-                    &mut self.room,
+                    (&mut self.room, &self.budget),
                     &mut self.number,
                     (sequence, &header),
-                );
+                )?;
                 let count = (sequence.width * sequence.height) as usize;
                 self.macroblocks.clear();
                 self.macroblocks.resize(count, Macroblock::NEW);
@@ -194,10 +197,10 @@ impl Decoder {
     fn begins(
         held: &mut Vec<Held>,
         orders: &mut Orders,
-        room: &mut Vec<Arc<Frame>>,
+        (room, budget): (&mut Vec<Arc<Frame>>, &Budget),
         number: &mut u32,
         (sequence, header): (&Sequence, &Header),
-    ) -> Picture {
+    ) -> Result<Picture, Wrong> {
         let size = [sequence.width, sequence.height].map(|of| 16 * of as usize);
         if held
             .iter()
@@ -209,17 +212,17 @@ impl Decoder {
         room.retain(|of| [of.width, of.height] == size);
         let free = room.iter().position(|of| Arc::strong_count(of) == 1);
         let old = free.and_then(|free| Arc::into_inner(room.swap_remove(free)));
-        let mut frame = Frame::new(old, size);
+        let mut frame = Frame::new(old, size, budget)?;
         *number = number.wrapping_add(1).max(1);
         frame.number = *number;
         frame.order = orders.order(header, sequence);
         (frame.crop, frame.color) = (sequence.crop, sequence.color);
-        Picture {
+        Ok(Picture {
             frame,
             header: header.clone(),
             filters: Vec::new(),
             count: 0,
-        }
+        })
     }
 
     /// All slices of the picture were read.

@@ -3405,15 +3405,10 @@ impl Solving {
         }
     }
 
-    /// Whether the visits of the documents in the frames of this page may be one more: they have together the same share of the machine as
-    /// the solvers have.
+    /// Whether the visits of the documents in the frames of this page may be one more: they have together, with their films, the same share of the machine
+    /// as the solvers have.
     fn has_room(&self, page: PageId, room: u64) -> bool {
-        let tab = self.tab_of((page, DOCUMENT));
-        let its = tab.map(|tab| self.windows.pages(tab)).unwrap_or_default();
-        let its = its.iter().filter_map(|page| self.pages.get(page));
-        let held = its.filter_map(|page| page.visit.as_ref());
-        let held = held.map(|visit| visit.holds.max(FRAME));
-        let held = held.fold(0, u64::saturating_add);
+        let held = self.held(page).into_iter().fold(0, u64::saturating_add);
         let free = held.saturating_add(room);
         held.saturating_add(FRAME) <= share(platform::machine_memory(), free)
     }
