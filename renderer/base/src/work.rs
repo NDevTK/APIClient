@@ -32,8 +32,9 @@ impl Work {
         (self.rests && left > 0).then_some(left)
     }
 
-    #[inline(always)]
+    #[track_caller]
     pub fn charge(&mut self, units: u64) {
+        prof(std::panic::Location::caller(), units as i64);
         self.left = self.left.saturating_sub_unsigned(units);
     }
 
@@ -44,7 +45,8 @@ impl Work {
     }
 
     pub fn takes(&mut self, part: &Work) {
-        self.charge(part.charged());
+        prof(std::panic::Location::caller(), 0);
+        self.left = self.left.saturating_sub_unsigned(part.charged());
         self.rests |= part.rests;
     }
 
@@ -63,6 +65,27 @@ impl Work {
     pub fn charged(&self) -> u64 {
         self.given.strict_add_signed(-self.left)
     }
+}
+
+type Table = std::collections::HashMap<(&'static str, u32), (i64, u64)>;
+
+thread_local! {
+    static PROF: std::cell::RefCell<(i64, i64, Table)> = Default::default();
+}
+
+pub fn prof(at: &'static std::panic::Location<'static>, units: i64) {
+    PROF.with_borrow_mut(|(all, next, table)| {
+        let of = table.entry((at.file(), at.line())).or_default();
+        *of = (of.0 + units, of.1 + 1);
+        *all += units;
+        if *all >= *next {
+            *next += 20_000_000;
+            let mut rows: Vec<_> = table.iter().collect();
+            rows.sort_by_key(|(_, (units, _))| -units);
+            let rows = rows.iter().take(40).map(|((file, line), (units, count))| format!("{file}:{line}={units}/{count}"));
+            eprintln!("[prof] {} {all} {}", std::process::id(), rows.collect::<Vec<_>>().join(" "));
+        }
+    });
 }
 
 #[cfg(test)]
