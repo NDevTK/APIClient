@@ -117,7 +117,7 @@ mod tests {
     }
 
     fn drawn(bar: Bar, pixels: &[[u8; 4]], scrolled: [u32; 2], part: Area) -> Vec<String> {
-        let mut target = vec![0x0000_0000; 6 * 6];
+        let mut target = [[0x0000_0000; 6]; 6];
         let page = Page {
             whole: [100, 100],
             seen: [50, 50],
@@ -127,7 +127,7 @@ mod tests {
             assert_eq!(from, 1);
             to.copy_from_slice(pixels);
         };
-        let target_of = (&mut target[..], 6);
+        let target_of = (target.as_flattened_mut(), 6);
         draw(&[bar], &read, &page, &[part], [0, 0], target_of);
         let name = |pixel: &u32| match pixel {
             0 => '.',
@@ -136,7 +136,7 @@ mod tests {
             0xFF => 'b',
             _ => '?',
         };
-        let rows = target.chunks_exact(6);
+        let rows = target.iter();
         rows.map(|row| row.iter().map(name).collect()).collect()
     }
 
