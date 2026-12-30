@@ -82,8 +82,8 @@ const PAGES = {
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const own = (path) => readFileSync(new URL(path, import.meta.url));
-const FILES = { 'image/png': PNG, 'video/webm': own('../renderer/page/tests/cases/green.webm'), 'audio/wav': own('../renderer/page/tests/cases/silent.wav'), 'font/ttf': own('../fonts/src/tests/pictures.ttf') };
-const KINDS = { png: 'image/png', js: 'text/javascript', css: 'text/css', html: 'text/html', mp4: 'video/webm', mp3: 'audio/wav', woff: 'font/ttf' };
+const FILES = { 'image/png': PNG, 'video/mp4': own('../video/tests/films/arithmetic.mp4'), 'audio/wav': own('../renderer/page/tests/cases/silent.wav'), 'font/ttf': own('../fonts/src/tests/pictures.ttf') };
+const KINDS = { png: 'image/png', js: 'text/javascript', css: 'text/css', html: 'text/html', mp4: 'video/mp4', mp3: 'audio/wav', woff: 'font/ttf' };
 let all = [], isOver = false, port = '';
 const answers = (scheme) => (req, res) => {
   const url = new URL(req.url, 'http://x'), name = url.pathname.slice(1);
