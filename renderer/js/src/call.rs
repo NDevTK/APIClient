@@ -104,6 +104,13 @@ pub struct Invoke {
     pub arguments: Args,
 }
 
+/// Puts what was called for into the cell that the frame on top wants it in.
+fn put_into(frames: &mut [[Value; FRAME]], value: Value) {
+    let frame = frames.last_mut().expect("a machine that waits");
+    let into = frame[machine::cell::INTO as usize].as_int();
+    frame[into.expect("a cell's number") as usize] = value;
+}
+
 impl Invoke {
     fn constructs(&self) -> bool {
         self.new_target != Value::UNDEFINED
@@ -648,11 +655,14 @@ impl<'s> Interpreter<'s> {
                 return Some(Err(Stop::Run(Machine::Concat, given)));
             }
         }
-        // A machine of a text's own runs no code of the page where nothing it is given is an object.
+        // A machine of a text's own runs no code of the page where nothing it is given is an object, but for those that make a RegExp of it: they
+        // look in the unknown itself, so that the path is asked what is found there.
         let is_plain =
             |v: &Value| unknown::example(mem, *v).is_some_and(|v| v.as_object().is_none());
+        let looks = || ["match", "matchAll", "search"].contains(&native.name);
         let follows = native.is_pure()
             || native.home == Intrinsic::TextPrototype as Home
+                && !looks()
                 && std::iter::once(&this).chain(given).all(is_plain);
         (follows && (is_unknown(mem, &this) || given.iter().any(|v| is_unknown(mem, v))))
             .then(|| self.lift(mem, callee, this, given))
@@ -688,7 +698,11 @@ impl<'s> Interpreter<'s> {
     }
 
     /// A built-in whose result follows from its arguments alone, with an unknown among them: an unknown made of them, whose
-    /// example is what the built-in gives for their examples.
+    /// example is what the built-in gives for their examples. It throws where that does.
+    ///
+    /// Residual. Not covered: that it would not throw for other values, as `repeat` does for a count below 0 alone. The next diff builds: a
+    /// question whether it throws, as `decodeURIComponent` has one. Absence shows as: a path that ends in the RangeError of a built-in and has
+    /// no other beside it.
     fn lift(
         &mut self,
         mem: &mut Mem,
@@ -702,8 +716,9 @@ impl<'s> Interpreter<'s> {
             Some(examples) => self.example_of(mem, callee, &examples)?,
             None => Value::HOLE,
         };
-        let v = unknown::derived(mem, &all, example);
-        if let Some(sort) = self.native_of(mem, callee).gives {
+        let native = self.native_of(mem, callee);
+        let v = unknown::given_by(mem, &all, example, native.name);
+        if let Some(sort) = native.gives {
             unknown::always(mem, v, sort);
         }
         Ok(v)
@@ -768,7 +783,7 @@ impl<'s> Interpreter<'s> {
         })
     }
 
-    /// What a built-in gives for these values, `this` the first, or a hole if that takes the page's own code or a throw.
+    /// What a built-in gives or throws for these values, `this` the first, or a hole if that takes the page's own code.
     fn example_of(
         &mut self,
         mem: &mut Mem,
@@ -778,31 +793,63 @@ impl<'s> Interpreter<'s> {
         let (this, given) = given.split_first().expect("`this` at least");
         if text::is_text(*this) && text::in_pieces(self.store, mem, *this).is_some() {
             let lays = machine::frame(Machine::LayFlat, &operands([*this]));
-            self.at_once(mem, lays);
+            self.at_once(mem, vec![lays])?;
         }
-        // The solver's own work, which no path is charged for: what has to spend something runs as a machine.
-        let room = std::mem::replace(&mut self.room, 0);
-        let made = self.run_native(mem, callee, *this, Value::UNDEFINED, given);
-        self.room = room;
-        match made {
-            Ok(Some(value)) => Ok(value),
-            Ok(None) => {
-                let mut frame = [Value::HOLE; FRAME];
-                self.begin_native(mem, &mut frame, callee, *this, Value::UNDEFINED, given);
-                Ok(self.at_once(mem, frame))
+        let call = Invoke {
+            callee: Value::object(callee),
+            this: *this,
+            new_target: Value::UNDEFINED,
+            arguments: Args::of_slice(mem, given),
+        };
+        let mut frames = Vec::new();
+        match self.goes_into(mem, &mut frames, call)? {
+            Some(value) if frames.is_empty() => Ok(value),
+            Some(value) => {
+                put_into(&mut frames, value);
+                self.at_once(mem, frames)
             }
-            Err(Stop::Run(machine, given)) => {
-                Ok(self.at_once(mem, machine::frame(machine, &given)))
-            }
-            Err(Stop::Gap(gap)) => Err(Stop::Gap(gap)),
-            Err(_) => Ok(Value::HOLE),
+            None => self.at_once(mem, frames),
         }
     }
 
-    /// The result of a machine run to its end in one go: the solver's own work on an example, which no path is charged for
-    /// or rests in. A hole where it wants the page's code.
-    fn at_once(&mut self, mem: &mut Mem, frame: [Value; FRAME]) -> Value {
-        let mut frames = vec![frame];
+    /// Begins a call of the solver's own: what it gives, or none where a frame is there for it. A hole where the page's code would run.
+    fn goes_into(
+        &mut self,
+        mem: &mut Mem,
+        frames: &mut Vec<[Value; FRAME]>,
+        mut call: Invoke,
+    ) -> Result<Option<Value>, Stop> {
+        loop {
+            let callee = call.callee.as_object();
+            let Some(callee) = callee.filter(|r| mem.get(*r).is(Class::Native)) else {
+                return Ok(Some(Value::HOLE));
+            };
+            let mut buffer = Vec::new();
+            let given = call.arguments.slice(mem, &mut buffer);
+            // The solver's own work, which no path is charged for: what has to spend something runs as a machine.
+            let room = std::mem::replace(&mut self.room, 0);
+            let made = self.run_native(mem, callee, call.this, call.new_target, given);
+            self.room = room;
+            match made {
+                Ok(None) => {
+                    let mut frame = [Value::HOLE; FRAME];
+                    self.begin_native(mem, &mut frame, callee, call.this, call.new_target, given);
+                    frames.push(frame);
+                    return Ok(None);
+                }
+                Err(Stop::Run(machine, given)) => {
+                    frames.push(machine::frame(machine, &given));
+                    return Ok(None);
+                }
+                Err(Stop::Invoke(next)) => call = next,
+                made => return made,
+            }
+        }
+    }
+
+    /// The result of the machine on top of the frames, and of those that wait for it, run to the end in one go: the solver's own work on an
+    /// example, which no path is charged for or rests in. A hole where it wants the page's code or asks the path or the host.
+    fn at_once(&mut self, mem: &mut Mem, mut frames: Vec<[Value; FRAME]>) -> Result<Value, Stop> {
         loop {
             let frame = frames.last_mut().expect("a machine that has not returned");
             let number = frame[machine::cell::MACHINE as usize].as_int();
@@ -814,39 +861,60 @@ impl<'s> Interpreter<'s> {
                 frame,
                 work: &mut work,
             };
-            match machine.step(&mut step) {
-                Next::More => {}
-                Next::Call(machine, given) => frames.push(machine::frame(machine, &given)),
+            let done = match machine.step(&mut step) {
+                Next::More => continue,
+                Next::Call(machine, given) => {
+                    frames.push(machine::frame(machine, &given));
+                    continue;
+                }
                 Next::Become(machine, given) => {
                     *frames.last_mut().expect("the frame that ran") =
                         machine::frame(machine, &given);
+                    continue;
+                }
+                Next::Pattern(id) => {
+                    crate::pattern::made(self.store, id);
+                    continue;
                 }
                 Next::Return(value) => {
                     frames.pop();
-                    match frames.last_mut() {
-                        Some(frame) => {
-                            let into = frame[machine::cell::INTO as usize].as_int();
-                            frame[into.expect("a cell's number") as usize] = value;
-                        }
-                        None => return value,
-                    }
+                    Ok(Some(value))
                 }
+                Next::Throw(thrown) => Err(Stop::Throw(thrown)),
+                Next::Invoke(call) => self.goes_into(mem, &mut frames, call),
+                Next::Tail(call) => {
+                    frames.pop();
+                    self.goes_into(mem, &mut frames, call)
+                }
+                Next::Gap(gap) => Err(Stop::Gap(gap)),
                 Next::Source { .. }
                 | Next::Ask(_)
-                | Next::Pattern(_)
                 | Next::Host { .. }
                 | Next::Trace { .. }
                 | Next::Caller { .. }
                 | Next::Activation { .. }
                 | Next::Wait { .. }
                 | Next::NotIterable { .. }
-                | Next::Throw(_)
-                | Next::Invoke(_)
-                | Next::Tail(_)
                 | Next::Resume { .. }
                 | Next::Read { .. }
-                | Next::Outside
-                | Next::Gap(_) => return Value::HOLE,
+                | Next::Outside => return Ok(Value::HOLE),
+            };
+            match done {
+                Ok(None) => {}
+                Ok(Some(value)) if frames.is_empty() || value == Value::HOLE => return Ok(value),
+                Ok(Some(value)) => put_into(&mut frames, value),
+                Err(Stop::Throw(thrown)) => {
+                    let catches = |frame: &[Value; FRAME]| {
+                        frame[machine::cell::CATCH as usize].as_int().is_some()
+                    };
+                    while frames.pop_if(|frame| !catches(frame)).is_some() {}
+                    let Some(frame) = frames.last_mut() else {
+                        return Err(Stop::Throw(thrown));
+                    };
+                    frame[machine::cell::STAGE as usize] = frame[machine::cell::CATCH as usize];
+                    frame[machine::cell::CATCH as usize] = thrown;
+                }
+                Err(stop) => return Err(stop),
             }
         }
     }
@@ -898,17 +966,16 @@ impl<'s> Interpreter<'s> {
         }
         let examples: Option<Vec<_>> = given.iter().map(|v| unknown::example(mem, *v)).collect();
         let example = match native.zip(examples) {
-            Some((native, given)) => match self.example_of(mem, native, &given) {
-                Ok(value) => value,
-                Err(Stop::Gap(gap)) => return Err(Stop::Gap(gap)),
-                Err(_) => Value::HOLE,
-            },
+            Some((native, given)) => self.example_of(mem, native, &given)?,
             None => Value::HOLE,
         };
         let all: Vec<Value> = std::iter::once(callee)
             .chain(given.iter().copied())
             .collect();
-        Ok(unknown::derived(mem, &all, example))
+        let name = native.map_or("a call of what is no function", |native| {
+            self.native_of(mem, native).name
+        });
+        Ok(unknown::given_by(mem, &all, example, name))
     }
 
     /// Whether the example of an unknown function is no built-in, which is asked about before it is called.
@@ -1169,5 +1236,5 @@ pub fn call_of_page(s: &mut Step<'_, '_>) -> Next {
     let given = *s.mem.get(Row::at(row)).cells;
     all.extend((0..given.len()).filter_map(|i| given.get(s.mem, i)));
     Assumed::Called.mark(s.mem, s.interpreter.path);
-    Next::Return(unknown::derived(s.mem, &all, Value::HOLE))
+    Next::Return(unknown::untold(s.mem, &all))
 }

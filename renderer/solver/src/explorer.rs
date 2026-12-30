@@ -2466,6 +2466,16 @@ impl<'s> Explorer<'s> {
             Round::Has | Round::None => given.or(likely),
         };
         let answer = answer.unwrap_or_else(|| here.way.goes_round(question, yes));
+        let likely = likely.or_else(|| {
+            here.is_visits().then(|| {
+                // What the visit had has an example, and so has all that is made of it. The path stays the visit's all the same, and takes
+                // the arm that any path takes first there.
+                renderer_base::dfail!(
+                    "the path of the visit is asked about a value that has no example"
+                );
+                answer
+            })
+        });
         let (mine, other) = (fact(answer), fact(!answer));
         if matches!(&other, Some(Learned::Text(fact)) if fact.is_refuted()) {
             self.counts.proven += 1;
