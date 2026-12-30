@@ -604,6 +604,17 @@ fn a_text_in_another_case_is_solved() {
     );
 }
 
+/// What lies behind a text of several units, where the end comes before it, and where a path was told that the text is there and has none at hand.
+#[test]
+fn a_cut_behind_a_text_that_is_not_there_is_empty() {
+    let source = "var h = unknown('h', 'xaby'), at = h.indexOf('ab');
+        if (at >= 0) print(h.slice(at + 2, -3) + '.', h.slice(0, at) + '.'); else print('none');
+        if (h.length < 2 && h.split('ab').length > 1) print(h.split('ab')[1] + '.');";
+    let (free, _, _) = solve(source);
+    let has = |printed: &str| free.iter().any(|(_, p)| p.starts_with(printed));
+    assert!(has("unknown() . unknown() x.") && has("none"), "{free:?}");
+}
+
 /// Chooses by a fixed row of numbers.
 struct Chance(u64);
 
