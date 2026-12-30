@@ -182,7 +182,7 @@ pub fn reply(interpreter: &Interpreter<'_>, mem: &mut Mem, reply: &Reply) -> Val
         text::of_str(mem, &reply.url),
         text::of_str(mem, &reply.status_text),
     );
-    let body = Text::Latin1(reply.body.clone().into());
+    let body = Text::Latin1(reply.body.clone());
     let body = Value::name(store.intern(body).0);
     let served = reply.served.as_deref();
     let served = served.map_or(Value::HOLE, |of| acts::row_of(mem, of));

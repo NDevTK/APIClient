@@ -53,8 +53,9 @@ function tag(sha) {
   return own;
 }
 
-/* Those of earlier days whose run ended without a release. */
-function forgets(day) {
+/* Those whose run ended without a release: of the day before yesterday and earlier, as a run that began before midnight has its tag yet. */
+function forgets() {
+  const day = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const have = new Set(JSON.parse(gh('api', `repos/${REPO}/releases?per_page=100`)).map((of) => of.tag_name));
   const tags = JSON.parse(gh('api', `repos/${REPO}/git/matching-refs/tags/nightly-`)).map((of) => of.ref.slice('refs/tags/'.length));
   for (const old of tags.filter((of) => /^nightly-\d{4}-\d\d-\d\d-/.test(of) && of.slice(8, 18) < day && !have.has(of))) gh('api', '-X', 'DELETE', `repos/${REPO}/git/refs/tags/${old}`);
@@ -83,7 +84,7 @@ function publish(sha, tag, dir) {
     ...readdirSync(out).map((name) => join(out, name)));
   console.log(`${tag}: ${files.length} package(s) of ${sha}`);
   for (const old of last.slice(KEPT - 1)) gh('release', 'delete', old.tag_name, '-R', REPO, '--yes');
-  forgets(day);
+  forgets();
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

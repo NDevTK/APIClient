@@ -7,10 +7,11 @@
 //! at the point beside its corner.
 
 use crate::fragment::{FragmentId, Line, Piece, Point, Shows};
-use crate::order::{ClipTo, Eye, Found, Lines, Order, PieceOf, Unit};
+use crate::order::{ClipTo, Eye, Found, Lines, Order, PieceOf, Transform, Unit};
 use crate::place::Laid;
 use crate::scrolls::Scrolls;
 use crate::shape::{self, Cut, Edges, Shape};
+use crate::space::{self, Plane};
 use crate::store::BoxId;
 use crate::tree::{Content, ShownId};
 use crate::unit::LayoutUnit;
@@ -60,6 +61,8 @@ struct Space {
     parent: Option<u32>,
     /// From the space around it. None for one that shows the plane from its side.
     into: Option<Flat>,
+    /// See `space::Plane`.
+    is_seen: bool,
 }
 
 /// Where the boxes of a page are, in the order in which they are painted.
@@ -69,6 +72,9 @@ pub struct Places {
     units: Vec<Unit>,
     rounds: Vec<Shape>,
     spaces: Vec<Space>,
+    /// What those are made from, and how they stand among each other, where one of them is deep.
+    transforms: Vec<Transform>,
+    planes: Vec<Option<Plane>>,
     /// The area that each leaves of what is in it, and the one around it.
     clips: Vec<(Area, Option<u32>)>,
     /// The same of each `clip-path`, whose number has the bit `SHAPE`, with the space that it is in.
@@ -154,12 +160,16 @@ impl Places {
         while order.step(laid, &mut places, &mut work) {}
         let mut found = order.found;
         places.still = found.still;
-        places
-            .spaces
-            .extend(found.transforms.iter().map(|of| Space {
-                parent: of.parent,
-                into: of.map.inverse(),
-            }));
+        let spaces = found.transforms.iter().map(|of| Space {
+            parent: of.parent,
+            into: of.map.inverse(),
+            is_seen: true,
+        });
+        places.spaces.extend(spaces);
+        if found.is_deep {
+            places.transforms = std::mem::take(&mut found.transforms);
+            places.stand();
+        }
         places.clips.extend(found.clips.iter().map(|clip| {
             let port = || clip.of.fragment(laid).port(clip.of.style(laid));
             let [corner, size] = match clip.to {
@@ -236,8 +246,83 @@ impl Places {
         for (space, by) in self.scrolls.shifts(&at, window).chain(still) {
             let by = Flat::shift(by.map(LayoutUnit::pixels));
             self.spaces[space as usize].into = by.inverse();
+            if let Some(own) = self.transforms.get_mut(space as usize) {
+                own.map = by;
+            }
         }
+        self.stand();
         true
+    }
+
+    /// Finds where the planes are that share a space.
+    fn stand(&mut self) {
+        let all = &self.transforms;
+        let all = all
+            .iter()
+            .map(|of| (of.parent, of.map.in_space(), of.deep.as_deref()));
+        self.planes = space::planes(all);
+        for (number, (space, plane)) in (0..).zip(self.spaces.iter_mut().zip(&self.planes)) {
+            let Some(plane) = plane else {
+                continue;
+            };
+            space.is_seen = plane.is_seen;
+            if plane.plane == number {
+                space.parent = plane.outer;
+                space.into = plane.whole.flat().inverse();
+            }
+        }
+    }
+
+    /// The places in the order in which they are seen at a point, which is this one in each space. The planes that share one are as near there as
+    /// they are at the point, so the parts that they cut each other into need not be known.
+    fn by_depth(&self, points: &[Option<[f64; 2]>]) -> Vec<usize> {
+        // The planes that each transform is in, the innermost last.
+        let around: Vec<Vec<Plane>> = (0..self.planes.len())
+            .map(|at| {
+                let plane = |of: u32| self.planes[of as usize];
+                let own = std::iter::successors(plane(at as u32), |of| plane(of.outer?));
+                let mut own: Vec<Plane> = own.collect();
+                own.reverse();
+                own
+            })
+            .collect();
+        let plane = |at: usize, level: usize| {
+            let space = self.all[at].area.space?;
+            around[space as usize].get(level)
+        };
+        let depth = |of: &Plane| {
+            let point = points[of.plane as usize + 1];
+            let point = point.map_or(f64::NEG_INFINITY, |point| of.depth(point));
+            if point.is_nan() {
+                f64::NEG_INFINITY
+            } else {
+                point
+            }
+        };
+        let mut all: Vec<usize> = (0..self.all.len()).collect();
+        let mut open = vec![(0..all.len(), 0)];
+        while let Some((range, level)) = open.pop() {
+            let mut from = range.start;
+            let by = |of: Option<&Plane>| of.map(|of| of.space);
+            for own in all[range].chunk_by_mut(|a, b| by(plane(*a, level)) == by(plane(*b, level)))
+            {
+                let end = from + own.len();
+                let first = from;
+                from = end;
+                if plane(own[0], level).is_none() {
+                    continue;
+                }
+                let depth_of = |at: &usize| depth(plane(*at, level).expect("all are in the space"));
+                own.sort_by(|a, b| depth_of(a).total_cmp(&depth_of(b)));
+                let number = |at: usize| plane(at, level).map(|of| of.plane);
+                let mut start = first;
+                for of in own.chunk_by(|a, b| number(*a) == number(*b)) {
+                    open.push((start..start + of.len(), level + 1));
+                    start += of.len();
+                }
+            }
+        }
+        all
     }
 
     /// What each path pays that asks for it, whether this list was there or not: by what it holds, since the walk has more steps for styles that
@@ -275,9 +360,17 @@ impl Places {
         let mut points = vec![Some(point)];
         for space in &self.spaces {
             let around = points[space.parent.map_or(0, |of| of as usize + 1)];
-            points.push(around.and_then(|point| Some(space.into?.point(point))));
+            let around = around.filter(|_| space.is_seen);
+            let own = around.and_then(|point| Some(space.into?.point(point)));
+            let number = points.len() - 1;
+            let plane = self.planes.get(number).copied().flatten();
+            let plane = plane.filter(|of| of.plane as usize == number);
+            points.push(own.filter(|own| plane.is_none_or(|of| of.is_before(*own))));
         }
-        self.all.iter().rev().filter_map(move |place| {
+        let order = (!self.planes.is_empty()).then(|| self.by_depth(&points));
+        let all = (0..self.all.len()).rev();
+        let all = all.map(move |at| &self.all[order.as_ref().map_or(at, |order| order[at])]);
+        all.filter_map(move |place| {
             let point = place.area.holds(&points)?;
             if let Some(round) = place.round
                 && !self.rounds[round as usize].is_met(point.map(|side| side as f32))

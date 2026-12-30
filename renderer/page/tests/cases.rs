@@ -118,7 +118,7 @@ fn good(url: String, kind: &str, body: Vec<u8>) -> Reply {
             ("content-type".to_owned(), kind.to_owned()),
             ("content-length".to_owned(), body.len().to_string()),
         ],
-        body,
+        body: body.into(),
         ..Reply::default()
     }
 }
@@ -891,7 +891,10 @@ fn at_once(address: &str, query: &str) -> Reply {
             Comes::Ends(_) | Comes::Socket(_) | Comes::Markup(_) | Comes::Forbidden(_) => {}
         }
     }
-    Reply { body, ..whole }
+    Reply {
+        body: body.into(),
+        ..whole
+    }
 }
 
 /// The server of `speak` and `streams` in chrome.mjs, as the one that says what comes of the page's sockets and event streams.
@@ -2079,6 +2082,11 @@ fn registered_properties_go_by_their_own_font() {
 #[test]
 fn inline_boxes_are_painted_in_the_order_of_chrome() {
     check("inline_contexts");
+}
+
+#[test]
+fn planes_in_space_are_where_chrome_has_them() {
+    check("planes");
 }
 
 #[test]

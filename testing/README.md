@@ -23,7 +23,7 @@ node testing/window_native.mjs --host out/apiclient-host
 
 `testing/window_tests.mjs --host <apiclient-host> [--chrome <binary>]` runs every `testing/window_*_native.mjs` that there is, several at a time, and
 counts what passed, what is red and what cannot run where it is, which says why (`notRun` of `testing/host_session.mjs`). `tests.yml` has it on Linux
-and Windows before a landing, with Chrome, and `testing/ci/smoke_package.sh` on the three systems for a package, without.
+and Windows before a landing, with Chrome, and `packages.yml` on macOS once a night, without.
 
 `--window-size=<width>,<height>` gives that window its size, the toolbar in it, before the first page loads; a `resize` comes behind that. The
 solver panel is shut where `--disable-solver` leaves it nothing to show, and else as the profile has it. `testing/window_size_native.mjs` starts

@@ -376,10 +376,12 @@ pub fn counted(n: u64, thing: &str) -> String {
     format!("{n} {thing}{}", if n == 1 { "" } else { "s" })
 }
 
-/// What a row calls the requests of an address: by it without its query, whose params the row has beside it, and by their operation.
+/// What a row calls the requests of an address: by it without its query, whose params the row has beside it, and by their operation where it does not
+/// have that itself.
 fn called(address: &str, of: Option<&Operation>) -> String {
     let path = address.split('?').next().expect("a first part");
-    match of {
+    let is_new = |of: &&Operation| !path.split('/').any(|part| part == of.value);
+    match of.filter(is_new) {
         Some(of) => format!("{path} {}", operation(of)),
         None => path.to_owned(),
     }
@@ -454,7 +456,8 @@ pub fn endpoint(
         let is_plain = !a.is_reachable;
         let chosen = Reverse(row_parts::count_chosen(a));
         let (fields, unknown) = leaves[key][0].counts();
-        let says = (Reverse(fields), unknown);
+        // What can be sent as it stands comes before what has another field that nobody knows.
+        let says = (Reverse(fields - unknown), Reverse(fields));
         (
             rests_on_nobody(a),
             is_plain,
@@ -536,7 +539,14 @@ pub fn endpoint(
     let computed = g.params.iter().filter(|p| p.basis == Basis::Computed);
     let computed: Vec<&str> = computed.map(|p| &p.name[..]).collect();
     let template = main.to_lowercase();
-    let (main, fields) = row_parts::in_address(main, fields, &computed);
+    let (mut main, fields) = row_parts::in_address(main, fields, &computed);
+    // An address that is another's from where it begins is told by where that went.
+    let went: BTreeSet<&str> = { sent.iter() }
+        .flat_map(|(_, o)| o.requests.iter().map(|r| &r.address[..]))
+        .collect();
+    if let (true, [address]) = (main.starts_with('<'), &Vec::from_iter(went)[..]) {
+        main = called(address, g.key.operation.as_ref());
+    }
     let mut words: Vec<String> = rows.iter().map(|r| r.text.clone()).collect();
     words.extend(sent.iter().map(|(_, o)| observed(o).text));
     words.extend([template, main.to_lowercase()]);

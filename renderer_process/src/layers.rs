@@ -205,10 +205,26 @@ fn chain(list: &List, from: Node) -> impl Iterator<Item = u32> + '_ {
     std::iter::successors(from, |at| list.transforms[*at as usize].parent)
 }
 
+/// The transform that moves what is in a place: that around the outermost plane that is drawn flat first, for what is in one.
+fn seen_in(list: &List, of: Place) -> Node {
+    let groups = std::iter::successors(of.group, |at| list.groups[*at as usize].parent);
+    let planes = groups.filter_map(|at| {
+        let filters = list.groups[at as usize].filters.as_ref()?;
+        let is_plane = |step: &Filter| matches!(step, Filter::Plane(_));
+        filters
+            .steps
+            .iter()
+            .any(is_plane)
+            .then_some(filters.transform)
+    });
+    planes.last().unwrap_or(of.transform)
+}
+
 /// The boxes that scroll whose layers the window can move and cut.
 fn scrollers(list: &List, of: Moving<'_>, roots: &[usize]) -> Vec<Scroller> {
     // Whether all of a group that something in the box is in is in the box as well.
-    let is_in = |of: Place, transform: u32| chain(list, of.transform).any(|at| at == transform);
+    let is_in =
+        |of: Place, transform: u32| chain(list, seen_in(list, of)).any(|at| at == transform);
     let is_whole = |transform: u32| {
         let own = list.runs.iter().map(|run| run.place);
         let own = own.filter(|of| is_in(*of, transform));
@@ -429,7 +445,7 @@ fn layered_by(
     shared: &[bool],
 ) -> (Layers, Option<Vec<usize>>) {
     let kinds = kinds(list, of, &scrollers);
-    let kind = |of: Place| match of.transform {
+    let kind = |of: Place| match seen_in(list, of) {
         Some(at) => kinds[at as usize].clone(),
         None => ((Ground::Page, None), Extent::Own),
     };

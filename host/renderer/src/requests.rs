@@ -126,11 +126,6 @@ impl Asking {
             return Err(Broken::Nowhere(request, address));
         }
         if count > Request::BODY || guards > Request::GUARDS || !is_one {
-            eprintln!(
-                "DBG refused {count} {guards} {destination:?} {mode:?} {client:?} {wants:?} {:?} {:?}",
-                address.to_string(),
-                method.to_string()
-            );
             return Err(Broken::Request(request));
         }
         Ok(Asking {
@@ -171,17 +166,6 @@ impl Asking {
     /// Takes the next message, which can only be of this request.
     pub fn hear(&mut self, message: &ToHost) -> Result<(), Broken> {
         let wrong = Broken::Request(self.asked.request);
-        if self.is_whole() || self.size > 200000 {
-            eprintln!(
-                "DBG hears {} {} {} size {} {:?} {:?}",
-                self.guards,
-                self.headers,
-                self.bytes,
-                self.size,
-                self.asked.address,
-                std::mem::discriminant(message)
-            );
-        }
         match message {
             ToHost::AskGuard {
                 request,

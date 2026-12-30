@@ -154,7 +154,10 @@ fn heading(h: &Heading, n: usize, common: &[&str], folded: bool) -> RowView {
             format!("{name} behind a check"),
             "in the page's code, and not reached by this visit",
         ),
-        Site::Other => (format!("{name} to other sites"), "than the page's own"),
+        Site::Other => (
+            format!("{name} to other sites"),
+            "each address has its server",
+        ),
         Site::Unknown => (
             format!("{name} to an unknown server"),
             "no run worked out which",
@@ -173,6 +176,17 @@ fn heading(h: &Heading, n: usize, common: &[&str], folded: bool) -> RowView {
             format!("each {}", common.join(" \u{B7} "))
         },
         tone: RowTone::Heading { folded },
+    }
+}
+
+/// What the row of `key` is called under a heading: an address that a frame of another site asks its own server for has that server.
+fn called(h: &Heading, key: &RowKey, view: &RowView) -> String {
+    let is_bare = h.site == Site::Other && view.main.starts_with('/');
+    match key {
+        RowKey::Group(of) | RowKey::Observed(of) if is_bare => {
+            format!("{}{}", of.origin, view.main)
+        }
+        _ => view.main.clone(),
     }
 }
 
@@ -282,12 +296,12 @@ impl RecordList {
     fn place(&self, key: &RowKey, r: &Record) -> Place {
         let is_by_address = self.tab == Tab::Api && self.sort != Sort::Learned;
         let asker = (self.tab == Tab::Api && self.sort == Sort::Asker).then_some(r.asker);
+        let h = self.heading_of(key, r);
         let by = match is_by_address {
-            true => format!("{}\n{}", r.view.main, r.view.lead),
+            true => format!("{}\n{}", called(&h, key, &r.view), r.view.lead),
             false => String::new(),
         };
         let says_nothing = is_by_address && r.says_nothing();
-        let h = self.heading_of(key, r);
         (
             h,
             (asker, [says_nothing, r.not_asked, r.waits]),
@@ -505,9 +519,11 @@ impl RecordList {
                     common.contains(&line) || s.site == Site::Checked && line == record_row::CHECKED
                 };
                 let own: Vec<&str> = own.filter(|line| !is_said(line)).collect();
+                let view = self.records[&p.3].view.clone();
                 rows.push(RowView {
+                    main: called(s, &p.3, &view),
                     sub: own.join(" \u{B7} "),
-                    ..self.records[&p.3].view.clone()
+                    ..view
                 });
             }
         }
@@ -603,8 +619,7 @@ impl RecordList {
             };
             let shown = fields(&members[at]);
             let mut all: Vec<(&str, String, BTreeSet<&Way>, usize, u64)> = Vec::new();
-            let others = members.iter().enumerate();
-            for (k, m) in others.filter(|(k, _)| *k != at && alike.contains(k)) {
+            let says = |m: &RowKey| {
                 let (by, row) = match feed.get(m) {
                     Some(Row::Api(a)) => ("the solver's", record_row::api(a)),
                     Some(Row::Observed(o)) => ("the page's", record_row::observed(o)),
@@ -618,6 +633,20 @@ impl RecordList {
                 what.extend(row.view.mark.as_ref().map(record_row::marked));
                 what.extend(row.view.reach);
                 what.extend(row.said);
+                (by, what)
+            };
+            let own = says(&members[at]).1;
+            let others = members.iter().enumerate();
+            let others = others.filter(|(k, _)| *k != at && alike.contains(k));
+            let others: Vec<_> = others.map(|(k, m)| (k, m, says(m))).collect();
+            // What is so of each tells none from another.
+            let is_of_all = |line: &String| {
+                own.contains(line) && others.iter().all(|(_, _, (_, all))| all.contains(line))
+            };
+            for (k, m, (by, what)) in &others {
+                let (k, by) = (*k, *by);
+                let what = what.iter().filter(|line| !is_of_all(line));
+                let what: Vec<&str> = what.map(String::as_str).collect();
                 let what = what.join(" \u{B7} ");
                 let own = fields(m);
                 let is_it = |of: &&mut (_, _, _, _, _)| (of.0, &of.1, &of.2) == (by, &what, &own);
@@ -638,14 +667,18 @@ impl RecordList {
                     }
                     names.join(", ")
                 };
+                let mut adds = |of: &str| {
+                    let between = if what.is_empty() { "" } else { " \u{B7} " };
+                    what += &format!("{between}{of}");
+                };
                 if own == shown {
-                    what += " \u{B7} the same fields with other values";
+                    adds("the same fields with other values");
                 }
                 let sides = [("with", &own, &shown, k), ("without", &shown, &own, at)];
                 for (word, one, other, of) in sides {
                     let only: BTreeSet<&Way> = one.difference(other).copied().collect();
                     if !only.is_empty() {
-                        what += &format!(" \u{B7} {word} {}", names(&only, of));
+                        adds(&format!("{word} {}", names(&only, of)));
                     }
                 }
                 let said = match count {
@@ -1971,11 +2004,16 @@ mod tests {
             (2, "https://api.a.test/2"),
             (3, "https://example.co.uk/3"),
             (4, "https://b.test/4"),
+            (5, "https://c.test/5"),
         ] {
             let Row::Api(mut a) = api(d, a) else {
                 unreachable!()
             };
             a.resolved = Some(spelled(&a.address));
+            if d == 5 {
+                // A frame of that server's asks it, which its row says too.
+                a.partition = "https://c.test".to_owned();
+            }
             put(&mut feed, Row::Api(a));
         }
         l.fold(&feed);
@@ -1985,13 +2023,14 @@ mod tests {
             [
                 "\u{25be} Requests (1)",
                 "https://api.a.test/2",
-                "\u{25be} Requests to other sites (3)",
+                "\u{25be} Requests to other sites (4)",
                 "https://b.test/4",
+                "https://c.test/5",
                 "https://example.co.uk/3",
                 "https://x.example.co.uk/1",
             ]
         );
-        assert_eq!(l.count(Section::Requests), (4, 4));
+        assert_eq!(l.count(Section::Requests), (5, 5));
         l.act(PanelIntent::Row(2), &shown).unwrap();
         assert_eq!(view(&l, &feed).rows.len(), 3);
         assert!(!l.on_page("https://a.test/other"));
@@ -1999,9 +2038,9 @@ mod tests {
         let shown = view(&l, &feed);
         assert_eq!(
             mains(&shown)[1..3],
-            ["https://b.test/4", "\u{25b8} Requests to other sites (3)"]
+            ["https://b.test/4", "\u{25b8} Requests to other sites (4)"]
         );
-        assert_eq!(l.count(Section::Requests), (4, 4));
+        assert_eq!(l.count(Section::Requests), (5, 5));
     }
 
     /// A batch states several operations at one address, so it stands in the row of each, named by it, and still in one where
