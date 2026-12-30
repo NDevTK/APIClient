@@ -16,7 +16,7 @@ use crate::stands::{self, Argument, Knows};
 use crate::structure;
 use crate::units::{self, Part, Stretch};
 use crate::way::Way;
-use renderer_base::Text;
+use renderer_base::{Text, json};
 use renderer_content::code::Compare;
 use renderer_heap::Value;
 use renderer_js::assumed::words;
@@ -470,13 +470,13 @@ impl<'w> Named<'w> {
             let within = of.within.as_ref()?;
             let source = within.sources().next()?;
             let json = self.way.made(&within.steps).unwrap_or_default();
-            let value = within.at(&json);
+            let value = json::at(&json, &within.pointer);
             let is_absent = value.is_none();
             let value = value.unwrap_or(0..0);
             let is_text = json.get(value.start) == Some(&u16::from(b'"'));
             Some(Rc::new(Inside {
                 source,
-                path: within.shown().to_owned(),
+                path: within.pointer.clone(),
                 is_plain: is_text && value.len() == of.held.len() + 2,
                 value: value.start as u32..value.end as u32,
                 is_made: within.steps.len() > 1,
@@ -493,7 +493,7 @@ impl<'w> Named<'w> {
     fn is_given(&self, value: &Held) -> bool {
         let of = |json: Option<Vec<u16>>| {
             let json = json?;
-            value.at(&json).map(|of| json[of].to_vec())
+            json::at(&json, &value.pointer).map(|of| json[of].to_vec())
         };
         let mut from = value.sources().filter_map(|name| self.way.source(name));
         let is_made = from.any(|of| of.is_made);

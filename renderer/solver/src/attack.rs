@@ -251,8 +251,7 @@ pub(crate) struct Sites {
     /// Those that a path came to with nothing in what the attacker sets.
     filled: HashSet<Rc<Site>>,
     /// The texts for a place, by their numbers, that were sought there without what a path was asked. Another path to the place has other answers alone.
-    /// One that was given an answer may lack more than that attack may set, so it stands for no other.
-    alone: HashSet<(Rc<Site>, usize, bool)>,
+    alone: HashSet<(Rc<Site>, usize)>,
     /// Those where no program was found to run and nothing proves that none does, with the sink of each.
     open: HashMap<Rc<Site>, Sink>,
     /// The questions that the sources were asked on each path that came with these digests of them.
@@ -311,16 +310,13 @@ pub struct Finding {
 /// The address of the page with the parts that the sources hold.
 fn opened(address: &str, set: &[(String, String)]) -> String {
     let (rest, hash) = address.split_at(address.find('#').unwrap_or(address.len()));
-    let (rest, query) = rest.split_at(rest.find('?').unwrap_or(rest.len()));
-    let host = rest.find("://").map_or(0, |at| at + 3);
-    let (origin, path) = rest.split_at(rest[host..].find('/').map_or(rest.len(), |at| host + at));
+    let (path, query) = rest.split_at(rest.find('?').unwrap_or(rest.len()));
     let of = |name: &str, otherwise: &str| {
         let of = set.iter().find(|(source, _)| source == name);
         of.map_or(otherwise.to_owned(), |(_, text)| text.clone())
     };
     let (query, hash) = (of("location.search", query), of("location.hash", hash));
-    let path = of("location.pathname", path);
-    format!("{origin}{path}{query}{hash}")
+    format!("{path}{query}{hash}")
 }
 
 impl Explorer<'_> {
@@ -589,9 +585,10 @@ impl Explorer<'_> {
             return self.seek(&of.way, &sought, Some(&Learned::Text(fact)), aim);
         }
         // What the path was asked of these units goes, and nothing else: all other texts, the sender of a message and what the person does stay.
-        let source = self.sources_of(&of.way, &fact).pop();
-        let source = source.filter(|name| self.is_attackers(&of.way, *name));
-        let is_new = (self.sites.alone).insert((of.site.clone(), attack.turn, of.way.given() > 0));
+        let is_set = |of: &Source| of.class.is_attackers();
+        let mut sources = fact.each_source().into_iter();
+        let source = sources.find(|name| of.way.source(*name).is_some_and(is_set));
+        let is_new = (self.sites.alone).insert((of.site.clone(), attack.turn));
         let put = source.filter(|_| is_new);
         let put = put.map(|source| Put::Part(source, fact));
         let aim = Aim::attack(Attack { payload, ..attack });
@@ -717,18 +714,6 @@ fn spelled(payload: &Text, steps: &[Step]) -> Text {
     with_plain(payload.units(), steps, "")
 }
 
-/// The signs that every part of an address may have.
-const SIGNS: &str = "()/.=:,;!*-_";
-
-/// A text that these steps are to make, as the part of an address that they are taken from has it. `None` for one that no address spells.
-pub(crate) fn in_address(text: &Text, steps: &[Step]) -> Option<Text> {
-    if !steps.iter().any(|step| matches!(step, Step::Decode { .. })) {
-        return Some(text.clone());
-    }
-    let is_whole = char::decode_utf16(text.units()).all(|c| c.is_ok());
-    is_whole.then(|| with_plain(text.units(), steps, &format!("{SIGNS}{{}}[]")))
-}
-
 /// The same with these signs as they are, but for those that the page parts the text at.
 fn with_plain(payload: impl Iterator<Item = u16>, steps: &[Step], signs: &str) -> Text {
     let parts_at = |c: char| {
@@ -750,6 +735,7 @@ impl Attack {
     /// The same as a person reads it, which fired with so many steps: the signs that every part of an address may have stand as they are. `None` where they
     /// do already.
     pub fn plain(&self, count: usize) -> Option<Attack> {
+        const SIGNS: &str = "()/.=:,;!*-_";
         let steps = &self.of.steps;
         let is_escaped = steps.iter().any(|step| matches!(step, Step::Decode { .. }));
         let own = is_escaped

@@ -23,7 +23,6 @@ mod kept;
 mod network;
 mod nowhere;
 mod opened;
-mod parted;
 mod person;
 mod pictures;
 mod plan;

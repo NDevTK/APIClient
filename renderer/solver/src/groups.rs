@@ -25,21 +25,16 @@ pub(crate) struct Pattern {
     pub number: u32,
     pub source: Text,
     flags: Text,
-    /// The texts that it has, where it is a question for one of a table's names.
-    pub names: Option<Rc<[Text]>>,
 }
 
 impl Pattern {
     pub fn of(store: &Store, number: u32) -> Pattern {
         let of = store.pattern(number);
         let [source, flags] = [of.source, of.flags].map(|name| store.text(name).clone());
-        let names = pattern::names_of(store, number);
-        let names = names.map(|all| all.iter().map(|name| store.text(*name).clone()).collect());
         Pattern {
             number,
             source,
             flags,
-            names,
         }
     }
 
@@ -141,15 +136,12 @@ impl Group {
         Some(Test::Pattern(Arc::new(program)))
     }
 
-    /// What the pattern takes for a unit of it: that of a run of one set, as `[^&#]*`, and any where it is more than that. With it what says that no
-    /// more of these follows, where nothing in the pattern does: such a run has all that there are.
-    fn unit(&self) -> (String, String) {
+    /// What the pattern takes for a unit of it: that of a run of one set, as `[^&#]*`, and any where it is more than that.
+    fn unit(&self) -> String {
         let source: Vec<u16> = self.pattern.source.units().collect();
         let is_sets = self.program.flags.has(Flags::UNICODE_SETS);
-        let span = span(&source, self.group, is_sets);
-        let is_last = span.is_some_and(|(_, to)| to == source.len());
-        let own = span.and_then(|(from, to)| String::from_utf16(&source[from..to]).ok());
-        let is_lazy = own.as_deref().is_some_and(|own| own.ends_with('?'));
+        let own = span(&source, self.group, is_sets).filter(|_| self.group > 0);
+        let own = own.and_then(|(from, to)| String::from_utf16(&source[from..to]).ok());
         let run = own.as_deref().and_then(|own| {
             let own = own.strip_suffix('?').unwrap_or(own);
             let one = own.strip_suffix(['*', '+'])?;
@@ -160,11 +152,7 @@ impl Group {
             let is_kind = matches!(one, "." | "\\w" | "\\W" | "\\d" | "\\D" | "\\s" | "\\S");
             (is_set || is_kind).then(|| one.to_owned())
         });
-        let ends = match &run {
-            Some(run) if is_last && !is_lazy => format!("(?!{run})"),
-            _ => String::new(),
-        };
-        (run.unwrap_or_else(|| "[^]".to_owned()), ends)
+        run.unwrap_or_else(|| "[^]".to_owned())
     }
 
     /// What it holds where the answer is yes, with these stages between it and the question; `None` where that is not said.
@@ -186,8 +174,6 @@ impl Group {
                 Stage::Decode { plus } => {
                     spells = Some(spells.map_or((1, *plus), |(times, _)| (times + 1, *plus)));
                 }
-                // What is in the case stays as it is.
-                Stage::Case { .. } => {}
                 _ => return None,
             }
         }
@@ -212,21 +198,20 @@ impl Group {
         Writes {
             spells,
             folds: self.program.flags.has(Flags::IGNORE_CASE),
-            unit: self.unit().0,
+            unit: self.unit(),
             is_program: false,
         }
     }
 
     /// That as a part of the pattern.
     pub fn part(&self, content: &Content) -> String {
-        let part = match content {
+        match content {
             Content::Texts(texts, ..) => texts.clone(),
             Content::Units(least, most, is_spelled) => {
                 let spells = is_spelled.then_some((1, false));
                 self.writes(spells).units(*least, *most)
             }
-        };
-        part + &self.unit().1
+        }
     }
 }
 
@@ -278,7 +263,7 @@ impl std::fmt::Debug for Group {
     }
 }
 
-pub(crate) fn program(source: &str, flags: &Text, taken: Option<u32>) -> Option<Program> {
+fn program(source: &str, flags: &Text, taken: Option<u32>) -> Option<Program> {
     let mut compiler = Compiler::taking(Text::from(source), flags.clone(), taken);
     loop {
         match compiler.step(&mut Work::new(u32::MAX)) {
@@ -289,7 +274,7 @@ pub(crate) fn program(source: &str, flags: &Text, taken: Option<u32>) -> Option<
     }
 }
 
-pub(crate) fn find(program: &Program, text: &Text, at: u32) -> Option<Match> {
+fn find(program: &Program, text: &Text, at: u32) -> Option<Match> {
     let mut found = Match::new(at);
     loop {
         match found.step(program, text, &mut Work::new(u32::MAX)) {
@@ -303,7 +288,7 @@ pub(crate) fn find(program: &Program, text: &Text, at: u32) -> Option<Match> {
 /// The texts that this pattern finds a match in, written so, as what a group of another pattern holds: from the start on where it says so, and to the
 /// end.
 fn inside(source: &str, pattern: &Pattern, group: &Group) -> Option<String> {
-    let (unit, _) = group.unit();
+    let unit = group.unit();
     // The number of a group is another one there.
     let mut escapes = source.split('\\').skip(1);
     if escapes.any(|of| of.starts_with(|c: char| c.is_ascii_digit() && c != '0')) {
@@ -418,12 +403,6 @@ impl Writes {
                     _ => return None,
                 }
             }
-            // The least of each kind: what a page asks of its members then puts them there.
-            Test::Json => {
-                let least = ["0", "{}", "[]", "\"\""].map(Text::from);
-                let least: Option<Vec<String>> = least.iter().map(|of| self.text(of)).collect();
-                format!("(?:{})", least?.join("|"))
-            }
             Test::Unit { index, ranges } if self.spells.is_none() => {
                 let of = |(from, to): &(u16, u16)| format!("\\u{from:04x}-\\u{to:04x}");
                 let ranges: String = ranges.iter().map(of).collect();
@@ -489,15 +468,12 @@ impl Writes {
     }
 }
 
-/// Where what a capturing group is made of stands in the source of a pattern that has it: ECMAScript §22.2.1 Patterns. 0 is the whole of it, but for
-/// what ties it to the start of the text.
+/// Where what a capturing group is made of stands in the source of a pattern that has it: ECMAScript §22.2.1 Patterns. 0 is the whole of it.
 fn span(source: &[u16], group: u32, is_sets: bool) -> Option<(usize, usize)> {
-    let is = |at: usize, unit: char| source.get(at) == Some(&(unit as u16));
     if group == 0 {
-        // In `^a|b` the one ties no more than its own part.
-        let is_tied = is(0, '^') && !source.contains(&u16::from(b'|'));
-        return Some((usize::from(is_tied), source.len()));
+        return Some((0, source.len()));
     }
+    let is = |at: usize, unit: char| source.get(at) == Some(&(unit as u16));
     let (mut count, mut classes, mut at) = (0, 0u32, 0);
     // What is open, by whether it is the one.
     let mut open: Vec<bool> = Vec::new();
@@ -551,8 +527,6 @@ mod tests {
             (r"\((?:a|(b))[(](?<c>(d)e)(?!f)(?<=g)(h)", 2, Some("(d)e")),
             (r"\((?:a|(b))[(](?<c>(d)e)(?!f)(?<=g)(h)", 4, Some("h")),
             (r"[[(](a)", 1, Some("a")),
-            (r"^[^&#]+", 0, Some("[^&#]+")),
-            (r"^a|b", 0, Some("^a|b")),
         ] {
             assert_eq!(of(source, group, false).as_deref(), holds, "{source}");
         }

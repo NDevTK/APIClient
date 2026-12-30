@@ -15,7 +15,7 @@ use renderer_heap::{List, Mem, Ref, Value, record};
 record! {
     /// A place: the whole text's, or that of a member of the one above.
     pub struct Spot = 34 {
-        /// 1 for an object of which the path knows that it has no further member, and `NAME` for the place of the member's name and not of its value.
+        /// 1 for an object of which the path knows that it has no further member.
         is_whole: u16,
         /// How many elements an array there has, or how many further members the path was given of an object.
         pub length: u32,
@@ -121,13 +121,7 @@ impl Sort {
     }
 }
 
-const NAME: u16 = 2;
-
 impl Spot {
-    pub fn is_name(&self) -> bool {
-        self.is_whole == NAME
-    }
-
     /// That of the whole text of an unknown.
     pub fn whole(mem: &mut Mem, of: Value) -> Ref<Spot> {
         let (r, new) = mem.make::<Spot>(0);
@@ -400,7 +394,7 @@ pub fn further(
     Ok(given.into_iter().chain(names).collect())
 }
 
-/// An unknown text that is none of these keys, and stands there as the name of a member. Its example is the first letter, or letters, that none of them is.
+/// An unknown text that is none of these keys. Its example is the first letter, or letters, that none of them is.
 fn other_name(store: &Store, mem: &mut Mem, place: Ref<Spot>, keys: &[Value]) -> Value {
     let texts = keys.iter().map(|key| match Key::from_kept(*key) {
         Key::Open(name) => unknown::example(mem, name).expect("made with one"),
@@ -430,10 +424,6 @@ fn other_name(store: &Store, mem: &mut Mem, place: Ref<Spot>, keys: &[Value]) ->
             .0,
     );
     let name = unknown::as_text(store, mem, of, example);
-    let at = Spot::member(mem, place, name);
-    mem.edit(at).is_whole = NAME;
-    let r = as_unknown(name).expect("just made");
-    mem.edit(r).spot = at;
     for (key, text) in keys.iter().zip(texts) {
         let other = if as_unknown(*key).is_some() {
             *key
@@ -474,43 +464,6 @@ pub fn stands_at(mem: &Mem, v: Value) -> Option<Ref<Spot>> {
     }
     let of = Some(mem.get(v.as_object()?)).filter(|of| of.is(Class::Json))?;
     of.own_cell(0).as_handle::<{ tag::STATE }, Spot>()
-}
-
-/// The name of a member that has this value, as a text that says where it stands: it is known, and what is made of it is made of a name of the JSON.
-/// The value keeps the place that it had there, so an object that the members are copied to has the names of the first. `None` for a value that
-/// stands in no JSON under this key.
-///
-/// Residual: not covered: a condition of the page on such a name, which is answered by the name at hand. The next diff asks it of the path, whose other
-/// side is the same JSON with another name there. It would show as an arm behind a test of a member's name that no path runs.
-pub fn named(store: &Store, mem: &mut Mem, value: Value, key: Key) -> Option<Value> {
-    let Key::Name(name) = key else {
-        return None;
-    };
-    let is_list = |r: &Ref<Object>| mem.get(*r).is(Class::Array);
-    let at = match value.as_object().filter(is_list) {
-        Some(list) => mem.get(array_elements(mem.get(list))).spot.some(),
-        None => stands_at(mem, value),
-    };
-    let of = mem.get(at?);
-    let above = of.above.some().filter(|_| of.key == key.kept())?;
-    let mut whole = mem.get(above);
-    while let Some(above) = whole.above.some() {
-        whole = mem.get(above);
-    }
-    let source = whole.key;
-    let read = as_unknown(source).and_then(|of| mem.get(of).source());
-    if read.is_none_or(|name| is_of_code(&store.text(name).to_string())) {
-        return None;
-    }
-    let text = Value::name(name.0);
-    let at = Spot::member(mem, above, text);
-    mem.edit(at).is_whole = NAME;
-    let r = as_unknown(unknown::derived(mem, &[source], text))?;
-    let part = text::part(store, mem, r, text);
-    let unknown = mem.edit(r);
-    (unknown.spot, unknown.settled) = (at, part);
-    unknown.show(part);
-    Some(part)
 }
 
 /// What the source is called whose text of JSON a value stands in, where that is an object or an unknown that the path does not know.

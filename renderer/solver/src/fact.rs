@@ -15,7 +15,6 @@ use renderer_js::unknown::{self, Holds, Question};
 use renderer_string_domain::{Interval, Place, Test};
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::ops::Range;
 use std::rc::Rc;
 
 /// What makes the text a question was about, in the order in which it is put together: see [`origin::Step`].
@@ -34,14 +33,7 @@ pub(crate) enum Step {
     Decode {
         plus: bool,
     },
-    /// The same in capitals, or in small letters.
-    Case {
-        upper: bool,
-    },
 }
-
-/// What stands behind the place of a member in the name of a source that is the member's name.
-pub(crate) const AS_A_NAME: &str = " as a name";
 
 /// The value at a place of a JSON text. Where it is a text the solver has a source for it, whose text goes into the JSON when it is
 /// found: so a long reply is no part of what is asked of its members.
@@ -54,8 +46,6 @@ pub(crate) struct Held {
     pub pointer: String,
     /// Whether it is a member that the page asked for by no name, as one more than those that it knows.
     pub is_further: bool,
-    /// Whether it is the name of the member there, and not its value.
-    pub is_name: bool,
 }
 
 impl Held {
@@ -66,20 +56,6 @@ impl Held {
 
     pub fn sources(&self) -> impl Iterator<Item = Name> {
         sources(&self.steps)
-    }
-
-    /// Its units in the JSON, if it is there.
-    pub fn at(&self, json: &[u16]) -> Option<Range<usize>> {
-        match self.is_name {
-            true => json::named_at(json, &self.pointer),
-            false => json::at(json, &self.pointer),
-        }
-    }
-
-    /// The place that a record says: of a name that of the object, of which it is one.
-    pub fn shown(&self) -> &str {
-        let above = self.pointer.rsplit_once('/').filter(|_| self.is_name);
-        above.map_or(&self.pointer, |(above, _)| above)
     }
 }
 
@@ -391,7 +367,7 @@ fn edges(steps: &[Step]) -> Option<Edges> {
                 made.pop()?.join(right)
             }
             Step::Cut(cutting) => made.pop()?.cut(*cutting),
-            Step::Decode { .. } | Step::Case { .. } | Step::Group(_) => {
+            Step::Decode { .. } | Step::Group(_) => {
                 made.pop()?;
                 Edges::default()
             }
@@ -749,15 +725,12 @@ impl Named {
                     format!("JSON {:x}", hasher.finish())
                 }
             };
-            let is_name = mem.get(spot).is_name();
-            let what = if is_name { AS_A_NAME } else { "" };
             let held = Rc::new(Held {
-                name: store.name(&format!("{of} {pointer}{what}")),
+                name: store.name(&format!("{of} {pointer}")),
                 steps,
                 pointer,
                 is_further: unknown::as_unknown(mem.get(spot).key).is_some()
                     && !mem.get(spot).above.is_none(),
-                is_name,
             });
             self.all.push(held.clone());
             self.of.insert(spot, held);
@@ -812,7 +785,6 @@ impl Named {
                 }
                 origin::Step::Cut(places) => Step::Cut(places),
                 origin::Step::Decode { plus } => Step::Decode { plus },
-                origin::Step::Case { upper } => Step::Case { upper },
             };
             all.push(Made::Other(step));
         }

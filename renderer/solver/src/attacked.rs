@@ -194,8 +194,8 @@ impl Explorer<'_> {
     }
 }
 
-/// Whether the page took all that the source holds, though it reads nothing of it by itself: its path or its query, with the sign that it
-/// begins with or without, or its fragment with the `#`. Who linked here is told of as a whole however it is cut.
+/// Whether the page took all that the source holds, though it reads nothing of it by itself: its query, or its fragment with the `#`. Who linked
+/// here is told of as a whole however it is cut.
 fn is_whole(source: &Source, place: &Place) -> bool {
     let length = source
         .texts
@@ -203,7 +203,7 @@ fn is_whole(source: &Source, place: &Place) -> bool {
         .map_or(0, |(_, held)| held.len() as u32);
     match &source.name[..] {
         "document.referrer" => true,
-        "location.search" | "location.pathname" => place.from <= 1 && place.to == length,
+        "location.search" => place.from <= 1 && place.to == length,
         name => name.starts_with("location.") && place.from == 0 && place.to == length,
     }
 }

@@ -766,14 +766,6 @@ fn staged(text: &str, stages: &[Stage]) -> Option<Vec<u16>> {
                 text[from..to.max(from)].to_vec()
             }
             Stage::Decode { plus } => decode::decoded(text, *plus)?,
-            Stage::Case { upper } => {
-                let text = String::from_utf16(&text).expect("no half of a character");
-                let text = match upper {
-                    true => text.to_uppercase(),
-                    false => text.to_lowercase(),
-                };
-                text.encode_utf16().collect()
-            }
         };
     }
     Some(text)
@@ -781,35 +773,22 @@ fn staged(text: &str, stages: &[Stage]) -> Option<Vec<u16>> {
 
 #[test]
 fn a_question_about_a_cut_is_answered_as_every_text_answers_it() {
-    ask_by_chance(&["a", "b", "c"], 6, None, 3000);
+    ask_by_chance(&["a", "b", "c"], 6, false, 3000);
 }
 
 #[test]
 fn a_question_about_a_decoded_text_is_answered_as_every_text_answers_it() {
-    ask_by_chance(&["a", "b", "%61", "%63", "%C3%A9", "+"], 3, DECODES, 1000);
+    ask_by_chance(&["a", "b", "%61", "%63", "%C3%A9", "+"], 3, true, 1000);
 }
 
 /// Every text has a decoding as a form, one with a broken escape too, and only spelled ones are proposed.
 #[test]
 fn a_question_about_a_form_is_answered_as_every_text_answers_it() {
-    ask_by_chance(&["a", "%", "6", "1", "+"], 4, DECODES, 1000);
+    ask_by_chance(&["a", "%", "6", "1", "+"], 4, true, 1000);
 }
-
-/// A search proves nothing of these, for a letter past ASCII may have one of them in its other case.
-#[test]
-fn a_question_about_a_case_is_answered_as_every_text_answers_it() {
-    ask_by_chance(
-        &["a", "b", "A", "B", "c"],
-        4,
-        Some(|yes| Stage::Case { upper: yes }),
-        2000,
-    );
-}
-
-const DECODES: Option<fn(bool) -> Stage> = Some(|plus| Stage::Decode { plus });
 
 /// Questions by chance about cuts of texts and what was joined around them, against every text of up to `most` of the letters.
-fn ask_by_chance(letters: &[&str], most: usize, more: Option<fn(bool) -> Stage>, count: usize) {
+fn ask_by_chance(letters: &[&str], most: usize, decodes: bool, count: usize) {
     let mut state = 0x2545_F491_4F6C_DD1D_u64;
     let mut pick = |most: u32| {
         state ^= state << 13;
@@ -836,8 +815,8 @@ fn ask_by_chance(letters: &[&str], most: usize, more: Option<fn(bool) -> Stage>,
         let questions: Vec<Question> = (0..1 + pick(3))
             .map(|_| {
                 let stages: Vec<Stage> = (0..pick(4))
-                    .map(|_| match pick(3 + 2 * u32::from(more.is_some())) {
-                        3.. => more.expect("a number past those before")(pick(2) == 0),
+                    .map(|_| match pick(3 + 2 * u32::from(decodes)) {
+                        3.. => Stage::Decode { plus: pick(2) == 0 },
                         0 => Stage::Around(texts[pick(5) as usize].as_str().into(), "b".into()),
                         1 if pick(2) == 0 => Stage::Split(Split {
                             unit: 0x61 + pick(2) as u16,
@@ -903,7 +882,7 @@ fn ask_by_chance(letters: &[&str], most: usize, more: Option<fn(bool) -> Stage>,
                 none += 1;
             }
             // Only a decoded text is asked about by escapes that another test looks at.
-            Answer::Unproven if more.is_some() => {}
+            Answer::Unproven if decodes => {}
             answer => panic!("{answer:?} to {questions:?}"),
         }
     }

@@ -636,17 +636,10 @@ impl<'s> Interpreter<'s> {
                 return Some(read);
             }
         }
-        if given.iter().any(|v| is_unknown(mem, v)) {
-            if let Some(text) = self.text_of_codes(mem, callee, given) {
-                return Some(Ok(text));
-            }
-            if self.named(mem, callee) == (Intrinsic::TextPrototype as Home, Name::CONCAT)
-                && unknown::example(mem, this).is_some_and(text::is_text)
-            {
-                let all = List::default().extend(mem, given.iter().copied());
-                let given = operands([this, Row::value(Row::of(mem, all))]);
-                return Some(Err(Stop::Run(Machine::Concat, given)));
-            }
+        if given.iter().any(|v| is_unknown(mem, v))
+            && let Some(text) = self.text_of_codes(mem, callee, given)
+        {
+            return Some(Ok(text));
         }
         // A machine of a text's own runs no code of the page where nothing it is given is an object.
         let is_plain =
@@ -715,14 +708,6 @@ impl<'s> Interpreter<'s> {
         self.store.tables.native(number)
     }
 
-    /// Whose property a built-in is, and its name.
-    fn named(&self, mem: &Mem, native: Ref<Object>) -> (Home, Name) {
-        let number = mem.get(native).own_cell(function::CODE).as_int();
-        let number = number.expect("a built-in has its number") as u32;
-        let home = self.store.tables.native(number).home;
-        (home, self.store.natives()[number as usize])
-    }
-
     /// ECMAScript §22.1.2.1 String.fromCharCode ( ...codeUnits ) and §22.1.2.2 String.fromCodePoint ( ...codePoints ) of numbers that are
     /// known or codes of units: those units.
     fn text_of_codes(
@@ -731,9 +716,11 @@ impl<'s> Interpreter<'s> {
         native: Ref<Object>,
         given: &[Value],
     ) -> Option<Value> {
-        let (home, name) = self.named(mem, native);
+        let number = mem.get(native).own_cell(function::CODE).as_int();
+        let number = number.expect("a built-in has its number") as u32;
+        let name = self.store.natives()[number as usize];
         let is_one = [Name::FROM_CHAR_CODE, Name::FROM_CODE_POINT].contains(&name);
-        if !is_one || home != Intrinsic::TextConstructor as Home {
+        if !is_one || self.store.tables.native(number).home != Intrinsic::TextConstructor as Home {
             return None;
         }
         let mut text = Value::name(Name::EMPTY.0);
@@ -758,10 +745,12 @@ impl<'s> Interpreter<'s> {
         native: Ref<Object>,
         given: &[Value],
     ) -> Option<Result<Value, Stop>> {
-        let (home, name) = self.named(mem, native);
-        if home != Intrinsic::TextPrototype as Home {
+        let number = mem.get(native).own_cell(function::CODE).as_int();
+        let number = number.expect("a built-in has its number") as u32;
+        if self.store.tables.native(number).home != Intrinsic::TextPrototype as Home {
             return None;
         }
+        let name = self.store.natives()[number as usize];
         Some(match reads::read(self.store, mem, name, given)? {
             Read::Now(value) => Ok(value),
             Read::Run(machine, given) => Err(Stop::Run(machine, given)),

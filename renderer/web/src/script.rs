@@ -33,7 +33,6 @@ use renderer_js::operate::Fault;
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
-use renderer_js::unknown::Question;
 
 /// What "prepare the script element" came to.
 pub enum Prepared {
@@ -132,21 +131,11 @@ pub enum Prepares {
     Judged(Value),
 }
 
-/// What the path is asked of an unknown text of the script, or of the address of its `src`, that is empty at hand: one that is runs nothing.
-fn emptiness(store: &Store, mem: &mut Mem, r: Ref<Node>, source: Value) -> Option<Question> {
-    let all = [Some(source), source_of(store, mem, r)];
-    let mut empty = all.into_iter().flatten();
-    empty.find_map(|of| match text::len(store, mem, of) {
-        0 => nodes::emptiness(store, mem, of),
-        _ => None,
-    })
-}
-
 /// Trusted Types §3.8 "Prepare the script text", as far as no code of the page runs for it: whether `execute` has to ask what the text is.
 /// So it has for an unknown one of which the path does not know whether it is empty.
 fn is_open(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, source: Value) -> bool {
     let store = interpreter.store;
-    if emptiness(store, mem, r, source).is_some() {
+    if text::len(store, mem, source) == 0 && nodes::emptiness(store, mem, source).is_some() {
         return true;
     }
     if !security_policy::requires_types(interpreter, mem) {
@@ -538,7 +527,9 @@ fn judges(s: &mut Step<'_, '_>) -> Next {
     let (r, store) = (s.object(A), s.interpreter.store);
     if s.stage() == 0 {
         let source = s.frame[B];
-        if let Some(question) = emptiness(store, s.mem, r, source) {
+        if text::len(store, s.mem, source) == 0
+            && let Some(question) = nodes::emptiness(store, s.mem, source)
+        {
             return Next::Ask(question);
         }
         if !is_open(s.interpreter, s.mem, r, source) {

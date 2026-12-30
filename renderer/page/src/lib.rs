@@ -1338,8 +1338,7 @@ impl<'s> Pages<'s> {
             _ => Value::HOLE,
         };
         let running = match running {
-            // The last for a script that is judged first: see `script::Prepared`.
-            Value::HOLE | Value::NULL | Value::FALSE => Ref::NONE,
+            Value::HOLE | Value::NULL => Ref::NONE,
             running => request::request(running),
         };
         let of = world.mem.edit(page);

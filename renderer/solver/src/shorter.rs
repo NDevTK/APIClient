@@ -47,7 +47,7 @@ impl Way {
 }
 
 /// The text with `to` in each place of `from`, if it has one.
-pub(crate) fn respelled(text: &Text, from: &Text, to: &Text) -> Option<Text> {
+fn respelled(text: &Text, from: &Text, to: &Text) -> Option<Text> {
     let [text, from, to] = [text, from, to].map(ToString::to_string);
     text.contains(&from)
         .then(|| Text::from(&text.replace(&from, &to)[..]))

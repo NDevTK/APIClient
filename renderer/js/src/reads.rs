@@ -15,7 +15,7 @@ use crate::pattern;
 use crate::property::{Got, Key, array_elements, elements};
 use crate::realm::Intrinsic;
 use crate::spot::{self, Sort, Spot};
-use crate::store::{ENUMERABLE, Name, Store};
+use crate::store::{Name, Store};
 use crate::text;
 use crate::unknown::{self, Made, Question, as_unknown, example, known};
 use renderer_content::code::Compare;
@@ -202,31 +202,6 @@ fn is_cut(store: &Store, mem: &mut Mem, of: Value, places: [Value; 2], sought: V
     let cut = measure::cut(store, mem, of, places, Negative::FromEnd);
     let same = Question::Compare(Compare::StrictEqual, cut, sought);
     unknown::answer(store, mem, same, false)
-}
-
-/// ECMAScript §22.1.3.4 String.prototype.concat ( ...args ), which is what a template comes to in older code: each value that is an unknown is asked for
-/// its text, as a template asks it.
-pub(crate) fn concat(step: &mut Step<'_, '_>) -> Next {
-    const AT: usize = OWN;
-    const ONE: usize = OWN + 1;
-    match step.stage() {
-        0 => step.give(AT, Value::int(0), 4),
-        4 => step.text_of(A, 1),
-        1 => {
-            let at = step.number(AT);
-            let all = *step.mem.get(step.row(B)).cells;
-            let Some(next) = all.get(step.mem, at as u32) else {
-                return Next::Return(step.at(A));
-            };
-            step.set_number(AT, at + 1.0);
-            step.give(ONE, next, 2)
-        }
-        2 => step.text_of(ONE, 3),
-        _ => {
-            let both = need!(step.join(step.frame[A], step.frame[ONE]));
-            step.give(A, both, 1)
-        }
-    }
 }
 
 /// `replace` of a known text in an unknown's by another: the path is asked whether it stands there, and then what is before and behind the first
@@ -686,12 +661,8 @@ fn named(step: &mut Step<'_, '_>, own_only: bool) -> Early<Option<Value>> {
     if step.stage() == 1 {
         if step.at(E) != Value::HOLE {
             let own = *step.mem.get(step.row(E)).cells;
-            let is_built_in = is_built_in(step);
             for i in 0..own.len() {
                 let name = Key::from_kept(own.get(step.mem, i).expect("a key"));
-                if is_built_in && !stands_for_all(step, name) {
-                    continue;
-                }
                 let (names, name) = (step.row(C), name.value(step.mem));
                 Row::push(step.mem, names, name);
             }
@@ -714,27 +685,6 @@ fn named(step: &mut Step<'_, '_>, own_only: bool) -> Early<Option<Value>> {
         .map(|i| names.get(step.mem, i).expect("a name"))
         .collect();
     among(step, key, &names)
-}
-
-/// Whether what `named` looks at now is above the object, and a prototype of the engine's and not of the page's: a function of the engine's makes such
-/// objects.
-fn is_built_in(step: &mut Step<'_, '_>) -> bool {
-    let (of, constructor) = (step.object(D), Key::Name(Name::CONSTRUCTOR));
-    let makes = step.interpreter.own(step.mem, of, constructor);
-    let makes = makes.and_then(|own| own.value.as_object());
-    step.at(D) != step.at(A) && makes.is_some_and(|r| step.mem.get(r).is(Class::Native))
-}
-
-/// Whether a name of such a prototype is asked for. A page looks an action or a route up in a table and does not mean what every object has, so two
-/// stand for the rest: a function, and the prototype. What the page put there is its own.
-///
-/// Residual: not covered: a page that has a use of its own for `toString` or `hasOwnProperty` where its table has none of that name. The next diff asks
-/// for each once all else of the page is seen. It would show as an arm behind such a name that no path runs.
-fn stands_for_all(step: &mut Step<'_, '_>, name: Key) -> bool {
-    let known = [Name::CONSTRUCTOR, Name::PROTO].map(Key::Name);
-    let of = step.object(D);
-    let own = step.interpreter.own(step.mem, of, name);
-    known.contains(&name) || own.is_some_and(|own| own.has(ENUMERABLE))
 }
 
 /// A property of a value in a JSON text that has none there: whether the value is of the sort that has it is asked of the path, and

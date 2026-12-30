@@ -12,7 +12,6 @@ use crate::table::Table;
 use crate::trail::Trail;
 use renderer_base::{Text, decode, json};
 use renderer_heap::Root;
-use renderer_js::builtins::text::in_case;
 use renderer_js::store::{Name, Store};
 use renderer_page::Rest;
 use renderer_page::source::{Class, replied};
@@ -494,10 +493,7 @@ impl Way {
             |of| (of.class, of.read.clone()),
         );
         let json = self.made(&held.steps);
-        let text = match held.is_name {
-            true => json::name(&held.pointer),
-            false => json.and_then(|json| json::text(&json, &held.pointer)),
-        };
+        let text = json.and_then(|json| json::text(&json, &held.pointer));
         let text = Text::from_units(&text.unwrap_or_default());
         self.sources.push(Source {
             name: held.name,
@@ -545,7 +541,6 @@ impl Way {
                     of[from as usize..(from + count) as usize].to_vec()
                 }
                 Step::Decode { plus } => decode::decoded(texts.pop()?, *plus)?,
-                Step::Case { upper } => in_case(&texts.pop()?, *upper),
             };
             texts.push(next);
         }

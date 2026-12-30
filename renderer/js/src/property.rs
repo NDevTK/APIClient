@@ -347,19 +347,6 @@ impl Interpreter<'_> {
         (self.store.tables.exotic.reads)(self, mem, r, key)
     }
 
-    /// The key of a property that the page goes over, as a value of script: see [`spot::named`].
-    pub fn name_in(&mut self, mem: &mut Mem, of: Value, key: Key) -> Value {
-        let of = unknown::known(mem, of).unwrap_or(of);
-        let r = of.as_object().filter(|r| {
-            let class = mem.get(*r).class();
-            matches!(class, Class::Ordinary | Class::Json)
-        });
-        let own = r.and_then(|r| self.own(mem, r, key));
-        let value = own.filter(|own| !own.is_accessor()).map(|own| own.value);
-        let named = value.and_then(|value| spot::named(self.store, mem, value, key));
-        named.unwrap_or_else(|| key.value(mem))
-    }
-
     /// ECMAScript §10.1.5.1 OrdinaryGetOwnProperty ( O, P ), and that of the exotic objects but a proxy's.
     pub fn own(&mut self, mem: &mut Mem, r: Ref<Object>, key: Key) -> Option<Property> {
         let object = mem.get(r);
