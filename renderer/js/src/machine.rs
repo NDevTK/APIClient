@@ -737,6 +737,13 @@ impl Step<'_, '_> {
             // A step has done something before it reads, and does not run again for an answer: the machine asks.
             Got::Ask(_) => self.run(Machine::GetValue, [from, key.kept(), receiver], into, then),
             _ if !has_end => self.run(Machine::GetValue, [from, key.kept(), receiver], into, then),
+            Got::Absent
+                if from
+                    .as_object()
+                    .is_some_and(|r| spot::opens(self.interpreter, self.mem, r, key)) =>
+            {
+                self.run(Machine::GetValue, [from, key.kept(), receiver], into, then)
+            }
             Got::Value(v) => self.give(into, v, then),
             Got::Absent => {
                 let lacks = from

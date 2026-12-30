@@ -396,6 +396,27 @@ impl Object {
         }
     }
 
+    /// Whether it has no property of its own, and anybody may give it one.
+    pub fn is_bare(&self) -> bool {
+        self.flags == 0 && self.shape() == ShapeId::root(self.class().own())
+    }
+
+    /// An object without properties is another without any from now on, with what that keeps for itself.
+    pub fn becomes(mem: &mut Mem, r: Ref<Object>, other: Ref<Object>) {
+        let of = mem.get(other);
+        let (class, flags, shape, prototype) = (of.class, of.flags, of.shape, of.prototype);
+        let own: Vec<Value> = of.cells[..of.class().own() as usize].to_vec();
+        let object = mem.edit(r);
+        debug_assert!(
+            object.cells.len() > own.len() && object.is_bare(),
+            "the row has room for what the class keeps for itself"
+        );
+        (object.class, object.flags, object.shape, object.prototype) =
+            (class, flags, shape, prototype);
+        object.cells.fill(Value::HOLE);
+        object.cells[..own.len()].copy_from_slice(&own);
+    }
+
     /// Cells the row itself holds.
     #[inline(always)]
     fn direct(&self) -> usize {
