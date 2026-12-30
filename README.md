@@ -54,7 +54,7 @@ the victim has to do, such as a click, is written out for you to do by hand, and
 test. Its first lines say whether the attack has fired, what no run asked the server and where the file has to be hosted.
 
 Not built yet: a value for each field of a request that the page never sent (many say "no value known"), lists in a
-page's editors, dragging from one window of the browser to another, or out of it on macOS, the sound of Web Audio, sounds in Opus, Vorbis and FLAC, the pictures of videos in VP8, VP9 and AV1, printing, the system's own choice of files on Windows and macOS, the places that attacker input reached without a proof, the events that others can cause, and a view of the worlds a run forked.
+page's editors, dragging from one window of the browser to another, or out of it on macOS, the sound of Web Audio, sounds in FLAC, the pictures of videos in VP8, AV1 and the profiles of VP9 above 0, printing, the system's own choice of files on Windows and macOS, the places that attacker input reached without a proof, the events that others can cause, and a view of the worlds a run forked.
 
 ## Running a downloaded build
 

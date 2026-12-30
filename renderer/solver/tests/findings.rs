@@ -458,6 +458,39 @@ fn solved<'s>(store: &'s Store, script: &str, visit: &[(&'static str, &str)]) ->
     explorer
 }
 
+/// A path is the attacker's as a query is, and another one than the visit's is an address that the server was not asked for. A page that only tells
+/// its own path, or shows it as the address spells it, has nothing of it.
+#[test]
+fn a_part_of_the_path_is_markup() {
+    let store = renderer_page::asked_store();
+    let visit = [
+        ("location.href", "https://a.test/docs/x?q#a"),
+        ("location.pathname", "/docs/x"),
+    ];
+    let part = "const of = location.pathname.slice(6);";
+    let shows = format!("{part} p.innerHTML = decodeURIComponent(of)");
+    let mut found = solved(&store, &shows, &visit).findings.into_iter();
+    let finding = found.next().expect("one");
+    let Some(Step::Open { address, .. }) = finding.steps.first() else {
+        panic!("{:?}", finding.steps);
+    };
+    let is_there = address.starts_with("https://a.test/docs/x") && address.ends_with("?q#a");
+    assert!(is_there && finding.not_asked, "{address}");
+    assert_eq!(finding.set.len(), 1);
+    assert_eq!(finding.set[0].0, "location.pathname");
+    for script in [
+        "p.innerHTML = location.pathname",
+        "fetch('/seen?page=' + encodeURIComponent(location.pathname))",
+        "fetch('/seen', { method: 'POST', body: location.pathname.slice(1) })",
+    ] {
+        let solved = solved(&store, script, &visit);
+        assert!(solved.findings.is_empty(), "{script}");
+        assert!(solved.attacked.is_empty(), "{script}");
+    }
+    let asks = format!("{part} if (of !== 'x') fetch('/api/' + of)");
+    assert_eq!(solved(&store, &asks, &visit).attacked.len(), 1);
+}
+
 /// A document that is no HTML is opened as one is: an SVG file that somebody uploaded, and a page of XHTML.
 #[test]
 fn a_script_of_an_xml_document_runs() {
@@ -610,6 +643,39 @@ fn an_address_runs_a_program_or_loads_one() {
     }
 }
 
+/// What an address holds is JSON, spelled as an address has it: a member comes to the sink as itself.
+#[test]
+fn a_member_of_json_in_an_address_runs() {
+    let hash = "const o = JSON.parse(decodeURIComponent(location.hash.slice(1)));";
+    let query = "const o = JSON.parse(new URLSearchParams(location.search).get('o') || '{}');";
+    let load =
+        "const s = document.createElement('script'); s.src = o.url; document.body.append(s);";
+    let shot = "%3Cimg%20src=x:%20onerror=alert(2)%3E";
+    let theirs = "https://attacker.test/";
+    for (script, sink, opened, served) in [
+        (
+            format!("{hash} p.innerHTML = o.a"),
+            Sink::InnerHtml,
+            format!("?q#{{%22a%22:%22{shot}%22}}"),
+            "",
+        ),
+        (
+            format!("{hash} {load}"),
+            Sink::Script,
+            format!("?q#{{%22url%22:%22{theirs}%22}}"),
+            theirs,
+        ),
+        (
+            format!("{query} {load}"),
+            Sink::Script,
+            format!("?o={{%22url%22:%22{theirs}%22}}#a"),
+            theirs,
+        ),
+    ] {
+        check_address(&script, sink, &opened, served);
+    }
+}
+
 /// A text that the page has compiled, wherever in it the attacker's stands.
 #[test]
 fn a_text_that_is_compiled_runs() {
@@ -706,6 +772,27 @@ fn a_message_that_a_page_trusts_runs() {
             "if (e.origin.endsWith('a.test')) p.innerHTML = e.data",
             &[(r#""I""#, "https://attackera.test")],
         ),
+        // What a table of the page's own has under a member of the message, which names one of its keys and none that it has not.
+        (
+            "var of = { edit: d => p.innerHTML = d }; if (of[e.data.do]) of[e.data.do](e.data.with)",
+            &[(r#"{"do":"edit","with":"I"}"#, PLAIN)],
+        ),
+        (
+            "var of = { edit: d => p.innerHTML = d }; if (e.data.do in of) of[e.data.do](e.data.with)",
+            &[(r#"{"do":"edit","with":"I"}"#, PLAIN)],
+        ),
+        (
+            "var of = { edit: d => p.innerHTML = d }; if (of.hasOwnProperty(e.data.do)) of[e.data.do](e.data.with)",
+            &[(r#"{"do":"edit","with":"I"}"#, PLAIN)],
+        ),
+        (
+            "var of = { 7: p }, at = of[e.data.id]; if (at) at.innerHTML = e.data.with",
+            &[(r#"{"id":7,"with":"I"}"#, PLAIN)],
+        ),
+        (
+            "var of = [p, {}]; if (of[e.data.id]) of[e.data.id].innerHTML = e.data.with",
+            &[(r#"{"id":0,"with":"I"}"#, PLAIN)],
+        ),
         // Nobody but b.test posts as that.
         (
             "if (e.origin === 'https://b.test') p.innerHTML = e.data",
@@ -742,6 +829,69 @@ fn a_message_that_a_page_trusts_runs() {
                 "{script}: {found:?} {:?} {gaps:?}",
                 explorer.unsought()
             ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What a group of a match holds, whatever stands where it lies in the text at hand: compared with a text, one of a table's, by itself in another
+/// match, and the reader of a query that is copied from page to page, of which `results[2]` takes no part, is empty or has the value.
+#[test]
+fn a_group_of_a_match_leads_there() {
+    const READER: &str = r#"const of = name => {
+        const at = new RegExp('[?&]' + name.replace(/[\[\]]/g, '\\$&') + '(=([^&#]*)|&|#|$)').exec(location.href);
+        if (!at) return null;
+        if (!at[2]) return '';
+        return decodeURIComponent(at[2].replace(/\+/g, ' '));
+    };"#;
+    const EVERY: &str = r"const all = {}, at = location.hash.replace(/^[#?]/, '').match(/([^=\/&]+)=([^&]+)/g);
+        for (const one of at || []) { const b = one.match(/([^=]+)=(.*)/); all[b[1]] = decodeURIComponent(b[2]); }";
+    const HASH: &str = r"const m = location.hash.match(/^#(\w+)=(.*)$/);";
+    let store = renderer_page::asked_store();
+    let mut wrong = Vec::new();
+    for (script, set) in [
+        (
+            format!("{HASH} if (m && m[1] === 'go') eval(m[2])"),
+            "#go=alert(1)",
+        ),
+        (
+            format!("{HASH} if (m && m[1] === 'goto') eval(m[2])"),
+            "#goto=alert(1)",
+        ),
+        (
+            format!(
+                "{HASH} const run = {{ go: eval, stop: print }}; if (m && m[1] in run) run[m[1]](m[2])"
+            ),
+            "#go=alert(1)",
+        ),
+        (format!("{EVERY} if (all.go) eval(all.go)"), "#go=alert(1)"),
+        (
+            format!("{EVERY} if (all.go) eval(decodeURIComponent(all.go))"),
+            "#go=alert(1)",
+        ),
+        (
+            format!("{READER} if (of('go')) eval(of('go'))"),
+            "?go=alert(1)",
+        ),
+        // A text in the place of a pattern.
+        (
+            "const at = location.hash.replace('#', ''); if (at.startsWith('go')) eval(at.slice(2))"
+                .to_owned(),
+            "#goalert(1)",
+        ),
+    ] {
+        let explorer = solved(&store, &script, VISIT);
+        let found = explorer.findings.first();
+        let found = found.map(|of| (of.sink, &of.set[..]));
+        // Which of the attacks it was is no matter.
+        let is_it = |text: &str| {
+            let text = text.replace("%28", "(").replace("%29", ")");
+            let number = text.split("alert(").nth(1)?.split(')').next()?;
+            let text = text.replace(&format!("alert({number})"), "alert(1)");
+            Some(text.trim_end_matches("//") == set)
+        };
+        if !matches!(found, Some((Sink::Eval, [(_, text)])) if is_it(text) == Some(true)) {
+            wrong.push(format!("{script}: {found:?} {:?}", explorer.unsought()));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

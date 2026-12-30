@@ -211,6 +211,7 @@ fn create(s: &mut Step<'_, '_>) -> Result<Value, Next> {
             Source::Comes | Source::Broken | Source::Detached => {
                 return Err(fails(s, "The image source is not usable."));
             }
+            Source::Waits => return Err(Next::Outside),
             Source::Unbuilt => {
                 boxes::missed(s.interpreter, picture::UNBUILT);
                 return Err(fails(s, "The image source is not usable."));

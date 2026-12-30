@@ -214,6 +214,32 @@ impl Root {
     }
 }
 
+impl Root {
+    /// Another world that stands where this one does, as `World::fork` of it gives, with no thread to run this one. `None` for one that did
+    /// anything since it parted from another: what it made then is its own by its last fork, and would be that of two.
+    #[must_use]
+    pub fn beside(&self) -> Option<Root> {
+        let (arena, rest) = (&self.heap.arena, &self.rest);
+        let made_none = |parted: &Arc<Parted>| [parted.at, apart(parted.at)].contains(&rest.next);
+        let is_new = rest.turn.is_none() && rest.parted.as_ref().is_some_and(made_none);
+        is_new.then(|| Root {
+            heap: self.heap.clone(),
+            records: self.records.share(arena),
+            stack: self.stack.share(arena),
+            derived: self.derived.clone(),
+            rest: Rest {
+                next: apart(rest.next),
+                stood: rest.stood,
+                anchor: rest.anchor,
+                parted: rest.parted.clone(),
+                kept: 0,
+                whole: rest.whole,
+                turn: None,
+            },
+        })
+    }
+}
+
 impl Drop for Root {
     fn drop(&mut self) {
         let mut units = crate::arena::Units::default();

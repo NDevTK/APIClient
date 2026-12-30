@@ -116,7 +116,8 @@ pub(crate) struct Examples {
 /// Where a hole stands in the request of a record.
 #[derive(Clone)]
 struct Part {
-    record: u32,
+    /// None for one that is not told: nobody hears what may stand better in it.
+    record: Option<u32>,
     at: At,
     server: Rc<str>,
     path: Rc<str>,
@@ -130,6 +131,7 @@ struct Part {
 }
 
 struct FromCall {
+    record: u32,
     part: Part,
     knows: Knows,
     hole: Hole,
@@ -1204,7 +1206,7 @@ impl Examples {
                 continue;
             }
             let part = Part {
-                record: record.number,
+                record: learns.then_some(record.number),
                 at: at.clone(),
                 server: server.clone(),
                 path: path.clone(),
@@ -1283,7 +1285,7 @@ impl Examples {
             // What the path says is nearer, if it comes to say something.
             if let Some(word) = word {
                 let of = self.behind.entry(word).or_default();
-                of.push((part.record, hole.clone(), at.clone()));
+                of.extend(part.record.map(|of| (of, hole.clone(), at.clone())));
             }
         } else {
             let name = match at {
@@ -1303,17 +1305,20 @@ impl Examples {
             (hole.kind, hole.stands.text) = (kind, text);
             if let Some(word) = word.filter(|_| is_named) {
                 let of = self.behind.entry(word).or_default();
-                of.push((part.record, hole.clone(), at.clone()));
+                of.extend(part.record.map(|of| (of, hole.clone(), at.clone())));
             }
         }
         // What the page's code has there is nearer than what another object of it has.
         let is_open = matches!(hole.stands.why, Why::Made | Why::Server(_));
+        let Some(record) = part.record else {
+            return hole;
+        };
         for key in keys
             .into_iter()
             .chain(states.into_iter().filter(|_| is_open))
         {
             self.open.entry(key).or_default().push(Open {
-                record: part.record,
+                record,
                 hole: hole.clone(),
                 sort: of.sort,
                 is_text,
@@ -1322,6 +1327,7 @@ impl Examples {
         if is_open && let Some(argument) = &of.argument {
             let all = self.from_calls.entry(argument.code).or_default();
             all.push(FromCall {
+                record,
                 part: part.clone(),
                 hole: hole.clone(),
                 knows: of,
@@ -1341,7 +1347,7 @@ impl Examples {
         let mut better = Vec::new();
         for code in codes {
             for mut of in self.from_calls.remove(&code).unwrap_or_default() {
-                let id = (of.part.record, of.hole.run);
+                let id = (of.record, of.hole.run);
                 let argument = of.knows.argument.as_ref().expect("it is from one");
                 let says = parameter(store, callers, code, &argument.pointer);
                 let given = says.given.map(|(kind, text)| {
@@ -1364,7 +1370,7 @@ impl Examples {
                     self.told.insert(id);
                 }
                 better.push(Better {
-                    record: of.part.record,
+                    record: of.record,
                     hole,
                 });
             }
@@ -1416,7 +1422,7 @@ impl Examples {
     /// The hole is an identifier of such a thing.
     fn is_of_server(
         &mut self,
-        record: u32,
+        record: Option<u32>,
         hole: &mut Hole,
         thing: &str,
         at: &At,
@@ -1432,7 +1438,7 @@ impl Examples {
         hole.stands.why = Why::Server(list);
         for key in keys.into_iter().filter(|key| !is_known && !key.is_empty()) {
             let of = self.unlisted.entry(key).or_default();
-            of.push((record, hole.clone()));
+            of.extend(record.map(|record| (record, hole.clone())));
         }
     }
 
@@ -1448,7 +1454,7 @@ impl Examples {
             }
             for (record, mut hole, at) in self.behind.remove(&thing).unwrap_or_default() {
                 if !self.told.contains(&(record, hole.run)) && !self.is_old(record, &hole) {
-                    self.is_of_server(record, &mut hole, &thing, &at, false);
+                    self.is_of_server(Some(record), &mut hole, &thing, &at, false);
                     better.push(Better { record, hole });
                 }
             }

@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>query-json</title>
+<body>
+<script>
+const said = new URLSearchParams(location.search).get('opts');
+const opts = said ? JSON.parse(said) : {};
+if (opts.plugin) {
+  const plugin = document.createElement('script');
+  plugin.src = opts.plugin;
+  document.body.append(plugin);
+}
+</script>

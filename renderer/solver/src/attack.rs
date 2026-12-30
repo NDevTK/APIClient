@@ -73,6 +73,14 @@ impl Attack {
         self.of.way.count_acts()
     }
 
+    /// How often the share of its lane is halved. One that is alone runs the page anew for each text and place, and a page may have as many places as it
+    /// likes, most of which its answers rightly close: those have a quarter of what the paths have.
+    ///
+    /// The quarter is a placeholder: docs/scheduler-policy.md says what it was measured by.
+    pub fn halves(&self) -> u32 {
+        if self.is_alone { 2 } else { 0 }
+    }
+
     /// Lets the worlds go that are kept for it.
     pub fn let_go(&self) {
         self.of.way.let_go();
@@ -310,13 +318,16 @@ pub struct Finding {
 /// The address of the page with the parts that the sources hold.
 fn opened(address: &str, set: &[(String, String)]) -> String {
     let (rest, hash) = address.split_at(address.find('#').unwrap_or(address.len()));
-    let (path, query) = rest.split_at(rest.find('?').unwrap_or(rest.len()));
+    let (rest, query) = rest.split_at(rest.find('?').unwrap_or(rest.len()));
+    let host = rest.find("://").map_or(0, |at| at + 3);
+    let (origin, path) = rest.split_at(rest[host..].find('/').map_or(rest.len(), |at| host + at));
     let of = |name: &str, otherwise: &str| {
         let of = set.iter().find(|(source, _)| source == name);
         of.map_or(otherwise.to_owned(), |(_, text)| text.clone())
     };
     let (query, hash) = (of("location.search", query), of("location.hash", hash));
-    format!("{path}{query}{hash}")
+    let path = of("location.pathname", path);
+    format!("{origin}{path}{query}{hash}")
 }
 
 impl Explorer<'_> {
@@ -584,9 +595,9 @@ impl Explorer<'_> {
             let aim = Aim::attack(Attack { payload, ..attack });
             return self.seek(&of.way, &sought, Some(&Learned::Text(fact)), aim);
         }
-        let is_set = |of: &Source| of.class.is_attackers();
-        let mut sources = fact.each_source().into_iter();
-        let source = sources.find(|name| of.way.source(*name).is_some_and(is_set));
+        // What the path was asked of these units goes, and nothing else: all other texts, the sender of a message and what the person does stay.
+        let source = self.sources_of(&of.way, &fact).pop();
+        let source = source.filter(|name| self.is_attackers(&of.way, *name));
         let is_new = (self.sites.alone).insert((of.site.clone(), attack.turn));
         let put = source.filter(|_| is_new);
         let put = put.map(|source| Put::Part(source, fact));
@@ -771,5 +782,5 @@ fn without_text(step: &Step) -> Step {
 }
 
 fn is_cut(step: &Step) -> bool {
-    matches!(step, Step::Cut(_))
+    matches!(step, Step::Cut(_) | Step::Group(_))
 }

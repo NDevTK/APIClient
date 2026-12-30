@@ -375,6 +375,12 @@ fn run(seed: u64, steps: usize, most: usize) {
                 others.push((root, other));
             }
             0..=1 if others.len() < most => others.push((world.fork(), model.clone())),
+            14..=16 if !others.is_empty() && others.len() < most => {
+                let (root, other) = &others[random.below(others.len())];
+                if let Some(root) = root.beside() {
+                    others.push((root, other.clone()));
+                }
+            }
             2..=7 if !others.is_empty() => {
                 let i = random.below(others.len());
                 let (root, other) = others.swap_remove(i);

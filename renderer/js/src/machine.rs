@@ -316,6 +316,8 @@ machines! {
     CodeOf = reads::code, 2;
     /// `reads::split` of the text in the first cell at the text in the second, into as many pieces at most as the fifth says.
     Split = reads::split, 1;
+    /// `reads::replaced` of the text in the first cell: that in the second by the one in the third.
+    Replaced = reads::replaced, 3;
     /// Calls the built-in in the first cell on the text in the second once that is laid flat, with the `Row` of arguments in
     /// the third.
     CallOnFlat = call_on_flat, 0;
@@ -943,8 +945,11 @@ impl Step<'_, '_> {
                 return next;
             }
             let is_open = unknown::known(self.mem, v).is_none();
+            // An object runs its own conversion, as `convert` has it.
+            let is_plain = |v: Value| v.as_object().is_none();
             if is_open
-                && (unknown::sort(self.mem, v).is_some() || unknown::example(self.mem, v).is_some())
+                && (unknown::sort(self.mem, v).is_some()
+                    || unknown::example(self.mem, v).is_some_and(is_plain))
             {
                 return match self.interpreter.unary(self.mem, convert::Unary::Text, v) {
                     Ok(name) => self.give(cell, name, then),

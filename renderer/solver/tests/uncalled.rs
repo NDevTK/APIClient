@@ -5,6 +5,7 @@ mod ahem;
 
 use renderer_solver::record::{Record, Run, Runs};
 use renderer_solver::{Answer, Came, Explorer, Reply, Visit, Waits};
+use std::collections::HashSet;
 
 const ADDRESS: &str = "https://a.test/p/";
 
@@ -52,6 +53,10 @@ fn run(ceiling: usize, script: &str) -> Vec<Record> {
         }
     }
     assert!(explorer.findings.is_empty(), "{:?}", explorer.findings);
+    let told: HashSet<u32> = explorer.records.iter().map(|of| of.number).collect();
+    let better = explorer.better.iter().map(|of| of.record);
+    let untold: Vec<u32> = better.filter(|of| !told.contains(of)).collect();
+    assert!(untold.is_empty(), "nobody was told of {untold:?}");
     explorer.records
 }
 
@@ -1060,4 +1065,19 @@ fn a_part_has_what_the_callers_say() {
         "rows/{}/{}/{}: table-id (of the server)",
     ];
     assert_eq!(holes(&script), expected);
+}
+
+/// A module that imports from one which did not come so far, as in a circle of imports, has names without a value, which are no constants. Its functions are
+/// called all the same.
+#[test]
+fn a_name_without_a_value_is_no_constant() {
+    let markup = "<!doctype html><script type=module src=/far.js></script>";
+    let far = "import { own as other } from '/far.js';
+        window.client = { count: a => fetch('/far/count/' + a) };
+        window.page = { later: () => client.count(other), sends: () => fetch('/far/sends') };
+        await new Promise(() => {});
+        export const own = 'noco';";
+    let all = asked_behind(markup, far);
+    let has_called = all.iter().any(|(_, url)| url.ends_with("/far/sends"));
+    assert!(has_called, "{all:?}");
 }

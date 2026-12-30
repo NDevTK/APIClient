@@ -194,8 +194,8 @@ impl Explorer<'_> {
     }
 }
 
-/// Whether the page took all that the source holds, though it reads nothing of it by itself: its query, or its fragment with the `#`. Who linked
-/// here is told of as a whole however it is cut.
+/// Whether the page took all that the source holds, though it reads nothing of it by itself: its path or its query, with the sign that it
+/// begins with or without, or its fragment with the `#`. Who linked here is told of as a whole however it is cut.
 fn is_whole(source: &Source, place: &Place) -> bool {
     let length = source
         .texts
@@ -203,7 +203,7 @@ fn is_whole(source: &Source, place: &Place) -> bool {
         .map_or(0, |(_, held)| held.len() as u32);
     match &source.name[..] {
         "document.referrer" => true,
-        "location.search" => place.from <= 1 && place.to == length,
+        "location.search" | "location.pathname" => place.from <= 1 && place.to == length,
         name => name.starts_with("location.") && place.from == 0 && place.to == length,
     }
 }
@@ -227,16 +227,12 @@ fn full(record: &Record) -> Option<(String, Text)> {
         };
         // A record leaves out what only the solver put there.
         let held: Vec<u16> = held.units().collect();
+        let value = compose::literal(hole.kind, &hole.stands.text);
         let is_nothing = |of: Range<usize>| {
-            [&b"null"[..], b"\"\""].iter().any(|no| {
-                held[of.clone()]
-                    .iter()
-                    .copied()
-                    .eq(no.iter().map(|unit| u16::from(*unit)))
-            })
+            let is = |one: &str| held[of.clone()].iter().copied().eq(one.encode_utf16());
+            ["null", "\"\"", "1"].into_iter().any(is) && held[of.clone()] != value
         };
         if json::at(&held, path).is_none_or(is_nothing) {
-            let value = compose::literal(hole.kind, &hole.stands.text);
             values.entry(place.source).or_default().push((path, value));
         }
     }

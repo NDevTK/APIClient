@@ -5,10 +5,16 @@ use media::isobmff::{movie, outer};
 use media::track::Codec;
 use sound::aac::{Aac, Config};
 use sound::mp3::Mp3;
+use sound::opus::Opus;
+use sound::vorbis::Vorbis;
 use sound::{Sound, Wrong};
 
 const LAYER_THREE: &[u8] = include_bytes!("sounds/layer3.mp3");
 const LC: &[u8] = include_bytes!("sounds/lc.mp4");
+/// 64 kilobits a second by the transform alone, and 24 with a voice's lower half.
+const OPUS: &[u8] = include_bytes!("sounds/opus.webm");
+const VOICE: &[u8] = include_bytes!("sounds/voice.webm");
+const VORBIS: &[u8] = include_bytes!("sounds/vorbis.webm");
 
 /// The frames of a sound of 64 kilobits a second and 44100 samples, each of which says whether it has a byte more.
 fn frames_of_mp3(sound: &[u8]) -> Vec<&[u8]> {
@@ -33,11 +39,21 @@ fn frames_of_mp4(film: &[u8]) -> (Config, Vec<&[u8]>) {
     (Config::read(config).expect("one of LC"), samples.collect())
 }
 
-fn check(sounds: impl Iterator<Item = Result<Sound, Wrong>>, sums: &str) {
+/// What the decoder of a WebM file is to know, and its frames.
+fn frames_of_webm(file: &[u8]) -> (Codec, Vec<&[u8]>) {
+    let (track, samples) = media::sound(file).expect("a sound");
+    let samples = samples
+        .iter()
+        .map(|of| &file[of.at as usize..][..of.length as usize]);
+    (track.codec, samples.collect())
+}
+
+/// Each sum is no further than `near` from that of ffmpeg.
+fn check(sounds: impl Iterator<Item = Result<Sound, Wrong>>, rate: u32, sums: &str, near: f64) {
     let mut all = [Vec::new(), Vec::new()];
     for sound in sounds {
         let sound = sound.expect("a frame");
-        assert_eq!((sound.rate, sound.channels.len()), (44100, 2));
+        assert_eq!((sound.rate, sound.channels.len()), (rate, 2));
         for (all, own) in all.iter_mut().zip(sound.channels) {
             all.extend(own);
         }
@@ -53,7 +69,7 @@ fn check(sounds: impl Iterator<Item = Result<Sound, Wrong>>, sums: &str) {
                 .zip((512 * at..).map(|at| 1 + at % 7));
             let own: f64 = own.map(|(of, by)| f64::from(*of) * by as f64).sum();
             let own = own / 512.0 * 1e6;
-            assert!((own - wanted).abs() < 2.0, "{at}: {own} is not {wanted}");
+            assert!((own - wanted).abs() < near, "{at}: {own} is not {wanted}");
             count += 1;
         }
     }
@@ -66,7 +82,9 @@ fn a_sound_of_layer_three_is_what_ffmpeg_makes_of_it() {
     let frames = frames_of_mp3(LAYER_THREE).into_iter();
     check(
         frames.map(|of| decoder.decode(of)),
+        44100,
         include_str!("sounds/layer3.txt"),
+        2.0,
     );
 }
 
@@ -76,7 +94,53 @@ fn a_sound_of_aac_is_what_ffmpeg_makes_of_it() {
     let mut decoder = Aac::new(config);
     check(
         frames.into_iter().map(|of| decoder.decode(of)),
+        44100,
         include_str!("sounds/lc.txt"),
+        2.0,
+    );
+}
+
+fn opus(file: &[u8]) -> (Opus, Vec<&[u8]>) {
+    match frames_of_webm(file) {
+        (Codec::Opus(record), frames) => (Opus::new(&record).expect("its header"), frames),
+        (codec, _) => panic!("{codec:?}"),
+    }
+}
+
+/// ffmpeg has the samples of libopus in 16 bits.
+#[test]
+fn a_sound_of_opus_is_what_libopus_makes_of_it() {
+    for (file, sums) in [
+        (OPUS, include_str!("sounds/opus.txt")),
+        (VOICE, include_str!("sounds/voice.txt")),
+    ] {
+        let (mut decoder, frames) = opus(file);
+        check(
+            frames.into_iter().map(|of| decoder.decode(of)),
+            48000,
+            sums,
+            9.0,
+        );
+    }
+}
+
+fn vorbis() -> (Box<[u8]>, Vec<&'static [u8]>) {
+    match frames_of_webm(VORBIS) {
+        (Codec::Vorbis(record), frames) => (record, frames),
+        (codec, _) => panic!("{codec:?}"),
+    }
+}
+
+#[test]
+fn a_sound_of_vorbis_is_what_ffmpeg_makes_of_it() {
+    let (record, frames) = vorbis();
+    let mut decoder = Vorbis::new(&record).expect("its headers");
+    let sums = include_str!("sounds/vorbis.txt");
+    check(
+        frames.into_iter().map(|of| decoder.decode(of)),
+        44100,
+        sums,
+        2.0,
     );
 }
 
@@ -104,6 +168,20 @@ fn a_broken_sound_ends_nothing() {
             }
             for frame in frames_of_mp3(LAYER_THREE) {
                 _ = mp3.decode(&damaged(frame));
+            }
+        }
+    }
+    for file in [OPUS, VOICE] {
+        let (mut decoder, frames) = opus(file);
+        for frame in (0..20).flat_map(|_| &frames) {
+            _ = decoder.decode(&damaged(frame));
+        }
+    }
+    let (record, frames) = vorbis();
+    for _ in 0..200 {
+        if let Ok(mut decoder) = Vorbis::new(&damaged(&record)) {
+            for frame in &frames {
+                _ = decoder.decode(&damaged(frame));
             }
         }
     }

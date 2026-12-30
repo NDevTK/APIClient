@@ -12,6 +12,8 @@ pub enum Family {
     H264,
     Vp8,
     Vp9,
+    /// Its profiles from 1 on, which have more than 8 bits for a sample or another sampling than 4:2:0.
+    Vp9Deep,
     Av1,
     Aac,
     Mp3,
@@ -24,6 +26,7 @@ pub enum Family {
 /// Those that are decoded in this browser, or whose sound at least has its time. It has a line more with each decoder.
 pub const DECODED: &[Family] = &[
     Family::H264,
+    Family::Vp9,
     Family::Aac,
     Family::Mp3,
     Family::Opus,
@@ -46,6 +49,7 @@ pub const ALL: &[Family] = &[
     Family::H264,
     Family::Vp8,
     Family::Vp9,
+    Family::Vp9Deep,
     Family::Av1,
     Family::Aac,
     Family::Mp3,
@@ -69,7 +73,7 @@ impl From<Pictures> for Family {
 impl Family {
     pub fn is_video(self) -> bool {
         use Family::*;
-        matches!(self, H264 | Vp8 | Vp9 | Av1)
+        matches!(self, H264 | Vp8 | Vp9 | Vp9Deep | Av1)
     }
 }
 
@@ -132,7 +136,8 @@ fn codec(name: &str) -> Option<(Family, Sure)> {
         ("avc1" | "avc3", Some(rest)) => (Family::H264, h264(rest)?),
         ("vp8", None | Some("0")) => (Family::Vp8, Sure::Whole),
         ("vp9", None | Some("0")) => (Family::Vp9, Sure::Whole),
-        ("vp09", Some(rest)) => (Family::Vp9, vp9(rest)?),
+        ("vp09", Some(rest)) if rest.starts_with("00") => (Family::Vp9, vp9(rest)?),
+        ("vp09", Some(rest)) => (Family::Vp9Deep, vp9(rest)?),
         ("av01", Some(rest)) => (Family::Av1, av1(rest)?),
         ("mp4a", Some("40")) => (Family::Aac, Sure::Vague),
         ("mp4a", Some("40.2" | "40.02" | "40.5" | "40.05" | "40.29" | "66" | "67" | "68")) => {
@@ -204,11 +209,11 @@ pub fn can_play(kind: &str, decodes: &[Family]) -> &'static str {
         return "";
     };
     let holds: &[Family] = match &essence[..] {
-        "video/mp4" => &[H264, Vp9, Av1, Aac, Mp3, Opus, Flac],
+        "video/mp4" => &[H264, Vp9, Vp9Deep, Av1, Aac, Mp3, Opus, Flac],
         "audio/mp4" => &[Aac, Mp3, Opus, Flac],
         "video/x-m4v" | "video/3gpp" => &[H264, Aac],
         "audio/x-m4a" => &[Aac],
-        "video/webm" => &[Vp8, Vp9, Av1, Opus, Vorbis],
+        "video/webm" => &[Vp8, Vp9, Vp9Deep, Av1, Opus, Vorbis],
         "audio/webm" => &[Opus, Vorbis],
         "video/ogg" => &[Vp8, Opus, Flac, Vorbis],
         // The first says which kind it is of where the type does not name codecs.
@@ -269,25 +274,39 @@ pub fn is_played(kind: &str, is_video: bool, decodes: &[Family]) -> Option<bool>
     Some(is_one && can_play(kind, decodes) == "probably")
 }
 
+/// Whose bytes a SourceBuffer is given.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Container {
+    Mp4,
+    Webm,
+}
+
 /// Media Source Extensions §3.2 "isTypeSupported": what the type says that a SourceBuffer is to be given, or none for one that is not taken.
 ///
-/// Residual. Not covered: WebM, an MPEG transport stream, and bare MPEG and ADTS sound, whose bytes nobody here cuts into frames. The next diff
-/// builds: the frames of WebM in the crate `media`, then these. Absence shows as: a no to them, and a player that takes MP4 where it has it.
-pub fn taken(kind: &str, decodes: &[Family]) -> Option<Vec<Family>> {
+/// Residual. Not covered: an MPEG transport stream, and bare MPEG and ADTS sound, whose bytes nobody here cuts into frames. The next diff
+/// builds: their frames in the crate `media`. Absence shows as: a no to them, and a player that takes MP4 where it has it.
+pub fn taken(kind: &str, decodes: &[Family]) -> Option<(Container, Vec<Family>)> {
     use Family::*;
     let Kind {
         essence, codecs, ..
     } = parsed(kind)?;
-    let is_video = match &essence[..] {
-        "video/mp4" => true,
-        "audio/mp4" => false,
+    let (container, is_video) = match &essence[..] {
+        "video/mp4" => (Container::Mp4, true),
+        "audio/mp4" => (Container::Mp4, false),
+        "video/webm" => (Container::Webm, true),
+        "audio/webm" => (Container::Webm, false),
         _ => return None,
     };
     let taken = |name: &String| {
         let (family, sure) = codec(name)?;
+        let is_webm = container == Container::Webm;
         let is_one = match family {
+            // The names with a profile that says nothing are for `canPlayType` alone.
+            Vp8 | Vp9 | Vp9Deep | Av1 if is_webm => is_video && !name.ends_with(".0"),
+            Opus | Vorbis if is_webm => true,
+            _ if is_webm => false,
             H264 | Av1 => is_video,
-            Vp9 => is_video && name.starts_with("vp09"),
+            Vp9 | Vp9Deep => is_video && name.starts_with("vp09"),
             Aac => !matches!(&name[..], "mp4a.66" | "mp4a.68"),
             Opus | Flac => true,
             _ => false,
@@ -295,5 +314,6 @@ pub fn taken(kind: &str, decodes: &[Family]) -> Option<Vec<Family>> {
         (is_one && sure > Sure::Vague && decodes.contains(&family)).then_some(family)
     };
     let all: Option<Vec<Family>> = codecs.iter().map(taken).collect();
-    all.filter(|all| !all.is_empty())
+    let all = all.filter(|all| !all.is_empty())?;
+    Some((container, all))
 }

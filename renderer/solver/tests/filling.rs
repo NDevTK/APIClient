@@ -115,9 +115,11 @@ fn a_finding_says_what_the_person_types() {
         f.onsubmit = event => { event.preventDefault(); if (f.q.value === 'open') out.innerHTML = decodeURIComponent(location.hash) };
         </script>";
     let (_, findings) = explored(markup, 400);
-    let [finding] = &findings[..] else {
+    // It is stated by its escapes first, and then with its signs as they are.
+    let [escaped, finding] = &findings[..] else {
         panic!("one: {findings:#?}")
     };
+    assert_eq!(escaped.steps[1..], finding.steps[1..]);
     let typed = Step::Type {
         on: "#f > input:nth-of-type(1)".to_owned(),
         text: "open".to_owned(),
