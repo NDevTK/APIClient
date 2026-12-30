@@ -7,10 +7,10 @@
  * then, since NocoDB asks for 330 files, six at a time. An app fails where the host, the network process, its page or its solver ended, or
  * where the window shows one colour alone where the page is. */
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { extname, join, resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
+import { serving } from './app_server.mjs';
 import { APPS, die, prepared } from './published_apps.mjs';
 import { solverResult } from './solver_result.mjs';
 import { TOP, click, type } from './window_places.mjs';
@@ -26,26 +26,6 @@ if (!programs || !dir || !names.every((name) => name in APPS)) die(`usage: node 
 mkdirSync(dir, { recursive: true });
 if (opt.pictures) mkdirSync(opt.pictures, { recursive: true });
 
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml',
-  '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.woff': 'font/woff', '.wasm': 'application/wasm' };
-async function sends(res, bytes) {
-  const length = Math.ceil(bytes.length / opt.slowly) || 1;
-  for (let at = 0; at < bytes.length && !res.destroyed; at += length) {
-    if (at) await new Promise((done) => setTimeout(done, 50));
-    res.write(bytes.subarray(at, at + length));
-  }
-  res.end();
-}
-const serving = (site) => createServer((req, res) => {
-  let file = join(site, decodeURIComponent(new URL(req.url, 'http://app.test').pathname));
-  if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
-  if (file.startsWith(site + sep) && existsSync(file)) {
-    res.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream' });
-    return sends(res, readFileSync(file));
-  }
-  return res.writeHead(401, { 'Content-Type': 'application/json' }).end('{"detail":"Not authenticated"}');
-});
-
 const [WIDTH, HEIGHT] = [1280, 800];
 /* The colours in the page's part of a picture, up to a few. */
 function colours(file, width) {
@@ -55,7 +35,7 @@ function colours(file, width) {
 }
 
 async function opened(name) {
-  const site = resolve(join(prepared(name, dir), 'site')), server = serving(site);
+  const site = resolve(join(prepared(name, dir), 'site')), server = serving(site, opt.slowly);
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   const profile = mkdtempSync(join(tmpdir(), 'apps-')), picture = join(opt.pictures ? resolve(opt.pictures) : profile, `${name}.ppm`);
   const places = [[640, 300], [640, 420], [200, 200], [1100, 120], [640, 600]];
