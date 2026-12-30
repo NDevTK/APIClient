@@ -155,3 +155,24 @@ fn a_window_without_an_opener_goes_on_apart() {
         ],
     );
 }
+
+/// The person clicks and fills what stands in a frame of the page's origin, and in a window that it opened.
+#[test]
+fn a_person_does_something_in_a_frame_and_in_a_window() {
+    let script = "b.onclick = () => { const f = document.createElement('iframe'); f.src = '/screen'; document.body.append(f); open('/form'); };";
+    let served = [
+        (
+            "/screen",
+            "<!doctype html><button id=c>c</button><script>c.onclick = () => fetch('/clicked');</script>",
+        ),
+        (
+            "/form",
+            "<!doctype html><form><input name=plan required><button>Go</button></form><script>document.forms[0].onsubmit = e => { e.preventDefault(); if (e.target.plan.value) fetch('/filled'); };</script>",
+        ),
+    ];
+    check(
+        script,
+        &served,
+        &["GET /clicked", "GET /filled", "GET /form", "GET /screen"],
+    );
+}
