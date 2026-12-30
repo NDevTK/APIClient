@@ -1029,11 +1029,13 @@ pub fn receive(op: &Op, frame: &mut [Value; FRAME], value: Value) {
                 && value != Value::int(0),
             at,
         ),
-        Op::JumpStrictEqual { at, .. } | Op::JumpIf { at, .. } | Op::JumpLess { at, .. } => {
-            (value == Value::TRUE, at)
-        }
+        Op::JumpStrictEqual { at, .. }
+        | Op::JumpIf { at, .. }
+        | Op::JumpIfConstant { at, .. }
+        | Op::JumpLess { at, .. } => (value == Value::TRUE, at),
         Op::JumpNotStrictEqual { at, .. }
         | Op::JumpUnless { at, .. }
+        | Op::JumpUnlessConstant { at, .. }
         | Op::JumpNotLess { at, .. } => (value != Value::TRUE, at),
         Op::SetGlobal { .. }
         | Op::SetProperty { .. }
