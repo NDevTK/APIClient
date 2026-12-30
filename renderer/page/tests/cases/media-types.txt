@@ -1,0 +1,127 @@
+# Google Chrome for Testing 159.0.8154.112
+video/mp4 => maybe
+probably avc1.42E01E avc1.42c01e avc1.42001E avc1.4D401E avc1.64001F avc1.640033 avc1.64003E avc1.6E0033 avc1.58A01E avc3.42E01E vp09.00.10.08 vp09.01.10.08 vp09.02.10.10 vp09.02.10.08 vp09.03.10.12 vp09.00.41.08.01.01.01.01.00 av01.0.05M.08 av01.0.05M.10 av01.1.05M.08 av01.2.05M.08 av01.0.05M.08.0.110.01.01.01.0 mp4a.40.2 mp4a.40.02 mp4a.40.5 mp4a.40.29 mp4a.66 mp4a.67 mp4a.68 mp4a.69 mp4a.6B mp3 opus Opus flac fLaC
+maybe avc1 avc3 avc1.640040 avc1.7A0033 avc1.F40033 avc1.42E000 mp4a.40 
+audio/mp4 => maybe
+probably mp4a.40.2 mp4a.40.02 mp4a.40.5 mp4a.40.29 mp4a.66 mp4a.67 mp4a.68 mp4a.69 mp4a.6B mp3 opus Opus flac fLaC
+maybe mp4a.40 
+video/webm => maybe
+probably vp8 vp8.0 vp9 vp9.0 vp09.00.10.08 vp09.01.10.08 vp09.02.10.10 vp09.02.10.08 vp09.03.10.12 vp09.00.41.08.01.01.01.01.00 av01.0.05M.08 av01.0.05M.10 av01.1.05M.08 av01.2.05M.08 av01.0.05M.08.0.110.01.01.01.0 opus Opus vorbis
+maybe 
+audio/webm => maybe
+probably opus Opus vorbis
+maybe 
+video/x-m4v => maybe
+probably avc1.42E01E avc1.42c01e avc1.42001E avc1.4D401E avc1.64001F avc1.640033 avc1.64003E avc1.6E0033 avc1.58A01E avc3.42E01E mp4a.40.2 mp4a.40.02 mp4a.40.5 mp4a.40.29 mp4a.66 mp4a.67 mp4a.68
+maybe avc1 avc3 avc1.640040 avc1.7A0033 avc1.F40033 avc1.42E000 mp4a.40 
+audio/x-m4a => maybe
+probably mp4a.40.2 mp4a.40.02 mp4a.40.5 mp4a.40.29 mp4a.66 mp4a.67 mp4a.68
+maybe mp4a.40 
+video/3gpp => maybe
+probably avc1.42E01E avc1.42c01e avc1.42001E avc1.4D401E avc1.64001F avc1.640033 avc1.64003E avc1.6E0033 avc1.58A01E avc3.42E01E mp4a.40.2 mp4a.40.02 mp4a.40.5 mp4a.40.29 mp4a.66 mp4a.67 mp4a.68
+maybe avc1 avc3 avc1.640040 avc1.7A0033 avc1.F40033 avc1.42E000 mp4a.40 
+video/ogg => maybe
+probably vp8 vp8.0 opus Opus flac fLaC vorbis
+maybe 
+audio/ogg => maybe
+probably opus Opus flac fLaC vorbis
+maybe 
+application/ogg => maybe
+probably vp8 vp8.0 opus Opus flac fLaC vorbis
+maybe 
+audio/mpeg => probably
+probably mp4a.69 mp4a.6B mp3 
+maybe 
+audio/mp3 => probably
+probably 
+maybe 
+audio/x-mp3 => probably
+probably 
+maybe 
+audio/aac => probably
+probably 
+maybe 
+audio/flac => probably
+probably 
+maybe 
+audio/wav => maybe
+probably 1
+maybe 
+audio/x-wav => maybe
+probably 1
+maybe 
+video/quicktime => no
+probably 
+maybe 
+video/x-matroska => maybe
+probably avc1.42E01E avc1.42c01e avc1.42001E avc1.4D401E avc1.64001F avc1.640033 avc1.64003E avc1.6E0033 avc1.58A01E avc3.42E01E vp8 vp8.0 vp09.00.10.08 vp09.01.10.08 vp09.02.10.10 vp09.02.10.08 vp09.03.10.12 vp09.00.41.08.01.01.01.01.00 av01.0.05M.08 av01.0.05M.10 av01.1.05M.08 av01.2.05M.08 av01.0.05M.08.0.110.01.01.01.0 mp4a.40.2 mp4a.40.02 mp4a.40.5 mp4a.40.29 mp4a.66 mp4a.67 mp4a.68 mp4a.69 mp4a.6B mp3 opus Opus flac fLaC vorbis 1
+maybe avc1 avc3 avc1.640040 avc1.7A0033 avc1.F40033 avc1.42E000 mp4a.40 
+audio/x-matroska => maybe
+probably mp4a.40.2 mp4a.40.02 mp4a.40.5 mp4a.40.29 mp4a.66 mp4a.67 mp4a.68 mp4a.69 mp4a.6B mp3 opus Opus flac fLaC vorbis 1
+maybe mp4a.40 
+video/matroska => maybe
+probably avc1.42E01E avc1.42c01e avc1.42001E avc1.4D401E avc1.64001F avc1.640033 avc1.64003E avc1.6E0033 avc1.58A01E avc3.42E01E vp8 vp8.0 vp09.00.10.08 vp09.01.10.08 vp09.02.10.10 vp09.02.10.08 vp09.03.10.12 vp09.00.41.08.01.01.01.01.00 av01.0.05M.08 av01.0.05M.10 av01.1.05M.08 av01.2.05M.08 av01.0.05M.08.0.110.01.01.01.0 mp4a.40.2 mp4a.40.02 mp4a.40.5 mp4a.40.29 mp4a.66 mp4a.67 mp4a.68 mp4a.69 mp4a.6B mp3 opus Opus flac fLaC vorbis 1
+maybe avc1 avc3 avc1.640040 avc1.7A0033 avc1.F40033 avc1.42E000 mp4a.40 
+video/avi => no
+probably 
+maybe 
+video/mp4;codecs="avc1.42E01E,mp4a.40.2" => probably
+video/mp4; codecs="avc1.42E01E, nonsense" => no
+video/mp4; codecs=avc1.42E01E => probably
+video/mp4; codecs='avc1.42E01E' => no
+video/mp4; codecs="avc1.42E01E, avc1.42E01E, mp4a.40.2" => probably
+video/mp4; codecs="avc1, mp4a.40.2" => maybe
+video/webm; codecs="vp8, vorbis" => probably
+video/webm; codecs="vp9, mp4a.40.2" => no
+video/webm; codecs="vp09.00.10.08, opus" => probably
+video/mp4; width=640; codecs="avc1.42E01E" => probably
+video/mp4; codecs="avc1.42E01E"; width=99999 => probably
+video/mp4; codecs="avc1.42E01E"; framerate=30 => probably
+video/mp4; codecs="avc1.42E01E"; eotf=smpte2084 => probably
+video/mp4; codecs="avc1.42E01E"; cryptoblockformat=subsample => probably
+ video/mp4 => maybe
+video/mp4  => maybe
+video/mp4; => maybe
+video/mp4; codecs => maybe
+video/mp4; CODECS="avc1.42E01E" => probably
+Audio/MPEG => probably
+audio/mpeg; codecs= => probably
+video => no
+video/ => no
+*/* => no
+video/mp4; codecs="avc1.42E01E" ;  => probably
+video/mp4; codecs="avc1.42E01E" mp4a => no
+video/mp4; codecs=" avc1.42E01E , mp4a.40.2 " => probably
+video/mp4; codecs="avc1.42E01E," => no
+audio/mp4; codecs="mp4a.40.2, opus" => probably
+video/webm; codecs="opus" => probably
+audio/webm; codecs="vp9" => no
+video/mp4; profiles="isom"; codecs="avc1.42E01E" => probably
+video/mp4; codecs="avc1.4d001e, mp4a.40.5" => probably
+[object MediaCapabilities] true constructor,decodingInfo,encodingInfo 0
+file true true false null powerEfficient,smooth,supported,keySystemAccess
+webrtc false false false null powerEfficient,smooth,supported,keySystemAccess
+nonsense threw TypeError: Failed to execute 'decodingInfo' on 'MediaCapabilities': Failed to read the 'type' property from 'MediaDecodingConfiguration': The provided value 'nonsense' is not a valid enum value of type MediaDecodingType.
+both true true false null powerEfficient,smooth,supported,keySystemAccess
+sound true true true null powerEfficient,smooth,supported,keySystemAccess
+none threw TypeError: Failed to execute 'decodingInfo' on 'MediaCapabilities': The configuration dictionary has neither |video| nor |audio| specified and needs at least one of them.
+empty threw TypeError: Failed to execute 'decodingInfo' on 'MediaCapabilities': Failed to read the 'type' property from 'MediaDecodingConfiguration': Required member is undefined.
+no width threw TypeError: Failed to execute 'decodingInfo' on 'MediaCapabilities': Failed to read the 'video' property from 'MediaConfiguration': Failed to read the 'bitrate' property from 'VideoConfiguration': Required member is undefined.
+unknown false false false null powerEfficient,smooth,supported,keySystemAccess
+bare false false false null powerEfficient,smooth,supported,keySystemAccess
+wrong threw TypeError: Failed to execute 'decodingInfo' on 'MediaCapabilities': The video configuration dictionary is not valid.
+sound threw TypeError: Failed to execute 'decodingInfo' on 'MediaCapabilities': The video configuration dictionary is not valid.
+two false false false null powerEfficient,smooth,supported,keySystemAccess
+rate threw TypeError: Failed to execute 'decodingInfo' on 'MediaCapabilities': The video configuration dictionary is not valid.
+less threw TypeError: Failed to execute 'decodingInfo' on 'MediaCapabilities': The video configuration dictionary is not valid.
+nan threw TypeError: Failed to execute 'decodingInfo' on 'MediaCapabilities': Failed to read the 'video' property from 'MediaConfiguration': Failed to read the 'framerate' property from 'VideoConfiguration': The provided double value is non-finite.
+param threw TypeError: Failed to execute 'decodingInfo' on 'MediaCapabilities': The video configuration dictionary is not valid.
+vp8 true true false null powerEfficient,smooth,supported,keySystemAccess
+vp9 true true false null powerEfficient,smooth,supported,keySystemAccess
+vague false false false null powerEfficient,smooth,supported,keySystemAccess
+sound opus true true true null powerEfficient,smooth,supported,keySystemAccess
+sound video threw TypeError: Failed to execute 'decodingInfo' on 'MediaCapabilities': The audio configuration dictionary is not valid.
+sound bare true true true null powerEfficient,smooth,supported,keySystemAccess
+sound mp3 true true true null powerEfficient,smooth,supported,keySystemAccess
+sound wav false false false null powerEfficient,smooth,supported,keySystemAccess
+sound wav 1 true true true null powerEfficient,smooth,supported,keySystemAccess

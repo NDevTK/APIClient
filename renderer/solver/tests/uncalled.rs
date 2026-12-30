@@ -505,6 +505,12 @@ fn a_hole_has_what_may_stand_there() {
             track: (aid, n, key) => fetch(`track?aid=${aid}&n=${n}`, { headers: { 'X-Api-Key': key } }),
             touch: () => { if (window.none) client.push(7, { method: 'PATCH' }); },
         };
+        window.page = { shown: { ownerName: 'ada', size: 7 }, all: [{ ownerName: 'ada', size: 8 }, { ownerName: null }],
+            apiBase: 'https://api.test/v1', site: { site_tag: 't9', repoName: 'tool' } };
+        window.api.topics = repo => fetch('topics/' + repo);
+        window.api.first = apiBase => fetch(`${apiBase}/hello?site_tag=${page.siteTag}&lang=`);
+        window.api.policy = policyUrl => fetch(policyUrl, { method: 'PUT', body: JSON.stringify({ kind: 'policy' }) });
+        window.api.stars = (owner, size) => fetch(`stars?owner_name=${owner}&size=${size}`);
         window.client = { push: (id, options) => fetch('push/' + id, { method: options.method }) };";
     let store = renderer_page::store();
     let markup = format!("<!doctype html><script>{script}</script>");
@@ -564,7 +570,14 @@ fn a_hole_has_what_may_stand_there() {
         "rows?order={}: desc (as in GET rows, or left out)",
         "rows?q={}&limit={}: 1 (made up, or left out)",
         "rows?q={}&limit={}: text (made up)",
+        "stars?owner_name={}&size={}: 1 (made up)",
+        "stars?owner_name={}&size={}: ada (as in the page's own state)",
         "table/{}: table-id (listed by GET tables)",
+        "{}/hello?site_tag={}&lang={}:  (made up)",
+        "{}/hello?site_tag={}&lang={}: https://api.test/v1 (as in the page's own state)",
+        "{}/hello?site_tag={}&lang={}: t9 (as in the page's own state)",
+        "{}: https://example.com/ (made up)",
+        "topics/{}: tool (as in the page's own state)",
         "track?aid={}&n={}: a7 (as in GET log)",
         "track?aid={}&n={}: k7 (as in GET log)",
         "users/invite: admin (as in POST users/invite)",
@@ -642,6 +655,23 @@ fn a_list_of_any_length_is_one_request() {
     assert_eq!(records(script), expected);
 }
 
+/// Nor is how many members an object has that the page goes through, whatever it makes of them.
+#[test]
+fn an_object_of_any_size_is_one_request() {
+    let script = "window.api = {
+        query(o) { const all = new URLSearchParams(); for (const key in o.query) all.set(key, o.query[key]); fetch('query?' + all); },
+        body(o) { const all = {}; for (const key in o.data) all[key] = o.data[key]; fetch('body', { method: 'POST', body: JSON.stringify(all) }); },
+        headers(o) { fetch('headers', { headers: Object.fromEntries(Object.entries(o.headers)) }); },
+    };";
+    let all: Vec<String> = run(1 << 33, script).iter().map(spelled).collect();
+    let count = |of: &str| all.iter().filter(|one| one.contains(of)).count();
+    let counts = [" query?", " body", " headers"].map(count);
+    assert!(
+        counts.iter().all(|count| (2..=3).contains(count)),
+        "{all:#?}"
+    );
+}
+
 /// An object that nobody gave has a text of its own where it is made one, and its JSON is not known, be it that nothing was asked of its members.
 #[test]
 fn an_object_that_nobody_gave_is_not_known_as_a_text() {
@@ -651,13 +681,33 @@ fn an_object_that_nobody_gave_is_not_known_as_a_text() {
             task: id => fetch('task/' + encodeURIComponent(id.toString())),
             user: user => user && fetch('users?user=' + text(user) + '&of=' + text({ a: 1 }) + '&no=' + text({})),
             all: ids => fetch('all/' + ids.join()),
+            tags: tags => Array.isArray(tags) && fetch('tags?of=' + encodeURIComponent(JSON.stringify(tags))),
         };";
     let all = [
         "all: GET all/{}",
+        "tags: GET tags?of={}",
         "task: GET task/{}",
         "user: GET users?user={}&of=%7B%22a%22%3A1%7D&no=%7B%7D",
     ];
     assert_eq!(records(script), all);
+}
+
+/// Neither is an item of storage that nobody stored, which a page reads as JSON and sends.
+#[test]
+fn an_item_that_nobody_stored_is_not_known_as_a_text() {
+    let script = "const read = key => { const of = localStorage.getItem(key); return of && JSON.parse(of); };
+        const token = read('token'), headers = {}; if (token) headers.authorization = token; fetch('me', { headers });";
+    let all = run(1 << 33, script);
+    let sent = all.iter().filter_map(|of| of.headers.first());
+    let sent: Vec<String> = sent
+        .map(|(_, runs)| {
+            runs.iter()
+                .map(|run| run.text.clone().unwrap_or("{}".to_owned()))
+                .collect()
+        })
+        .collect();
+    assert!(!sent.is_empty(), "{all:?}");
+    assert!(!sent.iter().any(|of| of.contains("object")), "{sent:?}");
 }
 
 /// A method that is a member of what nobody gave is not known, whatever the page does with its letters, and what the page has where there is none is.
@@ -700,6 +750,22 @@ fn an_argument_is_no_window_in_a_message() {
             "{all:?}"
         );
     }
+}
+
+/// Neither is it of one that the page took for an object first, as the parameters of a client of AngularJS.
+#[test]
+fn an_object_that_nobody_gave_is_no_window_in_a_parameter() {
+    let script = "const isWindow = b => b && b.document && b.location && b.alert && b.setInterval, isDate = b => '[object Date]' === ({}).toString.call(b);
+        const write = (key, a) => isWindow(a) ? '$WINDOW' : a && a.$evalAsync && a.$watch ? '$SCOPE' : a;
+        const spell = a => { const all = []; Array.isArray(a) || (a = [a]);
+            a.forEach(a => { if (null != a && 'object' === typeof a) a = isDate(a) ? a.toISOString() : JSON.stringify(a, write);
+                all.push('aid=' + encodeURIComponent(a)); });
+            return all.join('&'); };
+        window.api = { offers(aid) { fetch('offers?' + spell(aid)); } };";
+    let all: Vec<String> = all_parts(script).into_iter().map(|[_, to, _]| to).collect();
+    assert!(!all.is_empty());
+    let has = |to: &String| ["$", "%24", "WINDOW"].iter().any(|of| to.contains(of));
+    assert!(!all.iter().any(has), "{all:?}");
 }
 
 /// What a function that nobody called makes a text of is one, or what has a text of its own, and no object whose text says nothing.
@@ -766,6 +832,39 @@ fn who_calls_one_that_sends_what_it_is_given_says_its_fields() {
     );
     let mut rows = all.iter().filter(|[_, to, _]| to.contains("rows"));
     assert!(rows.all(|[.., body]| !body.contains("kind")), "{all:#?}");
+}
+
+/// What a call has to do with a function of the page is only the name of the member where nobody gave the object. A request without a method says that the
+/// function is another one.
+#[test]
+fn a_member_that_is_only_called_the_same_makes_no_request() {
+    let script = "window.wire = { send: (to, data, how) => { const x = new XMLHttpRequest; x.open(how, 'wire/' + to); x.send(data); } };
+        window.start = async () => { const { bus, frames } = await inject('bus');
+            const tell = data => { bus.send('shown', data, frames.id); }; const keep = data => { bus.send('kept', data, 'PUT'); };
+            expose(tell, keep); };";
+    let all = records(script);
+    let has = |of: &str| all.iter().any(|one| one.contains(of));
+    assert!(has("PUT wire/kept"), "{all:#?}");
+    assert!(!has("wire/shown"), "{all:#?}");
+}
+
+/// The page's own client, called with nothing known, is no endpoint; who gives it an address is, and so is one that puts a name of its own there, once.
+#[test]
+fn a_client_that_is_given_nothing_makes_no_request() {
+    let script = "window.api = {
+        send: of => fetch(of.url || of.path, { method: of.method, body: of.data }),
+        ask: of => fetch((of.base || of.server) + '?lang=' + of.lang + (of.size ? '&size=' + of.size : '')),
+        far: path => fetch('https://far.test/' + path),
+        drop: id => api.send({ url: 'items/' + id, method: 'DELETE' }) };";
+    let all = [
+        "ask: GET {}?lang={}&size={}",
+        "drop: DELETE items/{}",
+        "far: GET https://far.test/{}",
+    ];
+    assert_eq!(records(script), all);
+    let asks = run(1 << 33, script);
+    let asks = asks.iter().filter(|of| spelled(of).starts_with("ask"));
+    assert_eq!(asks.count(), 1);
 }
 
 /// A function that was called before anybody made it, and asked for nothing without what its scope holds, is called once more where somebody did.

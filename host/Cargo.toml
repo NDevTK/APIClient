@@ -35,6 +35,7 @@ path = "../testing/native/program_name.rs"
 apiclient-check.workspace = true
 apiclient-cookies.workspace = true
 apiclient-seal.workspace = true
+apiclient-films.workspace = true
 apiclient-fonts.workspace = true
 apiclient-window.workspace = true
 apiclient-sandbox.workspace = true

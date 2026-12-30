@@ -10,10 +10,12 @@ mod hosts;
 
 use apiclient_messages::caches::{Does, Head, Kind, New, Of};
 use apiclient_messages::databases;
+use apiclient_messages::films::{self, Clock, Film, Shot, Stretch};
 use apiclient_messages::locks;
 use apiclient_messages::own::Own;
 use apiclient_messages::picture::{
-    Area, Backdrop, Cut, Embed, Frame, Ground, Group, Layer, Number, Scroller, Step, Tile,
+    Area, Backdrop, Cut, Embed, Frame, Ground, Group, Held, Layer, Number, Scroller, Step, Sticky,
+    Tile, Whose,
 };
 use apiclient_messages::ports::{Goes, Port};
 use apiclient_messages::records::{Long, Question, What};
@@ -279,6 +281,107 @@ fn asks_for_locks() -> Vec<Act> {
         Does::Ends { number: 2 },
     ];
     asks_own(all.map(|does| Own::Locks { does }).into())
+}
+
+/// Films that are not there, of an answer that is none, and one whose pieces have other bytes than it says and stand in no order.
+fn films() -> Vec<Act> {
+    let most = u32::MAX;
+    let says = |film: u32, does: films::Does| {
+        asks(ToHost::Film {
+            document: PAGE,
+            film: Film(film),
+            does,
+        })
+    };
+    let shot = Shot {
+        shown: i64::MIN,
+        duration: i64::MAX,
+        length: most,
+        is_sync: false,
+    };
+    let stretch = |piece: u32, from: u32, to: u32| Stretch { piece, from, to };
+    let line = vec![stretch(9, 0, most), stretch(1, 2, 0), stretch(1, 0, most)];
+    let clock = Clock {
+        since: most,
+        at: u64::MAX,
+        end: 0,
+        rate: Number(f32::MIN),
+    };
+    let request = Request(1);
+    let bytes = || Bytes::new(vec![0xFF; 5000]).expect("short");
+    let line_goes_on = || {
+        says(
+            3,
+            films::Does::Line {
+                stretches: List::new(vec![stretch(2, 0, 1); films::Does::SHOTS]).expect("short"),
+                is_last: false,
+            },
+        )
+    };
+    // Each of these is one more for as long as it is said.
+    let ends =
+        (10..2000).flat_map(|of| [says(of, films::Does::Opens), says(of, films::Does::Ends)]);
+    let pieces = (0..2000).flat_map(|piece| {
+        let shots = List::new(vec![shot; usize::from(piece % 2 == 0)]).expect("short");
+        let named = films::Does::Shots {
+            piece,
+            head: 0,
+            shots,
+        };
+        let bytes = Bytes::new(vec![]).expect("short");
+        let other = films::Does::Bytes {
+            piece: most - piece,
+            bytes,
+        };
+        [says(3, named), says(3, other)]
+    });
+    let more = ends.chain([says(3, films::Does::Opens)]).chain(pieces);
+    let more = more.chain((0..200).map(|_| line_goes_on()));
+    let all = vec![
+        says(1, films::Does::Ends),
+        says(1, films::Does::Goes { clock }),
+        says(1, films::Does::File { request }),
+        says(2, films::Does::Opens),
+        says(2, films::Does::Opens),
+        says(
+            2,
+            films::Does::Head {
+                head: most,
+                record: bytes(),
+            },
+        ),
+        says(
+            2,
+            films::Does::Shots {
+                piece: 1,
+                head: most,
+                shots: List::new(vec![shot; films::Does::SHOTS]).expect("short"),
+            },
+        ),
+        says(
+            2,
+            films::Does::Bytes {
+                piece: 7,
+                bytes: bytes(),
+            },
+        ),
+        says(
+            2,
+            films::Does::Line {
+                stretches: List::new(line).expect("short"),
+                is_last: true,
+            },
+        ),
+        says(2, films::Does::Goes { clock }),
+        says(
+            2,
+            films::Does::Part {
+                bytes: bytes(),
+                is_last: true,
+            },
+        ),
+    ];
+    all.into_iter().chain(more).collect()
 }
 
 /// A second database, whose name is half a unit.
@@ -553,6 +656,7 @@ fn drawn(number: u32) -> ToHost {
             letters: List::new(Vec::new()).expect("none"),
             ground: 0,
             scrollers: none(),
+            stickies: none(),
             layers: none(),
             tiles: none(),
             backdrops: none(),
@@ -762,6 +866,7 @@ fn lies(own: &str) -> Vec<Lie> {
             false,
             vec![socket(1), cancel(1)],
         ),
+        ("says of films what none is", true, films()),
         (
             "gives up a frame that it does not show",
             false,
@@ -1863,9 +1968,16 @@ fn lying_picture(place: usize, number: u32) -> ToHost {
         map: [most; 6],
         steps: all(Step::Blur { sigma: most }),
     };
+    // By turns a window and a film that are not there.
+    let of = match number % 3 {
+        0 => Whose::Film { film: Film(9) },
+        _ => Whose::Window {
+            window: Navigable(1),
+        },
+    };
     let embed = |layer: u32, at: Number| Embed {
         layer,
-        window: Navigable(1),
+        of,
         map: [Number(1.0), at, at, most, at, at],
         width: u32::MAX,
         height: u32::MAX,
@@ -1883,7 +1995,8 @@ fn lying_picture(place: usize, number: u32) -> ToHost {
                 number: at,
                 on: match at {
                     0 => Ground::Page,
-                    _ => Ground::Scroller { at: at - 1 },
+                    _ if at % 2 == 0 => Ground::Scroller { at: at - 1 },
+                    _ => Ground::Sticky { at: at - 1 },
                 },
                 port: far.clone(),
                 cut: Cut {
@@ -1896,7 +2009,20 @@ fn lying_picture(place: usize, number: u32) -> ToHost {
                 top: most_of,
             });
             frame.scrollers = List::new(scrollers.collect()).expect("as many as there may be");
-            let layers = (0..32).map(|at| layer(Ground::Scroller { at: at % 16 }));
+            let held = || Held {
+                end: Some([most, Number(f32::MIN)]),
+                start: Some([Number(f32::MIN), most]),
+            };
+            let stickies = (0..16).map(|at| Sticky {
+                on: Ground::Scroller { at },
+                across: held(),
+                down: held(),
+            });
+            frame.stickies = List::new(stickies.collect()).expect("as many as there may be");
+            let layers = (0..32).map(|at| match at % 3 {
+                0 => layer(Ground::Sticky { at: at % 16 }),
+                _ => layer(Ground::Scroller { at: at % 16 }),
+            });
             let layers = layers.chain([layer(Ground::Page), layer(Ground::Window)]);
             frame.layers = List::new(layers.skip(2).collect()).expect("as many as there may be");
             let tiles = (0..320).map(|place| Tile {

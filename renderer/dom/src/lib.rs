@@ -9,6 +9,7 @@ pub mod fragment;
 pub mod ids;
 pub mod interface;
 pub mod iterators;
+pub mod keyed;
 pub mod name;
 pub mod node;
 pub mod observe;
@@ -44,6 +45,7 @@ pub const KINDS: &[renderer_heap::Kind] = &[
     renderer_heap::Kind::of::<shadow::Root>(),
     renderer_heap::Kind::of::<shadow::Slot>(),
     renderer_heap::Kind::of::<Changes>(),
+    renderer_heap::Kind::of::<keyed::Keyed>(),
     renderer_heap::Kind::of::<observe::Watch>(),
     renderer_heap::Kind::of::<observe::Observer>(),
     renderer_heap::Kind::of::<observe::Registered>(),

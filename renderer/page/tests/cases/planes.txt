@@ -43,6 +43,7 @@ sides 170 ....sssssdddddddd...... 52.81 -2.27 98.67 104.54 140.81 -2.27 10.67 10
 sides 179 ....sssssdddddddd...... 50.22 -0.22 99.99 100.44 140.13 -0.22 10.08 10.08 90.01 -0.22 60.2 100.44
 sides 180 ....sssssdddddddd...... 50 0 100 100 140 0 10 10 90 0 60 100
 back .........................
+before ccccccc..................
 transform-style:preserve-3d 31 1 5 5
 will-change:transform-style 31 1 5 5
 backface-visibility:hidden 1 1 5 5

@@ -2,6 +2,7 @@
 //! visit's answer, which took as long, so the two paths go on alike (renderer/solver/src/network.rs). Nothing leaves a second time.
 
 use super::requests::Namer;
+use super::seen;
 use apiclient_messages::Request;
 use apiclient_messages::own::Own;
 use apiclient_messages::sockets::Hears;
@@ -46,6 +47,8 @@ struct Made {
     answer: Option<(Answer, u32, Option<Namer>)>,
     /// Whether the solver's path made it too.
     is_taken: bool,
+    /// Whether the solver was told of it: see [`Replay::untold`].
+    is_told: bool,
     /// What came of it, one thing after another, and the solver was not told, each so many milliseconds behind the asking, and the
     /// solver's request that is told.
     heard: Vec<(Came, u32)>,
@@ -127,6 +130,7 @@ impl Replay {
             asked,
             answer: None,
             is_taken: false,
+            is_told: false,
             heard: Vec::new(),
             told: None,
             is_elsewhere: false,
@@ -184,6 +188,20 @@ impl Replay {
     /// No solver asks any more.
     pub fn is_for_none(&mut self) {
         self.room = None;
+    }
+
+    /// What the visit asked for that has an answer, or that can have none any more, and that the solver was not told of as a source of values, in the
+    /// bytes of its messages.
+    pub fn untold(&mut self) -> Vec<Vec<u8>> {
+        let is_over = self.is_over;
+        let is_due = |of: &&mut Made| !of.is_told && (of.answer.is_some() || is_over);
+        let mut all = Vec::new();
+        for of in self.made.iter_mut().filter(is_due) {
+            of.is_told = true;
+            let answer = of.answer.as_ref().map(|(answer, ..)| answer);
+            all.extend(seen::asked(&of.asked, answer).map(|of| of.bytes()));
+        }
+        all
     }
 
     /// Whether what comes of its requests is kept for solvers that ask later.

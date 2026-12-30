@@ -46,6 +46,9 @@ pub enum Unary {
     /// ECMAScript §7.1.22 ToIndex ( value ).
     Index,
     BigInt,
+    /// ECMAScript §13.4 Update Expressions: `Numeric` with 1 added or taken away.
+    Up,
+    Down,
 }
 
 const UNARY: &[Unary] = &[
@@ -59,6 +62,8 @@ const UNARY: &[Unary] = &[
     Unary::Length,
     Unary::Index,
     Unary::BigInt,
+    Unary::Up,
+    Unary::Down,
 ];
 
 /// What a built-in wants an argument converted to, before it runs.
@@ -133,11 +138,41 @@ pub fn at_once(store: &Store, mem: &mut Mem, how: Unary, v: Value) -> Result<Val
             Value::number(index)
         }
         Unary::BigInt => crate::bigint::of_value(store, mem, v)?,
+        Unary::Up | Unary::Down => {
+            let by = if how == Unary::Up { 1 } else { -1 };
+            let v = operate::numeric(store, mem, v)?;
+            let one = one_of(mem, v, by);
+            operate::math(store, mem, Math::Add, v, one)?
+        }
     })
 }
 
+/// The number `by` of the type that the number or the BigInt `v` has.
+pub fn one_of(mem: &mut Mem, v: Value, by: i8) -> Value {
+    match operate::kind(v) {
+        Kind::BigInt(_) => crate::bigint::of_int(mem, i64::from(by)),
+        _ => Value::int(i32::from(by)),
+    }
+}
+
 /// The argument of a built-in as it wants it.
+#[inline]
 pub fn argument(store: &Store, mem: &mut Mem, to: To, v: Value) -> Result<Value, Fault> {
+    let is_so = match to {
+        To::Any => true,
+        To::Number | To::Numeric => v.as_number().is_some(),
+        To::Integer => v.as_int().is_some(),
+        To::Text | To::ThisText => text::is_text(v),
+        _ => false,
+    };
+    if is_so {
+        return Ok(v);
+    }
+    converted(store, mem, to, v)
+}
+
+/// The same of a value that is not of the sort yet, or may not be.
+fn converted(store: &Store, mem: &mut Mem, to: To, v: Value) -> Result<Value, Fault> {
     let how = match to {
         To::Any => return Ok(v),
         To::MaybeText | To::MaybeNumber | To::MaybeInteger if v == Value::UNDEFINED => {
@@ -201,7 +236,10 @@ pub fn to_primitive(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 if !is_object(v) => Next::Return(v),
         // What nobody gave yet has a text of its own where it is made one, as a class for addresses has.
-        0 if hint != Hint::Number && spot::is_given_object(s.interpreter.store, s.mem, v) => {
+        0 if hint != Hint::Number
+            && (spot::is_given_object(s.interpreter.store, s.mem, v)
+                || spot::is_open_item(s.interpreter.store, s.mem, v)) =>
+        {
             let text = s.interpreter.store.name(spot::TEXT);
             s.get_name(v, text, OWN, 10)
         }

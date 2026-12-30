@@ -28,6 +28,7 @@ for (const turn of [0, 80, 100, 170, 179, 180]) {
   print("sides", turn, seen(20, 200), rect(c), rect(i), rect(d));
 }
 put("<div id=o class=c style='transform:rotateY(180deg);backface-visibility:hidden'><div class=c id=c>"); print("back", seen(0, 200));
+put("<style>#c{transform-style:preserve-3d;transform:rotateX(90deg)}#c::before{content:'';display:block;width:50px;height:100px;transform:rotateX(90deg)}</style><div id=c class=c>"); print("before", seen(0, 200));
 // What holds what is fixed.
 for (const style of ["transform-style:preserve-3d", "will-change:transform-style", "backface-visibility:hidden", "transform-style:preserve-3d;overflow:hidden"]) print(style, rect(put(`<div style="margin-left:30px;${style}"><div id=c style="position:fixed;left:1px;top:1px;width:5px;height:5px">`)));
 </script>

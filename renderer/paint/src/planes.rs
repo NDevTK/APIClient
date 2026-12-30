@@ -355,7 +355,8 @@ impl Standings<'_> {
                 self.list.clips.push(Clip {
                     parent: clip,
                     transform: own.outer,
-                    shape: Shape::Path(cut.expect("it was seen"), Rule::NonZero),
+                    // The parts of a plane meet in whole pixels.
+                    shape: Shape::Sharp(cut.expect("it was seen"), Rule::NonZero),
                 });
                 clip = Some(self.list.clips.len() as u32 - 1);
                 clips = self.scopes[scope].clips;

@@ -82,6 +82,19 @@ fn turned(degrees: f64) -> [f64; 2] {
     [math::sin(angle), math::cos(angle)]
 }
 
+/// The determinant of some columns in the rows that are named, of which there are as many.
+fn size(columns: &[[f64; 4]], rows: &[usize]) -> f64 {
+    let [first, others @ ..] = columns else {
+        return 1.0;
+    };
+    let each = rows.iter().enumerate().map(|(at, row)| {
+        let left: Vec<usize> = rows.iter().copied().filter(|of| of != row).collect();
+        let sign = if at % 2 == 0 { 1.0 } else { -1.0 };
+        sign * first[*row] * size(others, &left)
+    });
+    each.sum()
+}
+
 impl Matrix {
     pub const IDENTITY: Matrix = Matrix::scale([1.0; 3]);
 
@@ -158,25 +171,23 @@ impl Matrix {
     /// that is seen from its side alone shows neither.
     pub fn shows_back(&self) -> bool {
         let m = &self.0;
-        // The size of what is left of the columns behind the first `at` in the rows that are open.
-        fn size(m: &[[f64; 4]], rows: &[usize]) -> f64 {
-            let [first, others @ ..] = m else {
-                return 1.0;
-            };
-            let each = rows.iter().enumerate().map(|(at, row)| {
-                let left: Vec<usize> = rows.iter().copied().filter(|of| of != row).collect();
-                let sign = if at % 2 == 0 { 1.0 } else { -1.0 };
-                sign * first[*row] * size(others, &left)
-            });
-            each.sum()
-        }
-        let plane = [m[0], m[1], m[3]];
-        size(m, &[0, 1, 2, 3]) * size(&plane, &[0, 1, 3]) < 0.0
+        size(m, &[0, 1, 2, 3]) * size(&[m[0], m[1], m[3]], &[0, 1, 3]) < 0.0
+    }
+
+    /// css-transforms-1 §3: whether there is a way back, without which nothing of the box is displayed.
+    pub fn is_invertible(&self) -> bool {
+        let size = size(&self.0, &[0, 1, 2, 3]);
+        size != 0.0 && size.is_finite()
     }
 
     pub fn flat(&self) -> Flat {
         let [x, y, _, shift] = self.0;
-        Flat([x, y, shift].map(|column| [column[0], column[1], column[3]]))
+        // One that is as far away everywhere is only made smaller by that.
+        let far = match [x[3], y[3]] == [0.0; 2] && shift[3] > 0.0 {
+            true => shift[3],
+            false => 1.0,
+        };
+        Flat([x, y, shift].map(|column| [column[0] / far, column[1] / far, column[3] / far]))
     }
 
     /// The matrix of one function for a box of a size.

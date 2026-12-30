@@ -1,6 +1,6 @@
 //! The native host: the trusted zone and the browser's window. A page is solved in a renderer process of its own (solving/), and
-//! every request leaves from the network process, once the zone allows it. The same binary is the font process when started
-//! with `--type=fonts`.
+//! every request leaves from the network process, once the zone allows it. The same binary is the font process, that of the cookies or that of a
+//! page's films when started with `--type=`.
 //!
 //! The network process and the renderer are the programs beside this one.
 
@@ -106,6 +106,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use apiclient_cookies::{CookieStore, cookie_process, password};
+use apiclient_films::film_process;
 use apiclient_fonts::{FontTable, font_process};
 use apiclient_net::NetProcess;
 use apiclient_sandbox::os_crypt::{self, Keys, NoKey};
@@ -162,6 +163,9 @@ fn main() {
     apiclient_sandbox::enter_reaper_if_requested();
     if std::env::args().nth(1).as_deref() == Some(font_process::SWITCH) {
         font_process::main(&std::env::args().collect::<Vec<_>>());
+    }
+    if std::env::args().nth(1).as_deref() == Some(film_process::SWITCH) {
+        film_process::main(&std::env::args().collect::<Vec<_>>());
     }
     if std::env::args().nth(1).as_deref() == Some(cookie_process::SWITCH) {
         cookie_process::main(&std::env::args().collect::<Vec<_>>());

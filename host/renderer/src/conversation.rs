@@ -3,7 +3,7 @@
 use crate::requests::{Asked, Asking, is_first_of_worker, stays};
 use crate::sockets::Socket;
 use apiclient_messages::fonts::File;
-use apiclient_messages::picture::{Frame, Ground, TILES, UNSHOWN};
+use apiclient_messages::picture::{Frame, UNSHOWN};
 use apiclient_messages::records::{Composed, Content, Long, Record, Step, Words};
 use apiclient_messages::streams::Comes;
 use apiclient_messages::visit::{Did, Input};
@@ -151,50 +151,6 @@ enum Asks {
     Nothing,
     Asked,
     Has,
-}
-
-/// Whether each place among the parts of a frame that it names is one that it has: the window looks there without another look. Every field stands
-/// here, so that one more is not forgotten. The others are numbers, of which the window takes any.
-fn names_what_it_has(frame: &Frame) -> bool {
-    let Frame {
-        scrollers,
-        layers,
-        tiles,
-        backdrops,
-        embeds,
-        groups,
-        number: _,
-        at: _,
-        width: _,
-        height: _,
-        left: _,
-        top: _,
-        wheels: _,
-        across: _,
-        down: _,
-        thumb: _,
-        track: _,
-        holds: _,
-        writes: _,
-        lines: _,
-        letters: _,
-        map: _,
-        ground: _,
-    } = frame;
-    // Each is moved by one that is before it, so that no two move each other.
-    let stands = |on: &Ground, before: usize| match on {
-        Ground::Window | Ground::Page => true,
-        Ground::Scroller { at } => (*at as usize) < before,
-    };
-    let is_layer = |of: u32| (of as usize) < layers.len();
-    (scrollers.iter().enumerate()).all(|(at, of)| stands(&of.on, at))
-        && layers.iter().all(|of| stands(&of.on, scrollers.len()))
-        && (tiles.iter()).all(|of| (of.place as usize) < TILES && is_layer(of.layer))
-        && backdrops.iter().all(|of| is_layer(of.layer))
-        && embeds.iter().all(|of| is_layer(of.layer))
-        // Each group ends before the next begins.
-        && groups.is_sorted_by(|a, b| a.end <= b.first)
-        && groups.iter().all(|of| of.first < of.end && of.end as usize <= layers.len())
 }
 
 impl Conversation {
@@ -396,6 +352,7 @@ impl Conversation {
             | ToRenderer::Pasted { .. }
             | ToRenderer::Compose { .. }
             | ToRenderer::ComposeStops { .. }
+            | ToRenderer::Visited { .. }
             | ToRenderer::File { .. }
             | ToRenderer::FileBytes { .. } => {
                 return;
@@ -466,7 +423,8 @@ impl Conversation {
             | ToHost::Moves { .. }
             | ToHost::IsDrawn { .. }
             | ToHost::FrameGone { .. }
-            | ToHost::FrameSized { .. } => 0,
+            | ToHost::FrameSized { .. }
+            | ToHost::Film { .. } => 0,
             ToHost::Part { bytes, .. } => bytes.len(),
             message => ENTRY + frame(message).len(),
         };
@@ -569,6 +527,11 @@ impl Conversation {
                     if self.far.get(&request) != Some(&document) {
                         return Err(Broken::Request(request));
                     }
+                    return Ok(Some(Heard::Said(Box::new(message))));
+                }
+                ToHost::Film { document, .. } => {
+                    self.judge(document, &message)?;
+                    self.judge_paths(document, Paths::Visit)?;
                     return Ok(Some(Heard::Said(Box::new(message))));
                 }
                 // At rest as well: a message that waited for room goes on.
@@ -759,7 +722,7 @@ impl Conversation {
         let [last, shown] = self.frames.entry(document).or_default();
         let is_next = last.checked_add(1) == Some(frame.number);
         let is_in_time = frame.number.wrapping_sub(*shown) <= UNSHOWN;
-        if !is_next || !is_in_time || !names_what_it_has(frame) {
+        if !is_next || !is_in_time || !frame.names_what_it_has() {
             return Err(Broken::Frame(frame.number));
         }
         *last = frame.number;
@@ -820,7 +783,9 @@ impl Conversation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apiclient_messages::picture::{Area, Layer, Number, Tile, Wanted};
+    use apiclient_messages::picture::{
+        Area, Cut, Ground, Held, Layer, Number, Scroller, Sticky, TILES, Tile, Wanted,
+    };
     use apiclient_messages::sockets::{Hears, Says};
     use apiclient_messages::streams::{Ends, Wants};
     use apiclient_messages::visit::{Owner, Size, Zoom};
@@ -1082,6 +1047,45 @@ mod tests {
         }
     }
 
+    /// A frame with a box that scrolls in one that sticks to it.
+    fn circles() -> ToHost {
+        let mut said = drawn(1, 1, 0);
+        let ToHost::Drawn { frame, .. } = &mut said else {
+            unreachable!("it was just made");
+        };
+        let area = Area {
+            left: 0,
+            top: 0,
+            right: 1,
+            bottom: 1,
+        };
+        let scroller = Scroller {
+            number: 0,
+            on: Ground::Sticky { at: 0 },
+            port: area.clone(),
+            cut: Cut {
+                area,
+                corners: [Number(0.0); 4],
+            },
+            width: 1,
+            height: 1,
+            left: 0,
+            top: 0,
+        };
+        let held = Held {
+            end: None,
+            start: None,
+        };
+        let sticky = Sticky {
+            on: Ground::Scroller { at: 0 },
+            across: held.clone(),
+            down: held,
+        };
+        frame.scrollers = List::new(vec![scroller]).expect("one");
+        frame.stickies = List::new(vec![sticky]).expect("one");
+        said
+    }
+
     fn drawn(document: u32, number: u32, place: u32) -> ToHost {
         let tile = Tile {
             place,
@@ -1108,6 +1112,7 @@ mod tests {
             thumb: 0,
             track: 0,
             scrollers: List::new(Vec::new()).expect("none"),
+            stickies: List::new(Vec::new()).expect("none"),
             layers: List::new(vec![layer]).expect("one"),
             tiles: List::new(vec![tile]).unwrap(),
             backdrops: List::new(Vec::new()).unwrap(),
@@ -1447,6 +1452,8 @@ mod tests {
             (vec![drawn(1, 0, 0)], Broken::Frame(0)),
             (vec![drawn(1, 2, 0)], Broken::Frame(2)),
             (vec![drawn(1, 1, TILES as u32)], Broken::Frame(1)),
+            // No two of its grounds are on each other.
+            (vec![circles()], Broken::Frame(1)),
             (
                 vec![drawn(1, 1, 0), drawn(1, 2, 0), drawn(1, 3, 0)],
                 Broken::Frame(3),

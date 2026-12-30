@@ -199,9 +199,11 @@ const INTERFACES = `
   Lock
   LockManager
   MathMLElement
+  MediaCapabilities
   MediaDevices
   MediaMetadata
   MediaSession
+  MediaSource
   MediaError
   MediaQueryList
   MediaQueryListEvent
@@ -303,6 +305,8 @@ const INTERFACES = `
   SharedWorker
   SharedWorkerGlobalScope
   ShadowRoot
+  SourceBuffer
+  SourceBufferList
   SpeechSynthesis
   SpeechSynthesisErrorEvent
   SpeechSynthesisEvent

@@ -1,6 +1,6 @@
 //! RFC 9559 Matroska, in the elements of RFC 8794 EBML: the segment's information and its tracks.
 
-use crate::{Facts, number};
+use crate::{Facts, Pictures, number};
 
 /// The elements of a run of bytes: the ID of each with its marker, and what is in it. One of an unknown size holds all that follows.
 struct Elements<'a>(&'a [u8]);
@@ -127,7 +127,13 @@ pub fn facts(bytes: &[u8]) -> Option<Facts> {
         let codec = find(track, CODEC).unwrap_or(&[]);
         // RFC 8794 §7.4 String Element: zeros may be behind it.
         let codec = codec.split(|byte| *byte == 0).next().unwrap_or(codec);
-        let is_video = [&b"V_VP8"[..], b"V_VP9", b"V_AV1", b"V_MPEG4/ISO/AVC"].contains(&codec);
+        let pictures = match codec {
+            b"V_VP8" => Some(Pictures::Vp8),
+            b"V_VP9" => Some(Pictures::Vp9),
+            b"V_AV1" => Some(Pictures::Av1),
+            b"V_MPEG4/ISO/AVC" => Some(Pictures::H264),
+            _ => None,
+        };
         let sounds = [
             &b"A_OPUS"[..],
             b"A_VORBIS",
@@ -136,7 +142,7 @@ pub fn facts(bytes: &[u8]) -> Option<Facts> {
             b"A_AAC",
         ];
         facts.has_sound |= sounds.contains(&codec) || codec.starts_with(b"A_PCM/");
-        if is_video
+        if pictures.is_some()
             && facts.size.is_none()
             && let Some(video) = find(track, VIDEO)
         {
@@ -146,7 +152,7 @@ pub fn facts(bytes: &[u8]) -> Option<Facts> {
                 let shown = side(SHOWN[axis]).filter(|_| is_pixels);
                 shown.or(side(PIXELS[axis])).unwrap_or(0) as u32
             });
-            facts.size = Some([width, height]);
+            (facts.size, facts.pictures) = (Some([width, height]), pictures);
         }
     }
     Some(facts)

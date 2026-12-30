@@ -93,7 +93,10 @@ pub mod long_task;
 pub mod markup;
 pub mod matrix;
 pub mod media;
+mod media_capabilities;
 mod media_session;
+mod media_source;
+pub mod media_types;
 pub mod member;
 pub mod module;
 pub mod moment;
@@ -103,6 +106,7 @@ mod navigation;
 pub mod node;
 pub mod notification;
 mod number_input;
+pub mod observable_array;
 pub mod observer;
 pub mod others;
 pub mod own_page;
@@ -116,7 +120,7 @@ pub mod person;
 pub mod picker;
 pub mod picture_document;
 pub mod platform;
-mod player;
+pub mod player;
 pub mod plugins;
 mod pointer;
 mod popover;
@@ -234,6 +238,11 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<image::Loader>(),
     Kind::of::<svg_files::File>(),
     Kind::of::<player::Player>(),
+    Kind::of::<media_source::Source>(),
+    Kind::of::<media_source::buffer::Buffer>(),
+    Kind::of::<media_source::buffer::TrackBuffer>(),
+    Kind::of::<media_source::buffer::Piece>(),
+    Kind::of::<media_source::buffer::Appended>(),
     Kind::of::<canvas::Context>(),
     Kind::of::<canvas::Track>(),
     Kind::of::<canvas::Act>(),
@@ -429,6 +438,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::KeyboardLayoutMap, &[layout_map::MAP]),
     (Home::Lock, &[locks::LOCK]),
     (Home::LockManager, &[locks::MANAGER]),
+    (Home::MediaCapabilities, &[media_capabilities::MEMBERS]),
     (Home::MediaDevices, &[devices::DEVICES]),
     (Home::Notification, &[notification::MEMBERS]),
     (Home::NotificationEvent, &[event::NEW_ONE]),
@@ -593,6 +603,9 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLMediaElement, &[player::MEMBERS]),
     (Home::HTMLVideoElement, &[player::VIDEO]),
     (Home::MediaError, &[player::ERROR]),
+    (Home::MediaSource, &[media_source::MEDIA_SOURCE]),
+    (Home::SourceBuffer, &[media_source::buffer::MEMBERS]),
+    (Home::SourceBufferList, &[media_source::LIST]),
     (Home::TimeRanges, &[player::RANGES]),
     (Home::VideoPlaybackQuality, &[player::QUALITY]),
     (Home::HTMLInputElement, &[image::INPUT, forms::INPUT, validity::CONTROL]),
@@ -650,7 +663,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::NavigationHistoryEntry, &[navigation::ENTRY]),
     (Home::NavigationPrecommitController, &[navigation::CONTROLLER]),
     (Home::NavigationTransition, &[navigation::TRANSITION]),
-    (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS, browser::NAVIGATOR, plugins::NAVIGATOR, fetch::BEACON, layout_map::NAVIGATOR, locks::NAVIGATOR, devices::NAVIGATOR, media_session::NAVIGATOR, editing::clipboard::NAVIGATOR, service_workers::NAVIGATOR]),
+    (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS, browser::NAVIGATOR, plugins::NAVIGATOR, fetch::BEACON, layout_map::NAVIGATOR, locks::NAVIGATOR, devices::NAVIGATOR, media_capabilities::NAVIGATOR, media_session::NAVIGATOR, editing::clipboard::NAVIGATOR, service_workers::NAVIGATOR]),
     (Home::NavigatorUAData, &[browser::HINTS]),
     (Home::NetworkInformation, &[browser::CONNECTION]),
     (Home::Node, &[node::MEMBERS]),

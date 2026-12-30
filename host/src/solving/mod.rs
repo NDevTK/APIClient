@@ -13,6 +13,7 @@ mod again;
 mod composing;
 mod dragging;
 mod exchange;
+mod films;
 mod fit;
 mod frames;
 mod full_screen;
@@ -27,6 +28,7 @@ mod questions;
 mod replay;
 mod requests;
 mod rows;
+mod seen;
 mod serving;
 mod shapes;
 mod silent;
@@ -48,7 +50,7 @@ use apiclient_messages::caches::{self, Does, Of};
 use apiclient_messages::databases;
 use apiclient_messages::locks;
 use apiclient_messages::own::{Own, Weighs};
-use apiclient_messages::picture::{Frame, Wanted};
+use apiclient_messages::picture::{Frame, Wanted, Whose};
 use apiclient_messages::ports::Does as PortDoes;
 use apiclient_messages::records::Long;
 use apiclient_messages::service_workers;
@@ -177,6 +179,11 @@ pub fn is_a_scripts(head: &caches::Head) -> bool {
     let mut here = ["data:", "blob:"].iter();
     head.status < 1000 && (is_made || here.any(|of| head.address.starts_with(of)))
 }
+
+/// How many bytes the solver of a page is told of what its visit asked for and kept, in all: `seen.rs`. A page may ask for ever, and each is read there.
+///
+/// A placeholder.
+const SEEN: usize = 16 << 20;
 
 /// How many replies of a page the zone says something of where a script has a cache keep them.
 const HEADS: usize = 4096;
@@ -545,6 +552,8 @@ struct Visited {
     visit: Option<Worker>,
     solver: Option<Worker>,
     replay: Replay,
+    /// How many bytes more the solver is told of what the visit asked for and kept.
+    told_room: usize,
     sockets: Sockets,
     streams: Streams,
     /// What its documents ask of what the session has: their caches, their service workers and the scripts of one. It was not told of these yet.
@@ -572,6 +581,7 @@ struct Visited {
     is_left_so: bool,
     /// Where nobody has any document of it before them any more, while the last hears that it goes.
     hides: Option<Hides>,
+    reels: films::Reels,
     /// The pictures of the visit that the window did not get yet, no more than its renderer may have unseen.
     frames: VecDeque<(Document, Frame)>,
     /// What it said to `Input::Draws`: the number of the asking, and that of the frame.
@@ -1805,6 +1815,7 @@ impl Solving {
             visit: Some(visit),
             solver,
             replay: Replay::default(),
+            told_room: SEEN,
             sockets: Sockets::default(),
             streams: Streams::default(),
             keeps: VecDeque::new(),
@@ -1821,6 +1832,7 @@ impl Solving {
             goes_itself: false,
             is_left_so: false,
             hides: None,
+            reels: films::Reels::default(),
             frames: VecDeque::new(),
             drawn: Vec::new(),
             asked: BTreeMap::new(),
@@ -2000,6 +2012,7 @@ impl Solving {
             self.windows.is_near((id, of.window), container);
         }
         self.windows.forgets(id);
+        self.loses_films(id);
     }
 
     /// The frame or the tab shows this document no more. Its page ends with the last.
@@ -2084,9 +2097,12 @@ impl Solving {
         let Some(picture) = picture else {
             let pages = self.pages.values();
             let next = pages.filter_map(|page| Some(page.moment(page.frames.front()?.1.at)));
-            return Err(next.min());
+            let next = next.min();
+            return self
+                .next_film(now)
+                .map_err(|film| film.into_iter().chain(next).min());
         };
-        if let Some((container, window)) = picture.within {
+        if let Some((container, Whose::Window { window })) = picture.within {
             // A turn over a document that has no use for any is for the page around it at once.
             let frame = &picture.frame;
             let is_held = !frame.holds.is_empty()
@@ -2126,7 +2142,7 @@ impl Solving {
                         let Some(window) = window else {
                             continue;
                         };
-                        Some((around.page, window))
+                        Some((around.page, Whose::Window { window }))
                     }
                 },
             };
@@ -2149,7 +2165,7 @@ impl Solving {
     pub fn sees(&mut self, sees: &Sees) {
         let (page, document) = sees.of;
         let Some(page) = self.pages.get_mut(&page) else {
-            return;
+            return self.sees_film(sees);
         };
         let wants = sees.wants();
         if let Some(shown) = page.roots.get_mut(&document) {
@@ -3400,15 +3416,10 @@ impl Solving {
         }
     }
 
-    /// Whether the visits of the documents in the frames of this page may be one more: they have together the same share of the machine as
-    /// the solvers have.
+    /// Whether the visits of the documents in the frames of this page may be one more: they have together, with their films, the same share of the machine
+    /// as the solvers have.
     fn has_room(&self, page: PageId, room: u64) -> bool {
-        let tab = self.tab_of((page, DOCUMENT));
-        let its = tab.map(|tab| self.windows.pages(tab)).unwrap_or_default();
-        let its = its.iter().filter_map(|page| self.pages.get(page));
-        let held = its.filter_map(|page| page.visit.as_ref());
-        let held = held.map(|visit| visit.holds.max(FRAME));
-        let held = held.fold(0, u64::saturating_add);
+        let held = self.held(page).into_iter().fold(0, u64::saturating_add);
         let free = held.saturating_add(room);
         held.saturating_add(FRAME) <= share(platform::machine_memory(), free)
     }
@@ -3457,6 +3468,11 @@ impl Solving {
             };
             let is_live = |of: &Worker| of.state != State::Ends;
             let has_solver = page.solver.as_ref().is_some_and(is_live);
+            if has_solver {
+                for seen in page.replay.untold() {
+                    page.tells_of_visit(&seen);
+                }
+            }
             let known = page.replay.known().into_iter();
             // A solver that is gone waits for nothing.
             for (asked, has) in known.filter(|_| has_solver) {
@@ -4061,6 +4077,15 @@ impl Visited {
         all.any(|site| site.host() == Some(host))
     }
 
+    /// The solver learns this of the visit, if one is there and has room for it.
+    fn tells_of_visit(&mut self, seen: &[u8]) {
+        let solver = self.solver.as_mut().filter(|of| of.state != State::Ends);
+        if let Some((solver, left)) = solver.zip(self.told_room.checked_sub(seen.len())) {
+            self.told_room = left;
+            solver.renderer.sees(DOCUMENT, seen);
+        }
+    }
+
     /// Whether its visit goes on.
     fn is_heard(&self) -> bool {
         let visit = self.visit.as_ref();
@@ -4195,6 +4220,9 @@ impl Visited {
             }
         };
         let stays = matches!(&answer, Answer::Reply(reply) if reply.stays());
+        if is_visits {
+            self.reels.came(asked, &answer);
+        }
         let worker = self.worker(is_visits).as_mut();
         let document = worker.and_then(|worker| worker.answer(asked, answer, took, (&page, root)));
         if !is_visits {
@@ -4494,6 +4522,14 @@ impl Visited {
                 self.frames.push_back((document, frame));
                 return None;
             }
+            Event::Said(ToHost::Film {
+                document,
+                film,
+                does,
+            }) => {
+                self.reels.does(document, film, does);
+                return None;
+            }
             Event::Said(ToHost::IsDrawn {
                 document,
                 number,
@@ -4652,6 +4688,9 @@ impl Visited {
                     return None;
                 }
                 Long::Did { at, did } => {
+                    if let Some(seen) = seen::kept(&did).filter(|_| is_visits) {
+                        self.tells_of_visit(&seen.bytes());
+                    }
                     let done = self.did(document, at, did);
                     return done.err().and_then(|why| self.breaks(is_visits, &why));
                 }

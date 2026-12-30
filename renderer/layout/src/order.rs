@@ -7,7 +7,7 @@
 use crate::apart::{self, Apart};
 use crate::fragment::{Away, Fragment, FragmentId, Line, Parts, Piece, Point, Shows};
 use crate::outline::is_ringed;
-use crate::place::{Area, Laid, Within, scrolls_to};
+use crate::place::{Area, Held, Laid, Within, scrolls_to};
 use crate::shape;
 use crate::space::{self, Deep};
 use crate::stacking::{fact, is, is_decorated, is_out, shows_far, stacks};
@@ -189,22 +189,14 @@ pub struct Stuck {
     pub by: Option<u32>,
     /// It is in another that sticks to the same.
     pub is_in_other: bool,
-    style: Arc<BoxStyle>,
-    at: Point,
-    size: Point,
-    within: Within,
+    /// By as far as that is scrolled now.
+    pub held: [Held; 2],
 }
 
 impl Stuck {
     /// How far it is moved once what moves it is scrolled so much further.
     pub fn moved(&self, further: Point) -> Point {
-        let [corner, size] = self.within.port;
-        let within = Within {
-            port: [moved(corner, further), size],
-            ..self.within
-        };
-        let to = within.stuck(&self.style, self.size, self.at);
-        [0, 1].map(|axis: usize| (to[axis] - self.at[axis]).round())
+        [0, 1].map(|axis: usize| self.held[axis].moved(further[axis]).round())
     }
 }
 
@@ -1218,9 +1210,10 @@ impl Found {
         let of = |at: &u32| self.transforms.get(*at as usize);
         let mut around = std::iter::successors(unit.space.transform, |at| of(at)?.parent);
         let deep = around.find_map(|at| Some(of(&at)?.deep.as_deref()?.of));
-        let shown = unit.shown(laid);
+        // One that is made with an element's box is in that.
+        let own = (unit.shown(laid).of, unit.shown.part != 0);
         deep.flatten()
-            .is_some_and(|deep| space::joins(laid, (shown.of, shown.number != 0), deep))
+            .is_some_and(|deep| space::joins(laid, own, deep))
     }
 
     /// The transform that what is in a box is in which was scrolled so far, or that around it where nothing in it can be scrolled.
@@ -1262,10 +1255,7 @@ impl Found {
             transform,
             by: by.map(|at| at as u32),
             is_in_other,
-            style: Arc::new(style.clone()),
-            at,
-            size,
-            within: around.within,
+            held: around.within.held(style, size, at),
         };
         let by = stuck.moved(Point::default());
         let map = Flat::shift(by.map(LayoutUnit::pixels));
@@ -1946,14 +1936,18 @@ impl Order {
         let scene = space::scene(laid, style, unit.style(laid), size);
         let shares = scene.is_some_and(|scene| scene.shares);
         let is_one_sided = space::is_one_sided(style);
-        if own.is_some() || shares || joins && is_one_sided {
+        if own.is_some() || shares || joins && (is_one_sided || space::will_turn(laid, style)) {
             let own = own.unwrap_or(Matrix::IDENTITY);
             let flat = own.flat();
             if !flat.is_shift() {
                 unit.at = unit.at.map(LayoutUnit::round);
             }
             let at = unit.at.map(LayoutUnit::pixels);
-            let is_deep = joins || shares || is_one_sided && own.shows_back() || !flat.is_even();
+            let is_deep = joins
+                || shares
+                || is_one_sided && own.shows_back()
+                || !flat.is_even()
+                || own.is_invertible() != flat.inverse().is_some();
             let deep = Deep {
                 matrix: own.at([at[0], at[1], 0.0]),
                 joins,

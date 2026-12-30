@@ -3,8 +3,10 @@
 //! As Chrome 159 has it (measured), `perspective` and `transform-style: preserve-3d` reach the boxes of an element's own children alone, by the flat
 //! tree and through `display: contents`, whichever box holds them.
 //!
-//! Residual. Not covered: `-webkit-box-reflect`, which makes the used value of `transform-style` `flat` too. The next diff builds: that property.
-//! Absence shows as: a box with a reflection whose children stand out of it.
+//! Residual. Not covered: `-webkit-box-reflect`, which makes the used value of `transform-style` `flat` too; a `perspective` for the elements of
+//! a drawing; and what is fixed in a box whose back is hidden, which is seen beside that. The next diffs build: that property, `renderer-svg`
+//! asking `Scene`, and a group for each plane with something in it that others hold. Absence shows as: a box with a reflection whose children stand
+//! out of it, a `rect` that is moved away and stays as large, and a turned card whose menu is still there.
 
 use crate::place::Laid;
 use crate::stacking::{self, fact, is, opacity};
@@ -86,6 +88,14 @@ pub fn scene(laid: Laid<'_>, style: &Style, own: &BoxStyle, size: [f64; 2]) -> O
     (of.shares || of.perspective.is_some()).then_some(of)
 }
 
+/// css-will-change-1 §3: a box has a plane of its own as if it had a transform.
+pub fn will_turn(laid: Laid<'_>, style: &Style) -> bool {
+    const ALL: [&str; 5] = ["transform", "translate", "rotate", "scale", "perspective"];
+    stacking::will_change(laid.store, style, |name| {
+        ALL.contains(&name.strip_prefix("-webkit-").unwrap_or(name))
+    })
+}
+
 pub fn is_one_sided(style: &Style) -> bool {
     !is_plain(style) && is(style.named("backface-visibility"), "hidden")
 }
@@ -161,7 +171,9 @@ pub fn planes<'a>(
             space: shared.map_or(number, |of| of.space),
             plane: number,
             shares: deep.shares,
-            is_seen: is_around_seen && !(deep.is_one_sided && whole.shows_back()),
+            is_seen: is_around_seen
+                && whole.is_invertible()
+                && !(deep.is_one_sided && whole.shows_back()),
         }));
     }
     planes

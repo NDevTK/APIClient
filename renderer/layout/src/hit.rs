@@ -132,12 +132,71 @@ impl Area {
         }
     }
 
-    /// Where the point is in its space, if it is in it. As in Chrome 159 a point is a square of a pixel with its corner there.
-    fn holds(&self, points: &[Option<[f64; 2]>]) -> Option<[f64; 2]> {
-        let point = points[self.space.map_or(0, |of| of as usize + 1)]?;
-        let is_in =
-            |axis: usize| point[axis] + 1.0 > self.from[axis] && point[axis] < self.to[axis];
-        (is_in(0) && is_in(1)).then_some(point)
+    /// Where the point is in its space, if it is in it.
+    fn holds(&self, spots: &[Option<Spot>]) -> Option<[f64; 2]> {
+        let spot = spots[self.space.map_or(0, |of| of as usize + 1)]?;
+        spot.meets(self).then_some(spot.point)
+    }
+}
+
+/// The point in a space. As in Chrome 159 it is a square of a pixel with its corner there, whose corners are where the space has them:
+/// HitTestLocation::Intersects.
+#[derive(Clone, Copy)]
+struct Spot {
+    point: [f64; 2],
+    corners: [[f64; 2]; 4],
+}
+
+impl Spot {
+    fn new([x, y]: [f64; 2]) -> Spot {
+        let corners = [[x, y], [x + 1.0, y], [x + 1.0, y + 1.0], [x, y + 1.0]];
+        Spot {
+            point: [x, y],
+            corners,
+        }
+    }
+
+    /// The same in a space in this one. None where the point is behind the eye in it.
+    fn led(&self, map: &Flat, plane: Option<&Plane>) -> Option<Spot> {
+        let is_before = |of: &[f64; 2]| plane.is_none_or(|plane| plane.is_before(*of));
+        let point = Some(map.point(self.point)).filter(is_before)?;
+        let corner = |of| Some(map.point(of)).filter(is_before).unwrap_or(point);
+        Some(Spot {
+            point,
+            corners: self.corners.map(corner),
+        })
+    }
+
+    fn meets(&self, of: &Area) -> bool {
+        let ends = |axis: usize| {
+            let all = self.corners.iter().map(|corner| corner[axis]);
+            let from = all.clone().fold(f64::INFINITY, f64::min);
+            [from, all.fold(f64::NEG_INFINITY, f64::max)]
+        };
+        let is_near = (0..2).all(|axis| {
+            let [from, to] = ends(axis);
+            to > of.from[axis] && from < of.to[axis]
+        });
+        let sides = (0..4).map(|at| (self.corners[at], self.corners[(at + 1) % 4]));
+        let is_straight = sides.clone().all(|(a, b)| a[0] == b[0] || a[1] == b[1]);
+        if !is_near || is_straight {
+            return is_near;
+        }
+        // Which way around the corners go: a side has none of the area outside of it but where all of that is.
+        let across = |[a, b]: [[f64; 2]; 2], p: [f64; 2]| {
+            (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+        };
+        let turn: f64 = sides.clone().map(|(a, b)| a[0] * b[1] - a[1] * b[0]).sum();
+        let far = [
+            of.from,
+            [of.to[0], of.from[1]],
+            of.to,
+            [of.from[0], of.to[1]],
+        ];
+        !sides.into_iter().any(|(a, b)| {
+            let is_outside = |p: &[f64; 2]| across([a, b], *p) * turn.signum() < 0.0;
+            far.iter().all(is_outside)
+        })
     }
 }
 
@@ -275,7 +334,7 @@ impl Places {
 
     /// The places in the order in which they are seen at a point, which is this one in each space. The planes that share one are as near there as
     /// they are at the point, so the parts that they cut each other into need not be known.
-    fn by_depth(&self, points: &[Option<[f64; 2]>]) -> Vec<usize> {
+    fn by_depth(&self, spots: &[Option<Spot>]) -> Vec<usize> {
         // The planes that each transform is in, the innermost last.
         let around: Vec<Vec<Plane>> = (0..self.planes.len())
             .map(|at| {
@@ -291,8 +350,8 @@ impl Places {
             around[space as usize].get(level)
         };
         let depth = |of: &Plane| {
-            let point = points[of.plane as usize + 1];
-            let point = point.map_or(f64::NEG_INFINITY, |point| of.depth(point));
+            let spot = spots[of.plane as usize + 1];
+            let point = spot.map_or(f64::NEG_INFINITY, |spot| of.depth(spot.point));
             if point.is_nan() {
                 f64::NEG_INFINITY
             } else {
@@ -357,15 +416,14 @@ impl Places {
     ) -> impl Iterator<Item = At> {
         // A look at a place costs a small part of what the walk had with it.
         work.charge(self.all.len() as u64 / 8);
-        let mut points = vec![Some(point)];
+        let mut points = vec![Some(Spot::new(point))];
         for space in &self.spaces {
             let around = points[space.parent.map_or(0, |of| of as usize + 1)];
             let around = around.filter(|_| space.is_seen);
-            let own = around.and_then(|point| Some(space.into?.point(point)));
             let number = points.len() - 1;
-            let plane = self.planes.get(number).copied().flatten();
+            let plane = self.planes.get(number).and_then(Option::as_ref);
             let plane = plane.filter(|of| of.plane as usize == number);
-            points.push(own.filter(|own| plane.is_none_or(|of| of.is_before(*own))));
+            points.push(around.and_then(|spot| spot.led(&space.into?, plane)));
         }
         let order = (!self.planes.is_empty()).then(|| self.by_depth(&points));
         let all = (0..self.all.len()).rev();
@@ -393,8 +451,8 @@ impl Places {
                 .all(|of| match shape(of) {
                     Some((shape, space, _)) => {
                         let point = points[space.map_or(0, |of| of as usize + 1)];
-                        point.is_some_and(|point| {
-                            let point = point.map(|side| side as f32);
+                        point.is_some_and(|spot| {
+                            let point = spot.point.map(|side| side as f32);
                             match shape {
                                 Cut::Shape(of) => of.holds(point),
                                 Cut::Box(of) => of.is_met(point),
