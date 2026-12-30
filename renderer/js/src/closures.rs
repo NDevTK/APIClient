@@ -213,12 +213,23 @@ pub fn met(store: &Store, mem: &Mem, stack: &Stack) -> Option<Met> {
         let given = (0..cells.len()).map(|i| cells.get(mem, i).unwrap_or(Value::UNDEFINED));
         (cell(A), cell(B), given.collect())
     } else {
-        let Op::Call { from, count, .. } = store.code(site.0).ops[site.1 as usize] else {
+        let Op::Call {
+            from,
+            count,
+            is_bare,
+            ..
+        } = store.code(site.0).ops[site.1 as usize]
+        else {
             return None;
         };
         let from = from as usize;
         let given = (0..count as usize).map(|i| cell(from + 2 + i)).collect();
-        (cell(from), cell(from + 1), given)
+        let this = if is_bare {
+            Value::UNDEFINED
+        } else {
+            cell(from + 1)
+        };
+        (cell(from), this, given)
     };
     let first = Some(running);
     let frames = std::iter::successors(first, |frame| stack.caller(mem, *frame));

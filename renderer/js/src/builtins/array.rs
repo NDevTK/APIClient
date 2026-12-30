@@ -629,6 +629,12 @@ fn concat(s: &mut Step<'_, '_>) -> Next {
                 s.set_number(COUNT, count);
                 return s.to(1);
             }
+            let to = s.number(COUNT) + at;
+            let most = s.number(LENGTH) - at;
+            if let Some(moved) = moves(s, (s.at(ITEM), at), (s.at(OUT), to), most) {
+                s.set_number(AT, at + f64::from(moved));
+                return s.to(7);
+            }
             s.element(s.frame[ITEM], at, NOW, 10)
         }
         10 => {
@@ -1266,6 +1272,44 @@ fn few(mem: &Mem, v: Value) -> Option<Cells> {
     (list.len() <= FEW && (0..list.len()).all(is_whole)).then_some(list)
 }
 
+/// Appends at most so many elements of a list from a place on to another one that a method makes, as many as it moves in one step and up to a
+/// hole, where both are nothing but their lists and the next one goes behind the last. How many, or none where they are to be moved one by one.
+fn moves(
+    s: &mut Step<'_, '_>,
+    (from, at): (Value, f64),
+    (to, next): (Value, f64),
+    most: f64,
+) -> Option<u32> {
+    let from = *s
+        .mem
+        .get(array_elements(s.mem.get(plain_array(s.mem, from)?)))
+        .list;
+    let to = to.as_object()?;
+    let object = s.mem.get(to);
+    if !object.is(Class::Array) || object.has(flag::FIXED) {
+        return None;
+    }
+    let to = array_elements(object);
+    let of = s.mem.get(to);
+    // Its length may be said already, as `ArraySpeciesCreate` does.
+    let is_plain = of.sparse.is_none() && of.spot.is_none() && of.lost == 0 && of.fixed_length == 0;
+    if !is_plain || f64::from(of.list.len()) != next {
+        return None;
+    }
+    let row = (at as u32..from.len()).take(FEW.min(most as u32) as usize);
+    let row = row.map_while(|i| from.get(s.mem, i).filter(|v| *v != Value::HOLE));
+    let row: Vec<Value> = row.collect();
+    let count = u32::try_from(row.len()).expect("a few");
+    if count == 0 {
+        return None;
+    }
+    s.work.charge(u64::from(count));
+    let list = std::mem::take(&mut s.mem.edit(to).list).extend(s.mem, row);
+    let of = s.mem.edit(to);
+    (of.length, of.list) = (of.length.max(list.len()), list);
+    Some(count)
+}
+
 /// Whether what a method makes of the array is an array of this realm, by `array_species`.
 fn makes_arrays(call: &mut super::Call<'_, '_>, r: Ref<Object>) -> bool {
     let (interpreter, mem) = (&mut *call.interpreter, &mut *call.mem);
@@ -1614,6 +1658,12 @@ fn slice(s: &mut Step<'_, '_>) -> Next {
             if at >= s.number(END) {
                 let count = s.number(COUNT);
                 return s.set_length(s.object(OUT), count, 7);
+            }
+            let (to, most) = (s.number(COUNT), s.number(END) - at);
+            if let Some(moved) = moves(s, (s.at(O), at), (s.at(OUT), to), most) {
+                s.set_number(AT, at + f64::from(moved));
+                s.set_number(COUNT, to + f64::from(moved));
+                return s.to(5);
             }
             s.element(s.frame[O], at, NOW, 6)
         }
