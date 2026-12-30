@@ -135,7 +135,7 @@ fn listen(to: &Sender<Hears>, draw: Option<&Sender<Draws>>) {
                     to.send(Hears::Font(file, bytes.map(map))).is_ok()
                 }
                 ToRenderer::FilmSheet { sheet } => {
-                    films = Some(inbox.take_region(&sheet.handle, sheet.length as usize));
+                    films = Some(inbox.take_view(&sheet.handle, sheet.length as usize));
                     true
                 }
                 ToRenderer::FilmPicture {

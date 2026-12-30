@@ -192,12 +192,14 @@ impl Peer {
         crate::socket::HandOff::memory(of, self.program()?)
     }
 
-    /// The same of memory that it shares (region.rs).
-    pub fn hand_region(
-        &self,
-        of: &crate::region::Region,
-    ) -> std::io::Result<crate::socket::HandOff> {
-        crate::socket::HandOff::region(of, self.program()?)
+    /// The same of memory that this peer is to write, and another one to read (region.rs).
+    pub fn hand_writer(&self, of: &crate::region::Lent) -> std::io::Result<crate::socket::HandOff> {
+        crate::socket::HandOff::writer(of, self.program()?)
+    }
+
+    /// The same of memory that this peer is to read.
+    pub fn hand_reader(&self, of: &crate::region::Lent) -> std::io::Result<crate::socket::HandOff> {
+        crate::socket::HandOff::reader(of, self.program()?)
     }
 
     /// The pid of its program, which may have ended.

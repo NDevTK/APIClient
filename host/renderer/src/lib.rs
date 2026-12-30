@@ -11,7 +11,7 @@ pub use conversation::{Broken, Conversation, Heard};
 use requests::is_first_of_worker;
 pub use requests::{Answer, Asked, Comes, Reply};
 
-use apiclient_messages::films::{Film, Times};
+use apiclient_messages::films::{Film, SHEET, Times};
 use apiclient_messages::fonts::{File, Shared};
 use apiclient_messages::picture::MEMORY;
 use apiclient_messages::records::{Compose, Long};
@@ -20,7 +20,7 @@ use apiclient_messages::windows::{Navigable, Posted};
 use apiclient_messages::{Bytes, Document, List, Paths, Request, Str, ToHost, ToRenderer, frame};
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
 use apiclient_sandbox::read_only::ReadOnlyMemory;
-use apiclient_sandbox::region::Region;
+use apiclient_sandbox::region::{Lent, Region};
 use apiclient_sandbox::socket::HandOff;
 use apiclient_sandbox::{END_GRACE, Exit, Priority, Refused, Role, Sandboxed, Spec, channel};
 use std::ffi::OsStr;
@@ -280,14 +280,14 @@ impl Renderer {
         self.says(&ToRenderer::FontBytes { file, bytes }, beside);
     }
 
-    /// Hands it the memory in which the process of its page's films gives it pictures from now on.
-    pub fn film_sheet(&mut self, sheet: &Region) {
+    /// Hands it the memory to read in which the process of its page's films gives it pictures from now on.
+    pub fn film_sheet(&mut self, sheet: &Lent) {
         // Its process has ended where it takes nothing, of which the pump tells.
-        let Ok(beside) = self.peer.hand_region(sheet) else {
+        let Ok(beside) = self.peer.hand_reader(sheet) else {
             return;
         };
         let sheet = Shared {
-            length: u32::try_from(sheet.len()).expect("a sheet of a few tiles"),
+            length: u32::try_from(SHEET).expect("a sheet of a few tiles"),
             handle: Bytes::new(&beside.bytes[..]).expect("a handle has 8 bytes at most"),
         };
         self.says(&ToRenderer::FilmSheet { sheet }, Some(beside));

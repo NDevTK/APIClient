@@ -314,8 +314,9 @@ side makes room for; a download is a request whose answer the zone keeps for the
 - **Shared memory and its writer.** What the zone parses it reads only once the writer can change it no more: Linux seals the memory; on
   Windows and macOS the zone copies it once and checks the copy. Tiles need neither. The zone reads them as bytes, with bounds from its own
   record, and by volatile or atomic reads, never as a `&[u8]` over memory another process writes; a writer that changes one spoils its own
-  area. Where two sandboxed processes share memory, as a page's renderer and the process of its films do, the zone makes it and hands it to both, each of them
-  reads it so, and nothing else is in it.
+  area. Where two sandboxed processes share memory, one writes it and the other can only read it, and does so in the same way: the zone makes it, hands
+  each what it may do, and looks at none of it. The process of a page's films writes the pictures of canvases so for the one renderer of that page's visit
+  (`SHEET` in `messages/src/films.rs` says what holds of it).
 - **The person's page and the solver's work on it are two renderers.** `Commit` says which paths each runs. The one with the visit alone
   has nothing unknown on its path, draws, and is the only one whose words act for the person: what it asks for leaves as the person's, and
   its cookies, history and navigations count. The other runs all paths. On the visit's own it is given the replies that the visit had,
