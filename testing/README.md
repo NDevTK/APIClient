@@ -41,6 +41,7 @@ back once and confirms it once, and compares what the server was asked with that
 
 `testing/window_composes_native.mjs` changes a value of a request that the page signs. Its server refuses what was changed by hand, and takes what
 the page's own code made again by "Compose".
+`testing/window_renews_native.mjs` does the same with a token that the server takes once, out of the head and the body of its reply to another request.
 
 `testing/window_tabs_native.mjs` does the same with several pages in one window: it opens, switches, moves and closes them, and looks which one
 stands before the person, what the server was asked and what each page knows of whether it is seen.
