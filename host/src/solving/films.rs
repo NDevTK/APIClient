@@ -44,6 +44,8 @@ pub struct Reels {
     files: BTreeMap<Request, ReadOnlyMemory>,
     /// One came that was not held against what there is room for.
     has_files: bool,
+    /// The visit asked for one, whose film the process is to be there for by the time that it comes.
+    is_wanted: bool,
     /// What those weigh, the films, and what the process may have for its frames.
     weight: u64,
     /// The page that the window has the films under, and their process, once there is one.
@@ -166,6 +168,12 @@ impl Own {
 }
 
 impl Reels {
+    /// The visit asks for this.
+    pub fn asks(&mut self, asked: &Asked) {
+        self.is_wanted |= matches!(asked.destination, Destination::Video | Destination::Audio)
+            && self.process.is_none();
+    }
+
     /// Keeps the file of a reply to the visit, where it may be one of a film.
     pub fn came(&mut self, asked: &Asked, answer: &Answer) {
         let Answer::Reply(reply) = answer else { return };
@@ -190,7 +198,7 @@ impl Reels {
     }
 
     fn has_more(&self) -> bool {
-        self.has_files || !self.waiting.is_empty()
+        self.has_files || self.is_wanted || !self.waiting.is_empty()
     }
 
     pub fn does(&mut self, document: Document, film: Film, does: Does) {
@@ -239,7 +247,7 @@ impl Reels {
     }
 
     /// The film goes so, but for its sound where its tab `is_silent`.
-    fn goes(&mut self, film: Film, now: u32, is_silent: bool) {
+    fn goes(&mut self, film: Film, is_silent: bool) {
         let own = self.films.get(&film).and_then(|of| of.clock);
         let Some((mut clock, process)) = own.zip(self.process.as_mut()) else {
             return;
@@ -247,7 +255,7 @@ impl Reels {
         if is_silent {
             clock.loud = Number(0.0);
         }
-        process.goes(film, now, clock);
+        process.goes(film, clock);
     }
 
     /// Lets go of files that no film is of, the last first, until it weighs no more than this.
@@ -292,7 +300,8 @@ impl Solving {
         self.pages.values().any(|page| page.reels.has_more())
     }
 
-    /// Has the processes do what the visits did with their films, and starts those that are wanted. A document hears of each film that there is no room for, as
+    /// Has the processes do what the visits did with their films, and starts those that are wanted, each as its page asks for the first file: it takes a while, and the
+    /// first sound waits for it. A document hears of each film that there is no room for, as
     /// of one that breaks. `room`: how many bytes the machine has left for the browser.
     pub fn run_films(&mut self, pump: &Pump, room: u64) {
         let mut more = Vec::new();
@@ -317,9 +326,26 @@ impl Solving {
         let waiting = &self.pages.get(&id).expect("just seen").reels.waiting;
         let silent = self.silent_of(id, waiting.iter().map(|of| of.0).collect());
         let page = self.pages.get_mut(&id).expect("just seen");
-        let now = page.at(Instant::now());
         let reels = &mut page.reels;
         let may = reels.weight.saturating_add(left);
+        let is_new = |of: &(_, _, Does)| matches!(of.2, Does::File { .. } | Does::Opens);
+        let is_wanted = std::mem::take(&mut reels.is_wanted) || reels.waiting.iter().any(is_new);
+        let least = *DECODERS.start();
+        if is_wanted && reels.process.is_none() && reels.weight + ENTRY + least <= may {
+            let most = (may - reels.weight) / 4;
+            let room = most.clamp(least, *DECODERS.end());
+            let process = Films::start(pump, &program(), room, page.began, &[]);
+            self.last += 1;
+            reels.name = Some(PageId(self.last));
+            let process = process.unwrap_or_else(|why| crate::refused(&why));
+            let waker = pump.waker();
+            let new = || Loudspeaker::new(move || waker.wake());
+            let loudspeaker = self.loudspeaker.get_or_insert_with(new);
+            let memory = process.memory().clone();
+            reels.heard = Some(loudspeaker.hears(memory, page.began));
+            reels.process = Some(process);
+            reels.weight += room;
+        }
         let mut broken = Vec::new();
         let mut unseen = Vec::new();
         for (document, film, does) in std::mem::take(&mut reels.waiting) {
@@ -344,22 +370,6 @@ impl Solving {
                 unseen.extend(old.unseen(film));
             }
             if let Some(request) = own {
-                let least = *DECODERS.start();
-                if reels.process.is_none() && reels.weight + ENTRY + least <= may {
-                    let most = (may - reels.weight) / 4;
-                    let room = most.clamp(least, *DECODERS.end());
-                    let process = Films::start(pump, &program(), room, &[]);
-                    self.last += 1;
-                    reels.name = Some(PageId(self.last));
-                    let process = process.unwrap_or_else(|why| crate::refused(&why));
-                    let waker = pump.waker();
-                    let new = || Loudspeaker::new(move || waker.wake());
-                    let loudspeaker = self.loudspeaker.get_or_insert_with(new);
-                    let memory = process.memory().clone();
-                    reels.heard = Some(loudspeaker.hears(memory, page.began));
-                    reels.process = Some(process);
-                    reels.weight += room;
-                }
                 let file = request.map(|request| reels.files.get(&request));
                 // The file of a reply that was too large is not here.
                 let has_none = file.is_some_and(|file| file.is_none());
@@ -392,7 +402,7 @@ impl Solving {
                     let loudspeaker = self.loudspeaker.as_ref();
                     loudspeaker.expect("each process is heard").wakes();
                 }
-                reels.goes(film, now, is_silent);
+                reels.goes(film, is_silent);
                 continue;
             }
             let before = own.weight;
@@ -472,11 +482,10 @@ impl Solving {
             let films = page.reels.films.iter();
             let films: Vec<(Film, Document)> =
                 films.map(|(film, of)| (*film, of.document)).collect();
-            let now = page.at(Instant::now());
             for (film, document) in films {
                 if self.tab_of((id, document)) == Some(tab) {
                     let page = self.pages.get_mut(&id).expect("just seen");
-                    page.reels.goes(film, now, is_silent);
+                    page.reels.goes(film, is_silent);
                 }
             }
             self.silences(id);

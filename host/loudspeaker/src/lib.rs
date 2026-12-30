@@ -87,7 +87,10 @@ impl Loudspeaker {
         let (wakes, woken) = channel();
         let own = sources.clone();
         let thread = std::thread::Builder::new().name("loudspeaker".to_owned());
-        let plays = move || plays(&own, &woken, system::open, &tells);
+        let plays = move || {
+            apiclient_sandbox::platform::goes_first();
+            plays(&own, &woken, system::open, &tells);
+        };
         thread.spawn(plays).expect("a thread");
         Loudspeaker {
             sources,

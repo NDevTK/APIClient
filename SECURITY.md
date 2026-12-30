@@ -42,7 +42,7 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
 
 ## What a film process may do
 
-- It is started for the visit of one page, once that has a video or a sound, and by no solver (`Solving::run_films` in `host/src/solving/films.rs`). It has the rights of
+- It is started for the visit of one page, once that asks for a video or a sound, and by no solver (`Solving::run_films` in `host/src/solving/films.rs`). It has the rights of
   a renderer (`Role::Films` in `host/sandbox`): no file, no network, no window; and at most 2 GiB of memory.
 - It is given the bytes of that page's own videos: of a file, the reply that the zone kept as it came for a request of that page for a video, as
   memory that it can only read; of what a script made with Media Source Extensions, what the page's renderer said (`ToFilms` in `messages/src/films.rs`).
