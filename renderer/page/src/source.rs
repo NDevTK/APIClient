@@ -90,7 +90,7 @@ pub fn replied_to(name: &str) -> Option<(u32, &str)> {
 /// The name of what a page or a service worker hears one after another, without its number: a message, a request that is made up, what a
 /// server pushes or a notification.
 pub fn unnumbered(name: &str) -> Option<String> {
-    ["message", "posted", "request", "pushed", "shown"]
+    ["message", "posted", "request", "pushed", "shown", "said"]
         .iter()
         .find_map(|kind| {
             let rest = name.strip_prefix(kind)?.strip_prefix(' ')?;

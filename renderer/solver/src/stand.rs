@@ -311,6 +311,12 @@ impl Explorer<'_> {
                 return true;
             }
         }
+        for base in self.talks.bases() {
+            base.stand.let_go();
+            if has_room() {
+                return true;
+            }
+        }
         if self.stations.let_go(&mut has_room) {
             return true;
         }
