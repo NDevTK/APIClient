@@ -1,7 +1,7 @@
 //! What the solver panel shows: the state the zone keeps of it, which panel_page.rs writes as a document, and what the person asks of it by
 //! an act on a part of it. A selected record's detail stands in the place of the list (record_detail.rs).
 
-use apiclient_view::surface::{Construct, RowKey};
+use apiclient_view::surface::RowKey;
 
 use apiclient_view::endpoint::Sender;
 
@@ -36,12 +36,14 @@ pub enum Section {
     Assets,
 }
 
-/// Whose servers a section's requests go to, the page's own first.
+/// Whose servers a section's requests go to, the page's own first, and of those apart what nobody is known to have the page send.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Site {
     Own,
-    /// The registrable domain of another, or its host where that has none.
-    Other(String),
+    /// Its own too, of requests that stand behind a check which this visit did not pass.
+    Checked,
+    /// Any other: each address has its host.
+    Other,
     /// The address begins with what no run worked out.
     Unknown,
 }
@@ -57,7 +59,7 @@ pub struct Heading {
 pub fn section_words(s: Section) -> (&'static str, &'static str) {
     match s {
         Section::Proven => ("Proven", "the solver ran each of these in this browser"),
-        Section::Requests => ("Requests", "what the page's code asks its own site"),
+        Section::Requests => ("Requests", "what the page asks its own site as you use it"),
         Section::Pages => ("Pages", "documents the page was or can be taken to"),
         Section::Undetermined => (
             "Address unknown",
@@ -82,7 +84,8 @@ pub enum Sort {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum RowRef {
     Row(RowKey),
-    Gap(Construct),
+    /// By its words.
+    Gap(String),
     Section(Heading),
 }
 
