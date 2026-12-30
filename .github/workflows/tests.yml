@@ -21,14 +21,13 @@ concurrency:
 
 permissions:
   contents: read
-  actions: read
 
 jobs:
   check:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     defaults:
@@ -46,13 +45,72 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
-      - name: Tests
-        env:
-          GH_TOKEN: ${{ github.token }}
+      # The version and its components are rust-toolchain.toml's.
+      - name: Toolchain
+        run: rustup toolchain install && cargo --version
+      # The last build of the same Rust, whichever revision it was of.
+      - name: Kept build
+        uses: actions/cache/restore@v4
+        with:
+          path: &kept |
+            ~/.cargo/registry
+            target
+          key: &key tests-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            tests-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-
+            tests-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+      # The Web IDL files that renderer/idl's table is made from, at the version of package-lock.json.
+      - name: Web IDL
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # A runner that restricts user namespaces gets the profile an install would carry.
+      - name: AppArmor profile
+        if: runner.os == 'Linux' && !cancelled()
         run: |
-          mkdir "$RUNNER_TEMP/p" && cd "$RUNNER_TEMP/p"
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18192195888/zip" > a.zip
-          powershell -Command "Expand-Archive a.zip ." ; ls; powershell -Command "Expand-Archive apiclient-windows-x64.zip ."; ls -R | head -20
-          host="$(find "$PWD" -name apiclient-host.exe | head -1)"; host="$(cygpath -w "$host")"
-          cd "$GITHUB_WORKSPACE"; red=0
-          for k in 1 2 3; do node testing/zz_race.mjs "$host" between 400 & node testing/zz_race.mjs "$host" after 400 & wait; done; echo ALL
+          [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ] \
+            || sudo bash host/sandbox/apparmor/install.sh "$PWD/target/debug/** $PWD/out/**"
+      # The compositor of host/window/tests/wayland.rs, and the X server and the keyboard library of its tests/system.rs.
+      - name: A compositor
+        if: runner.os == 'Linux' && !cancelled()
+        run: sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq sway xvfb libxkbcommon-x11-0 xclip
+      - name: Tests
+        if: "!cancelled()"
+        run: cargo test --locked --workspace --no-fail-fast
+      - name: What the sandbox refuses
+        if: "!cancelled()"
+        run: |
+          bash testing/ci/sandbox_checks.sh "$RUNNER_TEMP/sandbox.md" || red=1
+          tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/sandbox.md"
+          exit ${red:-0}
+      # Every one that there is, with Chrome beside it where one asks for that, on the programs that the step before built. One that cannot run on a system says
+      # so and is counted apart. Letters are without hinting, which this browser has none of.
+      - name: Tests of the window
+        if: "!cancelled()"
+        run: |
+          host=out/apiclient-host screen=()
+          case "$RUNNER_OS" in
+            Windows) host=out/apiclient-host.exe ;;
+            Linux) screen=(xvfb-run -a -s "-screen 0 1280x1024x24"); sudo cp testing/ci/unhinted.conf /etc/fonts/conf.d/12-unhinted.conf ;;
+          esac
+          node tools/host_build.mjs dev
+          chrome="$(testing/ci/chrome_for_testing.sh "$RUNNER_TEMP/cft")"
+          echo "CHROME=$chrome" >> "$GITHUB_ENV"
+          "${screen[@]}" node testing/window_tests.mjs --host "$PWD/$host" --chrome "$chrome"
+      # What the network process sends for the requests that Chrome makes.
+      - name: The wire beside Chrome
+        if: runner.os == 'Windows' && !cancelled()
+        run: node testing/wire_native.mjs --chrome "$CHROME"
+      # objdump and c++filt read the programs, so on Linux alone.
+      - name: No recursion a page can grow
+        if: runner.os == 'Linux' && !cancelled()
+        run: node tools/recgate.mjs --renderer
+      # After a red test too: what was compiled is as good.
+      - name: Keep the build
+        if: "!cancelled()"
+        uses: actions/cache/save@v4
+        with:
+          path: *kept
+          key: *key

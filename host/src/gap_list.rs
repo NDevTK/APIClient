@@ -356,7 +356,7 @@ mod tests {
         }
         l.fold(&feed);
         let sub = l.view().rows.remove(0).sub;
-        assert!(sub.contains("focus, 1 more \u{B7} 3 pages"), "{sub}");
+        assert!(sub.contains("input, 1 more \u{B7} 3 pages"), "{sub}");
     }
 
     /// A slot opens its construct's detail, which states every origin that crossed it; the list's filters are

@@ -341,3 +341,58 @@ pub fn aims(a: &ApiRow) -> Option<(String, Option<String>)> {
     };
     Some((name, first.text.clone()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn part(name: &str, example: &str, is_made: bool) -> Field {
+        Field {
+            part: "path",
+            name: name.to_owned(),
+            example: Some(example.to_owned()),
+            is_made,
+            ..Field::default()
+        }
+    }
+
+    #[test]
+    fn an_address_has_what_has_no_name_of_its_own() {
+        let of = |address: &str, fields: Vec<Field>, computed: &[&str]| {
+            let (own, fields) = in_address(address.to_owned(), fields, computed);
+            let left: Vec<String> = fields.into_iter().map(|field| field.name).collect();
+            (own, left.join(", "))
+        };
+        let is = |own: &str, left: &str| (own.to_owned(), left.to_owned());
+        let two = || {
+            vec![
+                part("path", "torvalds", false),
+                part("path 2", "linux", false),
+            ]
+        };
+        assert_eq!(
+            of("/<path>/<path>/refs", two(), &["path", "path 2"]),
+            is("/torvalds/linux/refs", "")
+        );
+        // One that has a name keeps that, which its field has from there.
+        let owner = vec![part("argument 1", "me", false)];
+        assert_eq!(
+            of("/of/<owner>?a=1", owner, &["argument 1"]),
+            is("/of/<owner>?a=1", "owner")
+        );
+        let address = vec![part("url", "https://a.test/x", false)];
+        assert_eq!(
+            of("<url>/y", address, &["url"]),
+            is("https://a.test/x/y", "")
+        );
+        // What nobody has is no part of an address that somebody reads.
+        let made = vec![part("value", "id", true)];
+        assert_eq!(
+            of("/of/<value>", made, &["value"]),
+            is("/of/<value>", "value")
+        );
+        // A part that the address has as it is.
+        let there = vec![part("release id", "2026", false)];
+        assert_eq!(of("/releases/2026", there, &[]), is("/releases/2026", ""));
+    }
+}
