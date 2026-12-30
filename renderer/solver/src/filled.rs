@@ -103,7 +103,8 @@ pub(crate) fn is_address(value: &str) -> bool {
 }
 
 impl Waits {
-    /// The request with a value for each part that it lacks, if there is one and its address is one of the web.
+    /// The request with a value for each part that it lacks, if there is one and a script of the page can have made it: each part goes through what the
+    /// page's own call has it go through (Fetch §2.2.1 and §2.2.2, URL §4.4), since that was done before its value was known.
     fn whole(&self, sent: &Sent, bases: &Bases) -> Option<Sent> {
         let mut at = 0;
         let mut whole = |runs: &Runs, spells: fn(&str) -> String| {
@@ -129,7 +130,7 @@ impl Waits {
         sent.address = whole(&self.of.address, spelled)
             .filter(|of| is_address(of) && url::Url::parse(of, None).is_some())?;
         for (name, runs) in &self.of.headers {
-            let value = whole(runs, str::to_owned)?;
+            let value = request_headers::as_header(name, &whole(runs, str::to_owned)?)?;
             let mut all = sent.headers.iter_mut();
             if let Some(of) = all.find(|(other, _)| other.eq_ignore_ascii_case(name)) {
                 of.1 = value;
