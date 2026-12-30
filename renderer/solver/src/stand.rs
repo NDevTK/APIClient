@@ -52,6 +52,49 @@ impl Replay {
         }
     }
 
+    pub fn answers(&self) -> &Trail<Answered> {
+        &self.answers
+    }
+
+    /// Whether one of the two is the other as it was further back.
+    pub fn is_beside(&self, other: &Replay) -> bool {
+        let (first, last) = match self.answers.len() <= other.answers.len() {
+            true => (self, other),
+            false => (other, self),
+        };
+        self.acts == other.acts
+            && self.came.is_same(&other.came)
+            && last
+                .answers
+                .first(first.answers.len())
+                .is_same(&first.answers)
+            && last.told.first(first.told.len()).is_same(&first.told)
+    }
+
+    /// How many questions it was asked, how many of the answers it was told, what the page had done, and the last station.
+    pub fn counts(&self) -> (u32, u32, u64, Option<Rc<Station>>) {
+        (
+            self.answers.len(),
+            self.told.len(),
+            self.work,
+            self.station.clone(),
+        )
+    }
+
+    /// The path as it was where these were its `counts`.
+    pub fn at(
+        &self,
+        (answers, told, work, station): (u32, u32, u64, Option<Rc<Station>>),
+    ) -> Replay {
+        Replay {
+            answers: self.answers.first(answers),
+            told: self.told.first(told),
+            work,
+            station,
+            ..self.clone()
+        }
+    }
+
     pub fn parts(self, parts: Parts) -> Replay {
         Replay {
             parts: Some(parts.into()),

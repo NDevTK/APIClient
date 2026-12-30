@@ -64,7 +64,7 @@ fn run(parts: &[&str], quantum: u32) -> (Vec<String>, Vec<String>) {
                         url: format!("https://a.test/{name}"),
                         status: 200,
                         headers: vec![("content-type".to_owned(), kind.to_owned())],
-                        body: format!("print('{name}')").into_bytes(),
+                        body: format!("print('{name}')").into_bytes().into(),
                         ..Reply::default()
                     }),
                 };

@@ -1,6 +1,7 @@
 //! Explores a saved document as the solver does and says how its paths ended:
-//! `explore <file> [name=text]... [@<list>] [^<directory>] [+<memory>] [%<cookie>]... [!<gone>] [~<seed>] [visit] [json] [<work>]`, with the sources and the list of `visit`, and as much work in
+//! `explore <file> [name=text]... [@<list>] [^<directory>] [+<memory>] [%<cookie>]... [!<gone>] [~<seed>] [visit] [visited] [json] [<work>]`, with the sources and the list of `visit`, and as much work in
 //! millions of units, in turns as long as the product's. A line of the list has an address, a file, and where they are known the status, the type and the method of the reply. What it does not name fails.
+//! With `visited` it is told of all that the list has a query, a body or JSON for as what the person's visit asked, once it did two millions of units.
 //! With a directory, the document's origin serves the files of that to every path, or with `visit` to the visit and of its scripts to every path, and refuses whatever else the visit asks for with a 401.
 //! What comes of a request comes behind some work, as in the product, and of two that are asked one after the other the second may come first: in
 //! another order with another seed. A turn is longer by as many units as the number of the seed, so that each path stands elsewhere where another goes on.
@@ -13,7 +14,7 @@ mod ahem;
 use renderer_js::store::Store;
 use renderer_page::Visit;
 use renderer_solver::record::{Body, Field, Hole, Node, Record, Runs, Value, Why, Wired};
-use renderer_solver::{Answer, Ask, Came, Destination, Explorer, Reply, Waits};
+use renderer_solver::{Answer, Ask, Came, Destination, Explorer, Reply, Seen, Visited, Waits};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -258,6 +259,7 @@ fn main() {
     let (mut directory, mut memory, mut says_json) = (None, None, false);
     let (mut is_visits_alone, mut cookies, mut gone) = (false, Vec::new(), None);
     let mut late = Late::default();
+    let (mut is_visited, mut visited) = (false, Vec::new());
     for given in given {
         if let Some(list) = given.strip_prefix('@') {
             let list = std::fs::read_to_string(list).expect("a list that is read");
@@ -270,6 +272,7 @@ fn main() {
                 let status = status.map(|status| status.expect("a number"));
                 let kind = parts.next().map(str::to_owned);
                 let method = parts.next().unwrap_or("GET");
+                visited.push((method.to_owned(), address.to_owned(), PathBuf::from(file)));
                 let of = (PathBuf::from(file), status.unwrap_or(200), kind);
                 files.insert(format!("{method} {address}"), of);
             }
@@ -287,6 +290,8 @@ fn main() {
             says_json = true;
         } else if given == "visit" {
             is_visits_alone = true;
+        } else if given == "visited" {
+            is_visited = true;
         } else if let Some((name, text)) = given.split_once('=') {
             sources.push((name.to_owned(), text.to_owned()));
         } else {
@@ -329,6 +334,21 @@ fn main() {
         }
         let waits = explorer.turn(QUANTUM + late.seed as u32);
         done += explorer.spent();
+        if is_visited && done > 2_000_000 {
+            is_visited = false;
+            for (method, address, file) in &visited {
+                let reply = std::fs::read_to_string(file).ok();
+                let reply = reply.filter(|text| text.starts_with(['{', '[']));
+                if reply.is_some() || method != "GET" || address.contains('?') {
+                    explorer.sees(&Seen::Asked(Visited {
+                        method: method.clone(),
+                        address: address.clone(),
+                        reply,
+                        ..Visited::default()
+                    }));
+                }
+            }
+        }
         let asks = explorer.asks();
         let mut is_idle = asks.is_empty()
             && matches!(
@@ -350,10 +370,10 @@ fn main() {
             let in_directory = |of: &PathBuf| served(of, &origin, address);
             let file = listed.map(|(file, ..)| file.clone());
             let file = file.or_else(|| directory.as_ref().and_then(in_directory));
-            let reply = |status, kind: &str, body| {
+            let reply = |status, kind: &str, body: Vec<u8>| {
                 Answer::Reply(Reply {
                     status,
-                    body,
+                    body: body.into(),
                     url: address.clone(),
                     headers: vec![("content-type".to_owned(), kind.to_owned())],
                     ..Reply::default()

@@ -97,6 +97,13 @@ fn check(source: &str, expected: &[&str]) {
 }
 
 /// V8's stack trace API, which an address would stand in: the script has none, as one that `setTimeout` is given as a text.
+/// Against what Chrome 159 prints for it.
+#[test]
+fn what_is_read_of_a_variable_before_it_is_written() {
+    let expected: Vec<&str> = include_str!("texts/cells.txt").lines().collect();
+    check(include_str!("texts/cells.js"), &expected);
+}
+
 #[test]
 fn the_stack_of_an_error() {
     let expected: Vec<&str> = include_str!("texts/stack.txt").lines().collect();
@@ -117,7 +124,7 @@ fn of_two_shortest_texts_of_a_number_the_even_one_is_taken() {
 
 #[test]
 fn a_text_is_found_in_another_wherever_it_begins() {
-    check_once(include_str!("texts/found.js"), &["400"]);
+    check_once(include_str!("texts/found.js"), &["1200"]);
 }
 
 #[test]

@@ -18,6 +18,8 @@ pub(crate) struct Lacking {
 
 /// The same with what is known of these parts by now.
 struct Waits {
+    /// As the path asks for it, and as the record says it, which may have more parts without a value.
+    asked: Lacking,
     of: Lacking,
     /// By the number of the run among those of the address and then of the headers: none that no value is known of.
     values: HashMap<usize, String>,
@@ -33,13 +35,13 @@ struct Waits {
 #[derive(Default)]
 pub(crate) struct Filled(HashMap<u32, Waits>);
 
-/// The value, where it is one that the run knows of and no filler.
+/// The value, where it is one that the run knows of and no filler. An empty text is what the path itself has there.
 fn value_of(hole: &Hole) -> Option<&str> {
     let is_known = matches!(
         hole.stands.why,
         Why::Elsewhere(_) | Why::Asked | Why::Page(_)
     );
-    Some(&hole.stands.text[..]).filter(|text| is_known && !text.is_empty())
+    Some(&hole.stands.text[..]).filter(|text| is_known != text.is_empty())
 }
 
 /// The value as it stands in an address: ECMAScript §19.2.6.4 encodeURIComponent ( uriComponent ), but for what is spelled so already.
@@ -60,15 +62,50 @@ fn spelled(value: &str) -> String {
     out
 }
 
-fn is_address(value: &str) -> bool {
+/// What stands before an address without a scheme: URL §4.4 URL parsing takes it from that of the page, up to the path or up to the last segment of it. A
+/// part that is not known is taken for one without.
+#[derive(Default)]
+pub(crate) struct Bases([String; 2]);
+
+impl Bases {
+    pub fn of(page: &str) -> Bases {
+        let page = page.split(['?', '#']).next().unwrap_or_default();
+        let host = page.find("://").map_or(0, |at| at + 3);
+        let up_to = |at: Option<usize>| at.map_or("", |at| &page[..=host + at]).to_owned();
+        Bases([
+            up_to(page[host..].find('/')),
+            up_to(page[host..].rfind('/')),
+        ])
+    }
+
+    /// The text without what the page's address put before it, where that is so.
+    pub fn behind<'t>(&self, text: &'t str) -> &'t str {
+        let [server, directory] = &self.0;
+        let is_there = |base: &&String| !base.is_empty();
+        let mut all = [directory, server].into_iter().filter(is_there);
+        all.find_map(|base| {
+            let bare = base.trim_end_matches('/');
+            text.strip_prefix(&base[..])
+                .or_else(|| text.strip_prefix(bare).filter(|rest| rest.is_empty()))
+        })
+        .unwrap_or(text)
+    }
+
+    pub fn has(&self, text: &str) -> bool {
+        !text.is_empty() && self.0.iter().any(|base| base == text)
+    }
+}
+
+pub(crate) fn is_address(value: &str) -> bool {
     ["https://", "http://"]
         .iter()
         .any(|scheme| value.starts_with(scheme))
 }
 
 impl Waits {
-    /// The request with a value for each part that it lacks, if there is one and its address is one of the web.
-    fn whole(&self, sent: &Sent) -> Option<Sent> {
+    /// The request with a value for each part that it lacks, if there is one and a script of the page can have made it: each part goes through what the
+    /// page's own call has it go through (Fetch §2.2.1 and §2.2.2, URL §4.4), since that was done before its value was known.
+    fn whole(&self, sent: &Sent, bases: &Bases) -> Option<Sent> {
         let mut at = 0;
         let mut whole = |runs: &Runs, spells: fn(&str) -> String| {
             let mut text = String::new();
@@ -77,10 +114,10 @@ impl Waits {
                     Some(own) => text += own,
                     None => {
                         let value = self.values.get(&at)?;
-                        // Nothing of the page's stands before one that an address begins with.
-                        match text.is_empty() && is_address(value) {
-                            true => text += value,
-                            false => text += &spells(value),
+                        if is_address(value) && (text.is_empty() || bases.has(&text)) {
+                            text.clone_from(value);
+                        } else {
+                            text += &spells(value);
                         }
                     }
                 }
@@ -93,7 +130,7 @@ impl Waits {
         sent.address = whole(&self.of.address, spelled)
             .filter(|of| is_address(of) && url::Url::parse(of, None).is_some())?;
         for (name, runs) in &self.of.headers {
-            let value = whole(runs, str::to_owned)?;
+            let value = request_headers::as_header(name, &whole(runs, str::to_owned)?)?;
             let mut all = sent.headers.iter_mut();
             if let Some(of) = all.find(|(other, _)| other.eq_ignore_ascii_case(name)) {
                 of.1 = value;
@@ -105,12 +142,13 @@ impl Waits {
 
 impl Explorer<'_> {
     /// The record says the request that was held back at this entry.
-    pub(crate) fn may_fill(&mut self, record: &Record, held: u32) {
+    pub(crate) fn may_fill(&mut self, record: &Record, held: u32, asked: Lacking) {
         let of = Lacking {
             address: record.address.clone(),
             headers: record.headers.clone(),
         };
         let mut waits = Waits {
+            asked,
             of,
             values: HashMap::new(),
             before: record.method.len(),
@@ -138,7 +176,7 @@ impl Explorer<'_> {
         let did = self.did.len();
         let waits = self.filled.0.get_mut(&record).expect("it waits");
         if waits.went.is_none()
-            && let Some(sent) = waits.whole(self.network.sent(waits.held))
+            && let Some(sent) = waits.whole(self.network.sent(waits.held), &self.examples.bases)
         {
             waits.went = Some(self.network.fills(sent, (waits.held, did), self.gone));
         }
@@ -147,7 +185,7 @@ impl Explorer<'_> {
     /// The entry of what went in the place of this request, which was held back.
     pub(crate) fn went_for(&self, held: u32, lacking: &Lacking) -> Option<u32> {
         let waits = self.filled.0.get(&self.recorded(held)?)?;
-        waits.went.filter(|_| waits.of == *lacking)
+        waits.went.filter(|_| waits.asked == *lacking)
     }
 
     /// The parts of what the path asks for, if it has no value for one of them.
@@ -168,6 +206,16 @@ impl Waits {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_address_stands_for_the_origin_before_it() {
+        assert!(super::is_address("https://b.test/c") && !super::is_address("b.test"));
+        let bases = super::Bases::of("https://a.test/b/c?d=/e/");
+        let all = ["https://a.test/", "https://a.test/b/"];
+        assert!(all.iter().all(|text| bases.has(text)));
+        let none = ["https://a.test", "https://a.test/b/c", "", "/"];
+        assert!(none.iter().all(|text| !bases.has(text)));
+    }
+
     #[test]
     fn a_value_is_spelled_once() {
         let all = [("a b/c", "a%20b%2Fc"), ("a%20b", "a%20b"), ("5%", "5%25")];

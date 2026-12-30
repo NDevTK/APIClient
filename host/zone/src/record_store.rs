@@ -1196,6 +1196,7 @@ mod tests {
         let mut s = store();
         let gap = || Construct {
             message: "m".to_owned(),
+            of: String::new(),
         };
         assert!(s.lacks("o", gap(), false, false));
         assert!(!s.lacks("o", gap(), false, false));

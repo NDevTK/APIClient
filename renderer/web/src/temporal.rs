@@ -420,7 +420,7 @@ impl States<'_> {
     }
 
     /// In which of `pseudo::state` the part of this number of a control is.
-    pub fn of_part(self, r: Ref<Node>, number: u32) -> u8 {
+    pub fn of_part(self, r: Ref<Node>, number: u32) -> u16 {
         if number == 0 {
             return 0;
         }

@@ -63,6 +63,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "apiclient-films"
+version = "0.0.0"
+dependencies = [
+ "apiclient-messages",
+ "apiclient-sandbox",
+ "math",
+ "media",
+ "sound",
+ "video",
+]
+
+[[package]]
 name = "apiclient-fonts"
 version = "0.0.0"
 dependencies = [
@@ -80,7 +92,9 @@ version = "0.0.0"
 dependencies = [
  "apiclient-check",
  "apiclient-cookies",
+ "apiclient-films",
  "apiclient-fonts",
+ "apiclient-loudspeaker",
  "apiclient-messages",
  "apiclient-net",
  "apiclient-net-stack",
@@ -109,6 +123,16 @@ version = "0.0.0"
 dependencies = [
  "apiclient-compression",
  "math",
+]
+
+[[package]]
+name = "apiclient-loudspeaker"
+version = "0.0.0"
+dependencies = [
+ "apiclient-messages",
+ "apiclient-sandbox",
+ "sound",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1493,6 +1517,7 @@ dependencies = [
  "renderer-regexp",
  "renderer-string-domain",
  "renderer-xml",
+ "request_headers",
  "url",
 ]
 
@@ -1544,6 +1569,7 @@ dependencies = [
  "encoding",
  "fonts",
  "math",
+ "media",
  "mime_sniff",
  "raster",
  "renderer-base",
@@ -1787,6 +1813,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sound"
+version = "0.0.0"
+dependencies = [
+ "math",
+ "media",
+]
+
+[[package]]
 name = "syn"
 version = "2.0.119"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1945,6 +1979,13 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "video"
+version = "0.0.0"
+dependencies = [
+ "media",
+]
 
 [[package]]
 name = "walkdir"

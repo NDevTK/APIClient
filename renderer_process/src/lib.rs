@@ -5,11 +5,13 @@ mod caches;
 mod databases;
 mod document;
 mod faces;
+mod films;
 mod hands;
 mod heard;
 mod images;
 mod layers;
 mod locks;
+mod own_bars;
 mod raster;
 mod records;
 mod requests;
@@ -31,7 +33,7 @@ use hands::Hands;
 use heard::Ears;
 pub use heard::Keeps;
 use images::Files;
-use raster::Told as Draws;
+use raster::{Moment, Told as Draws};
 use renderer_faces::Shared;
 use renderer_solver::{Answer, Came, Counting};
 use requests::{Asks, News, Requests};
@@ -119,7 +121,10 @@ fn listen(to: &Sender<Hears>, draw: Option<&Sender<Draws>>) {
                     draw.send(Draws::Shown(document, frame, wants)).is_ok()
                 }
                 ToRenderer::FontBytes { file, bytes } => {
-                    let map = |of: SharedFont| inbox.take_memory(&of.handle, of.length as usize);
+                    let map = |of: SharedFont| {
+                        let memory = inbox.take_memory(&of.handle, of.length as usize);
+                        memory.forever()
+                    };
                     to.send(Hears::Font(file, bytes.map(map))).is_ok()
                 }
                 message => to.send(Hears::Zone(message)).is_ok(),
@@ -147,6 +152,17 @@ fn say_did(requests: &mut Requests, page: Number, of: &mut Document<'_>, told: T
                 did: Did::Service { says },
             });
             records::said(document, did).iter().for_each(say);
+        }
+        Told::Film(document, film, does) => {
+            let document = requests.document(page, document);
+            let request = |number| requests.number(page, number);
+            films::does(does, request, |does| {
+                say(&ToHost::Film {
+                    document,
+                    film,
+                    does,
+                });
+            });
         }
         Told::Took { number, bytes } => requests.takes(page, number, bytes, &say),
         Told::Gone(number) => requests.gone(page, number).iter().for_each(say),
@@ -441,6 +457,14 @@ fn solves(
                     running.push_back(document);
                 }
             }
+            Some(ToRenderer::Visited {
+                document,
+                bytes,
+                last,
+            }) => {
+                let of = documents.get_mut(&document).expect("it was committed");
+                of.sees(&bytes, last);
+            }
             Some(ToRenderer::ComposeStops { document, number }) => {
                 let of = documents.get_mut(&document).expect("it was committed");
                 let was = of.runs;
@@ -473,7 +497,8 @@ fn solves(
                     let picture = of.picture(&mut |said| say(&said.of(*number)));
                     if let Some((of_its, at, picture)) = picture {
                         let document = requests.document(*number, of_its);
-                        let told = Draws::Looks(document, at, picture);
+                        let due = of.due(at);
+                        let told = Draws::Looks(document, Moment { at, due }, picture);
                         let draw = draw.expect("a visit is given memory to draw in");
                         draw.send(told)
                             .expect("the drawing thread never ends first");

@@ -660,8 +660,11 @@ fn of_number(store: &Store, mem: &Mem, a: Value, b: Value) -> Option<Question> {
     }
 }
 
-/// ECMAScript §13.5.3 The typeof Operator of a value that is unknown.
+/// ECMAScript §13.5.3 The typeof Operator.
 pub fn type_of(mem: &mut Mem, v: Value) -> Value {
+    if as_unknown(v).is_none() {
+        return operate::type_of(mem, v);
+    }
     if let Some(word) = sort(mem, v).and_then(Sort::word) {
         return Value::name(word.0);
     }

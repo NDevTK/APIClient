@@ -38,6 +38,68 @@ fn an_arm_takes_what_it_adds() {
     );
 }
 
+/// The bytes that are taken when a loop over a list that nobody gave comes to each of these rounds, and the requests of those that left it by then.
+/// `forgets`: what waits goes every so many turns.
+fn at_rounds(rounds: [u32; 2], forgets: Option<u32>) -> ([usize; 2], Vec<String>) {
+    let store = renderer_page::asked_store();
+    let [few, many] = rounds;
+    let markup = format!(
+        "<script>window.walks = list => {{ let i = 0; for (; i < list.length; i++) if (i === {few} || i === {many}) fetch('/at'); fetch('/left?' + i); }};</script>"
+    );
+    let mut explorer = Explorer::new(
+        &store,
+        &markup,
+        &Visit::of(&[("location.href", "https://a.test/")]),
+    );
+    let (mut all, mut at, mut turns) = (Vec::new(), Vec::new(), 0);
+    while at.len() < 2 {
+        turns += 1;
+        if forgets.is_some_and(|each| turns % each == 0) {
+            explorer.limit(1);
+            explorer.limit(1 << 33);
+        }
+        explorer.turn(1000);
+        for ask in explorer.asks() {
+            let address = format!("{:?}", ask.sent.address);
+            match address.contains("/at") {
+                true => at.push(taken()),
+                false => all.push(address),
+            }
+            explorer.came(ask.number, Came::Unsent);
+        }
+    }
+    (at.try_into().expect("two rounds"), all)
+}
+
+/// A path that goes round a loop leaves one that ends it there at each round, and most of these wait for ever. A round takes what the path learned in it
+/// and a line of what waits, and nothing of the path so far.
+#[test]
+fn a_round_of_a_loop_takes_little() {
+    let ([few, many], left) = at_rounds([1000, 9000], None);
+    let each = (many - few) / 8000;
+    println!("{each} bytes for each round, {} left it", left.len());
+    assert!(each < 3000, "{each} bytes for each round");
+}
+
+/// Those that wait as one have each their turn, once, also where all of them went.
+#[test]
+fn each_that_leaves_a_loop_has_its_turn() {
+    for forgets in [None, Some(50)] {
+        let mut left = at_rounds([10, 3000], forgets).1;
+        let count = left.len();
+        left.sort();
+        left.dedup();
+        assert_eq!(left.len(), count, "one had two turns");
+        for round in 0..25 {
+            let address = format!("{:?}", format!("https://a.test/left?{round}"));
+            assert!(
+                left.contains(&address),
+                "none left at {round} of {count}, {forgets:?}"
+            );
+        }
+    }
+}
+
 /// Each path is short and there are 2^60, so what waits outgrows the one that runs.
 #[test]
 fn a_page_with_more_paths_than_memory_ends_with_what_was_found() {
@@ -192,6 +254,71 @@ fn what_went_comes_to_the_same() {
     assert_eq!(short, free);
 }
 
+/// A path is not begun again from where it waited for a text to be read.
+#[test]
+fn a_world_is_made_again_behind_a_long_script() {
+    let store = renderer_page::asked_store();
+    let long = "f({a:1});".repeat(50_000);
+    let asks = (0..6).map(|i| format!("if (unknown('h{i}', '') === 'a') own.push({i});"));
+    let asks: String = asks.collect();
+    let markup = format!(
+        "<script>function f() {{}} if (0) {{{long}}} var own = []; {asks} print(own.join())</script>"
+    );
+    let run = |forgets: bool| {
+        let mut explorer = Explorer::new(&store, &markup, &Visit::of(&[]));
+        explorer.calls_uncalled = false;
+        let mut turns = 0;
+        while !matches!(explorer.turn(1000), Waits::Nothing | Waits::Again(4..)) {
+            turns += 1;
+            if forgets && turns % 100 == 0 {
+                explorer.limit(1);
+                explorer.limit(8 << 30);
+            }
+        }
+        let ends = explorer.ended.iter().map(|end| end.printed.join(" "));
+        let mut ends: Vec<_> = ends.collect();
+        ends.sort();
+        (ends, explorer.counts.again)
+    };
+    let (free, again) = run(false);
+    assert_eq!((free.len(), again), (1 << 6, 0));
+    let (short, again) = run(true);
+    assert!(again > 0);
+    assert_eq!(short, free);
+}
+
+/// A font's bytes are those of its reply, and no path has them for itself.
+#[test]
+fn a_font_that_came_is_kept_as_its_reply() {
+    let store = renderer_page::asked_store();
+    let markup = "<script>new FontFace('A', 'url(/a.ttf)').load().then((face) => print(face.status))</script>";
+    let visit = Visit::of(&[("location.href", "https://a.test/")]);
+    let mut explorer = Explorer::new(&store, markup, &visit);
+    explorer.calls_uncalled = false;
+    let (mut at_first, mut most) = (None, 0);
+    while !explorer.ended.iter().any(|end| end.is_visits) {
+        explorer.turn(1000);
+        most = most.max(taken());
+        for ask in explorer.asks() {
+            assert_eq!(ask.sent.address, "https://a.test/a.ttf");
+            let answer = Answer::Reply(Reply {
+                status: 200,
+                body: b"true".repeat(1 << 18).into(),
+                ..Reply::default()
+            });
+            (at_first, most) = (Some(taken()), 0);
+            explorer.came(ask.number, Came::Answer { answer, took: 1.0 });
+        }
+    }
+    let visit = explorer.ended.iter().find(|end| end.is_visits);
+    assert_eq!(visit.expect("just seen").printed, ["loaded"]);
+    let at_first = at_first.expect("the page asks for it");
+    assert!(
+        most < at_first + (1 << 19),
+        "{at_first} bytes with the reply, {most} behind it"
+    );
+}
+
 /// A reply that comes while a worker computes has its moment behind what the worker did by then, and has it again where the page is made again: a build
 /// with asserts compares how much was done at each question.
 #[test]
@@ -221,7 +348,7 @@ fn a_reply_that_came_while_a_worker_computed_comes_so_again() {
                 let ask = late.take().expect("the page asks for it");
                 let answer = Answer::Reply(Reply {
                     status: 200,
-                    body: b"late".to_vec(),
+                    body: b"late"[..].into(),
                     ..Reply::default()
                 });
                 explorer.came(ask.number, Came::Answer { answer, took: 1.0 });
@@ -361,5 +488,45 @@ fn an_act_behind_a_worker_comes_behind_it_again() {
         ["a", "b"].iter().all(|of| free.contains(&(*of).to_owned())),
         "{free:?}"
     );
+    assert_eq!(short, free);
+}
+
+/// The browser's answer to what the page asked it before somebody did something is the visit's on each path that has the act, also where the page is made
+/// again with that due from its start.
+#[test]
+fn a_lock_that_was_asked_for_before_an_act_comes_as_it_did() {
+    let store = renderer_page::asked_store();
+    let markup = "<button id=b>go</button><script>var got = 0;
+        b.onclick = () => { for (let n = 0; n < 9000; n++); print(unknown('h', '') === 'a' ? 'a' : 'b', got); };
+        navigator.locks.request('of the page', () => { got = 1; for (let n = 0; n < 9000; n++); });</script>";
+    let run = |is_short: bool| {
+        let sources = [("location.href", "https://a.test/")];
+        let mut explorer = Explorer::new(&store, markup, &Visit::of(&sources));
+        let mut turns = 0;
+        loop {
+            turns += 1;
+            if is_short && turns % 2 == 0 {
+                explorer.limit(1);
+                explorer.limit(1 << 33);
+            }
+            let waits = explorer.turn(1000);
+            for ask in explorer.asks() {
+                let (answer, took) = (Answer::Failed, 100.0);
+                explorer.came(ask.number, Came::Answer { answer, took });
+            }
+            if turns > 400 || matches!(waits, Waits::Nothing | Waits::Again(4..)) {
+                break;
+            }
+        }
+        let ends = explorer.ended.iter().map(|end| end.printed.join(" "));
+        let mut ends: Vec<_> = ends.collect();
+        ends.sort();
+        ends.dedup();
+        (ends, explorer.counts.again)
+    };
+    let (free, _) = run(false);
+    let (short, again) = run(true);
+    println!("{free:?}, {again} units again");
+    assert!(again > 0);
     assert_eq!(short, free);
 }

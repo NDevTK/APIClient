@@ -23,7 +23,7 @@ use renderer_css::style::Style;
 use renderer_css::transform::Flat;
 use renderer_css::value::Item;
 use renderer_dom::node::{self, Node};
-use renderer_dom::{Kind as Node_, Tree, shadow};
+use renderer_dom::{Kind as Node_, Tree};
 use renderer_heap::{Cells, List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::Call;
@@ -37,6 +37,7 @@ use renderer_layout::fragment::Parts;
 use renderer_layout::fresh::{self, Carrier, Carries, Fresh, Sees};
 use renderer_layout::place::{Advances, Own};
 use renderer_layout::style::{Position, word};
+use renderer_layout::tree::ShownId;
 use std::collections::HashSet;
 
 /// How many elements are looked at in one step.
@@ -412,7 +413,7 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
             let all = (from..end).map(|at| Of::read(s.mem, fresh, at));
             let all: Vec<Of> = all.collect();
             let found = need!(view::asked_with_faces(s, document, |view, advances| {
-                let one = |of: &Of| looked(store, view, &mut *advances, of);
+                let one = |of: &Of| looked(view, &mut *advances, of);
                 let found: Vec<Looked> = all.iter().map(one).collect();
                 let at = view.window().at.map(|side| view.pixels(side));
                 (found, at, (view.zoom(), sides(intersection::window(view))))
@@ -448,12 +449,9 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
                         carrier,
                         is_fixed,
                     });
-                    let (moved, is_other) = compared(store, s.mem, &known, (node, new));
+                    let given = (node, new, of.is_alike);
+                    let (moved, is_other) = compared(store, s.mem, &known, given);
                     cost += u64::from(is_other);
-                    debug_assert!(
-                        !(is_other && of.is_alike),
-                        "`Known::stands_as` lacks something that says where a box and its texts stand"
-                    );
                     let (moved, by) = moved?;
                     let place = place.expect("it moved");
                     // What is painted with the box around it and moved as that did is in its area.
@@ -555,7 +553,7 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
     }
 }
 /// Where an element that the frame changed is, and its texts.
-fn looked(store: &Store, view: &View<'_>, advances: Advances<'_>, of: &Of) -> Looked {
+fn looked(view: &View<'_>, advances: Advances<'_>, of: &Of) -> Looked {
     let (mem, r) = (view.mem(), of.r);
     let boxes = view.laid().boxes;
     let placed: Vec<Ref<Node>> = boxes.placed(r).collect();
@@ -597,7 +595,8 @@ fn looked(store: &Store, view: &View<'_>, advances: Advances<'_>, of: &Of) -> Lo
     };
     let is_rtl = |style: &Style| word(style, "direction") == "rtl";
     let is_apart = own.style.position != Position::Static || fresh::is_apart(&style);
-    let is_mere = !own.fragment.is_replaced && !shadow::flat_children(store, mem, r).any(|_| true);
+    let has_kids = || !boxes.shown(ShownId { of: r, part: 0 }).kids.is_empty();
+    let is_mere = !own.fragment.is_replaced && !has_kids();
     let is_seen = word(&style, "visibility") == "visible" && view.is_shown(r);
     let counts = is_seen && !is_stuck && !(is_mere && !is_decorated(&style));
     let resting = view.resting();
@@ -751,12 +750,12 @@ impl Carried {
 }
 
 /// §2.2: what moved of a place since the last frame that had it otherwise, and by how much, and whether it is another than that. A node without
-/// a place is not known from now on.
+/// a place is not known from now on. `is_alike`: the boxes say that it is none.
 fn compared(
     store: &Store,
     mem: &mut Mem,
     known: &Known,
-    (node, new): (Ref<Node>, Option<New<'_>>),
+    (node, new, is_alike): (Ref<Node>, Option<New<'_>>, bool),
 ) -> (Option<(Moved, [f64; 2])>, bool) {
     let (key, places) = (Value::object(node), known.places);
     let at = Map::find(store, mem, places, key);
@@ -773,6 +772,10 @@ fn compared(
     if old == cells {
         return (None, false);
     }
+    debug_assert!(
+        !is_alike,
+        "`Known::stands_as` has a node stand as it did, which was at {old:?} and is at {cells:?}"
+    );
     let kept = match &cells {
         Some(cells) => {
             let cells = List::default().extend(mem, cells.iter().copied());

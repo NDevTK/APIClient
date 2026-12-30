@@ -13,6 +13,7 @@ use renderer_js::interpret::Interpreter;
 use renderer_layout::fragment::Point;
 use renderer_layout::lines::There;
 use renderer_layout::place::Laid;
+pub use renderer_layout::scrolls::Sticks;
 use renderer_layout::stood::Known;
 use renderer_layout::style::word;
 use renderer_layout::unit::LayoutUnit;
@@ -22,6 +23,7 @@ use renderer_paint::{
     Changing, Filled, Highlight, Hole, Moving, NEAR, Page, Painted, Painter, Scrolls, Seen,
     Selected, bar_colors,
 };
+pub use renderer_paint::{OwnBars, Thumb};
 use renderer_web::animation::moving;
 use renderer_web::boxes::{self, View};
 use renderer_web::editing::{composition, frame_selection, text_finder};
@@ -46,6 +48,8 @@ pub struct Picture {
     /// How wide the window's scroll bar at its right is, and how high the one below.
     pub bars: [u32; 2],
     pub bar_colors: Colors,
+    /// What the page has for them instead of these colours.
+    pub own_bars: Option<OwnBars>,
     /// The same for a window that is a frame in another.
     seen: Seen,
     /// How many turns of the person's wheel the page had when it was so, and where another one may be for something else than the
@@ -58,9 +62,9 @@ pub struct Picture {
     pub lines: Vec<own_lines::Line>,
     /// Those of the painted boxes that a wheel scrolls.
     pub areas: Vec<ScrollArea>,
-    /// What changes without another painting: of each animation its transform and its group, and the transforms of what sticks.
+    /// What changes without another painting: of each animation its transform and its group, and what sticks.
     pub moving: Vec<[Space; 2]>,
-    pub stuck: Vec<u32>,
+    pub stuck: Vec<Sticks>,
     /// Of each hole the scheme that what it shows has around it, and its zoom.
     schemes: Vec<(u16, f64)>,
     /// Whether it is of a document in a frame of another renderer, through which what is below that frame is seen.
@@ -80,6 +84,7 @@ impl Picture {
             scrolled: [0; 2],
             bars: [0; 2],
             bar_colors: Colors::LIGHT,
+            own_bars: None,
             seen: Seen {
                 port: [nothing, whole],
                 whole,
@@ -87,6 +92,7 @@ impl Picture {
                 bars: nothing,
                 is_left: false,
                 colors: Colors::LIGHT,
+                own: None,
             },
             wheels,
             holds: Vec::new(),
@@ -298,9 +304,15 @@ impl One {
                 port: [window.start, window.size],
                 whole: window.whole(),
                 at: [0, 1].map(|axis: usize| window.at[axis] - first[axis]),
-                bars: view.laid().run.bars(),
+                bars: view.laid().run.shown_bars(),
                 is_left: window.start[0] != LayoutUnit::ZERO,
                 colors: root.map_or(Colors::LIGHT, |root| bar_colors(&view.style(root))),
+                own: view
+                    .laid()
+                    .boxes
+                    .bars
+                    .as_ref()
+                    .and_then(|of| of.own.clone()),
             };
             let corner = window.start.map(|side| whole(side) as f32);
             let body = document::body(mem, self.document).some();
@@ -406,6 +418,7 @@ impl One {
                         scrolled: seen.at.map(whole),
                         bars: seen.bars.map(whole),
                         bar_colors: seen.colors,
+                        own_bars: OwnBars::of(page, &seen),
                         seen,
                     });
                     There::Yes
@@ -792,7 +805,14 @@ impl Painting {
                     if is_larger || !inner.holds.is_empty() || !inner.areas.is_empty() {
                         of.holds.push((hole.area, hole.space()));
                     }
-                    (hole, Filled::Here(inner.painted.into(), inner.seen))
+                    (
+                        hole,
+                        Filled::Here(
+                            inner.painted.into(),
+                            inner.seen,
+                            inner.own_bars.map(Box::new),
+                        ),
+                    )
                 });
                 let mut all: Vec<_> = near.collect();
                 let far = far.into_iter();

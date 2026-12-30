@@ -272,6 +272,7 @@ The messages start from what a page, its requests and the window need, divided a
 | The machine's fonts | `Face`: which font, or none; `FontBytes`: its tables alone, as memory that nobody can write | `AskFace`: a family, a generic one, a face's own name or a character; `AskFont`, once of each font |
 | Input and the window | `Input`, with its moment on the page's clock: the window's sizes, the pointer, the wheel and the keys so far; editing command, display, visibility | `Resting`: how many inputs it had by then; the cursor, as what the page did; `Took` (which input, prevented or not), menu, dialog, an ask for the clipboard |
 | Frames | `Shown`: which frame the window shows, and which part of the page and of each box that scrolls is wanted | `Drawn`: a frame with its number, the moment of the page's clock, the page's size and its tiles, its layers and the boxes in it that scroll, how many turns of the wheel it has, and where another may be for something else in the page; `Moves`: when something that the person sees is another by an animation alone |
+| Films (`messages/src/films.rs`) | | `Film`: a video has a new film, which the zone has the file of by the number of its request, or whose bytes and order the page says itself (Media Source Extensions); where it stands and how fast it goes from there on; it is there no more |
 | Findings and the API's records | the names already known | `Record`, `Found`, `Gap`, `Threw`, `Reached` |
 | Parked paths | `Resume`, `Rest` | `Parked`: its value, what it waits for, its bytes |
 | Other renderers, of a page's frames or its popups | `Posted`, with the zone's stamp and its moment; `Tree`: a navigable is there, has another name, or is gone | `Frame`: what a document did to a frame of its own, with its name, sandbox, permissions and content box; `Post`; `Goes`: a navigation of another window; `Focuses`; `Passes`: an input is the frame's |
@@ -290,8 +291,9 @@ side makes room for; a download is a request whose answer the zone keeps for the
 - **The renderer rasters.** Threads, one less than there are processors and four at most, read a finished display list and draw it into
   tiles of shared memory: first the tiles that are seen, with a row of them above and below, and the others for a frame of their own if the
   page has no other picture by then. They begin before the process seals itself, and the solver's renderer has none. `Drawn` names the
-  tiles, by layers from below, each with what moves it: the page, the window, or a box of the page that scrolls, which has a place, a part of it
-  that is seen, with round corners, and an offset. A layer of its own has what is fixed, what is in such a box, and an element whose transform or
+  tiles, by layers from below, each with what moves it: the page, the window, a box of the page that scrolls, which has a place, a part of it
+  that is seen, with round corners, and an offset, or a box that sticks to one of these, which has how far it may be moved and from where on
+  (`Sticky`). A layer of its own has what is fixed, what is in such a box, and an element whose transform or
   opacity is animated; what else is painted goes with what is below it, unless something between them may lie over it. The host moves a layer by
   whole pixels, cuts it, lets it be seen by its opacity, and filters what is below it where the frame says so (filter-effects-2 §2.1), and
   nothing more: what turns, is scaled or stands in 3D the renderer draws into its tiles. So no list crosses the edge, no renderer's matrix is
@@ -300,6 +302,12 @@ side makes room for; a download is a request whose answer the zone keeps for the
   could by any other way.
   The host asks for tiles beyond the view, to scroll while the renderer is busy. The rasterizer is one crate in Rust, which the window's own
   drawing uses too. Were a graphics processor to raster, this is decided again.
+- **A video's clock is path state, and its pictures are not.** The element's position is a function of its path's clock (`renderer/web/src/player.rs`), and which picture
+  belongs to a time is one of the file alone. So the visit says when the one is no more what its last word comes to, a process of the zone's
+  decodes and draws (`host/films`), and the frame has a layer that names the film. A solver plays the same film by the same clock and draws none.
+- **A sound follows the page's clock, not the other way round.** The device's own is another one, so its reader (`host/loudspeaker`) takes the samples of the moment that the
+  device is at, a thousandth faster or slower where the two drift apart. A path needs no word of a device, plays the same with none, and starts a sound so
+  much later as a device needs (`LEAD` in `renderer/web/src/player.rs`).
 - **Shared memory and its writer.** What the zone parses it reads only once the writer can change it no more: Linux seals the memory; on
   Windows and macOS the zone copies it once and checks the copy. Tiles need neither. The zone reads them as bytes, with bounds from its own
   record, and by volatile or atomic reads, never as a `&[u8]` over memory another process writes; a writer that changes one spoils its own
@@ -343,7 +351,7 @@ is in its world (section 3).
 - The documents of one origin have one storage area only where each has the same place in the page: in one bit of the storage key Chrome 159
   tells one that a document of another site is around from one that none is (measured), and the areas, the databases, the caches, the locks and
   the channels of the two are apart in the same world.
-- All renderers of a page's visit have one budget that the zone counts: their memory, against a share of the machine's. An idle one has
+- All renderers of a page's visit have one budget that the zone counts: their memory and that of its films, against a share of the machine's. An idle one has
   about 20 MB of its own (measured, a page of one line, Linux, 27 December 2026). Where the next does not fit, the frame is not loaded: its
   container hears `load` as for a frame whose server failed, its place shows the browser's own sign for that, and the page's result names it.
   Nothing of the page waits for room, so no page hangs by asking for many frames. A page has 1,000 frames at the most: beyond that a
@@ -430,6 +438,9 @@ renderer always reads its channel, whatever it has not sent, so two that send ea
   renderer the rest with what it wants (`Wanted.map`): that one draws its tiles as they are seen, with its scroll bars, so letters are as sharp
   as if they were the page's own, and says in the frame by which map they are. The zone uses the matrix for the place and
   the size, for where a pointer is that a document in the frame holds, and for how far a wheel scrolls that.
+- The scroll bars of the window the zone draws by itself, from how large the page is and two colours. Where the page says how they look, by
+  `::-webkit-scrollbar`, the renderer draws their parts and the zone lays them there (`Bars`): the thumbs apart, so that they go with a scroll that
+  the renderer has not heard of.
 - A group with an opacity that has a frame beside other things is several layers (`Group`), of which so much is seen as it says once they are
   laid. The renderer and the zone both count it with what layers cover.
 - The window moves pictures by whole pixels and cuts them. It tells a frame's renderer which part of it is seen, behind all clips around it: a

@@ -298,6 +298,38 @@ fn a_busy_page_answers_and_comes_to_its_own_work() {
     assert!(frames > 10.0 && slices > 200.0, "{asked:?}");
 }
 
+/// A script that came is read between what else the page does, and the page has it once it is read.
+#[test]
+fn a_page_hears_of_a_press_while_a_long_script_is_read() {
+    let store = renderer_page::asked_store();
+    let mut page = seen(
+        &store,
+        "<!doctype html><button style='position: fixed; inset: 0; width: 100px'></button><script>
+addEventListener('pointerdown', () => fetch('pressed'));
+</script><script src=long.js></script>",
+    );
+    page.clock(500.0);
+    runs(&mut page);
+    let [ask] = &page.asks()[..] else {
+        panic!("a script is asked for");
+    };
+    let text = format!("function f(){{{}}}fetch('ran')", "f({a:1});".repeat(50_000));
+    let answer = Answer::Reply(Reply {
+        status: 200,
+        body: text.into_bytes().into(),
+        ..Reply::default()
+    });
+    page.came(ask.number, Came::Answer { answer, took: 0.0 });
+    for _ in 0..4 {
+        assert_eq!(page.turn(RATE), Waits::New);
+    }
+    page.does(501.0, button(Act::Press(0, 1), 1));
+    page.clock(502.0);
+    runs(&mut page);
+    let names = Vec::from_iter(asks(&mut page).into_iter().map(|(name, _)| name));
+    assert_eq!(names, ["pressed", "ran"]);
+}
+
 #[test]
 fn a_press_waits_for_no_frame_that_is_due_before_it() {
     let store = renderer_page::asked_store();
@@ -550,4 +582,41 @@ fn a_frame_in_a_window_of_another_renderer_sees_who_opened_that() {
     }
     let printed = &page.ended.last().expect("it rested").printed;
     assert_eq!(printed[..], ["https://a.test true"]);
+}
+
+/// Where a document of another renderer goes, who runs the page alone knows: the page asks for the next one of its frame by the number of that, and has no
+/// address for it.
+#[test]
+fn a_frame_that_goes_by_another_renderer_is_asked_for() {
+    let store = renderer_page::asked_store();
+    let sources = [("location.href", "https://a.test/"), ("window.name", "")];
+    let visit = Visit {
+        is_plain: true,
+        ..Visit::of(&sources)
+    };
+    let markup = "<!doctype html><iframe src=/frame></iframe>";
+    let mut page = Explorer::new(&store, markup, &visit);
+    runs(&mut page);
+    let asks = page.asks();
+    let [first] = &asks[..] else {
+        panic!("{asks:?}");
+    };
+    let window = first.sent.frame.as_ref().expect("a frame's").window;
+    page.came(first.number, answered(5.0));
+    page.clock(50.0);
+    runs(&mut page);
+    let goes = Input::FrameGoes {
+        window,
+        number: 7,
+        is_first: false,
+    };
+    page.does(60.0, goes);
+    page.clock(100.0);
+    runs(&mut page);
+    let next: Vec<_> = page.asks().iter().map(|ask| ask.sent.clone()).collect();
+    let next: Vec<_> = next
+        .iter()
+        .map(|sent| (&sent.address[..], sent.frame.as_ref().map(|of| of.goes)))
+        .collect();
+    assert_eq!(next, [("", Some(7))]);
 }

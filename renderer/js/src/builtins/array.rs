@@ -6,6 +6,7 @@ use crate::builtins::{Constant, ConstantOf, Native, iterator, now, quick, steps,
 use crate::builtins::{array_async, typed_array};
 use crate::call::{Args, is_constructor};
 use crate::convert::Unary;
+use crate::interpret::Interpreter;
 use crate::machine::native::{A, ARGUMENTS, B, C, CALLEE, NEW_TARGET, OWN, THIS};
 use crate::machine::{self, Early, Machine, Next, Step};
 use crate::need;
@@ -173,8 +174,11 @@ impl Step<'_, '_> {
 
     /// The element at an index into the cell, or a hole if the object has none.
     pub fn element(&mut self, of: Value, index: f64, into: usize, then: i32) -> Next {
-        let key = self.key_at(index);
         self.work.charge(1);
+        if let Some(v) = in_row(self.mem, of, index) {
+            return self.give(into, v, then);
+        }
+        let key = self.key_at(index);
         let r = of.as_object().expect("an object with elements");
         match self.interpreter.get(self.mem, r, key) {
             Got::Value(v) => self.give(into, v, then),
@@ -296,7 +300,16 @@ pub fn array_species(s: &mut Step<'_, '_>) -> Next {
     use machine::{A, B, C};
     let made = s.at(C);
     match s.stage() {
-        0 => s.run(Machine::IsArray, [s.at(A)], C, 1),
+        0 => {
+            if let Some(r) = s.at(A).as_object()
+                && s.mem.get(r).is(Class::Array)
+                && makes_arrays(s.interpreter, s.mem, r)
+            {
+                let length = s.number(B);
+                return Next::Return(need!(s.new_array(length)));
+            }
+            s.run(Machine::IsArray, [s.at(A)], C, 1)
+        }
         1 if made == Value::FALSE => s.give(C, Value::UNDEFINED, 3),
         1 => s.get_name(s.at(A), Name::CONSTRUCTOR, C, 2),
         2 => {
@@ -629,6 +642,12 @@ fn concat(s: &mut Step<'_, '_>) -> Next {
                 s.set_number(COUNT, count);
                 return s.to(1);
             }
+            let to = s.number(COUNT) + at;
+            let most = s.number(LENGTH) - at;
+            if let Some(moved) = moves(s, (s.at(ITEM), at), (s.at(OUT), to), most) {
+                s.set_number(AT, at + f64::from(moved));
+                return s.to(7);
+            }
             s.element(s.frame[ITEM], at, NOW, 10)
         }
         10 => {
@@ -726,6 +745,17 @@ pub enum Visit {
 
 /// The methods that call a function for each element: §23.1.3.6 every, §23.1.3.8 filter, §23.1.3.12.1 FindViaPredicate (
 /// O, len, direction, predicate, thisArg ), §23.1.3.15 forEach, §23.1.3.21 map and §23.1.3.29 some.
+/// Goes on with the element at an index that the list of the array has, if it has one there: the callback is called with it, and gives its answer to
+/// the cell.
+fn visits(s: &mut Step<'_, '_>, at: f64, answer: usize) -> Option<Next> {
+    let v = in_row(s.mem, s.at(O), at).filter(|_| at < s.number(LENGTH))?;
+    s.work.charge(1);
+    s.set_number(AT, at);
+    s.set(NOW, v);
+    let given = [v, s.at(AT), s.at(O)];
+    Some(s.call(s.at(A), s.at(B), &given, answer, 5))
+}
+
 pub fn visit(s: &mut Step<'_, '_>, how: Visit) -> Next {
     const COUNT: usize = OWN + 4;
     const ANSWER: usize = OWN + 5;
@@ -764,7 +794,10 @@ pub fn visit(s: &mut Step<'_, '_>, how: Visit) -> Next {
                 s.work.charge(1);
                 return s.get(s.at(O), key, NOW, 4);
             }
-            s.element(s.frame[O], at, NOW, 4)
+            match visits(s, at, ANSWER) {
+                Some(next) => next,
+                None => s.element(s.frame[O], at, NOW, 4),
+            }
         }
         4 => {
             let (at, v) = (s.at(AT), s.at(NOW));
@@ -781,7 +814,14 @@ pub fn visit(s: &mut Step<'_, '_>, how: Visit) -> Next {
             let yes = asks && need!(s.truth(answer));
             s.set_number(AT, if back { at - 1.0 } else { at + 1.0 });
             match how {
-                Visit::Each => return s.to(3),
+                Visit::Each => {
+                    let next = visits(s, at + 1.0, ANSWER);
+                    return next.unwrap_or_else(|| s.to(3));
+                }
+                Visit::Map if appends(s.mem, s.frame[OUT], at, &[answer]) => {
+                    let next = visits(s, at + 1.0, ANSWER);
+                    return next.unwrap_or_else(|| s.to(3));
+                }
                 Visit::Map => {
                     let key = s.key_at(at);
                     return s.create(s.object(OUT), key, answer, 3);
@@ -1007,6 +1047,36 @@ fn is_one_of(s: &mut Step<'_, '_>, v: Value) -> Early<Option<bool>> {
 }
 
 /// §23.1.3.16 Array.prototype.includes ( searchElement [ , fromIndex ] ), §23.1.3.17 indexOf and §23.1.3.20 lastIndexOf.
+enum Looked {
+    Found(f64),
+    /// It is none of those before this one.
+    Until(f64),
+}
+
+/// Looks for a known value among the next elements of an array, as many as a step looks at, up to one that its list has not or that is unknown.
+fn looks(s: &mut Step<'_, '_>, v: Value, from: f64, how: Search) -> Looked {
+    let (store, by) = (
+        s.interpreter.store,
+        if how == Search::Last { -1.0 } else { 1.0 },
+    );
+    let (list, mut at) = (s.at(O), from);
+    for _ in 0..FEW {
+        let Some(found) = in_row(s.mem, list, at).filter(|v| as_unknown(*v).is_none()) else {
+            break;
+        };
+        s.work.charge(1);
+        let is_it = match how {
+            Search::Includes => operate::same_value_zero(store, s.mem, v, found),
+            _ => operate::strictly_equal(store, s.mem, v, found),
+        };
+        if is_it {
+            return Looked::Found(at);
+        }
+        at += by;
+    }
+    Looked::Until(at)
+}
+
 pub fn index_of(s: &mut Step<'_, '_>, how: Search) -> Next {
     let v = s.at(A);
     match s.stage() {
@@ -1045,6 +1115,19 @@ pub fn index_of(s: &mut Step<'_, '_>, how: Search) -> Next {
             let at = s.number(AT);
             if at < 0.0 || at >= s.number(LENGTH) {
                 return s.to(6);
+            }
+            if as_unknown(v).is_none() {
+                match looks(s, v, at, how) {
+                    Looked::Found(_) if how == Search::Includes => {
+                        return Next::Return(Value::TRUE);
+                    }
+                    Looked::Found(at) => return Next::Return(Value::number(at)),
+                    Looked::Until(next) if next != at => {
+                        s.set_number(AT, next);
+                        return s.to(4);
+                    }
+                    Looked::Until(_) => {}
+                }
             }
             if how == Search::Includes {
                 let key = s.key_at(at);
@@ -1243,6 +1326,17 @@ fn plain_array(mem: &Mem, v: Value) -> Option<Ref<Object>> {
     plain.then_some(r)
 }
 
+/// The element at an index of an array that has it in its list.
+#[inline]
+fn in_row(mem: &Mem, of: Value, index: f64) -> Option<Value> {
+    let object = mem.get(of.as_object()?);
+    if !object.is(Class::Array) || !(0.0..f64::from(u32::MAX)).contains(&index) {
+        return None;
+    }
+    let list = *mem.get(array_elements(object)).list;
+    list.get(mem, index as u32).filter(|v| *v != Value::HOLE)
+}
+
 /// Whether the prototypes of an array say something of indices.
 fn above_has_indices(mem: &Mem, r: Ref<Object>) -> bool {
     let mut at = mem.get(r).prototype;
@@ -1260,18 +1354,69 @@ fn above_has_indices(mem: &Mem, r: Ref<Object>) -> bool {
 
 /// How many elements a method moves in one step of an array that a page may make as long as it likes.
 const FEW: u32 = 64;
+/// The same of a method that only copies them.
+const ROW: u32 = 1024;
 
-/// The elements of an array of few, each a value and none a hole.
-fn few(mem: &Mem, v: Value) -> Option<Cells> {
-    let of = mem.get(array_elements(mem.get(plain_array(mem, v)?)));
-    let list = *of.list;
+/// The list of an array that has all of its elements there, frozen or not.
+fn list_of(mem: &Mem, v: Value) -> Option<Cells> {
+    let object = mem.get(v.as_object()?);
+    if !object.is(Class::Array) {
+        return None;
+    }
+    let of = mem.get(array_elements(object));
+    let is_all = of.sparse.is_none() && of.spot.is_none() && of.list.len() == of.length;
+    is_all.then(|| *of.list)
+}
+
+/// The elements of an array that is copied in one step, each a value and none a hole.
+fn row(mem: &Mem, v: Value) -> Option<Cells> {
+    let list = list_of(mem, v)?;
     let is_whole = |i| list.get(mem, i) != Some(Value::HOLE);
-    (list.len() <= FEW && (0..list.len()).all(is_whole)).then_some(list)
+    (list.len() <= ROW && (0..list.len()).all(is_whole)).then_some(list)
+}
+
+/// Appends values to an array that a method makes, which is nothing but its list, where the next one goes behind the last. Whether it did.
+fn appends(mem: &mut Mem, to: Value, next: f64, values: &[Value]) -> bool {
+    let Some(object) = to.as_object().map(|r| mem.get(r)) else {
+        return false;
+    };
+    if !object.is(Class::Array) || object.has(flag::FIXED) {
+        return false;
+    }
+    let to = array_elements(object);
+    let of = mem.get(to);
+    // Its length may be said already, as `ArraySpeciesCreate` does.
+    let is_plain = of.sparse.is_none() && of.spot.is_none() && of.lost == 0 && of.fixed_length == 0;
+    if !is_plain || f64::from(of.list.len()) != next {
+        return false;
+    }
+    let list = std::mem::take(&mut mem.edit(to).list).extend(mem, values.iter().copied());
+    let of = mem.edit(to);
+    (of.length, of.list) = (of.length.max(list.len()), list);
+    true
+}
+
+/// Appends at most so many elements of a list from a place on to another one that a method makes, as many as it moves in one step and up to a
+/// hole. How many, or none where they are to be moved one by one.
+fn moves(
+    s: &mut Step<'_, '_>,
+    (from, at): (Value, f64),
+    (to, next): (Value, f64),
+    most: f64,
+) -> Option<u32> {
+    let from = list_of(s.mem, from)?;
+    let row = (at as u32..from.len()).take(ROW.min(most as u32) as usize);
+    let row = row.map_while(|i| from.get(s.mem, i).filter(|v| *v != Value::HOLE));
+    let row: Vec<Value> = row.collect();
+    if row.is_empty() || !appends(s.mem, to, next, &row) {
+        return None;
+    }
+    s.work.charge(row.len() as u64);
+    Some(u32::try_from(row.len()).expect("a row"))
 }
 
 /// Whether what a method makes of the array is an array of this realm, by `array_species`.
-fn makes_arrays(call: &mut super::Call<'_, '_>, r: Ref<Object>) -> bool {
-    let (interpreter, mem) = (&mut *call.interpreter, &mut *call.mem);
+fn makes_arrays(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>) -> bool {
     let constructor = interpreter.get(mem, r, Key::Name(Name::CONSTRUCTOR));
     if !interpreter.is_intrinsic(mem, constructor, OF) {
         return false;
@@ -1282,7 +1427,7 @@ fn makes_arrays(call: &mut super::Call<'_, '_>, r: Ref<Object>) -> bool {
 }
 
 fn slice_quickly(call: &mut super::Call<'_, '_>) -> Option<Value> {
-    let list = few(call.mem, call.this)?;
+    let list = row(call.mem, call.this)?;
     let length = list.len() as i32;
     let place = |v: Value, otherwise| match v {
         Value::UNDEFINED => Some(otherwise),
@@ -1294,7 +1439,7 @@ fn slice_quickly(call: &mut super::Call<'_, '_>) -> Option<Value> {
     let from = place(call.argument(0), 0)?;
     let to = place(call.argument(1), length)?.max(from);
     let r = call.this.as_object()?;
-    if !makes_arrays(call, r) || !call.interpreter.spend((to - from) as u64) {
+    if !makes_arrays(call.interpreter, call.mem, r) || !call.interpreter.spend((to - from) as u64) {
         return None;
     }
     let mem = &mut *call.mem;
@@ -1323,12 +1468,13 @@ fn concat_quickly(call: &mut super::Call<'_, '_>) -> Option<Value> {
             all.push(v);
             continue;
         }
-        let list = few(call.mem, v)?;
+        let list = row(call.mem, v)?;
         spread += list.len();
         all.extend((0..list.len()).filter_map(|i| list.get(call.mem, i)));
     }
-    let makes_arrays = !call.mem.get(this).is(Class::Array) || makes_arrays(call, this);
-    if spread > FEW || !makes_arrays || !call.interpreter.spend(u64::from(spread)) {
+    let makes_arrays =
+        !call.mem.get(this).is(Class::Array) || makes_arrays(call.interpreter, call.mem, this);
+    if spread > ROW || !makes_arrays || !call.interpreter.spend(u64::from(spread)) {
         return None;
     }
     let all = List::default().extend(call.mem, all);
@@ -1617,6 +1763,12 @@ fn slice(s: &mut Step<'_, '_>) -> Next {
             if at >= s.number(END) {
                 let count = s.number(COUNT);
                 return s.set_length(s.object(OUT), count, 7);
+            }
+            let (to, most) = (s.number(COUNT), s.number(END) - at);
+            if let Some(moved) = moves(s, (s.at(O), at), (s.at(OUT), to), most) {
+                s.set_number(AT, at + f64::from(moved));
+                s.set_number(COUNT, to + f64::from(moved));
+                return s.to(5);
             }
             s.element(s.frame[O], at, NOW, 6)
         }

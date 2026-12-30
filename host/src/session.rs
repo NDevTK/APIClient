@@ -108,13 +108,15 @@ use crate::site_data_page::{self, Keeping, SiteData};
 use crate::site_settings_page::{self, SiteSettings};
 use crate::site_store::{self, Answer, Asks, Kept, Lists, SiteStore};
 use crate::solver_switch::SolverSwitch;
-use crate::solving::{self, Framed, Hearer, Root, Solving, WindowId};
+use crate::solving::{self, Framed, Hearer, Root, Solving, Taken, WindowId};
+use crate::status_bubble::Bubble;
 use crate::suggestions::{Does as OfBar, Known, Omnibox};
 use crate::tab_icon::{self, TabIcon};
 use crate::tab_strip_model::{Opened, TabId};
 use crate::text_edit::{self, Points, TextEdit};
 use crate::toolbar;
-use crate::ui::{self, Link, PersonAct, Ui};
+use crate::tooltip;
+use crate::ui::{self, Link, Onto, PersonAct, Ui};
 use crate::visit::{self, Form, Missing, To, essence};
 use crate::web_storage::StorageAreas;
 use crate::zoom_levels::{ZoomLevels, Zooms};
@@ -365,26 +367,26 @@ fn asks(row: &ApiRow) -> Vec<String> {
 
 /// What the page has under the pointer: where a link leads, and words for it, which are shown once the pointer rests there.
 struct Under {
-    link: String,
+    link: Bubble,
     title: String,
     due: Instant,
 }
 
-/// How long it rests: views::TooltipController's delay.
-const RESTS: Duration = Duration::from_millis(500);
-
 impl Under {
     fn nothing() -> Under {
         Under {
-            link: String::new(),
+            link: Bubble::default(),
             title: String::new(),
             due: Instant::now(),
         }
     }
 
-    /// When the words are to be shown that are not yet.
+    /// When something is to be shown or hidden that is not yet.
     fn due(&self) -> Option<Instant> {
-        (!self.title.is_empty() && self.due > Instant::now()).then_some(self.due)
+        let now = Instant::now();
+        let title = [self.due, self.due + tooltip::STAYS].into_iter();
+        let title = title.filter(|at| !self.title.is_empty() && *at > now);
+        title.chain(self.link.due()).min()
     }
 }
 
@@ -396,8 +398,13 @@ enum Named {
     Attack,
     /// Another program does.
     Program,
+    /// They dropped a link on a page that had no use for it.
+    Dropped,
     Otherwise,
 }
+
+/// How long something is held over a tab until that comes to the front (measured, Chrome 159).
+const FRONT: Duration = Duration::from_millis(500);
 
 /// Whether the sites that the person isolated are known. Where their file does not open no page comes before the person saw that.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -433,7 +440,7 @@ struct View {
     text_pages: [TextPage; 2],
     /// By `OwnList::ALL`.
     lists: [ListPage; 3],
-    /// Whether it shows something that is dragged.
+    /// It was told that something of a page is dragged.
     drags: bool,
     is_panel_open: bool,
     /// Whether the window has the whole screen, and shows nothing of the browser's own above the page.
@@ -571,6 +578,12 @@ pub struct Session {
     downloads: Downloads,
     /// Where the person chose files last, and those that are on their way to pages.
     files_dir: Option<PathBuf>,
+    /// The tab that something out of another program is over, and what the window heard last that this does there, of `effect`.
+    drag_said: Option<(Root, u32)>,
+    /// Where on the browser's own the drag is, in which window.
+    onto: Option<(BrowserId, Onto)>,
+    /// When the tab that it is over comes to the front.
+    onto_front: Option<Instant>,
     giving: Vec<Giving>,
     /// What waits for the person's credentials, for which tab, in the order that it asked.
     sign_ins: Vec<(TabId, FetchId, SignIn, AuthChallengeInfo)>,
@@ -666,12 +679,11 @@ impl View {
         }
     }
 
-    fn is_under(&mut self, link: String, title: &str) {
-        self.under = Under {
-            link,
-            title: title.trim().to_owned(),
-            due: Instant::now() + RESTS,
-        };
+    fn is_under(&mut self, link: Option<Url>, title: &str) {
+        let now = Instant::now();
+        self.under.link.points(link, now);
+        self.under.title = title.trim().to_owned();
+        self.under.due = now + tooltip::COMES;
         self.changed = true;
     }
 
@@ -934,6 +946,9 @@ impl Session {
             splits_file,
             framed: Vec::new(),
             files_dir: None,
+            drag_said: None,
+            onto: None,
+            onto_front: None,
             walls: match zone.isolation.standing() {
                 Standing::Unopened => Walls::Lost,
                 _ => Walls::Stand,
@@ -1129,6 +1144,32 @@ impl Session {
     }
 
     fn goes_to(&mut self, tab: TabId, address: &str, by: Named) {
+        self.goes_from(
+            tab,
+            address,
+            by,
+            (by == Named::Program).then_some(Site::PROGRAM),
+        );
+    }
+
+    /// The same, for what comes from this site or program.
+    fn goes_from(&mut self, tab: TabId, address: &str, by: Named, from: Option<Site>) {
+        let who = match by {
+            Named::Attack => Some(visit::attackers_page()),
+            Named::Dropped => Some(visit::dropped()),
+            _ => None,
+        };
+        self.goes_by(tab, address, (by, who), from);
+    }
+
+    /// The same, by the word of this document.
+    fn goes_by(
+        &mut self,
+        tab: TabId,
+        address: &str,
+        (by, who): (Named, Option<DocumentRecord>),
+        from: Option<Site>,
+    ) {
         let is_new = self.tabs[tab].history.current_url().is_none();
         if let Some(at) = self.tabs.of(tab) {
             self.tabs.strip_mut(at).navigates(tab, is_new);
@@ -1136,13 +1177,12 @@ impl Session {
         self.tabs[tab].told_at_wall = None;
         self.zone.isolation.cuts(tab);
         let navigation = self.tabs[tab].history.navigate(address);
-        let program = (by == Named::Program).then_some(Site::PROGRAM);
         let entry = Entry {
             address: address.to_owned(),
             is_typed: by == Named::Typed,
-            way: program.into_iter().collect(),
+            way: from.into_iter().collect(),
             is_attack: by == Named::Attack,
-            by: (by == Named::Attack).then(visit::attackers_page),
+            by: who,
             ..Entry::default()
         };
         self.load(
@@ -2734,6 +2774,7 @@ impl Session {
                 self.solving.drag_is((page, of), act, effect);
                 return self.shows_drag();
             }
+            Did::DropOpens { act } => return self.opens_fallen((page, of), act),
             Did::Turns { by } => return self.solving.turns(page, of, by),
             Did::Passes {
                 act,
@@ -2916,6 +2957,7 @@ impl Session {
             | Did::Fills { .. }
             | Did::Drags { .. }
             | Did::DragIs { .. }
+            | Did::DropOpens { .. }
             | Did::LeavesKey { .. }
             | Did::HadKey { .. }
             | Did::HadPing { .. }
@@ -3721,7 +3763,8 @@ impl Session {
     fn drags(&mut self, of: Root, data: Dragged, area: Option<Bounds>, at: At) {
         let corner = self.solving.drags(of, data);
         self.shows_drag();
-        let Some(tab) = self.solving.dragged().map(solving::Drag::tab) else {
+        let drag = self.solving.dragged();
+        let Some((tab, carried)) = drag.map(|drag| (drag.tab(), drag.carried())) else {
             return;
         };
         let picture = area.zip(corner).map(|(area, [left, top])| {
@@ -3733,8 +3776,9 @@ impl Session {
             (own, [at.0, at.1])
         });
         if let Some(view) = self.tab_of(tab).and_then(|tab| self.view_mut(tab)) {
-            (view.link.drags)(picture);
-            view.drags = picture.is_some();
+            let seen = picture;
+            (view.link.drags)(Some(ui::Dragged { carried, seen }));
+            view.drags = true;
         }
     }
 
@@ -3749,13 +3793,130 @@ impl Session {
         }
     }
 
+    /// A link that the person dropped on this document opens in a tab beside it.
+    fn opens_fallen(&mut self, root: Root, act: u32) {
+        let Some(fell) = self.solving.opens_fallen(root, act) else {
+            return;
+        };
+        let own = self.tab_of(root);
+        let at = own.and_then(|own| self.tabs.of(own));
+        let Some(((url, opener), at)) = fell.address().zip(own).zip(at) else {
+            return;
+        };
+        let window = self.solving.named_tab("");
+        let opened = Opened::ByTab {
+            opener,
+            is_front: true,
+        };
+        let tab = self.adds(at, Tab::new(window), opened);
+        let from = fell.from.unwrap_or(Site::PROGRAM);
+        self.goes_from(tab, url.as_str(), Named::Dropped, Some(from));
+    }
+
+    /// The tab that something was over for so long comes to the front, for its page. When it is to.
+    fn onto_goes_on(&mut self) -> Option<Instant> {
+        let is_due = |at: &mut Instant| *at <= Instant::now();
+        if self.onto_front.take_if(is_due).is_some()
+            && let Some((at, Onto::Tab(tab))) = self.onto
+            && self.solving.dragged().is_some()
+            && self.tabs.of(tab) == Some(at)
+        {
+            self.goes_before(tab);
+            if let Some(root) = self.front(at) {
+                self.solving.drag_follows(root);
+            }
+        }
+        self.onto_front
+    }
+
+    /// What is dragged falls on what the browser has beside the pages, if that takes it. Whether something was there.
+    fn falls_onto(&mut self, at: BrowserId) -> bool {
+        let Some((_, onto)) = self.onto.take_if(|of| of.0 == at) else {
+            return false;
+        };
+        let taken = self.solving.dragged().and_then(solving::Drag::for_browser);
+        let Some(solving::ForBrowser { taken, source, .. }) = taken else {
+            self.solving.drag_ends();
+            return true;
+        };
+        let own = source.and_then(|root| Some(self.solving.record_at(root)?.0.clone()));
+        self.solving.is_taken();
+        let tab = match onto {
+            // They have it there and may enter it, as in Chrome 159.
+            Onto::Address => {
+                let text = match taken {
+                    Taken::Link(url) => url.as_str().to_owned(),
+                    Taken::Text(text) => text.split_whitespace().collect::<Vec<_>>().join(" "),
+                };
+                let tab = self.tabs.active(at);
+                self.tabs[tab].editing = Some(Omnibox::of(TextEdit::of_all(&text)));
+                return true;
+            }
+            Onto::Tab(tab) if self.tabs.of(tab) == Some(at) => {
+                self.goes_before(tab);
+                tab
+            }
+            Onto::Tab(_) => return true,
+            Onto::Strip(place) => {
+                let tab = self.opens_empty(at);
+                self.tabs.strip_mut(at).moves(tab, place);
+                tab
+            }
+        };
+        self.is_changed(tab);
+        match taken {
+            Taken::Link(url) => {
+                self.tabs[tab].editing = None;
+                let from = own.as_ref().map(|of| Site::of_origin(of.origin()));
+                // Chrome 159 says for a link of a page that this asks, by its origin alone.
+                let own = own.map(|of| DocumentRecord {
+                    referrer_policy: ReferrerPolicy::NoReferrer,
+                    ..of
+                });
+                let by = (Named::Dropped, own);
+                self.goes_by(tab, url.as_str(), by, Some(from.unwrap_or(Site::PROGRAM)));
+            }
+            // As it is where they paste it there and press Enter.
+            Taken::Text(text) => {
+                let mut own = Omnibox::of(TextEdit::of(text.trim()));
+                let does = own.enters(self.engine.own());
+                self.address_does(tab, does);
+            }
+        }
+        true
+    }
+
+    /// The window hears what would become of that which is dragged over it.
+    fn says_drag(&mut self) {
+        let now = self.solving.dragged();
+        let now = now.map(|drag| (drag.tab(), self.drag_does(drag)));
+        if now == self.drag_said {
+            return;
+        }
+        self.drag_said = now;
+        let Some((tab, does)) = now else {
+            return;
+        };
+        if let Some(view) = self.tab_of(tab).and_then(|tab| self.view(tab)) {
+            (view.link.drag_does)(does);
+        }
+    }
+
+    /// What the drag does where it is: where no page is, a copy, as in Chrome.
+    fn drag_does(&self, drag: &solving::Drag) -> u32 {
+        match self.onto {
+            Some(_) if !drag.is_outside() => drag.for_browser().map_or(0, |of| of.does),
+            _ => drag.effect(),
+        }
+    }
+
     /// The pointer says what the drag does where it is.
     fn shows_drag(&self) {
         // The other program shows its own.
         let Some(drag) = self.solving.dragged().filter(|drag| drag.is_own()) else {
             return;
         };
-        let cursor = match drag.effect() {
+        let cursor = match self.drag_does(drag) {
             effect::COPY => CursorIcon::Copy,
             effect::LINK => CursorIcon::Alias,
             effect::MOVE => CursorIcon::Move,
@@ -3770,7 +3931,7 @@ impl Session {
     fn is_under(&mut self, root: Root, link: &str, title: &str) {
         let seen = self.tab_of(root).filter(|tab| self.tabs.is_active(*tab));
         if let Some(view) = seen.and_then(|tab| self.view_mut(tab)) {
-            view.is_under(kept_as(link).unwrap_or_default(), title);
+            view.is_under(seen_as(link), title);
         }
     }
 
@@ -3981,7 +4142,7 @@ impl Session {
         match (own.did(did), of) {
             (None, _) => {}
             (Some(Own::Points(cursor)), _) => (view.link.point)(area, cursor),
-            (Some(Own::Says(title)), _) => view.is_under(String::new(), &title),
+            (Some(Own::Says(title)), _) => view.is_under(None, &title),
             (Some(Own::Asks(words)), OwnOf::Panel) => self.panel_asks(at, &words),
             (Some(Own::Asks(words)), OwnOf::List(of)) => self.list_asks(at, of, &words),
             (Some(Own::Asks(_)), OwnOf::Text(_)) => unreachable!("it was left above"),
@@ -5141,13 +5302,13 @@ impl Session {
             }
             solving::Said::Gap(construct, on) => {
                 let partition = serialized_origin(document.origin());
-                let what = construct.message.clone();
+                let (what, of) = (construct.message.clone(), construct.of.clone());
                 let on_visit = matches!(on, On::Visit | On::VisitToo);
                 let is_again = on == On::VisitToo;
                 if self.store.lacks(&partition, construct, on_visit, is_again) {
                     eprintln!(
                         "[host] @GAP {}",
-                        json_object!("url": document.url(), "what": what, "on": format!("{on:?}"))
+                        json_object!("url": document.url(), "what": what, "of": of, "on": format!("{on:?}"))
                     );
                 }
             }
@@ -5169,16 +5330,20 @@ impl Session {
         shown.map(|(page, _)| self.solving.solves(page))
     }
 
+    /// How much memory the machine has left, as it was a moment ago at the most.
+    fn free_room(&mut self) -> u64 {
+        let now = Instant::now();
+        let read = self.room.filter(|(at, _)| now < *at + READING);
+        let read = read.unwrap_or_else(|| (now, platform::commit_room()));
+        self.room.insert(read).1
+    }
+
     /// Gives the solvers of the pages their next work, as many at once as there are processors beside the one that the person's
     /// page has: the page that they have before them first, and then the one that had least.
     fn give_work(&mut self) {
         let shown = self.shown_solver();
         self.solving.end_done(shown);
-        let now = Instant::now();
-        let read = self.room.filter(|(at, _)| now < *at + READING);
-        let (_, room) = *self
-            .room
-            .insert(read.unwrap_or_else(|| (now, platform::commit_room())));
+        let room = self.free_room();
         self.solving
             .begin_late(&self.pump, room.saturating_sub(RESERVE));
         let is_short = room < RESERVE || self.solving.is_short(room - RESERVE);
@@ -5341,7 +5506,9 @@ impl Session {
             self.take_person();
             self.solving.gives_pointer();
             let next_drag = self.solving.drag_goes_on();
+            let next_front = self.onto_goes_on();
             self.drags_none();
+            self.says_drag();
             let next_key = self.gives_keys();
             let next_read = self.clipboard_goes_on();
             self.aborts();
@@ -5370,6 +5537,7 @@ impl Session {
                 next_send,
                 next_run,
                 next_drag,
+                next_front,
                 next_leave,
                 next_orphan,
                 next_lock,
@@ -5425,10 +5593,14 @@ impl Session {
             for (send, event) in self.net.take_stream_events() {
                 self.hear_stream(send, event);
             }
-        } else {
-            let who = self.solving.who(peer);
-            let who = who.expect("a peer is the network process or a page's renderer");
+        } else if let Some(who) = self.solving.who(peer) {
             self.hear_renderer(who, event);
+            if self.solving.has_films() {
+                let room = self.free_room().saturating_sub(RESERVE);
+                self.solving.run_films(&self.pump, room);
+            }
+        } else {
+            self.solving.hears_films(peer, event);
         }
     }
 
@@ -5504,7 +5676,8 @@ impl Session {
     fn fold(&mut self) {
         fold_passive(&mut self.store, &mut self.zone, &mut self.speakers);
         for message in self.zone.cookies.news() {
-            (self.store).lacks(BROWSER, Construct { message }, true, false);
+            let of = String::new();
+            (self.store).lacks(BROWSER, Construct { message, of }, true, false);
         }
     }
 
@@ -5762,6 +5935,12 @@ impl Session {
         if is_elsewhere {
             self.keeps_marking(tab);
         }
+        let is_let_go = matches!(&act, PersonAct::Page(_, of) if matches!(of.act, OfPointer::Release { button: 0, .. }));
+        let drag = self.solving.dragged();
+        let is_dragged = drag.is_some_and(|drag| drag.is_own() && !drag.is_outside());
+        if is_let_go && is_dragged && self.falls_onto(at) {
+            return;
+        }
         // The row that asks hears of a press on itself, and the list of all of one beside it.
         let of_all = self.views.get(&at).expect("the person acts in a window");
         let of_all = of_all.lists[OwnList::SiteData as usize].page();
@@ -5878,13 +6057,27 @@ impl Session {
                 self.is_permitted_anew(&site.expect("a permission of a site"));
             }
             PersonAct::Clipboard(root, contents) => self.has_clipboard(root, Some(contents)),
-            PersonAct::Files(files) => {
+            PersonAct::Carries(of) => {
                 let is_free = self.tabs[tab].dialog.is_none() && self.tabs[tab].leaving.is_none();
-                if let Some(root) = self.front(at).filter(|_| is_free || files.is_empty()) {
-                    self.solving.carries(root, files);
+                if let Some(root) = self.front(at).filter(|_| is_free || of.is_none()) {
+                    self.solving.carries(root, of.map(|of| *of));
                 }
             }
-            PersonAct::Falls => self.solving.lets_fall(),
+            PersonAct::Outside(does) => {
+                self.solving.drag_is_outside(does);
+                self.shows_drag();
+            }
+            PersonAct::Falls => {
+                if !self.falls_onto(at) {
+                    self.solving.lets_fall();
+                }
+            }
+            PersonAct::Onto(onto) => {
+                self.onto = onto.map(|onto| (at, onto));
+                let is_tab = matches!(onto, Some(Onto::Tab(_)));
+                self.onto_front = is_tab.then(|| Instant::now() + FRONT);
+                self.shows_drag();
+            }
             // The drag has the keys, as it has the pointer, and Escape gives it up.
             PersonAct::Key(key) if self.solving.dragged().is_some_and(solving::Drag::is_own) => {
                 if key.pressed && Command::of(&key) == Some(Command::Stop) {
@@ -6854,10 +7047,12 @@ impl Session {
                 own.leaves(&mut self.solving);
             }
         }
+        let now = Instant::now();
+        let link = view.under.link.passes(now).cloned();
         view.tells_at = view.under.due();
-        let link = Some(view.under.link.clone()).filter(|link| !link.is_empty());
         let tip = Some(view.under.title.clone());
-        let tip = tip.filter(|tip| !tip.is_empty() && view.tells_at.is_none());
+        let is_due = (view.under.due..view.under.due + tooltip::STAYS).contains(&now);
+        let tip = tip.filter(|tip| !tip.is_empty() && is_due);
         let own = view.lists.iter().find_map(ListPage::page);
         let own = own.map(|page| (page, solving::DOCUMENT));
         let front = of.solved.or(own);

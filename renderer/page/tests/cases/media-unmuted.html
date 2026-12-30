@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<!-- lasts 9000 -->
+<script>/*print*/</script>
+<style>video { width: 90px; height: 60px }</style>
+<body>
+<script>
+// Nobody touches this page. What plays without a sound, and what comes of that once it is to have one.
+const nap = ms => new Promise(r => setTimeout(r, ms)), state = m => [m.paused, m.muted, m.volume, m.readyState].join();
+const EVENTS = "play playing pause volumechange ended error".split(" ");
+async function tell(name, kind, src, begins, act, plays = m => m.play()) {
+  const m = document.createElement(kind), log = [];
+  for (const type of EVENTS) m.addEventListener(type, () => log.push(type));
+  document.body.append(m); begins(m); m.src = src;
+  const started = plays(m), told = started?.then(() => "plays", why => why.name + ": " + why.message);
+  if (act.soon) act.soon(m); else { await Promise.race([told, nap(600)]); await nap(150); print(name + ":", state(m), log.join()); log.length = 0; act(m); }
+  await nap(200); print(name, "then:", state(m), log.join(), "|", await Promise.race([told, nap(50)]));
+  let again; try { again = await Promise.race([m.play().then(() => "plays", why => why.name), nap(300)]); } catch (e) { again = e.name; }
+  print(name, "again:", again, state(m)); m.remove();
+}
+const silent = m => { m.muted = true; }, none = m => { m.volume = 0; }, loud = () => {}, unmutes = m => { m.muted = false; }, raises = m => { m.volume = 0.5; };
+addEventListener("load", async () => {
+  await tell("unmuted", "video", "both.mp4", silent, unmutes);
+  await tell("raised", "video", "both.mp4", none, raises);
+  await tell("pictures alone", "video", "pictures.mp4", silent, unmutes);
+  await tell("pictures alone, loud", "video", "pictures.mp4", loud, loud);
+  await tell("sound alone in a video", "video", "tone.mp4", silent, unmutes);
+  await tell("a sound", "audio", "tone.mp4", silent, unmutes);
+  await tell("a sound of volume 0", "audio", "tone.mp4", none, raises);
+  await tell("unmuted at once", "video", "both.mp4", silent, { soon: unmutes });
+  await tell("by itself", "video", "both.mp4", m => { m.autoplay = true; m.muted = true; }, unmutes, () => null);
+  await tell("muted twice", "video", "both.mp4", m => { m.muted = true; m.volume = 0; }, unmutes);
+  await tell("lowered", "video", "both.mp4", silent, m => { m.volume = 0; m.muted = false; });
+  print("end");
+});
+</script>

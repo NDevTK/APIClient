@@ -37,6 +37,8 @@ const T = {
     return [[`moves ${style}`, [own, () => { r.style.top = "50px"; }]], [`moves with its own ${style}`, [own, () => { r.style.top = "50px"; k.style.top = "20px"; }]], [`stays in ${style}`, [own, () => { r.style.top = "50px"; k.style.top = "-40px"; }]]];
   })),
   "out of one that is clear by now": [`<div id=s style="transform:translateY(5px);height:150px">x</div><div id=b style="height:60px"></div><div id=k style="${K}">word`, () => { x = k; k.remove(); }, () => { s.append(x); }, () => { s.style.opacity = 0; }, () => { b.append(x); }],
+  "nothing in it but a script": [`<div id=k style="${K}background:none">`, () => { k.innerHTML = "<style></style>"; }, () => { k.style.top = "50px"; }],
+  "an empty box comes into it": [`<div id=k style="${K}background:none">`, () => { k.innerHTML = "<p></p>"; }, () => { k.style.top = "50px"; }],
   "a text in a scroller": [`<div id=s ${S}><p id=p style="margin:0;height:20px"></p>word<p style="height:900px">`, () => { s.scrollTop = 30; }, () => { p.style.height = "50px"; s.scrollTop = 60; }],
 };
 document.body.style.height = "3000px";

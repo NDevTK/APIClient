@@ -57,6 +57,10 @@ fn found(page: &Page, all: &Selectors, list: ListId, memo: &mut Memo, work: u32)
                 break found;
             }
         };
+        assert!(
+            of.may(list, *r) || !found,
+            "{i}: what a look at it left out"
+        );
         numbers.extend(found.then(|| i.to_string()));
     }
     numbers.join(",")

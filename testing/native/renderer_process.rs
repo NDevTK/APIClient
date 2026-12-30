@@ -990,6 +990,7 @@ fn stand_in(mode: &str) -> ! {
         let _ = channel.write_all(&frame(&ToHost::Gap {
             document,
             what,
+            of: Str::cut(""),
             on: On::Page,
         }));
     }));
@@ -1010,6 +1011,7 @@ fn stand_in(mode: &str) -> ! {
         frame(&ToHost::Gap {
             document: Document(document),
             what: Str::new(what).expect("a short text"),
+            of: Str::cut(""),
             on: On::Page,
         })
     };
@@ -1097,10 +1099,12 @@ fn stand_in(mode: &str) -> ! {
             ground: 0,
             thumb: 0,
             track: 0,
+            bars: None,
             writes: None,
             lines: List::new(Vec::new()).expect("none"),
             letters: List::new(Vec::new()).expect("none"),
             scrollers: List::new(Vec::new()).expect("none"),
+            stickies: List::new(Vec::new()).expect("none"),
             layers: List::new(vec![layer]).expect("one"),
             tiles: List::new(vec![tile]).expect("short"),
             backdrops: List::new(Vec::new()).expect("none"),

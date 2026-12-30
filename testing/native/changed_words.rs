@@ -719,6 +719,7 @@ impl Mouth {
             let gap = |of: String| ToHost::Gap {
                 document,
                 what: Str::cut(&format!("{CHANGED}{of}")),
+                of: Str::cut(""),
                 on: On::Visit,
             };
             says.splice(0..0, self.places.drain(..).map(gap));

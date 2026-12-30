@@ -1,0 +1,41 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>querySelector() and querySelectorAll() of a document that are asked again, with changes of the tree between</title>
+<script>/*print*/</script>
+<main></main>
+<script>
+"use strict";
+const main = document.querySelector("main");
+main.innerHTML = Array.from({ length: 90 }, (_, i) => `<section class="s${i % 3} all" data-at="${i}"><p id="p${i}" data-r="r${i % 5}">x</p></section>`).join("");
+const tags = (all) => [...all].map((e) => e.dataset.at ?? (e.id || e.localName));
+const selectors = ["[data-r='r3']", "[data-r]", ".s1", ".s2 > p", "#p80", "p#p80[data-r]", "section", "section:last-child", "main [data-r='none']", "p, section", ":not(p)", "[style]", "[style*=red]", "svg", "linearGradient", "[DATA-R='r4']", "td", ".all.s0:nth-child(2n)"];
+const say = (name) => {
+  const all = selectors.map((of) => {
+    // Each is asked three times: what is walked first is known then.
+    const [a, b, c] = [1, 2, 3].map(() => tags(document.querySelectorAll(of)));
+    const [d, e, f] = [1, 2, 3].map(() => tags([document.querySelector(of)].filter(Boolean)));
+    const is = a.join() === b.join() && b.join() === c.join() && d.join() === e.join() && e.join() === f.join() && d.join() === a.slice(0, 1).join();
+    return `${of} ${a.length} ${a.slice(0, 2)}..${a.slice(-1)}${is ? "" : " DIFFERS"}`;
+  });
+  print(name + ": " + all.join(" | "));
+};
+const $ = (id) => document.getElementById(id);
+say("as made");
+$("p3").dataset.r = "none"; say("a value");
+$("p80").parentNode.remove(); say("one less");
+main.prepend($("p70").parentNode); say("one goes first");
+$("p7").removeAttribute("data-r"); say("no attribute");
+$("p1").parentNode.className = "all"; say("another class");
+$("p9").id = "p80"; say("another id");
+$("p5").style.color = "red"; say("a style");
+$("p5").setAttribute("style", "color: blue"); say("another style");
+main.insertAdjacentHTML("beforeend", "<svg id=v><linearGradient id=g data-r=r3 /></svg><table><td>x"); say("a drawing and a table");
+const cut = document.createElement("div"); cut.append(...main.children); say("all of it elsewhere");
+print(cut.querySelectorAll(".s1").length, cut.querySelectorAll(".s1").length, cut.querySelector(".s1").dataset.at, cut.querySelector("[data-r=r4]").id);
+main.append(cut); say("and back");
+const other = document.implementation.createHTMLDocument(""); other.body.append($("p2"));
+print(...[1, 2, 3].map(() => other.querySelectorAll("p").length + " " + document.querySelectorAll("p").length)); say("one in another document");
+// A change by one selector's own answers.
+for (const e of document.querySelectorAll(".s2")) e.classList.remove("s2"); say("no class");
+let rounds = 0; while (document.querySelector(".s1")) { document.querySelector(".s1").className = "done"; rounds++; } print(rounds, document.querySelectorAll(".done").length);
+</script>

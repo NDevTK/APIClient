@@ -1,6 +1,7 @@
 //! What layout reads of a style, as numbers and words of its own. Two styles that differ in nothing here lay a box out alike, so a box
 //! goes by these and not by its style (docs/renderer-design.md §15).
 
+use crate::bars::Bars;
 use crate::columns::style::{Breaks, ColumnStyle};
 use crate::counters::{self, Says};
 use crate::drawing::Port;
@@ -248,6 +249,10 @@ pub const LEFT: usize = 3;
 
 /// css-transforms-2 §3.1 Current Transformation Matrix in the plane, of a box of any size: what it does to a point is a sum of parts that
 /// go by the size.
+///
+/// Residual. Not covered: the `perspective` of the box around, by which Chrome 159 has a box reach less far or further as well. The next diff
+/// builds: the reach of such a box from its children and `space::Scene`, as its fragment is made. Absence shows as: a page whose ground is moved
+/// away and made larger, which can be scrolled further than it is long.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Moves {
     /// Where the unit vectors go.
@@ -330,8 +335,7 @@ pub struct BoxStyle {
     pub overflow: [Overflow; 2],
     /// Where it cuts what both axes have `Overflow::Clip` for.
     pub clip_edge: ClipEdge,
-    /// css-scrollbars-1 §3: how wide a scroll bar is.
-    pub bar: LayoutUnit,
+    pub bars: Bars,
     pub ratio: Option<(Float, bool)>,
     pub align: VerticalAlign,
     /// css-inline-3 §4.2.1 `baseline-source`: which baseline it has as a box in a line, the first or the last. None: its lower edge.
@@ -753,6 +757,13 @@ impl Styles {
         of.own = self.boxes.put(own);
     }
 
+    /// With other bars than its style says.
+    pub fn with_bars(&mut self, of: &mut Styled, bars: Bars) {
+        let mut own = BoxStyle::clone(&of.own);
+        own.bars = bars;
+        of.own = self.boxes.put(own);
+    }
+
     /// For a box of the top layer.
     pub fn on_top(&mut self, of: &mut Styled) {
         let mut own = BoxStyle::clone(&of.own);
@@ -891,7 +902,7 @@ pub fn length(value: &Computed) -> Option<Length> {
     }
 }
 
-fn size(value: &Computed) -> Size {
+pub(crate) fn size(value: &Computed) -> Size {
     match each_word(value).next() {
         Some("min-content" | "-webkit-min-content") => Size::MinContent,
         Some("max-content" | "-webkit-max-content") => Size::MaxContent,
@@ -1080,15 +1091,7 @@ impl BoxStyle {
                 true => ClipEdge::of(style),
                 false => ClipEdge::default(),
             },
-            // As Chrome 159 has them on Linux.
-            bar: bar_width(
-                match word(style, "scrollbar-width") {
-                    "none" => 0.0,
-                    "thin" => 10.0,
-                    _ => BAR,
-                },
-                style.scale,
-            ),
+            bars: Bars::of(style),
             ratio: ratio(own("aspect-ratio")),
             fills: false,
             is_anonymous: false,
@@ -1231,7 +1234,7 @@ impl BoxStyle {
             by_border: false,
             overflow: [Overflow::Visible; 2],
             clip_edge: ClipEdge::default(),
-            bar: LayoutUnit::ZERO,
+            bars: Bars::default(),
             ratio: None,
             fills: false,
             is_anonymous: true,
@@ -1353,11 +1356,10 @@ impl Holds {
 
     fn of_values(style: &Style) -> Holds {
         let is_plain = |name: &&str| words(style.named(name)) == ["none"];
-        let is_painted_alone = || has(style, "contain", &["paint"]);
+        let holds =
+            || has(style, "contain", &["paint"]) || has(style, "transform-style", &["preserve-3d"]);
         match () {
-            () if !ALONE.iter().all(is_plain) || is_alone(style) || is_painted_alone() => {
-                Holds::All
-            }
+            () if !ALONE.iter().all(is_plain) || is_alone(style) || holds() => Holds::All,
             () if word(style, "position") != "static" => Holds::Absolute,
             () => Holds::None,
         }
@@ -1368,7 +1370,7 @@ impl Holds {
         let own = style.named("will-change").items().iter();
         let holds = own.map(|item| match item {
             Item::Ident(name) => match store.text(*name).to_string() {
-                name if ALONE.contains(&&*name) => Holds::All,
+                name if ALONE.contains(&&*name) || name == "transform-style" => Holds::All,
                 name if name == "position" => Holds::Absolute,
                 _ => Holds::None,
             },

@@ -1,0 +1,48 @@
+6
+3
+3 3 2 3 3
+345 544
+5n 6n 5n 15n
+7 8 a1 NaN
+41 42 1
+refused true
+refused true
+Cannot convert a Symbol value to a number symbol
+5 2 5 3 NaN
+true,true,false,false,false,false,false,true,false,false,NaN,0,1,NaN
+false,true,false,false,false,false,false,true,false,false,0,0,1,5
+false,false,true,true,false,false,false,true,false,false,-2,6,-1,6
+false,false,false,false,false,false,false,true,false,true,0,0,1,5
+false,false,false,false,true,false,false,true,false,false,6,2,3,2
+false,false,false,false,true,false,false,true,false,false,7,2,3,1.5
+false,false,false,false,false,true,false,true,false,false,NaN,0,1,NaN
+false,false,false,false,true,false,false,true,false,false,6,2,3,2
+false,false,false,false,false,false,true,false,false,false,2,0,1,4
+false,false,false,false,true,false,false,true,false,false,6,2,3,2
+false,false,false,false,true,false,false,true,false,false,200000000000000000000,0,1661992961,-100000000000000000000
+6n Cannot mix BigInt and other types, use explicit conversions
+one,one,less,text,text,none,no,null,other,other,other
+undefined true true undefined true undefined true
+true null
+7 true 3 é 55357 NaN undefined true 2
+331 199 0 false 129 end 140 197,198,199 -1 3
+1,255,2,0 undefined undefined true 5n Cannot convert 1 to a BigInt
+11001110,11001110,11001110,11001110,11001110
+79,200,401,500,,300,79,201,401,500,,300,79,202,401,500,,300
+nearer,200,asked true,500,now,,nearer,201,asked true,500,now,,nearer,202,asked true,500,now,
+0,1,a,b  0,1 0,length length,name,z
+true -1 true -1 2 2 100 1
+1,2,3,4,5 6 false 2,3 2,4,6 false
+forEach 0:1,1:2,3:4,4:5 undefined  0:1,1:two,3:4,4:5 undefined 
+forEach 0:1,1:2,3:4 undefined  0:1,1:2,4:5 undefined  0:1,1:2,3:4 thrown 
+map 0:1,1:2,3:4,4:5 1,0,,0,1 5false 0:1,1:two,3:4,4:5 1,two,,4,5 5false
+map 0:1,1:2,3:4 1,1,,1, 5false 0:1,1:2,4:5 true,true,,,true 5false 0:1,1:2,3:4 thrown 
+filter 0:1,1:2,3:4,4:5 1,5 2false 0:1,1:two,3:4,4:5 1,two,4,5 4true
+filter 0:1,1:2,3:4 1,2,4 3true 0:1,1:2,4:5 1,2,5 3true 0:1,1:2,3:4 thrown 
+some 0:1 true  0:1 true 
+some 0:1 true  0:1 true  0:1,1:2 true 
+every 0:1,1:2 false  0:1,1:two,3:4,4:5 true 
+every 0:1,1:2,3:4 true  0:1,1:2,4:5 true  0:1 false 
+true false true
+{"0":2,"1":3,"made":2} {"0":1,"1":2,"2":3,"made":0,"length":3} 3 false
+object,undefined,function,bigint,symbol,object,string,number,boolean,object,undefined

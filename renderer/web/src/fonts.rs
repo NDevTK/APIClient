@@ -429,7 +429,8 @@ fn new_face(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let object = platform::make(call.interpreter, call.mem, Home::FontFace, face_value(r));
     call.mem.edit(r).object = Value::object(object);
     if !own.is_empty() {
-        has_bytes(call.mem, r, &own);
+        let kept = text::of_latin1(call.mem, &own);
+        has_bytes(call.mem, r, &own, kept);
     }
     if let Some(why) = wrong {
         call.mem.edit(r).status = Status::Error as u16;
@@ -566,15 +567,13 @@ fn changes(interpreter: &Interpreter<'_>, mem: &mut Mem) {
     Changes::note(mem, document);
 }
 
-/// Keeps a font's bytes, by a number of which no two fonts have the same.
-fn has_bytes(mem: &mut Mem, r: Ref<Face>, bytes: &[u8]) {
+/// Keeps a font's bytes, which `kept` has as a body, by a number of which no two fonts have the same.
+fn has_bytes(mem: &mut Mem, r: Ref<Face>, bytes: &[u8], kept: Value) {
     let digest = EvpMd::Sha256.digest(bytes);
     let half = |at: usize| {
         let half = digest[at..].first_chunk().expect("32 bytes");
         u32::from_le_bytes(*half)
     };
-    let units: Vec<u16> = bytes.iter().map(|byte| u16::from(*byte)).collect();
-    let kept = text::of_units(mem, &units);
     let of = mem.edit(r);
     (of.bytes, of.number) = (kept, [half(0), half(4) | 1]);
 }
@@ -856,7 +855,7 @@ pub fn answered(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, i
     if is_good {
         let body = mem.get(body::of(mem.get(r).answer)).body;
         let bytes = body::bytes(interpreter.store, mem, body);
-        has_bytes(mem, face_of(face), &bytes);
+        has_bytes(mem, face_of(face), &bytes, body);
     }
     let ended = web(interpreter.store).font_ended;
     tasks::queue(interpreter, mem, ended, [face, Value::boolean(is_good)]);

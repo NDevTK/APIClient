@@ -20,7 +20,7 @@ const HOST: &str = "http://web-platform.test:8000";
 /// What a file of sound or video says of itself.
 fn media(body: &[u8]) -> Answer {
     let facts = media::facts(body);
-    Answer::Media(facts.map(|of| (of.size.unwrap_or_default(), of.duration)))
+    Answer::Media(facts)
 }
 
 /// What a page prints of its tests, beside what testharness.js does.
@@ -132,7 +132,7 @@ fn run(root: &Path, path: &str) -> Vec<String> {
                         url: sent.address.clone(),
                         status: 200,
                         headers: vec![("content-type".to_owned(), kind_of(place).to_owned())],
-                        body,
+                        body: body.into(),
                         ..Reply::default()
                     }),
                     Err(_) => Answer::Failed,

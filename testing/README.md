@@ -64,7 +64,7 @@ off its strip and into that of another window, and looks that its page goes on a
 come back to; each row has the same act without the isolation beside it, where it does reach the site.
 `testing/window_cookies_native.mjs` has two tabs of one site read what the other set, ends the process that has the cookies, and starts the browser again. Then the person takes away what the site keeps, and
 the next request, the open page and the next start find nothing.
-`testing/window_drags_native.mjs` drags elements, links and texts in a page and its frame, and files from outside, beside Chrome's window, and compares what each document hears.
+`testing/window_drags_native.mjs` drags elements, links and texts in a page and its frame, and files, texts and links from outside, beside Chrome's window, and compares what each document hears.
 `testing/window_full_screen_native.mjs` has elements of a page, and of one in its frames, take the whole screen, and looks at who gets it, what the browser
 says over it and what ends it, and that each document hears of it with its size by that, however late the window or the page around it has its own.
 
@@ -117,7 +117,7 @@ other origins in its frames find and ask for, `wire_frame_goes_native` where suc
 those of one origin reach each other, `wire_images_native` which of them has an image that both ask for, `wire_ports_native` what comes to the MessagePorts that they send each other, `frame_acts_native`
 where the focus and the keys go among them, and of those of the window, which `testing/window_tests.mjs` runs, `window_openers_native` what a page and the windows that it opens find of each other, by clicks in a
 window without a screen, `window_history_native` where Back and Forward lead in a page with frames and what each document finds of the one history,
-`frame_pictures_native` the pixels of the window that shows them and what each hears of
+`videos_native` the pictures of videos in the window, by their sizes, their times and where their bytes come from, `sounds_native` what a page lets be heard, by a sound server of its own (`testing/sound_server.mjs`, on Linux), `frame_pictures_native` the pixels of the window that shows them and what each hears of
 the pointer, `pickers_native` the lists that selects drop down, `window_keys_native` what the browser's own keys do and what a page hears of
 them, `window_typing_native` what they type and paste into fields, `window_composing_native` a letter of two keys and what an input method has under
 way, `window_lines_native` the browser's own lines with texts that a renderer draws for it, and `window_zoom_native` what a page has of the zoom that the person gives it.

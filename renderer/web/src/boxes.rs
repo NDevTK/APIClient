@@ -15,12 +15,13 @@ use crate::hits::{Drawings, Hits};
 use crate::image::{self, Images};
 use crate::member::thread;
 use crate::picker::suggestions;
+use crate::player;
 use crate::select::Answers;
 use crate::sheets::{self, Styled};
 use crate::shown;
 use crate::state::States;
 use crate::tree::is_connected;
-use crate::{intersection, platform, rendering, svg_files, window};
+use crate::{intersection, platform, rendering, scroll_anchor, scroll_bar, svg_files, window};
 use renderer_base::Work;
 use renderer_css::containers;
 use renderer_css::counter_style::CounterStyles;
@@ -43,6 +44,7 @@ use renderer_js::property;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::Question;
+use renderer_layout::bars::{Bars, Part as BarPart};
 use renderer_layout::caret::{self, Caret};
 use renderer_layout::drawing;
 use renderer_layout::fields::{self, Drawn, Held, Look, Part, Touch};
@@ -56,8 +58,8 @@ use renderer_layout::place::{self, Advances, Laid, Own};
 use renderer_layout::stood::Known;
 use renderer_layout::store::{BoxId, Contents};
 use renderer_layout::style::{
-    BAR, BOTTOM, BoxStyle, Float, Holds, LEFT, Length, Outer, Overflow, PageFaces, Position, RIGHT,
-    TOP, bar_width, word,
+    BOTTOM, BoxStyle, Float, Holds, LEFT, Length, Outer, Overflow, PageFaces, Position, RIGHT, TOP,
+    word,
 };
 use renderer_layout::tree::{
     self, Asking, Boxes, Builder, InnerSize, Natural, Pictured, Source, Wants,
@@ -263,7 +265,7 @@ impl Making {
                     }
                     let window = Window {
                         size: source.view.map(|side| LayoutUnit::whole(side as i32)),
-                        bar: boxes.bar.unwrap_or(bar_width(BAR, source.scale)),
+                        bars: boxes.bars.clone().unwrap_or(Bars::plain(source.scale)),
                         overflow: match source.has_bars {
                             true => boxes.window,
                             false => [Overflow::Hidden; 2],
@@ -460,15 +462,31 @@ struct Sized<'a> {
     styled: &'a Styled,
     answers: &'a Answers<'a>,
     document: Ref<Node>,
-    /// `Thread::image` and `Thread::drawing`.
+    /// `Thread::image`, `Thread::drawing` and `Thread::player`.
     image: Name,
     drawing: Name,
+    player: Name,
     /// The size of the document's window, and whether that is the page's own.
     view: [u32; 2],
     scale: f64,
     is_top: bool,
     /// See `frames::has_bars`.
     has_bars: bool,
+}
+
+impl Sized<'_> {
+    /// What a video shows whose size is known.
+    fn film(&self, element: Ref<Node>) -> Pictured {
+        let (store, mem) = (self.store(), self.mem());
+        let film = player::film(store, mem, element, self.player);
+        let is_veiled = film.is_none_or(|(_, is_veiled)| is_veiled);
+        let poster = is_veiled.then(|| image::poster(store, mem, element, self.image));
+        match (poster.flatten(), film) {
+            (Some(of), _) => Pictured::Poster(of.name, of.size.map(|side| side as u32)),
+            (None, Some((film, _))) => Pictured::Film(film),
+            (None, None) => Pictured::Unbuilt("a picture of a `video`"),
+        }
+    }
 }
 
 impl Source for Sized<'_> {
@@ -495,6 +513,21 @@ impl Source for Sized<'_> {
             Poll::Ready(style) => Some(style.laid()),
             Poll::Pending => unreachable!("the element has its style"),
         }
+    }
+
+    fn has_bars(&mut self, element: Ref<Node>) -> bool {
+        self.styled.has_pseudo(element, Pseudo::WebkitScrollbar)
+    }
+
+    fn bar_states(&self, element: Ref<Node>, axis: usize, part: BarPart) -> u16 {
+        scroll_bar::states(self.answers.states.mem, element, (axis, part))
+    }
+
+    fn bar(&mut self, element: Ref<Node>, pseudo: Pseudo, states: u16) -> Option<Arc<Style>> {
+        let style = self
+            .styled
+            .pseudo_in(self.answers, element, (pseudo, states));
+        style.map(|style| style.laid())
     }
 
     fn has_letter(&mut self, element: Ref<Node>) -> bool {
@@ -557,9 +590,9 @@ impl Source for Sized<'_> {
         let Some((file, density)) = own else {
             return Natural::of(size.map(|side| Some(LayoutUnit::of(side))));
         };
-        // That of a film, of which no picture is there: `ImageFile::of_answer`.
+        // That of a video has none: `ImageFile::of_answer`.
         let shows = match file.name {
-            0 => Pictured::Unbuilt("a picture of a `video`"),
+            0 => self.film(element),
             name => Pictured::Image(name),
         };
         match file.sides {
@@ -653,7 +686,11 @@ impl Source for Sized<'_> {
 /// takes.
 pub fn ready(s: &mut Step<'_, '_>) -> Result<Arc<Styled>, Next> {
     frames::measures(s)?;
-    ready_as_is(s)
+    let styled = ready_as_is(s)?;
+    if scroll_anchor::is_due(s.interpreter, s.mem) {
+        scroll_anchor::adjusts(s, &styled)?;
+    }
+    Ok(styled)
 }
 
 /// The same for the window in the size that it was found in last.
@@ -788,7 +825,7 @@ fn go_on(
     let is_top = frames::is_top(interpreter, mem);
     let has_bars = frames::has_bars(interpreter, mem);
     let of = thread(interpreter);
-    let (image, drawing) = (of.image, of.drawing);
+    let (image, drawing, player) = (of.image, of.drawing, of.player);
     let mut faces = of.faces.take();
     let answers = Answers::new(interpreter.store, mem);
     let mut source = Sized {
@@ -797,6 +834,7 @@ fn go_on(
         document,
         image,
         drawing,
+        player,
         view: sizes.view,
         scale: sizes.scale,
         is_top,
@@ -968,8 +1006,9 @@ pub fn whole_side(side: f32, zoom: f64) -> f64 {
 /// `LayoutUnit` is of. What is told as a number is in CSS pixels: a place in the window in those of the document, whatever `zoom` says of
 /// the element, and what an element says of itself in its own, by `own_pixels`.
 pub struct View<'a> {
-    /// `visit::Window::zoom`.
+    /// `visit::Window::zoom` and `scale`.
     zoom: f64,
+    scale: f64,
     laid: Laid<'a>,
     /// `Laid::known` of the places at rest.
     at_rest: &'a Known,
@@ -989,7 +1028,8 @@ pub fn view<R>(
     ask: impl FnOnce(Option<View<'_>>) -> R,
 ) -> R {
     let document = window::document(interpreter, mem);
-    let zoom = window::sizes(interpreter, mem).zoom;
+    let sizes = window::sizes(interpreter, mem);
+    let (zoom, scale) = (sizes.zoom, sizes.scale);
     let scrolled = thread(interpreter).scrolled;
     let store = interpreter.store;
     let stage = held(&styled.boxes.stage);
@@ -1012,6 +1052,7 @@ pub fn view<R>(
     let [known, at_rest] = [(); 2].map(|()| Known::default());
     let view = View {
         zoom,
+        scale,
         laid: Laid {
             store,
             mem,
@@ -1305,6 +1346,10 @@ impl<'a> View<'a> {
 
     pub fn zoom(&self) -> f64 {
         self.zoom
+    }
+
+    pub fn scale(&self) -> f64 {
+        self.scale
     }
 
     /// A length in the window.

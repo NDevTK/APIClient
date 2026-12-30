@@ -1,0 +1,34 @@
+# Google Chrome for Testing 159.0.8154.112
+unmuted: false,true,1,4 play,playing
+unmuted then: true,false,1,4 volumechange,pause | plays
+unmuted again: NotAllowedError true,false,1,4
+raised: false,false,0,4 play,playing
+raised then: true,false,0.5,4 volumechange,pause | plays
+raised again: NotAllowedError true,false,0.5,4
+pictures alone: false,true,1,4 play,playing
+pictures alone then: true,false,1,4 volumechange,pause | plays
+pictures alone again: NotAllowedError true,false,1,4
+pictures alone, loud: true,false,1,4 
+pictures alone, loud then: true,false,1,4  | NotAllowedError: play() failed because the user didn't interact with the document first. https://goo.gl/xX8pDD
+pictures alone, loud again: NotAllowedError true,false,1,4
+sound alone in a video: false,true,1,4 play,playing
+sound alone in a video then: true,false,1,4 volumechange,pause | plays
+sound alone in a video again: NotAllowedError true,false,1,4
+a sound: true,true,1,4 
+a sound then: true,false,1,4 volumechange | NotAllowedError: play() failed because the user didn't interact with the document first. https://goo.gl/xX8pDD
+a sound again: NotAllowedError true,false,1,4
+a sound of volume 0: true,false,0,4 
+a sound of volume 0 then: true,false,0.5,4 volumechange | NotAllowedError: play() failed because the user didn't interact with the document first. https://goo.gl/xX8pDD
+a sound of volume 0 again: NotAllowedError true,false,0.5,4
+unmuted at once then: true,false,1,4 play,volumechange,pause | AbortError: The play() request was interrupted by a call to pause(). https://goo.gl/LdLk22
+unmuted at once again: NotAllowedError true,false,1,4
+by itself: false,true,1,4 play,playing
+by itself then: true,false,1,4 volumechange,pause | undefined
+by itself again: NotAllowedError true,false,1,4
+muted twice: false,true,0,4 play,playing
+muted twice then: false,false,0,4 volumechange | plays
+muted twice again: plays false,false,0,4
+lowered: false,true,1,4 play,playing
+lowered then: false,false,0,4 volumechange,volumechange | plays
+lowered again: plays false,false,0,4
+end

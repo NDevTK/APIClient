@@ -2,9 +2,11 @@
 
 use crate::caches;
 use crate::databases;
+use crate::films;
 use crate::locks;
 use crate::service_workers;
 use crate::standing;
+use apiclient_messages::films::Film;
 use apiclient_messages::ports::{self, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::timing as told_timing;
@@ -14,6 +16,7 @@ use apiclient_messages::visit::{
     Dragged, Goes, Header, How, Input as Given, Item, Menu, Opens, Owner, PIECE, Place, Rows, Size,
     Stores, Target, Window as Sizes, Zoom, effect,
 };
+use apiclient_messages::visited::Seen;
 use apiclient_messages::windows::{Change, Entered as Stated, From, Navigable, Post, Posted, To};
 use apiclient_messages::{Bytes, List, Str, custom_data};
 use encoding::Encoding;
@@ -21,8 +24,8 @@ use raster::image::Pixels;
 use renderer_solver::service_workers::{Registration, Runs, Says as OfService};
 use renderer_solver::{
     Act, Aim, Area as Kind, Around, Asks, Became, Browser, Choice as Chosen, Copied as Copies,
-    Did as Done, Disposition as Stands, Edit, Entry, File, Flags, Framing, Happened, Hints,
-    How as Entered, Inherited, Input, Keys, Left, Navigated, NavigationType, Noted, Permits,
+    Did as Done, Disposition as Stands, Edit, Entry, File, FilmDoes, Flags, Framing, Happened,
+    Hints, How as Entered, Inherited, Input, Keys, Left, Navigated, NavigationType, Noted, Permits,
     Permitted, Pointer, Routed, Says, Sender, Sent, Sizes as Lengths, Steps, Timing, Typed, Visit,
     Window, others,
 };
@@ -332,6 +335,7 @@ pub fn done(own: u32, input: &Given) -> Input {
         Given::Writes { text } => Input::Writes(text.to_string()),
         Given::EndsComposing => Input::EndsComposing,
         Given::PickerRefused { picker } => Input::PickerRefused(*picker),
+        Given::FilmBreaks { film, at } => Input::FilmBreaks(film.0, films::broken(at)),
         Given::Pointer { pointer } => Input::Pointer(own, points(pointer)),
         Given::History {
             window,
@@ -582,6 +586,30 @@ pub fn posted(of: Posted) -> Input {
     })
 }
 
+/// What the visit of the page did, for its solver.
+pub fn seen(of: &Seen) -> renderer_solver::Seen {
+    let text = |of: &str| of.to_owned();
+    match of {
+        Seen::Asked { visited: of } => renderer_solver::Seen::Asked(renderer_solver::Visited {
+            method: text(&of.method),
+            address: text(&of.address),
+            headers: of
+                .headers
+                .iter()
+                .map(|of| (text(&of.name), text(&of.value)))
+                .collect(),
+            body: of.body.as_deref().map(text),
+            reply: of.reply.as_deref().map(text),
+        }),
+        Seen::Cookie { cookie } => renderer_solver::Seen::Cookie(text(cookie)),
+        Seen::Stored { area, key, value } => renderer_solver::Seen::Stored {
+            is_local: *area == Area::Local,
+            key: text(key),
+            value: text(value),
+        },
+    }
+}
+
 /// What the stores of the document in this window have by another. `files` came for it.
 pub fn stored(window: u32, stores: Stores, files: &mut Vec<File>) -> Input {
     match stores {
@@ -694,6 +722,8 @@ pub enum Told {
     Gone(u32),
     /// The content box of that frame is so large and of this owner.
     Sized(u32, (Size, Zoom, Owner)),
+    /// The film of this number does this, of this document. Its file is named by the number of the page's request.
+    Film(u32, Film, FilmDoes),
     /// With the request of this number, at this moment: a socket, or one that it gives up.
     Says {
         at: f64,
@@ -765,6 +795,10 @@ fn did((at, did): (f64, Done)) -> Told {
             };
             return Told::Sized(number, (Size { width, height }, Zoom::near(zoom), owner));
         }
+        Done::Here(Noted {
+            document,
+            what: Happened::Film(film, does),
+        }) => return Told::Film(document, Film(film), does),
         Done::Here(Noted {
             document,
             what: Happened::Service(says),
@@ -982,6 +1016,7 @@ fn happened(of: Happened) -> Option<Did> {
             }
         }
         Happened::DragIs { act, effect } => Did::DragIs { act, effect },
+        Happened::DropOpens(act) => Did::DropOpens { act },
         Happened::HadPing(number) => Did::HadPing { number },
         Happened::FrameSettled(number) => Did::FrameSettled { number },
         Happened::LeavesWheel(act) => Did::LeavesWheel { act },
@@ -1075,7 +1110,10 @@ fn happened(of: Happened) -> Option<Did> {
             key: maybe(key)?,
             value: maybe(value)?,
         },
-        Happened::FrameGone(_) | Happened::FrameSized(..) | Happened::Took { .. } => {
+        Happened::FrameGone(_)
+        | Happened::FrameSized(..)
+        | Happened::Film(..)
+        | Happened::Took { .. } => {
             unreachable!("it has a message of its own")
         }
     })

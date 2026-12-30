@@ -361,6 +361,8 @@ fn parts_of_a_picture_are_those_of_the_next() {
         "under.style.background = 'red'",
         "glass.style.backdropFilter = 'blur(2px)'",
         "blended.style.mixBlendMode = 'normal'",
+        "within.style.transform = 'none'",
+        "within.style.transform = 'translate(0)'",
         "turned.style.transform = 'none'",
         "turned.style.zIndex = 'auto'",
         "deep.style.position = 'fixed'",
@@ -402,6 +404,8 @@ fn parts_of_a_picture_are_those_of_the_next() {
         <div id=root><div id=under style='position: relative; z-index: 0'><p>x</p></div>
             <div style='position: relative; z-index: 0'><p>x</p><p id=glass style='backdrop-filter: invert(1); width: 9px'>x</p></div>
             <div style='position: relative; z-index: 0'><b>x</b><p id=blended style='mix-blend-mode: multiply'>x</p></div></div>
+        <div style='overflow: auto; width: 60px; height: 60px'><div id=within style='transform: translate(0)'>
+            <p style='background: linear-gradient(red, blue) fixed; width: 40px; height: 200px'></p></div></div>
         <div style='opacity: .9'><b id=held style='position: absolute; top: 90px; left: 5px'>x</b> xx</div>
         <div id=around><div>x<div class=in>x<div class=in>x</div></div><div class=in>x</div></div></div>
         <script>[{}].forEach((change, at) => setTimeout(change, at * 100 + 50))</script>",
@@ -434,6 +438,15 @@ fn frames_and_boxes_have_their_bars_where_their_text_begins() {
     let markup = include_str!("pictures/frame-bars.html");
     // See raster/src/scroll_bar.rs for the round ends of a thumb.
     check(markup, include_str!("pictures/frame-bars.txt"), 5);
+}
+
+#[test]
+fn scroll_bars_are_what_the_page_has_for_them() {
+    let markup = include_str!("pictures/own-bars.html");
+    // The edges of a round thumb whose radius is that of its width, as `frame-bars` has them.
+    check(markup, include_str!("pictures/own-bars.txt"), 6);
+    let markup = include_str!("pictures/own-window-bars.html");
+    check(markup, include_str!("pictures/own-window-bars.txt"), 6);
 }
 
 #[test]

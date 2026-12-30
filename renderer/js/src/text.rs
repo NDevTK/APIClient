@@ -10,7 +10,8 @@ use crate::store::{Name, Store};
 use crate::unknown::Unknown;
 use renderer_base::{Text, decode};
 use renderer_content::store::{LONGEST_INDEX, index_of};
-use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_heap::{Cells, List, Mem, Ref, Value, record};
+use std::ops::Range;
 
 record! {
     /// A short text: its units packed into words, eight bytes or four units a word.
@@ -217,6 +218,11 @@ pub fn short(mem: &mut Mem, units: &[u16]) -> Value {
     if units.is_empty() {
         return Value::name(Name::EMPTY.0);
     }
+    if let [unit] = units
+        && let Ok(unit) = u8::try_from(*unit)
+    {
+        return Value::name(Name::of_unit(unit).0);
+    }
     debug_assert!(units.len() <= PIECE, "a long text is a flat one");
     let wide = units.iter().any(|u| *u > 0xFF);
     let (bits, each) = if wide { (16, 4) } else { (8, 8) };
@@ -235,6 +241,9 @@ pub fn short(mem: &mut Mem, units: &[u16]) -> Value {
 pub fn row(mem: &mut Mem, bytes: &[u8]) -> Value {
     if bytes.is_empty() {
         return Value::name(Name::EMPTY.0);
+    }
+    if let [unit] = bytes {
+        return Value::name(Name::of_unit(*unit).0);
     }
     debug_assert!(bytes.len() <= PIECE, "a long text is a flat one");
     let (r, leaf) = mem.make::<Leaf>(bytes.len().div_ceil(8));
@@ -458,6 +467,12 @@ pub fn cut(store: &Store, mem: &mut Mem, v: Value, start: u32, len: u32) -> Valu
     }
     if len == 0 && marks & PARTS == 0 {
         return Value::name(Name::EMPTY.0);
+    }
+    if len == 1
+        && marks & PARTS == 0
+        && let Some(unit) = unit(store, mem, v, start)
+    {
+        return short(mem, &[unit]);
     }
     if len <= SHORT && marks & PARTS == 0 {
         let mut units = [0; SHORT as usize];
@@ -697,6 +712,114 @@ pub fn read(store: &Store, mem: &Mem, v: Value, start: u32, into: &mut [u16]) {
         whole = one;
     }
     own_units(store, mem, whole, into);
+}
+
+/// The unit at `at`, where the text has one there and is of one row, as nearly every one is whose units a page counts through.
+#[inline]
+pub fn unit(store: &Store, mem: &Mem, v: Value, at: u32) -> Option<u16> {
+    let (mut v, mut at) = (v, at as usize);
+    loop {
+        if let Some(name) = v.as_name() {
+            return store.text(Name(name)).unit(at);
+        }
+        let (kind, r) = record(mem, v);
+        match kind {
+            8 => {
+                let leaf = mem.get(r);
+                return (at < leaf.len as usize).then(|| match leaf.wide {
+                    0 => (leaf.words[at / 8] >> (at % 8 * 8)) as u8 as u16,
+                    _ => (leaf.words[at / 4] >> (at % 4 * 16)) as u16,
+                });
+            }
+            9 => {
+                let flat = mem.get::<Flat>(r.cast());
+                return match flat.wide {
+                    0 => flat.latin1.get(mem, at as u32).map(u16::from),
+                    _ => flat.units.get(mem, at as u32),
+                };
+            }
+            10 => {
+                let join = mem.get::<Join>(r.cast());
+                if join.right != Value::HOLE || at >= join.len as usize {
+                    return None;
+                }
+                v = join.left;
+            }
+            11 => {
+                let cut = mem.get::<Cut>(r.cast());
+                if at >= cut.len as usize {
+                    return None;
+                }
+                (v, at) = (cut.of, at + cut.start as usize);
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// Units that lie in a row, each a byte.
+#[derive(Clone, Copy)]
+enum Bytes<'s> {
+    Name(&'s [u8]),
+    /// From this one of the list on.
+    Flat(Cells<u8>, u32),
+}
+
+impl Bytes<'_> {
+    fn eight(self, mem: &Mem, at: u32) -> u64 {
+        match self {
+            Bytes::Name(bytes) => {
+                let bytes = &bytes[at as usize..][..8];
+                u64::from_le_bytes(bytes.try_into().expect("eight of them"))
+            }
+            Bytes::Flat(list, start) => list.eight(mem, start + at),
+        }
+    }
+}
+
+fn bytes<'s>(store: &'s Store, mem: &Mem, v: Value) -> Option<Bytes<'s>> {
+    let (mut v, mut start) = (v, 0);
+    loop {
+        v = match form(mem, v) {
+            Form::Name(name) => {
+                let Text::Latin1(bytes) = store.text(name) else {
+                    return None;
+                };
+                return Some(Bytes::Name(&bytes[start as usize..]));
+            }
+            Form::Flat(r) => {
+                let flat = mem.get(r);
+                return (flat.wide == 0).then(|| Bytes::Flat(*flat.latin1, start));
+            }
+            Form::Laid(whole, Value::HOLE) => whole,
+            Form::Cut { of, start: first } => {
+                start += first;
+                of
+            }
+            _ => return None,
+        };
+    }
+}
+
+/// The units of a text that are bytes of the store.
+pub fn bytes_of<'s>(store: &'s Store, mem: &Mem, v: Value) -> Option<&'s [u8]> {
+    match bytes(store, mem, v)? {
+        Bytes::Name(bytes) => Some(&bytes[..len(store, mem, v) as usize]),
+        Bytes::Flat(..) => None,
+    }
+}
+
+/// Whether two texts have the same units at these places, which lie inside both, eight at a time: none where they are not in rows of bytes.
+pub fn are_alike(store: &Store, mem: &Mem, [a, b]: [Value; 2], places: Range<u32>) -> Option<bool> {
+    let (a, b) = (bytes(store, mem, a)?, bytes(store, mem, b)?);
+    let last = places
+        .end
+        .checked_sub(8)
+        .filter(|last| *last >= places.start)?;
+    let is_same = |at| a.eight(mem, at) == b.eight(mem, at);
+    // The last eight may have some of those before them.
+    let mut all = places.step_by(8).map(|at| at.min(last));
+    Some(all.all(is_same))
 }
 
 /// The units of a short text or of one that was laid flat, for a step that reads them here and there.

@@ -559,7 +559,7 @@ impl Interpreter<'_> {
                 place: Place::Entry(map, position),
             });
         }
-        let (cell, attributes) = self.store.find(shape, name)?;
+        let (cell, attributes) = self.ways.own(self.store, shape, name)?;
         let mut value = Object::cell(mem, r, cell);
         if value == Value::HOLE {
             value = self.fill(mem, r, cell);
@@ -628,7 +628,7 @@ impl Interpreter<'_> {
             return Got::Value(value);
         }
         if let Key::Name(name) = key
-            && let Some(got) = self.ways.find(mem, from, name)
+            && let Some(got) = self.ways.find(self.store, mem, from, name)
         {
             return got;
         }
@@ -650,7 +650,9 @@ impl Interpreter<'_> {
                 return Got::Ask(question);
             }
             if let Some(property) = self.own(mem, at, key) {
-                if let (Key::Name(name), Place::Cell(cell)) = (key, property.place) {
+                if let (Key::Name(name), Place::Cell(cell) | Place::Entry(_, cell)) =
+                    (key, property.place)
+                {
                     let found = Some((cell, property.is_accessor()));
                     self.ways.note(mem, (from, name), climbs, found);
                 }

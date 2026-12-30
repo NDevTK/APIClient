@@ -6,11 +6,12 @@ use crate::explorer::{Explorer, Here};
 use crate::fact::{self, Asks, Fact, Held, Wanted};
 use crate::filled::Lacking;
 use crate::network::Marks;
+use crate::nowhere;
 use crate::protobuf;
 use crate::record::{
     self, At, Body, Bound, Kept, Place, Question, Record, Run, Runs, Source, What, Why,
 };
-use crate::stands::{self, Knows};
+use crate::stands::{self, Argument, Knows};
 use crate::structure;
 use crate::units::{self, Part, Stretch};
 use crate::way::Way;
@@ -19,7 +20,7 @@ use renderer_content::code::Compare;
 use renderer_heap::Value;
 use renderer_js::assumed::words;
 use renderer_js::reads;
-use renderer_js::spot::Sort;
+use renderer_js::spot::{Sort, is_of_code};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_page::source::replied_to;
@@ -243,6 +244,11 @@ struct Told<'w> {
     is_page: bool,
     /// The path has no method for it, or no name for one of its headers. What such a word is says no other place of the run, so it does not go.
     is_nameless: bool,
+    has_method: bool,
+    /// The function that was called, where the request does not say of itself where it goes: see `nowhere.rs`.
+    client: Option<String>,
+    /// Which of its headers nobody gave the name of.
+    open_names: Vec<usize>,
 }
 
 impl<'w> Told<'w> {
@@ -320,11 +326,16 @@ impl<'w> Told<'w> {
         let of = &self.named;
         let names = of.names.iter().map(|name| of.store.text(*name).to_string());
         let mut alike = Alike::new(of.store, names);
+        if let Some(client) = &self.client {
+            alike.says(("a client", client));
+            return alike.digest();
+        }
         alike.says(self.is_page);
         alike.method(&self.method);
         alike.address(&self.address);
-        for (name, runs) in &self.headers {
-            alike.header(name, runs);
+        for (at, (name, runs)) in self.headers.iter().enumerate() {
+            let is_given = !self.open_names.contains(&at);
+            alike.header(is_given.then_some(name), runs);
         }
         if let Some(body) = &self.body {
             alike.body(body);
@@ -791,7 +802,13 @@ fn knows(named: &Named<'_>, values: &stands::Values<'_>, callers: &Callers, run:
     };
     let parameter = stands::parameter(store, callers, called.code(), pointer);
     of.called = parameter.called;
+    of.owner = parameter.owner;
     let words = || called.words(store);
+    of.argument = Some(Argument {
+        code: called.code(),
+        pointer: pointer.clone(),
+        words: words(),
+    });
     let default = parameter.default;
     let default = default.map(|(kind, text)| (kind, text, Why::Page(words())));
     let given = parameter.given;
@@ -859,8 +876,16 @@ impl Explorer<'_> {
         if is_forced && lacks_value(&plain(&told.address)) {
             return false;
         }
+        // The one that a call goes to by the name of the member alone may be another's: this has something else where that takes a method.
+        let is_guess = way.called().is_some_and(|of| of.inside.is_some());
+        if is_guess && !told.has_method {
+            return false;
+        }
         let found = told.found();
         let told = told.structured(way);
+        // The one place in the code that sends whatever it is given is one record at the most, and none where nothing at all is known.
+        let is_nothing =
+            told.client.is_some() && nowhere::says_nothing(&told.address, told.body.as_ref());
         let alike = told.alike();
         let rests = RestsOn {
             marks: Marks::of(way),
@@ -874,11 +899,12 @@ impl Explorer<'_> {
         for of in found {
             is_new |= said.texts.insert(of);
         }
-        if let Some(number) = number {
+        let number_said = number.filter(|_| !is_nothing);
+        if let Some(number) = number_said {
             self.recorder.asked.insert(number, said.number);
         }
         if said.paths.iter().any(|of| of.covers(&rests)) {
-            if is_new {
+            if is_new && !is_nothing {
                 let example_of = Some(said.number);
                 self.recorder.count += 1;
                 let record = Record {
@@ -892,9 +918,6 @@ impl Explorer<'_> {
         }
         said.paths.push(rests);
         said.number = next;
-        if let Some(number) = number {
-            self.recorder.asked.insert(number, next);
-        }
         self.recorder.count += 1;
         let (to, all) = told.names();
         let known = &mut self.recorder.names;
@@ -902,18 +925,55 @@ impl Explorer<'_> {
         for name in all {
             brings |= known.insert((to.clone(), name));
         }
-        let is_nameless = told.is_nameless;
-        let record = self.states(way, told, (next, number), true);
-        self.keeps_recipe(here, asked, &record);
+        if is_nothing {
+            let record = self.states(way, told, (next, number), false);
+            if let Some(called) = here.way.called().cloned() {
+                self.asks_callers(&called, &record);
+            }
+            return brings;
+        }
+        if let Some(number) = number {
+            self.recorder.asked.insert(number, next);
+        }
         let held = number.filter(|entry| self.network.is_held(*entry));
-        if let Some(held) = held.filter(|_| !is_nameless) {
-            self.may_fill(&record, held);
+        let held = held.filter(|_| !told.is_nameless).map(|entry| {
+            let (address, headers) = (told.address.clone(), told.headers.clone());
+            (entry, Lacking { address, headers })
+        });
+        let mut record = self.states(way, told, (next, number), true);
+        record.is_page |= self.is_of_link(&record);
+        self.keeps_recipe(here, asked, &record);
+        if let Some((held, asked)) = held {
+            self.may_fill(&record, held, asked);
         }
         if let Some(called) = here.way.called().cloned() {
             self.asks_callers(&called, &record);
         }
         self.records.push(record);
         brings
+    }
+
+    /// Whether the request is for a page that a link of this one leads to, to be shown by a script: the address is the link's, and the type that it asks
+    /// for (RFC 9110 §12.5.1 Accept) is neither JSON nor any.
+    ///
+    /// A heuristic. linear.app asks so for 24 of its pages, as each page with the App Router of Next.js does for the links in view (`text/x-component`),
+    /// and a person took these for calls of an API.
+    fn is_of_link(&self, record: &Record) -> bool {
+        let text = |runs: &Runs| {
+            runs.iter()
+                .map(|run| run.text.as_deref())
+                .collect::<Option<String>>()
+        };
+        let mut headers = record.headers.iter();
+        let accept = headers.find(|(name, _)| name.eq_ignore_ascii_case("accept"));
+        let accept = accept.and_then(|(_, runs)| text(runs));
+        let is_view =
+            accept.is_some_and(|accept| !accept.contains("json") && !accept.contains("*/*"));
+        if !is_view || record.body.is_some() || text(&record.method).as_deref() != Some("GET") {
+            return false;
+        }
+        let to = text(&record.address).and_then(|to| url::Url::parse(&to, None));
+        to.is_some_and(|to| self.pages.links_to(&self.world, &to))
     }
 
     /// The number of the record that the request has.
@@ -946,8 +1006,9 @@ impl Explorer<'_> {
 
     /// Says what the path was asked: the number of the last question.
     pub(crate) fn says_questions(&mut self, way: &Way) -> Option<u32> {
-        let mut named = Named::of(self.store, way);
-        self.chain(&mut named, way).0
+        let way = way.with_values();
+        let mut named = Named::of(self.store, &way);
+        self.chain(&mut named, &way).0
     }
 
     /// The request that the path asks for, whatever was said before, and nothing is learned of it.
@@ -990,10 +1051,14 @@ impl Explorer<'_> {
         let (method, address) = (runs(parts.method), runs(parts.address));
         let has_none = |runs: &Runs| runs.iter().any(|run| run.text.is_none());
         // What a pattern of the page is asked with in the place of one may be none.
-        let mut is_nameless =
-            has_none(&method) || !is_method(&text::whole(store, mem, parts.method).to_string());
-        for (name, _) in &parts.headers {
-            is_nameless |= text::has_parts(store, mem, *name) && has_none(&runs(*name));
+        let said = text::whole(store, mem, parts.method).to_string();
+        let has_method = !has_none(&method) && is_method(&said) && !is_none(&said);
+        let mut is_nameless = !has_method;
+        let mut names = Vec::new();
+        for (at, (name, _)) in parts.headers.iter().enumerate() {
+            if text::has_parts(store, mem, *name) {
+                names.push((at, runs(*name)));
+            }
             is_nameless |= is_none(&text::whole(store, mem, *name).to_string());
         }
         let headers = parts.headers.into_iter();
@@ -1035,6 +1100,19 @@ impl Explorer<'_> {
                 }],
             })
         });
+        let is_given = |place: &Place| {
+            let source = named.names[place.source as usize];
+            is_of_code(&store.text(source).to_string())
+        };
+        let has_path = || nowhere::has_path(&address, &self.examples.bases, is_given);
+        let client = way.called().filter(|_| !has_path());
+        let client = client.map(|of| of.words(store));
+        // One of those that an object nobody gave may have has a letter for a name, which is nobody's either.
+        let is_open = |run: &Run| run.text.is_none() || run.from.iter().any(is_given);
+        let open_names = names.into_iter();
+        let open_names = open_names.filter(|(_, runs)| runs.iter().any(is_open));
+        let open_names: Vec<usize> = open_names.map(|(at, _)| at).collect();
+        is_nameless |= !open_names.is_empty();
         Told {
             named,
             method,
@@ -1044,6 +1122,9 @@ impl Explorer<'_> {
             texts,
             is_page: parts.is_page,
             is_nameless,
+            has_method,
+            client,
+            open_names,
         }
     }
 
@@ -1066,7 +1147,13 @@ impl Explorer<'_> {
             texts: _,
             is_page,
             is_nameless: _,
+            has_method: _,
+            client: _,
+            open_names: _,
         } = told;
+        // The questions that are said name the values that they were asked of.
+        let way = &way.with_values();
+        named.way = way;
         let (needs, given) = self.chain(&mut named, way);
         let mut record = Record {
             number: next,
@@ -1094,6 +1181,7 @@ impl Explorer<'_> {
                 .map(|of| of.words())
                 .collect(),
         };
+        record.leaves_out_attackers();
         for (source, name) in record.sources.iter_mut().zip(&named.names) {
             source.offers = self.offers.get(name).cloned();
         }

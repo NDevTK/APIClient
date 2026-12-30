@@ -1,6 +1,6 @@
 //! The native host: the trusted zone and the browser's window. A page is solved in a renderer process of its own (solving/), and
-//! every request leaves from the network process, once the zone allows it. The same binary is the font process when started
-//! with `--type=fonts`.
+//! every request leaves from the network process, once the zone allows it. The same binary is the font process, that of the cookies or that of a
+//! page's films when started with `--type=`.
 //!
 //! The network process and the renderer are the programs beside this one.
 
@@ -24,6 +24,7 @@ mod download_name;
 mod downloads;
 mod drag_picture;
 mod edit_line;
+mod elide_url;
 mod embedder_policy;
 mod embeds;
 mod fetch;
@@ -36,7 +37,6 @@ mod full_screen;
 mod gap_list;
 mod history_page;
 mod history_store;
-mod hover;
 mod isolation;
 mod lettering;
 mod local_storage;
@@ -47,6 +47,7 @@ mod opener_policy;
 mod own_list;
 mod own_page;
 mod own_text;
+mod page_bars;
 mod page_dialog;
 mod page_leave;
 mod page_view;
@@ -86,6 +87,7 @@ mod site_settings_page;
 mod site_store;
 mod solver_switch;
 mod solving;
+mod status_bubble;
 mod suggestions;
 mod tab_icon;
 mod tab_strip_model;
@@ -94,6 +96,7 @@ mod test_sessions;
 mod text_edit;
 mod text_filter;
 mod toolbar;
+mod tooltip;
 mod ui;
 mod visit;
 mod web_storage;
@@ -106,6 +109,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use apiclient_cookies::{CookieStore, cookie_process, password};
+use apiclient_films::film_process;
 use apiclient_fonts::{FontTable, font_process};
 use apiclient_net::NetProcess;
 use apiclient_sandbox::os_crypt::{self, Keys, NoKey};
@@ -162,6 +166,9 @@ fn main() {
     apiclient_sandbox::enter_reaper_if_requested();
     if std::env::args().nth(1).as_deref() == Some(font_process::SWITCH) {
         font_process::main(&std::env::args().collect::<Vec<_>>());
+    }
+    if std::env::args().nth(1).as_deref() == Some(film_process::SWITCH) {
+        film_process::main(&std::env::args().collect::<Vec<_>>());
     }
     if std::env::args().nth(1).as_deref() == Some(cookie_process::SWITCH) {
         cookie_process::main(&std::env::args().collect::<Vec<_>>());

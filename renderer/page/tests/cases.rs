@@ -6,7 +6,7 @@ mod ahem;
 /// What a file of sound or video says of itself.
 fn media(body: &[u8]) -> Answer {
     let facts = media::facts(body);
-    Answer::Media(facts.map(|of| (of.size.unwrap_or_default(), of.duration)))
+    Answer::Media(facts)
 }
 
 use ahem::Ahem;
@@ -21,8 +21,8 @@ use renderer_page::drawing::Drawings;
 use renderer_page::{
     Act, Answer, Asked, Changed, Clip, Comes, Composes, Copied, Destination, Ends, File, Filter,
     Happened, Heard, ImageFile, Images, Key, Keys, Leaves, Load, Navigated, Pages, Permits,
-    Permitted, Played, Pointer, Reply, Rest, Says, Sent, Sizes, TextPiece, Timing, Use, Visit,
-    Wants, Window, picker,
+    Permitted, Pointer, Reply, Rest, Says, Sent, Sizes, TextPiece, Timing, Use, Visit, Wants,
+    Window, picker,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -118,7 +118,7 @@ fn good(url: String, kind: &str, body: Vec<u8>) -> Reply {
             ("content-type".to_owned(), kind.to_owned()),
             ("content-length".to_owned(), body.len().to_string()),
         ],
-        body,
+        body: body.into(),
         ..Reply::default()
     }
 }
@@ -414,9 +414,8 @@ impl Images for Files {
         Some(Pixels::of(size, rgba.as_chunks().0.to_vec()))
     }
 
-    fn played(&self, file: &[u8]) -> Option<Played> {
-        let of = media::facts(file)?;
-        Some((of.size.unwrap_or_default(), of.duration))
+    fn played(&self, file: &[u8]) -> Option<media::Facts> {
+        media::facts(file)
     }
 }
 
@@ -533,6 +532,9 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     let mut pages = Pages::new(&store);
     pages.measures_with(Box::new(Ahem::read()));
     pages.reads_images_with(Box::<Files>::default());
+    if name != "media-none" {
+        pages.decodes = renderer_page::media_types::ALL;
+    }
     let is_served = name.starts_with("picker") || name.starts_with("file");
     pages.notes = is_served
         || [
@@ -891,7 +893,10 @@ fn at_once(address: &str, query: &str) -> Reply {
             Comes::Ends(_) | Comes::Socket(_) | Comes::Markup(_) | Comes::Forbidden(_) => {}
         }
     }
-    Reply { body, ..whole }
+    Reply {
+        body: body.into(),
+        ..whole
+    }
 }
 
 /// The server of `speak` and `streams` in chrome.mjs, as the one that says what comes of the page's sockets and event streams.
@@ -1367,6 +1372,16 @@ fn scroll_bars_are_pressed_and_dragged_as_in_chrome() {
 }
 
 #[test]
+fn those_that_the_page_has_something_for_are_as_well() {
+    check("acts-on-own-bars");
+}
+
+#[test]
+fn a_query_that_is_asked_again_finds_what_chrome_finds() {
+    check("queries-again");
+}
+
+#[test]
 fn a_select_is_chosen_in_as_in_chrome() {
     check("select-keys");
     check("list-acts");
@@ -1538,6 +1553,29 @@ fn rsa_and_ed25519_do_what_they_do_in_chrome() {
 #[test]
 fn media_say_what_they_do_in_chrome() {
     check("media");
+}
+
+#[test]
+fn types_of_media_are_what_chrome_takes_them_for() {
+    check("media-types");
+}
+
+/// What a page puts together from pieces has its frames, its ranges and its events as in Chrome.
+#[test]
+fn a_media_source_goes_as_in_chrome() {
+    check("mediasource");
+}
+
+/// Chrome has none for the pictures of one file, and this browser for those of any.
+#[test]
+fn a_video_that_nobody_decodes_fails_as_in_chrome() {
+    check("media-none");
+}
+
+/// Nothing is loud on a page that nobody did anything with: not by play(), and not as what plays without a sound gets one.
+#[test]
+fn a_page_is_not_loud_by_itself() {
+    check("media-unmuted");
 }
 
 /// Files that the page has itself, by a `data:` and a `blob:` address.
@@ -1838,6 +1876,7 @@ fn a_page_loads_in_the_order_of_chrome() {
 #[test]
 fn sheets_and_rules_are_changed_as_in_chrome() {
     check("sheets");
+    check("adopted-array");
 }
 
 #[test]
@@ -2082,6 +2121,16 @@ fn inline_boxes_are_painted_in_the_order_of_chrome() {
 }
 
 #[test]
+fn planes_in_space_are_where_chrome_has_them() {
+    check("planes");
+}
+
+#[test]
+fn planes_in_planes_are_where_chrome_has_them() {
+    check("planes-in-planes");
+}
+
+#[test]
 fn a_point_finds_what_a_clip_path_leaves_as_in_chrome() {
     check("clip-paths");
 }
@@ -2199,6 +2248,26 @@ fn an_element_is_what_it_is_whatever_its_prefix_as_in_chrome() {
 #[test]
 fn a_window_has_bars_as_wide_as_its_root_says() {
     check("window-bar-width");
+}
+
+#[test]
+fn what_is_seen_keeps_its_place_as_something_above_it_changes() {
+    check("scroll-anchors");
+}
+
+#[test]
+fn a_box_has_room_for_a_scroll_bar_that_is_not_there() {
+    check("scroll-gutters");
+}
+
+#[test]
+fn a_page_says_how_wide_the_scroll_bars_of_its_boxes_are() {
+    check("scroll-bars-of-own");
+}
+
+#[test]
+fn the_body_or_the_root_says_how_wide_those_of_the_window_are() {
+    check("window-bars-of-own");
 }
 
 #[test]

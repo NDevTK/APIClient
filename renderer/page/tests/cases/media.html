@@ -15,7 +15,7 @@ const behind = EVENTS.filter(type => type !== "loadstart"); watch("parser", firs
 for (const source of second.children) source.onerror = () => print("source", [...second.children].indexOf(source));
 addEventListener("load", async () => {
   await rest(300); first.tell(); second.tell(); print(state(first)); print(state(second), first.clientWidth, first.clientHeight, third.clientWidth, second.muted, second.defaultMuted);
-  for (const type of ["video/mp4", 'video/mp4; codecs="avc1.42E01E, mp4a.40.2"', "video/webm;codecs=vp9", 'video/webm; codecs="nonsense"', "audio/mpeg", "audio/wav; codecs=1", "video/ogg; codecs=theora", "application/x-mpegURL", "VIDEO/MP4", "image/png", ""]) print(type, "=>", first.canPlayType(type));
+  for (const type of ["video/mp4", 'video/mp4; codecs="avc1.42E01E, mp4a.40.2"', "video/webm;codecs=vp9", 'video/webm; codecs="nonsense"', "audio/mpeg", "audio/wav; codecs=1", "video/ogg; codecs=theora", "VIDEO/MP4", "image/png", ""]) print(type, "=>", first.canPlayType(type));
   let v = document.createElement("video"); print(state(v), [v.volume, v.muted, v.playbackRate, v.defaultPlaybackRate, v.preservesPitch, v.preload, v.buffered.length, v.seekable.length, v.played.length, v.currentTime]);
   watch("made", v); v.src = "green.webm"; print(state(v)); await till(v, "canplaythrough"); print(state(v), v.buffered.length, v.buffered.start(0), v.buffered.end(0), v.seekable.end(0), String(v.buffered), v.buffered === v.buffered); v.tell();
   await how("loud", v.play()); v.muted = true; v.muted = true; const played = v.play(); print(state(v)); await how("muted", played); v.tell(); await till(v, "ended"); print(state(v), v.currentTime, v.played.length, v.played.start(0), v.played.end(0)); v.tell();
