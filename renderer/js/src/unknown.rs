@@ -23,7 +23,7 @@ record! {
     pub struct Unknown = 5 {
         /// Whether the path has settled that it is falsy (1) or truthy (2); 0 while it has not.
         truth: u16,
-        /// 1 where [`made`] found that its text says for every text of its sources how it is made of them.
+        /// 1 where [`made`] found that its text says for every text of its sources how it is made of them. And [`FULL`].
         for_every: u16,
         /// 1 and the number of the `Sort` that its value is of whatever comes from outside, or 0 where that is open.
         always: u16,
@@ -119,6 +119,9 @@ record! {
         pub can_suspend: u32,
         /// 1 once the agent is no more, so that nobody wakes what waits there.
         pub is_over: u32,
+        /// 1 where a text that stands in JSON has something in it, of which nothing else is known: as who runs the path takes its replies to be.
+        pub is_full: u32,
+        gap: u32,
         /// What was thrown last, the page's own function that ran then, and its instruction: see `Interpreter::thrown_place`.
         pub thrown: Value,
         pub thrown_in: Value,
@@ -475,7 +478,8 @@ pub fn made(store: &Store, mem: &mut Mem, v: Value, how: Made) {
         // Every text that spells one has one, and it depends on nothing else.
         Made::Decoded(of) => holds(of),
     };
-    mem.edit(r).for_every = u16::from(every);
+    let of = mem.edit(r);
+    of.for_every = of.for_every & FULL | u16::from(every);
 }
 
 /// A text with units from outside as the unknown whose example it is, so that what is asked of it is asked of the path. Any other
@@ -522,14 +526,15 @@ pub fn whole(store: &Store, mem: &mut Mem, v: Value) -> Value {
     let whole = derived(mem, &of, v);
     if let Some(r) = as_unknown(whole) {
         always(mem, whole, Sort::Text);
-        mem.edit(r).for_every = u16::from(every);
+        let of = mem.edit(r);
+        of.for_every = of.for_every & FULL | u16::from(every);
     }
     whole
 }
 
 /// What a question about the value says. A value the path knows is the same on every path with the same answers.
 pub fn holds(mem: &Mem, v: Value) -> Holds {
-    if known(mem, v).is_some() || as_unknown(v).is_some_and(|r| mem.get(r).for_every != 0) {
+    if known(mem, v).is_some() || as_unknown(v).is_some_and(|r| mem.get(r).for_every & !FULL != 0) {
         Holds::ForEvery
     } else {
         Holds::AtHand
@@ -1030,12 +1035,37 @@ fn whole_number(mem: &mut Mem, r: Ref<Unknown>, domain: Ref<Domain>) {
     }
 }
 
-/// Gives an unknown whose example an answer contradicts that the path was given the least value that has all which was settled of it.
+/// Of `Unknown::for_every`: it is a source of a path with [`Path::is_full`].
+const FULL: u16 = 2;
+
+/// Says of a source that a text in its JSON has something in it, of which nothing else is known.
+pub fn fills(mem: &mut Mem, source: Value) {
+    if let Some(r) = as_unknown(source) {
+        mem.edit(r).for_every |= FULL;
+    }
+}
+
+/// Whether the value stands in the text of a source with [`Unknown::is_full`]: an identifier that a page puts in an address has something in it.
+fn is_in_full(mem: &Mem, v: Value) -> bool {
+    let Some(mut at) = spot::of(mem, v) else {
+        return false;
+    };
+    while let Some(above) = mem.get(at).above.some() {
+        at = above;
+    }
+    as_unknown(mem.get(at).key).is_some_and(|whole| mem.get(whole).for_every & FULL != 0)
+}
+
+/// Gives an unknown whose example an answer contradicts that the path was given, or a text of which none is at hand, the least value that has all
+/// which was settled of it.
 fn stands_in(store: &Store, mem: &mut Mem, v: Value, r: Ref<Unknown>) {
     let is = |sort: &Sort| settled(mem, Question::Is(v, *sort)) == Some(true);
     // One with members is an object, and not null.
     let sort = SORTS.into_iter().rev().find(is);
-    let truth = mem.get(r).truth;
+    let truth = match mem.get(r).truth {
+        0 if is_in_full(mem, v) => 2,
+        truth => truth,
+    };
     let least = match (sort, truth) {
         (Some(Sort::Text), 2) => Value::name(store.name("a").0),
         (Some(Sort::Number), 2) => Value::int(1),
@@ -1079,7 +1109,7 @@ pub(crate) fn settle(store: &Store, mem: &mut Mem, question: Question, yes: bool
         keep(mem, r, IS + sort as u32, Value::HOLE, yes);
         if yes && sort == Sort::Nothing {
             mem.edit(r).settled = Value::UNDEFINED;
-        } else if yes && example(mem, v).is_some_and(|v| !sort.is_of(mem, v)) {
+        } else if yes && example(mem, v).map_or(is_in_full(mem, v), |v| !sort.is_of(mem, v)) {
             stands_in(store, mem, v, r);
         } else if sort == Sort::Nothing && mem.get(r).example == Value::UNDEFINED {
             // Something is there of which nothing is at hand.
