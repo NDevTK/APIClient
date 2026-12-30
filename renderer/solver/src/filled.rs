@@ -60,8 +60,14 @@ fn spelled(value: &str) -> String {
     out
 }
 
+fn is_address(value: &str) -> bool {
+    ["https://", "http://"]
+        .iter()
+        .any(|scheme| value.starts_with(scheme))
+}
+
 impl Waits {
-    /// The request with a value for each part that it lacks, if there is one.
+    /// The request with a value for each part that it lacks, if there is one and its address is one of the web.
     fn whole(&self, sent: &Sent) -> Option<Sent> {
         let mut at = 0;
         let mut whole = |runs: &Runs, spells: fn(&str) -> String| {
@@ -76,7 +82,9 @@ impl Waits {
             Some(text)
         };
         let mut sent = sent.clone();
-        sent.address = whole(&self.of.address, spelled)?;
+        // What the page parsed had a part that is not known, so this was parsed by nobody.
+        sent.address = whole(&self.of.address, spelled)
+            .filter(|of| is_address(of) && url::Url::parse(of, None).is_some())?;
         for (name, runs) in &self.of.headers {
             let value = whole(runs, str::to_owned)?;
             let mut all = sent.headers.iter_mut();
