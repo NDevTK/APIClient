@@ -389,23 +389,13 @@ fn main() {
                 ask.sent.destination,
                 Destination::Script | Destination::Worker | Destination::SharedWorker
             );
-            // As the product has it, which sends what a script only asks a server for, whoever runs that, and begins no socket of a forced path.
+            // As the product has it, which sends what a script only asks a server for, whoever runs that, and begins neither a document nor a socket of a forced path.
             let is_safe = matches!(&ask.sent.method[..], "GET" | "HEAD" | "OPTIONS")
-                && ask.sent.mode != "websocket";
-            let is_document = matches!(
-                ask.sent.destination,
-                Destination::Frame | Destination::Document
-            );
+                && !matches!(ask.sent.mode, "navigate" | "websocket");
             let is_sent = !ask.marks.forced && !ask.marks.pinned
                 || (is_safe || file.is_some()) && (is_script || !is_visits_alone);
             let answer = match file {
                 _ if is_shown => Answer::Failed,
-                // Another renderer has it.
-                _ if is_document && !address.starts_with(&origin) => Answer::Elsewhere,
-                // The server of an app that finds its way itself gives the app at any address.
-                None if is_document && directory.is_some() => {
-                    reply(200, "text/html", markup.clone())
-                }
                 Some(file) => {
                     let body = std::fs::read(&file).expect("a file that is read");
                     let kind = file.to_string_lossy().into_owned();

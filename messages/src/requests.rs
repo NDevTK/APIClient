@@ -186,9 +186,6 @@ choice! {
         ImageSet = 20,
         /// Of the script of a service worker and of the modules that it imports. The zone has them, and asks no server where it does.
         ServiceWorker = 19,
-        /// Of the document of a window that a script opened on a path of a solver, whose renderer has the window: `requests::FrameOf` names it. On a visit
-        /// the zone has the window, and no request asks for it.
-        Document = 21,
     }
 }
 

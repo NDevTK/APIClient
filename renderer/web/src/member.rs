@@ -517,9 +517,6 @@ pub struct Thread {
     pub notes: bool,
     /// Whether a person has the page before them, who answers its dialogs.
     pub has_person: bool,
-    /// Whether the windows that a script opens are the page's own to go on with, as on a path that nobody has before them: see
-    /// `frames::navigate`.
-    pub has_tabs: bool,
     /// The codecs that who runs the page decodes.
     pub decodes: &'static [Family],
     /// A frame of a document is over, and nobody has its picture yet.
@@ -1953,7 +1950,6 @@ pub fn tables(is_asked: bool) -> Tables {
             addresses: HashMap::default(),
             notes: false,
             has_person: false,
-            has_tabs: false,
             has_frame: false,
             sized: Vec::new(),
             happened: Vec::new(),

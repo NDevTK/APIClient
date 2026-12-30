@@ -1695,7 +1695,6 @@ impl<'s> Explorer<'s> {
             let is_as_visits = is_visit || here.is_made_again() && here.way.is_visits_so_far();
             self.pages.notes = is_as_visits;
             self.pages.has_person = is_visit && self.person.is_some();
-            self.pages.has_tabs = self.person.is_none();
             self.pages.frame = is_visit && self.pictures.is_some();
             if is_visit {
                 self.asks_frames();
