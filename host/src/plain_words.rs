@@ -149,6 +149,7 @@ pub fn source(name: &str, origin: &str) -> String {
         "document.referrer" => "the address of the page that linked here",
         "document.cookie" => "the page's cookies",
         "window.name" => "the window's name",
+        "window.opener" => "whether another page opened this one",
         "permission to show notifications" | "answer to the question for notifications" => {
             "whether the person allows notifications"
         }
@@ -220,6 +221,7 @@ pub fn short_source(name: &str, origin: &str) -> String {
         "document.referrer" => "referrer",
         "document.cookie" => "cookies",
         "window.name" => "window name",
+        "window.opener" => "opener",
         _ => return format!("`{name}`"),
     }
     .to_owned()

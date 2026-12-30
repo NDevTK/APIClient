@@ -1,5 +1,6 @@
 //! What a script reads from outside of its page: who says what it holds, and which texts it can hold.
 
+pub use renderer_web::auxiliary::OPENER;
 pub use renderer_web::filling::{CHOSEN, TYPED};
 use renderer_web::{media, notification, push};
 
@@ -45,6 +46,9 @@ const ORIGIN: &str = "^https?:\\/\\/(?:[a-z0-9_\\-]+\\.)*attacker[a-z0-9\\-]*\\.
 /// `unsafe-url` (Referrer Policy §3.8), as URL §4.5 writes it. A path with a segment that begins with a dot is left out.
 const REFERRER: &str = "^(?:https?:\\/\\/(?:[a-z0-9_\\-]+\\.)*attacker[a-z0-9\\-]*\\.[a-z]{2,}\\/\
 (?:(?:[!$&-\\-0-;=@A-\\[\\]_a-z~]|%[\\da-fA-F]{2})(?:[!$&-;=@A-\\[\\]_a-z~]|%[\\da-fA-F]{2})*)?(?:\\?[!$-&(-;=?-~]*)?)?$";
+
+/// What `OPENER` holds: nothing, or the origin of the page that opened this one, which says no more of it.
+const OPENED: &str = "^(?:https:\\/\\/attacker\\.test)?$";
 
 /// Whoever repeats an attack has a site of one name, which `ATTACKER` stands for: another is taken only where the page asks for a host that
 /// ends as that does not, and `http` where it asks for that.
@@ -104,6 +108,8 @@ pub fn source(name: &str) -> Source {
     let (class, texts) = match name {
         // HTML §7.3.1 a navigable's target name: any text, set by who opens the window.
         "window.name" => (Class::Attacker, None),
+        // §7.2.2.2 `opener`: an attacker's page opens this one by `window.open()`, or by a link that leaves it none.
+        OPENER => (Class::Attacker, Some(OPENED)),
         // URL §1.3 "fragment percent-encode set", §4.4 "fragment state": what a person or a link writes there comes back with
         // these units and all beyond ASCII as `%XX`, and an empty fragment is no text at all. Asked of Chrome 159.
         "location.hash" => (Class::Attacker, Some("^(?:#[!#-;=?-_a-~]+)?$")),

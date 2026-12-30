@@ -13,6 +13,8 @@ pub enum Step {
         address: String,
         name: Option<String>,
         referrer: Option<String>,
+        /// The page asks whether it has an opener, which only one has that the attacker's page opens.
+        is_opener: bool,
     },
     /// The attacker's server answers a request for the address with this.
     Serve {

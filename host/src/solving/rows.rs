@@ -77,9 +77,13 @@ fn step(of: &Step) -> attack::Step {
             address,
             name,
             referrer,
+            is_opener,
         } => attack::Step::Open {
             address: address.to_string(),
-            place: attack::Place::Window(name.as_ref().map(|name| name.to_string())),
+            place: match name {
+                None if *is_opener => attack::Place::Opened,
+                name => attack::Place::Window(name.as_ref().map(|name| name.to_string())),
+            },
             from: referrer.as_ref().map(|from| from.to_string()),
         },
         Step::Serve {
@@ -163,6 +167,7 @@ fn through(page: &str, steps: &[Step]) -> Vec<(String, String)> {
                 address,
                 name,
                 referrer,
+                ..
             } => {
                 let (query, hash) = cut(address);
                 if query != own_query {
@@ -1044,6 +1049,7 @@ mod tests {
             address: Str::new(address).unwrap(),
             name: name.map(|name| Str::new(name).unwrap()),
             referrer: None,
+            is_opener: false,
         };
         let page = "https://a.test/x?lang=en";
         let of = |steps: &[Step]| -> Vec<String> {
@@ -1257,6 +1263,7 @@ mod tests {
                 address: Str::new(address).unwrap(),
                 name: None,
                 referrer: None,
+                is_opener: false,
             }])
             .unwrap(),
             request: None,

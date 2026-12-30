@@ -163,6 +163,9 @@ pub fn said(attack: &[Step]) -> Vec<Said> {
                 Place::Frame => attacker(format!(
                     "The attacker's page{page} opens {address} in a frame"
                 )),
+                Place::Opened => attacker(format!(
+                    "The attacker's page{page} opens {address} and stays its opener"
+                )),
                 Place::Window(Some(name)) => attacker(format!(
                     "The attacker's page{page} opens {address} in a window named {name}"
                 )),
@@ -291,6 +294,11 @@ pub mod tests {
                 open("https://v.test/", Place::Frame),
                 attacker,
                 "The attacker's page opens https://v.test/ in a frame",
+            ),
+            (
+                open("https://v.test/", Place::Opened),
+                attacker,
+                "The attacker's page opens https://v.test/ and stays its opener",
             ),
         ] {
             assert_eq!(opened_address(std::slice::from_ref(&step)), None);

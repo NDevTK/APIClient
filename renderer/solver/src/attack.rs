@@ -19,11 +19,11 @@ use crate::way::{Unforced, Way};
 use renderer_base::{Text, decode};
 use renderer_content::source::Entry;
 use renderer_heap::Value;
-use renderer_js::origin::Bound;
+use renderer_js::origin::{Bound, Cutting};
 use renderer_js::store::Name;
 use renderer_js::unknown;
 use renderer_js::{interpret, text};
-use renderer_page::source::{Class, is_item};
+use renderer_page::source::{Class, OPENER, is_item};
 use renderer_page::{Behind, Flags, Gives, Reads, Sent};
 use renderer_string_domain::Place;
 use std::collections::{HashMap, HashSet};
@@ -597,6 +597,7 @@ impl Explorer<'_> {
             address: opened(&self.address, &set),
             name: held("window.name"),
             referrer: held("document.referrer"),
+            is_opener: held(OPENER).is_some_and(|of| !of.is_empty()),
         });
         steps.extend(path.acts(self.store));
         (set, steps)
@@ -671,15 +672,22 @@ impl Explorer<'_> {
     }
 }
 
-/// The payload in the text of a source that the page decodes: every unit that a part of an address does not keep, and those
-/// that pages part one at, by its escapes.
+/// The payload in the text of a source that the page decodes. What the page parts, tests or refuses the text by before that is not known of a sign, so
+/// each is there by its escapes, and so is a letter that the page parts the text at. The decoding gives it back whatever it is.
 fn spelled(payload: &Text, steps: &[Step]) -> Text {
     if !steps.iter().any(|step| matches!(step, Step::Decode { .. })) {
         return payload.clone();
     }
+    let parts_at = |c: char| {
+        let mut splits = steps.iter().filter_map(|step| match step {
+            Step::Cut(Cutting::Split(split)) => Some(split.unit),
+            _ => None,
+        });
+        splits.any(|unit| u32::from(unit) == u32::from(c))
+    };
     let characters = char::decode_utf16(payload.units()).map(|c| c.expect("a program's markup"));
     let spelled = characters.map(|c| match c {
-        c if c.is_ascii_alphanumeric() || "()/.=!*-_".contains(c) => c.to_string(),
+        c if c.is_ascii_alphanumeric() && !parts_at(c) => c.to_string(),
         c => decode::escapes(c).to_string(),
     });
     Text::from(&spelled.collect::<String>()[..])

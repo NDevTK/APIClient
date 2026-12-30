@@ -89,6 +89,8 @@ record! {
         stops: f64,
         /// How loud it was said to be, and 2 more where it is higher as it is faster.
         told: f64,
+        /// The time in microseconds whose picture a canvas waits for, or less than 0.
+        asked: f64,
     }
 }
 
@@ -111,6 +113,8 @@ mod flag {
     pub const SHIFTS: u32 = 256;
     /// "Show poster flag".
     pub const POSTER: u32 = 512;
+    /// It played or had another place since it loaded.
+    pub const MOVED: u32 = 2048;
     /// Its film broke, by which it stands still until it loads again.
     pub const BROKEN: u32 = 1024;
 }
@@ -286,7 +290,7 @@ fn player(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Ref
     of.flags = flag::AUTOPLAYS | flag::POSTER;
     (of.address, of.error) = (Value::name(Name::EMPTY.0), Value::NULL);
     (of.duration, of.limit) = (f64::NAN, f64::INFINITY);
-    (of.rate, of.default_rate, of.volume) = (1.0, 1.0, 1.0);
+    (of.rate, of.default_rate, of.volume, of.asked) = (1.0, 1.0, 1.0, -1.0);
     let key = thread(interpreter).player;
     platform::keep(
         interpreter,
@@ -448,7 +452,7 @@ fn load(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
         let of = mem.edit(of);
         of.ready = NOTHING;
         of.set(
-            flag::PLAYS | flag::SEEKS | flag::LOADED | flag::WAITS | flag::BROKEN,
+            flag::PLAYS | flag::SEEKS | flag::LOADED | flag::WAITS | flag::BROKEN | flag::MOVED,
             false,
         );
         (of.duration, of.limit) = (f64::NAN, f64::INFINITY);
@@ -872,6 +876,66 @@ pub fn film(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Option<(u32, b
     (of.film != 0).then(|| (of.film, of.has(flag::POSTER)))
 }
 
+/// What a video shows, for a canvas.
+pub enum Shows {
+    Film {
+        film: u32,
+        /// In microseconds.
+        at: u64,
+        size: [i32; 2],
+    },
+    /// It has no picture yet, or none at all.
+    Nothing,
+}
+
+/// Chrome 159 reads no more of a file than what it says of itself where `preload` asks for no more, a server gives ranges, and nobody saw, played or moved the
+/// video. `loadeddata` comes all the same, and a canvas gets nothing.
+///
+/// Residual. Not covered: a server that gives no ranges, of whose files Chrome has the first picture. The next diff builds: whether the answer of a media
+/// element was of a server with ranges, among what its file says. Absence shows as: a canvas that has a picture in Chrome alone.
+pub fn shows(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Shows {
+    let now = tasks::now(interpreter, mem);
+    let of = player(interpreter, mem, r);
+    let (preload, poster) = ["preload", "poster"]
+        .map(|of| attribute_of(interpreter, mem, r, of))
+        .into();
+    let is_auto = preload.is_some_and(|v| {
+        let v = trimmed(interpreter.store, mem, v);
+        v.is_empty() || v.eq_ignore_ascii_case("auto")
+    });
+    let is_seen = is_connected(mem, r) && poster.is_none();
+    let was = mem.get(of);
+    let is_read = is_auto || is_seen || was.has(flag::MOVED) || !was.stream.is_none();
+    let (own, has_one) = (was.film, was.ready >= CURRENT && is_read);
+    // Where the path waits for one, it is that.
+    let at = match mem.get(of).asked {
+        asked if asked >= 0.0 => asked,
+        _ => (mem.get(of).position(now) * 1e6).round(),
+    };
+    let size = sides(mem, of);
+    match has_one && own != 0 && !size.contains(&0) {
+        true => Shows::Film {
+            film: own,
+            at: at as u64,
+            size,
+        },
+        false => Shows::Nothing,
+    }
+}
+
+/// The path waits for what the video shows at this time, or no more.
+pub fn waits(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, at: Option<u64>) {
+    let of = player(interpreter, mem, r);
+    mem.edit(of).asked = at.map_or(-1.0, |at| at as f64);
+}
+
+/// Whether what it shows may not be read back: it was asked for without CORS, and of another origin.
+pub fn is_foreign(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> bool {
+    let of = player(interpreter, mem, r);
+    let content = mem.get(of).content;
+    !content.is_none() && request::is_foreign(interpreter, mem, content)
+}
+
 /// All SourceBuffers of its MediaSource have begun, by which it knows how long that is and how large its pictures are.
 pub fn knows(
     interpreter: &mut Interpreter<'_>,
@@ -1177,6 +1241,7 @@ fn starts(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     let facts = *mem.get(Row::at(mem.get(content).answer)).cells;
     let has_sound = facts.get(mem, request::SOUND) == Some(Value::TRUE);
     mem.edit(of).since = now + if has_sound { LEAD } else { 0.0 };
+    mem.edit(of).set(flag::MOVED, true);
     beats(interpreter, mem, r);
 }
 
@@ -1270,6 +1335,7 @@ fn sought(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     let new = mem.edit(of);
     (new.ready, new.since) = (ENOUGH, now);
     new.set(flag::SEEKS, false);
+    new.set(flag::MOVED, true);
     fire(interpreter, mem, r, "timeupdate");
     fire(interpreter, mem, r, "seeked");
     can_go_on(interpreter, mem, r);
@@ -1558,13 +1624,18 @@ fn refuse(call: &mut Call<'_, '_>, name: &str, why: &str) -> Stop {
 }
 
 /// The width or the height of the pictures, or 0.
-fn side(call: &mut Call<'_, '_>, axis: u32) -> Result<Value, Stop> {
+fn side(call: &mut Call<'_, '_>, axis: usize) -> Result<Value, Stop> {
     let of = this(call);
-    let of = call.mem.get(of);
+    Ok(Value::int(sides(call.mem, of)[axis]))
+}
+
+/// The size at which its pictures are shown, once it is known, or none of either side.
+fn sides(mem: &Mem, of: Ref<Player>) -> [i32; 2] {
+    let of = mem.get(of);
     let facts = of.content.some().filter(|_| of.ready >= METADATA);
-    let facts = facts.map(|content| Row::at(call.mem.get(content).answer));
-    let side = facts.and_then(|facts| call.mem.get(facts).cells.get(call.mem, axis));
-    Ok(side.unwrap_or(Value::int(0)))
+    let facts = facts.map(|content| Row::at(mem.get(content).answer));
+    let side = |axis: u32| facts.and_then(|facts| mem.get(facts).cells.get(mem, axis)?.as_int());
+    [0, 1].map(|axis| side(axis).unwrap_or(0))
 }
 
 /// §4.8.9 The audio element: `Audio`.
