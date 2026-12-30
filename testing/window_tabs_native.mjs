@@ -66,7 +66,7 @@ step('the last ones closed', [...command(key('KeyW', 87)), 'wait 300', ...comman
 lines.push(...command(key('KeyW', 87)), 'wait 60000');
 const script = join(dir, 'script');
 writeFileSync(script, lines.join('\n') + '\n');
-const last = await hostSession(args, `http://127.0.0.1:${port}/a`, { solves: true, done: () => false, ms: 100000, extra: ['--scripted-window', script] });
+const last = await hostSession(args, `http://127.0.0.1:${port}/a`, { done: () => false, ms: 100000, extra: ['--scripted-window', script] });
 server.close();
 
 const seen = rows.map(([what, file, page]) => {
