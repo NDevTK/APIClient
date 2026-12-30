@@ -1,6 +1,70 @@
 //! Fetch §2.2.1 Methods and §2.2.2 Headers: what of a request a script may set, and what goes to another origin without a question. The renderer
 //! goes by it as it makes a request and the zone as it judges one, which takes any other for that of a renderer that lies.
 
+/// RFC 9110 §5.6.2 Tokens: what a method and a header's name are.
+pub fn is_token(bytes: &[u8]) -> bool {
+    let is_one = |byte: &u8| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(byte);
+    !bytes.is_empty() && bytes.iter().all(is_one)
+}
+
+/// Fetch §2.2.1 Methods: whether the bytes are a method that a script may set, so none that is a "forbidden method".
+pub fn is_method(bytes: &[u8]) -> bool {
+    let forbidden = ["CONNECT", "TRACE", "TRACK"];
+    let is = |of: &&str| bytes.eq_ignore_ascii_case(of.as_bytes());
+    is_token(bytes) && !forbidden.iter().any(is)
+}
+
+/// Fetch §2.2.2, "normalize" a header value: without the "HTTP whitespace bytes" around it.
+pub fn normalized(value: &[u8]) -> &[u8] {
+    let is_space = |byte: &&u8| matches!(**byte, b'\t' | b'\n' | b'\r' | b' ');
+    let before = value.iter().take_while(is_space).count();
+    let value = &value[before..];
+    let behind = value.iter().rev().take_while(is_space).count();
+    &value[..value.len() - behind]
+}
+
+/// Fetch §2.2.2: whether the bytes are a header value, which neither begins nor ends with an "HTTP tab or space".
+pub fn is_value(bytes: &[u8]) -> bool {
+    let is_blank = |byte: Option<&u8>| matches!(byte, Some(b' ' | b'\t'));
+    let is_bad = |byte: &u8| b"\0\r\n".contains(byte);
+    !bytes.iter().any(is_bad) && !is_blank(bytes.first()) && !is_blank(bytes.last())
+}
+
+/// The bytes of a text that stands for some, one for each unit: Web IDL §3.2.9 ByteString. `None` where a unit is none.
+pub fn byte_string(text: &str) -> Option<Vec<u8>> {
+    text.chars().map(|c| u8::try_from(c).ok()).collect()
+}
+
+/// The value with which a script that gives this text has a request leave with the header, as `new Headers` and "append" make it (Fetch §5.1). `None`
+/// where they throw, and where the header is one that script cannot set.
+pub fn as_header(name: &str, text: &str) -> Option<String> {
+    let value = byte_string(text)?;
+    let value = normalized(&value);
+    let is_one = is_token(name.as_bytes()) && is_value(value);
+    let is_scripts = is_one && !forbidden_request_header(name.as_bytes(), value);
+    is_scripts.then(|| value.iter().copied().map(char::from).collect())
+}
+
+/// What of a request no script can have asked for, if something is: its method, or one of its headers. The zone refuses it by this, and the renderer
+/// asserts it where it makes one.
+pub fn refused<'a>(
+    method: &str,
+    headers: impl IntoIterator<Item = (&'a [u8], &'a [u8])>,
+) -> Option<String> {
+    if !is_method(method.as_bytes()) {
+        return Some(format!("the method {method:?}"));
+    }
+    headers.into_iter().find_map(|(name, value)| {
+        let said = String::from_utf8_lossy(name);
+        if !is_token(name) || !is_value(value) {
+            let value = String::from_utf8_lossy(value);
+            return Some(format!("the header {said:?} with {value:?}"));
+        }
+        let is_browsers = forbidden_request_header(name, value);
+        is_browsers.then(|| format!("the header {said:?}, which the browser sets"))
+    })
+}
+
 /// Fetch §2.2.2: whether script cannot set a header, a "forbidden request-header".
 pub fn forbidden_request_header(name: &[u8], value: &[u8]) -> bool {
     const NAMES: [&str; 21] = [
@@ -165,6 +229,40 @@ mod tests {
         }
         for (name, value) in [("X-Cookie", "a=b"), ("X-HTTP-Method", "PATCH")] {
             assert!(!forbidden_request_header(name.as_bytes(), value.as_bytes()));
+        }
+    }
+
+    #[test]
+    fn a_header_is_what_append_makes_of_it() {
+        let value = |text| as_header("X-A", text);
+        assert_eq!(value(" \tBearer \r\n").as_deref(), Some("Bearer"));
+        assert_eq!(value("").as_deref(), Some(""));
+        assert_eq!(value("caf\u{e9}").as_deref(), Some("caf\u{e9}"));
+        for text in ["a\nb", "a\rb", "a\0b", "\u{142}"] {
+            assert_eq!(value(text), None, "{text:?}");
+        }
+        assert_eq!(as_header("X A", "1"), None);
+        assert_eq!(as_header("Cookie", "a=b"), None);
+    }
+
+    #[test]
+    fn what_no_script_asks_for_is_told() {
+        let with = |method, name: &'static str, value: &'static str| {
+            refused(method, [(name.as_bytes(), value.as_bytes())])
+        };
+        assert_eq!(with("PURGE", "X-A", "1"), None);
+        assert_eq!(
+            with("&AMP;", "X-A", "1").as_deref(),
+            Some("the method \"&AMP;\"")
+        );
+        assert!(with("trace", "X-A", "1").is_some());
+        for (name, value) in [
+            ("X-A", "Bearer "),
+            ("X-A", "a\nb"),
+            ("X:A", "1"),
+            ("Host", "a"),
+        ] {
+            assert!(with("GET", name, value).is_some(), "{name:?} {value:?}");
         }
     }
 

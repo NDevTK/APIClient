@@ -84,6 +84,28 @@ fn a_request_goes_to_an_address_that_nobody_gave() {
     assert!(all.iter().all(|to| to.starts_with("https://")), "{all:?}");
 }
 
+/// Fetch §5.1 "append" normalizes a value and refuses what is no header value, and so does what fills one. A page that has no token sends a scheme alone.
+#[test]
+fn a_header_is_filled_as_a_script_sets_it() {
+    let script = "const token = localStorage.none ?? '';
+        window.api = {
+            all: () => fetch('folders'),
+            one: id => fetch('folders/' + id, { headers: { authorization: `Bearer ${token}` } }),
+            tagged: tag => fetch('folders/tagged', { headers: { tag } }) };";
+    let ask = |tag: &str| {
+        let folders = format!(r#"[{{"id":"f-1","tag":"{tag}"}}]"#);
+        asked(script, &[("folders", &folders)])
+    };
+    let without = ["folders", "folders/f-1"];
+    for tag in [r"a\nb", r"a\u0000b", r"\u0142"] {
+        assert_eq!(ask(tag), without, "{tag}");
+    }
+    let with = ["folders", "folders/f-1", "folders/tagged"];
+    for tag in [r" \ta1\r\n", r"caf\u00e9"] {
+        assert_eq!(ask(tag), with, "{tag}");
+    }
+}
+
 /// Its value may come with a later reply.
 #[test]
 fn a_part_goes_with_a_value_that_a_reply_brings() {
