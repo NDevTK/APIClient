@@ -531,6 +531,11 @@ pub fn realm_here(mem: &Mem, frame: Ref<Frame>) -> Option<Ref<Realm>> {
     of.realm.some().filter(|_| of.is_far & FAR == 0)
 }
 
+/// Whether what the frame shows is in another renderer.
+pub fn is_far(mem: &Mem, frame: Ref<Frame>) -> bool {
+    mem.get(frame).is_far & FAR != 0
+}
+
 /// Runs this in the realm of the document that the frame shows.
 pub fn inside<R>(
     interpreter: &mut Interpreter<'_>,

@@ -280,7 +280,7 @@ impl Input {
     }
 
     /// What changes outside of the page.
-    fn changes(&self) -> Changed<'_> {
+    pub(crate) fn changes(&self) -> Changed<'_> {
         match self {
             Input::Window(window, sizes) => Changed::Window(*window, *sizes),
             Input::AsksToLeave(window) => Changed::AsksToLeave(*window),
