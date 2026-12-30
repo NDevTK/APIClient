@@ -18,7 +18,7 @@ use crate::tree::is_connected;
 use crate::{boxes, platform, style, window};
 use renderer_base::Work;
 use renderer_css::block::Of;
-use renderer_css::pseudo::Element as Pseudo;
+use renderer_css::pseudo::{Element as Pseudo, group};
 use renderer_css::resolved::{self, Resolved, Used};
 use renderer_css::style::Style;
 use renderer_dom::node::{Changes, Node};
@@ -252,7 +252,10 @@ impl Asked<'_> {
 
     fn text(&mut self, name: &str) -> Vec<u16> {
         let style = self.style();
+        // A part of a scroll bar has none.
+        let is_box = |of: Pseudo| of.groups() & group::SCROLLBAR == 0;
         let mut has_box = resolved::asks_for_box(name)
+            && self.subject.pseudo.flatten().is_none_or(is_box)
             && style.makes_box()
             && self.around().all(|style| !style.hides());
         let of = self.subject;

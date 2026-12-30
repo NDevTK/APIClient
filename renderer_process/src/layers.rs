@@ -3,8 +3,7 @@
 //! have a layer of their own. What is painted behind something of another layer goes with its own below that, unless the two may lie over
 //! each other, as in Blink's PaintArtifactCompositor. The box of a frame whose document another renderer has is a layer of its own as well.
 //!
-//! What takes more of the window than a frame may is drawn with fewer, and then as one picture with all that is below it, which stands still and is
-//! drawn again as the page is scrolled.
+//! What takes more of the window than a frame may is drawn with fewer, and then as one picture, drawn again as the page is scrolled.
 //!
 //! A group with an opacity that has such a frame beside other things is as many layers, which the window puts together before they are seen as far as
 //! that says. One that is there for the blending of something in it alone, as that around a page with `mix-blend-mode` is, is none here where it has

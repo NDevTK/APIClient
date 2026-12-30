@@ -56,6 +56,17 @@ impl Asked {
     }
 }
 
+/// That of a box which is no element's, as a part of a scroll bar.
+pub(crate) fn around(style: &Style, area: Rect) -> Option<Drawn> {
+    let asked = Asked::of(style)?;
+    let bordered = Rounded::of(
+        style,
+        area,
+        [area.right - area.left, area.bottom - area.top],
+    );
+    Some(asked.single(asked.line?, bordered))
+}
+
 /// An outline that is on its way.
 pub struct Tracing {
     pub of: Ringed,

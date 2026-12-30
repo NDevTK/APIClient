@@ -1364,6 +1364,11 @@ fn scroll_bars_are_pressed_and_dragged_as_in_chrome() {
 }
 
 #[test]
+fn those_that_the_page_has_something_for_are_as_well() {
+    check("acts-on-own-bars");
+}
+
+#[test]
 fn a_query_that_is_asked_again_finds_what_chrome_finds() {
     check("queries-again");
 }
@@ -2197,6 +2202,16 @@ fn an_element_is_what_it_is_whatever_its_prefix_as_in_chrome() {
 #[test]
 fn a_window_has_bars_as_wide_as_its_root_says() {
     check("window-bar-width");
+}
+
+#[test]
+fn a_page_says_how_wide_the_scroll_bars_of_its_boxes_are() {
+    check("scroll-bars-of-own");
+}
+
+#[test]
+fn the_body_or_the_root_says_how_wide_those_of_the_window_are() {
+    check("window-bars-of-own");
 }
 
 #[test]

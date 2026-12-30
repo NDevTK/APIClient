@@ -49,6 +49,7 @@ mod opener_policy;
 mod own_list;
 mod own_page;
 mod own_text;
+mod page_bars;
 mod page_dialog;
 mod page_leave;
 mod page_view;

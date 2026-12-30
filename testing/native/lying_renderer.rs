@@ -545,6 +545,7 @@ fn drawn(number: u32) -> ToHost {
             down: 0,
             thumb: 0,
             track: 0,
+            bars: None,
             holds: none(),
             writes: None,
             lines: List::new(Vec::new()).expect("none"),

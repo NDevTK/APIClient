@@ -5,7 +5,7 @@
 //! empty.
 
 use crate::background::{self, Attached, Ground, Kind, Layer, has_mask};
-use crate::bars::{self, Seen};
+use crate::bars::{self, OwnBars, Seen};
 use crate::border;
 use crate::columns;
 use crate::control;
@@ -18,7 +18,7 @@ use crate::marks;
 use crate::outline::Tracing;
 use crate::parts::{self, Closes, Key, Parts, Recording};
 use crate::reach::Reach;
-use crate::scrolls::{self, Area, Scrolls};
+use crate::scrolls::{Area, Scrolls};
 use crate::selected::{Chosen, Compared, InLines, Marks, Place, Selected};
 use crate::shadow;
 use crate::style::{Color, color, has, inks, unpainted, word};
@@ -213,7 +213,7 @@ impl Hole {
 /// What is laid into a hole.
 pub enum Filled {
     /// What a document shows, and what its window shows of that: the port is from the corner of the hole.
-    Here(Box<Painted>, Seen),
+    Here(Box<Painted>, Seen, Option<OwnBars>),
     /// The picture of another renderer, which this number names: see `Paint::Place`.
     Elsewhere(u32),
 }
@@ -228,8 +228,8 @@ impl Painted {
         for (hole, filled) in filled {
             list.runs.extend(own.by_ref().take(hole.before - done));
             done = hole.before;
-            let (mut inner, mut seen) = match filled {
-                Filled::Here(inner, seen) => (*inner, seen),
+            let (mut inner, seen, bars) = match filled {
+                Filled::Here(inner, seen, bars) => (*inner, seen, bars),
                 Filled::Elsewhere(number) => {
                     let (space, clip) = hole.place;
                     let place = list::Place {
@@ -258,8 +258,8 @@ impl Painted {
                 inner.list.transforms[still as usize].matrix = Matrix::shift(from[0], from[1]);
             }
             let corner = [area.left, area.top].map(LayoutUnit::of);
-            seen.port[0] = [0, 1].map(|axis: usize| corner[axis] + start[axis]);
-            let port = pixels(seen.port[0], size);
+            let port = [0, 1].map(|axis: usize| corner[axis] + start[axis]);
+            let port = pixels(port, size);
             let matrix = Matrix::shift(area.left - at[0].float(), area.top - at[1].float());
             let place = place_of((space, clip));
             // As `lay` counts them.
@@ -268,10 +268,9 @@ impl Painted {
             let writes = inner.writes.map(|(at, space)| (at, within(space)));
             self.writes = self.writes.or(writes);
             list.lay(inner.list, place, Shape::Rect(port), matrix);
-            for (shape, color) in seen.shapes() {
-                let paint = Paint::Color(color);
-                let mode = Mode::SrcOver;
-                list.put(place, Item { shape, paint, mode });
+            for (own, [x, y]) in bars::of_window(&seen, bars) {
+                let matrix = Matrix::shift(area.left + x, area.top + y);
+                list.lay(own, place, Shape::Rect(area), matrix);
             }
         }
         list.runs.extend(own);
@@ -331,7 +330,7 @@ pub(crate) const OWN: u32 = 1 << 31;
 
 /// The numbers of transforms or clips in the list of a page, by which each stands behind the one that it is in. A drawing has some of its own in
 /// those of boxes, and boxes stand in drawings.
-struct Numbers {
+pub(crate) struct Numbers {
     /// How many are the page's, behind which the others came.
     count: usize,
     /// For each its new number.
@@ -375,6 +374,42 @@ impl Numbers {
         let next = |at: &usize| own[*at].take().expect("each comes once");
         all.extend(self.order.iter().map(next));
     }
+}
+
+/// Has these behind the transforms and the clips of a list, and each behind the one that it is in. Which numbers they have then.
+pub(crate) fn numbered(
+    list: &mut List,
+    mut transforms: Vec<list::Transform>,
+    mut clips: Vec<list::Clip>,
+) -> [Numbers; 2] {
+    let count = list.transforms.len();
+    list.transforms.append(&mut transforms);
+    let parents = list.transforms.iter().map(|of| of.parent);
+    let moved = Numbers::new(count, parents.collect());
+    moved.sort(&mut list.transforms);
+    let count = list.clips.len();
+    list.clips.append(&mut clips);
+    let cut = Numbers::new(count, list.clips.iter().map(|of| of.parent).collect());
+    cut.sort(&mut list.clips);
+    for of in &mut list.transforms {
+        of.parent = moved.of(of.parent);
+    }
+    for of in &mut list.clips {
+        (of.parent, of.transform) = (cut.of(of.parent), moved.of(of.transform));
+    }
+    for group in &mut list.groups {
+        group.clip = cut.of(group.clip);
+        if let Some(filters) = &mut group.filters {
+            filters.transform = moved.of(filters.transform);
+        }
+        if let Some(Backdrop { filters, .. }) = group.backdrop.as_deref_mut() {
+            filters.transform = moved.of(filters.transform);
+        }
+    }
+    for list::Run { place, .. } in &mut list.runs {
+        (place.transform, place.clip) = (moved.of(place.transform), cut.of(place.clip));
+    }
+    [moved, cut]
 }
 
 impl Canvas for Drawing {
@@ -541,7 +576,7 @@ const DARK: Color = [0x12, 0x12, 0x12, 255];
 const FAR: f32 = 1e6;
 
 /// css-break-3 §5.4.1 `slice`: which part of an inline box a line has.
-struct Slice {
+pub(crate) struct Slice {
     /// Whether it begins and ends there.
     ends: [bool; 2],
     /// How wide its parts at the left and at the right are together, which are in other lines: a picture is laid on all as if they
@@ -894,33 +929,9 @@ impl Painter {
             painted.list.transforms[still as usize].matrix = Matrix::IDENTITY;
         }
         let list = &mut painted.list;
-        let count = list.transforms.len();
-        list.transforms.append(&mut drawing.transforms);
-        let parents = list.transforms.iter().map(|of| of.parent);
-        let moved = Numbers::new(count, parents.collect());
-        moved.sort(&mut list.transforms);
-        let count = list.clips.len();
-        list.clips.append(&mut drawing.clips);
-        let cut = Numbers::new(count, list.clips.iter().map(|of| of.parent).collect());
-        cut.sort(&mut list.clips);
-        for of in &mut list.transforms {
-            of.parent = moved.of(of.parent);
-        }
-        for of in &mut list.clips {
-            (of.parent, of.transform) = (cut.of(of.parent), moved.of(of.transform));
-        }
-        for group in &mut list.groups {
-            group.clip = cut.of(group.clip);
-            if let Some(filters) = &mut group.filters {
-                filters.transform = moved.of(filters.transform);
-            }
-            if let Some(Backdrop { filters, .. }) = group.backdrop.as_deref_mut() {
-                filters.transform = moved.of(filters.transform);
-            }
-        }
-        for list::Run { place, .. } in &mut list.runs {
-            (place.transform, place.clip) = (moved.of(place.transform), cut.of(place.clip));
-        }
+        let (transforms, clips) = (&mut drawing.transforms, &mut drawing.clips);
+        let of = (std::mem::take(transforms), std::mem::take(clips));
+        let [moved, cut] = numbered(list, of.0, of.1);
         for Hole { place, .. } in &mut painted.holes {
             (place.0.transform, place.1) = (moved.of(place.0.transform), cut.of(place.1));
         }
@@ -1539,7 +1550,7 @@ impl Drawing {
         space
     }
 
-    fn put(&mut self, place: In, shape: Shape, color: [u8; 4]) {
+    pub(crate) fn put(&mut self, place: In, shape: Shape, color: [u8; 4]) {
         self.put_with(place, shape, Paint::Color(color));
     }
 
@@ -1596,7 +1607,7 @@ impl Drawing {
 
     /// PlaybackFoldingIterator: a group of one item that is no text becomes that item with its colour's alpha. And as
     /// PaintOpBuffer::Playback has it, the others begin with what is below them where the page has any text.
-    fn fold(&mut self) {
+    pub(crate) fn fold(&mut self) {
         self.dissolve();
         let list = &mut self.painted.list;
         for (group, held) in list.groups.iter_mut().zip(&self.held) {
@@ -1721,7 +1732,7 @@ impl Drawing {
         let Some(style) = shown.style.as_deref() else {
             let around = laid.boxes.around(unit.shown).style.as_deref();
             if let Some(style) = around.filter(|style| is_visible(style)) {
-                self.paint_parts(laid, unit, style, (unit.space, unit.clip));
+                self.paint_parts(page, unit, style, (unit.space, unit.clip));
             }
             return;
         };
@@ -1819,7 +1830,7 @@ impl Drawing {
             let within = self.cut_to(space, within, clips);
             self.put((space, within), shape, color);
         }
-        self.paint_parts(laid, unit, style, place_in);
+        self.paint_parts(page, unit, style, place_in);
     }
 
     fn attached(&mut self, laid: Laid<'_>, found: &Found, of: Unit, style: &Style) -> Attached {
@@ -1834,7 +1845,8 @@ impl Drawing {
     }
 
     /// The rules between the columns of a box, and its scroll bars.
-    fn paint_parts(&mut self, laid: Laid<'_>, unit: Unit, style: &Style, place_in: In) {
+    fn paint_parts(&mut self, page: Page<'_>, unit: Unit, style: &Style, place_in: In) {
+        let laid = page.laid;
         let (own, fragment) = (unit.style(laid), unit.fragment(laid));
         if own.columns.is_some() {
             for (shape, color) in columns::rules(laid, unit, style) {
@@ -1847,19 +1859,7 @@ impl Drawing {
             let of = unit.shown(laid).of;
             let scrolled = laid.gone(of, own, fragment);
             let seen = bars::seen(own, fragment, unit.at, scrolled, bars::colors(style));
-            for (shape, color) in seen.below() {
-                self.put(place_in, shape, color);
-            }
-            for axis in [1, 0] {
-                let Some(shape) = seen.thumb_shape(axis) else {
-                    continue;
-                };
-                let by = scrolls::along(&seen, axis).map(f64::from);
-                let space = self.moved(place_in.0, Flat::shift(by));
-                self.put((space, place_in.1), shape, seen.colors.thumb);
-                let scrolls = &mut self.painted.scrolls;
-                scrolls.has_thumb(of, space.transform, axis, seen);
-            }
+            self.paint_bars(page, of, &seen, place_in);
         }
     }
 
@@ -2048,7 +2048,7 @@ impl Drawing {
     }
 
     /// A box with its background and borders, but for the left or right ones where it goes on in another line.
-    fn paint_box(
+    pub(crate) fn paint_box(
         &mut self,
         (style, page): (&Style, Page<'_>),
         ([at, size], padding, border): ([Point; 2], [f32; 4], Option<[f32; 4]>),
@@ -2124,7 +2124,7 @@ impl Drawing {
     }
 
     /// The sides of a border or of an outline.
-    fn put_drawn(&mut self, (space, within): In, drawn: border::Drawn) {
+    pub(crate) fn put_drawn(&mut self, (space, within): In, drawn: border::Drawn) {
         let within = self.cut_to(space, within, drawn.clips);
         // The layer of a group is around those of the groups before it.
         let mut spaces = vec![space; drawn.groups.len()];

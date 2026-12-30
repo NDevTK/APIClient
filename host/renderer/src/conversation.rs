@@ -3,7 +3,7 @@
 use crate::requests::{Asked, Asking, is_first_of_worker, stays};
 use crate::sockets::Socket;
 use apiclient_messages::fonts::File;
-use apiclient_messages::picture::{Frame, Ground, TILES, UNSHOWN};
+use apiclient_messages::picture::{Bar, Bars, Frame, Ground, TILES, UNSHOWN};
 use apiclient_messages::records::{Composed, Content, Long, Record, Step, Words};
 use apiclient_messages::streams::Comes;
 use apiclient_messages::visit::{Did, Input};
@@ -151,8 +151,8 @@ enum Asks {
     Has,
 }
 
-/// Whether each place among the parts of a frame that it names is one that it has: the window looks there without another look. Every field stands
-/// here, so that one more is not forgotten. The others are numbers, of which the window takes any.
+/// Whether each place among the parts of a frame that it names is one that it has, as is each pixel of a bar: the window looks there without
+/// another look. Every field stands here, so that one more is not forgotten. The others are numbers, of which the window takes any.
 fn names_what_it_has(frame: &Frame) -> bool {
     let Frame {
         scrollers,
@@ -162,6 +162,7 @@ fn names_what_it_has(frame: &Frame) -> bool {
         backdrops,
         embeds,
         groups,
+        bars,
         number: _,
         at: _,
         width: _,
@@ -194,6 +195,7 @@ fn names_what_it_has(frame: &Frame) -> bool {
         }
         on => is_scroller(on, before),
     };
+    let has_bars = |of: &Bars| (of.place as usize) < TILES && of.parts.iter().all(Bar::is_whole);
     let is_layer = |of: u32| (of as usize) < layers.len();
     (scrollers.iter().enumerate()).all(|(at, of)| stands(&of.on, at))
         && stickies.iter().all(|of| is_scroller(&of.on, scrollers.len()))
@@ -201,6 +203,7 @@ fn names_what_it_has(frame: &Frame) -> bool {
         && (tiles.iter()).all(|of| (of.place as usize) < TILES && is_layer(of.layer))
         && backdrops.iter().all(|of| is_layer(of.layer))
         && embeds.iter().all(|of| is_layer(of.layer))
+        && bars.iter().all(has_bars)
         // Each group ends before the next begins.
         && groups.is_sorted_by(|a, b| a.end <= b.first)
         && groups.iter().all(|of| of.first < of.end && of.end as usize <= layers.len())
@@ -1128,6 +1131,28 @@ mod tests {
         said
     }
 
+    /// A frame with a bar that has more pixels than its place.
+    fn long_bar() -> ToHost {
+        let mut said = drawn(1, 1, 0);
+        let ToHost::Drawn { frame, .. } = &mut said else {
+            unreachable!("it was just made");
+        };
+        let part = Bar {
+            is_down: true,
+            left: 0,
+            top: 0,
+            wide: u32::MAX,
+            goes: 0,
+            first: u32::MAX,
+            lines: u32::MAX,
+        };
+        frame.bars = Some(Bars {
+            place: 0,
+            parts: List::new(vec![part]).expect("one"),
+        });
+        said
+    }
+
     fn drawn(document: u32, number: u32, place: u32) -> ToHost {
         let tile = Tile {
             place,
@@ -1153,6 +1178,7 @@ mod tests {
             ground: 0,
             thumb: 0,
             track: 0,
+            bars: None,
             scrollers: List::new(Vec::new()).expect("none"),
             stickies: List::new(Vec::new()).expect("none"),
             layers: List::new(vec![layer]).expect("one"),
@@ -1493,6 +1519,7 @@ mod tests {
             (vec![drawn(1, 1, TILES as u32)], Broken::Frame(1)),
             // No two of its grounds are on each other.
             (vec![circles()], Broken::Frame(1)),
+            (vec![long_bar()], Broken::Frame(1)),
             (
                 vec![drawn(1, 1, 0), drawn(1, 2, 0), drawn(1, 3, 0)],
                 Broken::Frame(3),

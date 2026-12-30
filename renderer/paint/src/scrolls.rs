@@ -123,7 +123,7 @@ impl Scrolls {
             let [first, _] = own.ends;
             let seen = Seen {
                 at: [at[0] - first[0], at[1] - first[1]],
-                ..of.seen
+                ..of.seen.clone()
             };
             let [x, y] = along(&seen, of.axis);
             let transform = of.transform.expect("it is in the list");

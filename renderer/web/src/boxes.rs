@@ -20,7 +20,7 @@ use crate::sheets::{self, Styled};
 use crate::shown;
 use crate::state::States;
 use crate::tree::is_connected;
-use crate::{intersection, platform, rendering, svg_files, window};
+use crate::{intersection, platform, rendering, scroll_bar, svg_files, window};
 use renderer_base::Work;
 use renderer_css::containers;
 use renderer_css::counter_style::CounterStyles;
@@ -43,6 +43,7 @@ use renderer_js::property;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::Question;
+use renderer_layout::bars::{Bars, Part as BarPart};
 use renderer_layout::caret::{self, Caret};
 use renderer_layout::drawing;
 use renderer_layout::fields::{self, Drawn, Held, Look, Part, Touch};
@@ -56,8 +57,8 @@ use renderer_layout::place::{self, Advances, Laid, Own};
 use renderer_layout::stood::Known;
 use renderer_layout::store::{BoxId, Contents};
 use renderer_layout::style::{
-    BAR, BOTTOM, BoxStyle, Float, Holds, LEFT, Length, Outer, Overflow, PageFaces, Position, RIGHT,
-    TOP, bar_width, word,
+    BOTTOM, BoxStyle, Float, Holds, LEFT, Length, Outer, Overflow, PageFaces, Position, RIGHT, TOP,
+    word,
 };
 use renderer_layout::tree::{
     self, Asking, Boxes, Builder, InnerSize, Natural, Pictured, Source, Wants,
@@ -263,7 +264,7 @@ impl Making {
                     }
                     let window = Window {
                         size: source.view.map(|side| LayoutUnit::whole(side as i32)),
-                        bar: boxes.bar.unwrap_or(bar_width(BAR, source.scale)),
+                        bars: boxes.bars.clone().unwrap_or(Bars::plain(source.scale)),
                         overflow: match source.has_bars {
                             true => boxes.window,
                             false => [Overflow::Hidden; 2],
@@ -495,6 +496,21 @@ impl Source for Sized<'_> {
             Poll::Ready(style) => Some(style.laid()),
             Poll::Pending => unreachable!("the element has its style"),
         }
+    }
+
+    fn has_bars(&mut self, element: Ref<Node>) -> bool {
+        self.styled.has_pseudo(element, Pseudo::WebkitScrollbar)
+    }
+
+    fn bar_states(&self, element: Ref<Node>, axis: usize, part: BarPart) -> u16 {
+        scroll_bar::states(self.answers.states.mem, element, (axis, part))
+    }
+
+    fn bar(&mut self, element: Ref<Node>, pseudo: Pseudo, states: u16) -> Option<Arc<Style>> {
+        let style = self
+            .styled
+            .pseudo_in(self.answers, element, (pseudo, states));
+        style.map(|style| style.laid())
     }
 
     fn has_letter(&mut self, element: Ref<Node>) -> bool {
@@ -968,8 +984,9 @@ pub fn whole_side(side: f32, zoom: f64) -> f64 {
 /// `LayoutUnit` is of. What is told as a number is in CSS pixels: a place in the window in those of the document, whatever `zoom` says of
 /// the element, and what an element says of itself in its own, by `own_pixels`.
 pub struct View<'a> {
-    /// `visit::Window::zoom`.
+    /// `visit::Window::zoom` and `scale`.
     zoom: f64,
+    scale: f64,
     laid: Laid<'a>,
     /// `Laid::known` of the places at rest.
     at_rest: &'a Known,
@@ -989,7 +1006,8 @@ pub fn view<R>(
     ask: impl FnOnce(Option<View<'_>>) -> R,
 ) -> R {
     let document = window::document(interpreter, mem);
-    let zoom = window::sizes(interpreter, mem).zoom;
+    let sizes = window::sizes(interpreter, mem);
+    let (zoom, scale) = (sizes.zoom, sizes.scale);
     let scrolled = thread(interpreter).scrolled;
     let store = interpreter.store;
     let stage = held(&styled.boxes.stage);
@@ -1012,6 +1030,7 @@ pub fn view<R>(
     let [known, at_rest] = [(); 2].map(|()| Known::default());
     let view = View {
         zoom,
+        scale,
         laid: Laid {
             store,
             mem,
@@ -1305,6 +1324,10 @@ impl<'a> View<'a> {
 
     pub fn zoom(&self) -> f64 {
         self.zoom
+    }
+
+    pub fn scale(&self) -> f64 {
+        self.scale
     }
 
     /// A length in the window.
