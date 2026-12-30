@@ -105,6 +105,7 @@ choice! {
         Vorbis = 6,
         Vp9 = 7,
         Flac = 8,
+        Av1 = 9,
         /// One that nothing here decodes.
         Other = 3,
     }

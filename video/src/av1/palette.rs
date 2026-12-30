@@ -1,9 +1,9 @@
 //! Palettes: blocks of a few colours (AV1 §5.11.46 "Palette mode info syntax" to §5.11.50 "Palette color context function").
 
+use super::blocks::Block;
 use super::intra;
-use super::size::Size;
 use super::symbols::Symbols;
-use super::tile::{Block, Decoding, Tile};
+use super::tile::{Reading, Tile};
 
 /// A block's palettes of luma and of the first chroma plane, which its neighbours' begin with, and of the second one.
 #[derive(Clone, Copy, Debug, Default)]
@@ -11,14 +11,15 @@ pub struct Palettes {
     /// PaletteSizeY and PaletteSizeUV.
     pub sizes: [usize; 2],
     pub colors: [[u16; 8]; 3],
+    /// Where in `Blocks::maps` the indices of luma's samples and of chroma's begin, in rows as wide as the block.
+    pub maps: [usize; 2],
 }
 
-impl Decoding<'_> {
+impl Reading<'_> {
     /// palette_mode_info.
-    pub fn palettes(&mut self, block: &mut Block) {
+    pub fn palettes(&mut self, block: &Block, palettes: &mut Palettes) {
         let context = usize::from(block.size.w + block.size.h - 2);
-        let column = block.column - self.tile.columns.start;
-        let row = block.row & 31;
+        let [row, column] = self.place(block);
         if block.modes[0] == intra::DC {
             let has = |is_there: bool, of: &Palettes| usize::from(is_there && of.sizes[0] > 0);
             let above = has(block.has_above[0], &self.tile.palettes_above[column]);
@@ -26,28 +27,35 @@ impl Decoding<'_> {
             let Tile { symbols, cdfs, .. } = &mut *self.tile;
             if symbols.flag(&mut cdfs.palette_y[context][above + left]) {
                 let size = symbols.symbol(&mut cdfs.palette_sizes[0][context]) + 2;
-                block.palettes.sizes[0] = size;
-                block.palettes.colors[0] = self.colors(block, 0, size);
+                palettes.sizes[0] = size;
+                palettes.colors[0] = self.colors(block, 0, size);
             }
         }
         if block.has_chroma && block.modes[1] == intra::DC {
-            let has_luma = usize::from(block.palettes.sizes[0] > 0);
+            let has_luma = usize::from(palettes.sizes[0] > 0);
             let Tile { symbols, cdfs, .. } = &mut *self.tile;
             if symbols.flag(&mut cdfs.palette_uv[has_luma]) {
                 let size = symbols.symbol(&mut cdfs.palette_sizes[1][context]) + 2;
-                block.palettes.sizes[1] = size;
-                block.palettes.colors[1] = self.colors(block, 1, size);
-                block.palettes.colors[2] = self.last_colors(size);
+                palettes.sizes[1] = size;
+                palettes.colors[1] = self.colors(block, 1, size);
+                palettes.colors[2] = self.last_colors(size);
             }
         }
+    }
+
+    /// Where a block's row is in its superblock and its column in the tile.
+    fn place(&self, block: &Block) -> [usize; 2] {
+        let [row, column] = block.at();
+        [row & 31, column - self.tile.columns.start]
     }
 
     /// The colours of luma or of the first chroma plane, which rise.
     fn colors(&mut self, block: &Block, plane: usize, size: usize) -> [u16; 8] {
         // get_palette_cache.
         let mut cache: Vec<u16> = Vec::with_capacity(16);
-        let above = &self.tile.palettes_above[block.column - self.tile.columns.start];
-        let left = &self.tile.palettes_beside[block.row & 31];
+        let [row, column] = self.place(block);
+        let above = &self.tile.palettes_above[column];
+        let left = &self.tile.palettes_beside[row];
         for (is_there, of) in [
             (block.has_above[0] && !block.row.is_multiple_of(16), above),
             (block.has_left[0], left),
@@ -122,20 +130,24 @@ impl Decoding<'_> {
     }
 
     /// Leaves the block's palettes for the next ones beside and below it.
-    pub fn keeps_palettes(&mut self, block: &Block) {
+    pub fn keeps_palettes(&mut self, block: &Block, palettes: &Palettes) {
         let [across, down] = block.size.units();
-        let column = block.column - self.tile.columns.start;
-        self.tile.palettes_above[column..column + across].fill(block.palettes);
-        let row = block.row & 31;
-        self.tile.palettes_beside[row..row + down].fill(block.palettes);
+        let [row, column] = self.place(block);
+        self.tile.palettes_above[column..column + across].fill(*palettes);
+        self.tile.palettes_beside[row..row + down].fill(*palettes);
     }
 
-    /// palette_tokens.
-    pub fn color_indices(&mut self, block: &Block) {
-        let frame = [self.picture.across, self.picture.down];
-        let shown = [frame[0] - block.column, frame[1] - block.row].map(|units| units * 4);
+    /// palette_tokens, which leaves the palettes with the other things of the frame.
+    pub fn color_indices(&mut self, block: &mut Block, palettes: &Palettes) {
+        if palettes.sizes == [0; 2] {
+            return;
+        }
+        let mut palettes = *palettes;
+        let [row, column] = block.at();
+        let shown = [self.blocks.across - column, self.blocks.down - row].map(|units| units * 4);
+        let mut map = [0; 64 * 64];
         for kind in 0..2 {
-            let size = block.palettes.sizes[kind];
+            let size = palettes.sizes[kind];
             if size == 0 {
                 continue;
             }
@@ -146,55 +158,29 @@ impl Decoding<'_> {
                 |of: usize, i: usize| (of >> by[i]) + if whole[i] >> by[i] < 4 { 2 } else { 0 };
             let sides: [usize; 2] = std::array::from_fn(|i| side(whole[i], i));
             let there: [usize; 2] = std::array::from_fn(|i| side(whole[i].min(shown[i]), i));
-            let Tile {
-                symbols,
-                cdfs,
-                color_maps,
-                ..
-            } = &mut *self.tile;
-            let map = &mut color_maps[kind];
+            let Tile { symbols, cdfs, .. } = &mut *self.tile;
             map[0] = symbols.ns(size as u32) as u8;
             for i in 1..there[0] + there[1] - 1 {
                 let last = i.min(there[0] - 1);
                 for x in (i.saturating_sub(there[1] - 1)..=last).rev() {
                     let y = i - x;
-                    let (order, context) = neighbours(map, x, y);
+                    let (order, context) = neighbours(&map, x, y);
                     let cdfs = &mut cdfs.color_indices[kind];
                     let which = color_index(symbols, cdfs, size, context);
                     map[y * 64 + x] = order[which];
                 }
             }
-            for row in map.chunks_mut(64).take(there[1]) {
-                let last = row[there[0] - 1];
-                row[there[0]..sides[0]].fill(last);
-            }
-            let last = (there[1] - 1) * 64;
-            for y in there[1]..sides[1] {
-                map.copy_within(last..last + sides[0], y * 64);
-            }
-        }
-    }
-
-    /// §7.11.4 "Palette prediction process".
-    pub fn predict_from_palette(
-        &mut self,
-        block: &Block,
-        plane: usize,
-        [x, y]: [usize; 2],
-        [inside_x, inside_y]: [usize; 2],
-        size: Size,
-    ) {
-        let map = &self.tile.color_maps[plane.min(1)];
-        let colors = &block.palettes.colors[plane];
-        let of = &mut self.picture.planes[plane];
-        let [w, h] = size.samples();
-        for i in 0..h {
-            let to = &mut of.samples[(y + i) * of.stride + x..][..w];
-            let from = &map[(inside_y + i) * 64 + inside_x..][..w];
-            for (to, which) in to.iter_mut().zip(from) {
-                *to = colors[usize::from(*which)];
+            palettes.maps[kind] = self.blocks.maps.len();
+            for y in 0..sides[1] {
+                let row = &map[y.min(there[1] - 1) * 64..][..there[0]];
+                self.blocks.maps.extend_from_slice(row);
+                let end = palettes.maps[kind] + (y + 1) * sides[0];
+                self.blocks.maps.resize(end, row[there[0] - 1]);
             }
         }
+        block.palettes = palettes.sizes.map(|size| size as u8);
+        block.palette = self.blocks.palettes.len() as u32;
+        self.blocks.palettes.push(palettes);
     }
 }
 
@@ -259,12 +245,12 @@ fn color_index(
     context: usize,
 ) -> usize {
     match size {
-        2 => symbols.symbol(&mut cdfs.0[context]),
-        3 => symbols.symbol(&mut cdfs.1[context]),
-        4 => symbols.symbol(&mut cdfs.2[context]),
-        5 => symbols.symbol(&mut cdfs.3[context]),
-        6 => symbols.symbol(&mut cdfs.4[context]),
-        7 => symbols.symbol(&mut cdfs.5[context]),
-        _ => symbols.symbol(&mut cdfs.6[context]),
+        2 => symbols.symbol(&mut cdfs.two[context]),
+        3 => symbols.symbol(&mut cdfs.three[context]),
+        4 => symbols.symbol(&mut cdfs.four[context]),
+        5 => symbols.symbol(&mut cdfs.five[context]),
+        6 => symbols.symbol(&mut cdfs.six[context]),
+        7 => symbols.symbol(&mut cdfs.seven[context]),
+        _ => symbols.symbol(&mut cdfs.eight[context]),
     }
 }

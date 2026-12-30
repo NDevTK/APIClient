@@ -2,20 +2,23 @@
 //!
 //! The vertical edges of a plane are filtered before its horizontal ones, and the order within either does not matter.
 
+use super::blocks::{Block, Blocks, NEAREST};
 use super::header::Header;
-use super::picture::{Picture, Unit};
+use super::residual::transform_size;
 use super::sequence::Sequence;
-use super::size::{Size, TX_4X4};
+use super::size::Size;
+use crate::{Plane, Sample};
 
-/// Filters the edges of one row of units of a plane, its vertical ones or its horizontal ones, and gives how many units it has.
-pub fn row(
-    picture: &mut Picture,
+/// Filters the edges of one row of units of a plane, its vertical ones or its horizontal ones.
+pub fn row<S: Sample>(
+    blocks: &Blocks,
     of: &Sequence,
     header: &Header,
+    to: &mut Plane<S>,
     plane: usize,
     is_across: bool,
     row: usize,
-) -> usize {
+) {
     let by = if plane > 0 {
         of.color.subsampling.map(usize::from)
     } else {
@@ -26,17 +29,19 @@ pub fn row(
         plane,
         is_across,
         by,
+        subsampling: of.color.subsampling,
     };
     let across = header.width.div_ceil(4).div_ceil(1 << by[0]);
     let y = row;
     if y << by[1] >= header.height.div_ceil(4) || is_across && y == 0 {
-        return across;
+        return;
     }
     for x in usize::from(!is_across)..across {
         // The block of a plane's unit is the last one there.
         let last = |x: usize, y: usize| {
-            let unit = picture.unit(y << by[1] | by[1], x << by[0] | by[0]);
-            (*unit, edges.transform(unit))
+            let (row, column) = (y << by[1] | by[1], x << by[0] | by[0]);
+            let block = blocks.at(row, column);
+            (block, edges.transform(blocks, block, [row, column]))
         };
         let (here, tx) = last(x, y);
         let (at, side) = if is_across { (y, tx.h) } else { (x, tx.w) };
@@ -48,10 +53,13 @@ pub fn row(
         } else {
             last(x - 1, y)
         };
+        if here.skips && here.is_inter && !edges.is_beside(here, [x, y]) {
+            continue;
+        }
         let side = side.min(if is_across { before_tx.h } else { before_tx.w });
-        let mut level = edges.level(&here);
+        let mut level = edges.level(here);
         if level == 0 {
-            level = edges.level(&before);
+            level = edges.level(before);
         }
         if level == 0 {
             continue;
@@ -63,7 +71,6 @@ pub fn row(
             side,
             of.color.depth,
         );
-        let to = &mut picture.planes[plane];
         let at = y * 4 * to.stride + x * 4;
         let (step, along) = if is_across {
             (to.stride, 1)
@@ -74,7 +81,6 @@ pub fn row(
             filter.apply(&mut to.samples, at + i * along, step);
         }
     }
-    across
 }
 
 struct Edges<'a> {
@@ -82,34 +88,50 @@ struct Edges<'a> {
     plane: usize,
     is_across: bool,
     by: [usize; 2],
+    subsampling: [u8; 2],
 }
 
 impl Edges<'_> {
-    /// LoopfilterTxSizes. A frame that is filtered has intra blocks alone, whose transforms are of one size.
-    fn transform(&self, unit: &Unit) -> Size {
-        if self.header.lossless[usize::from(unit.segment)] {
-            return TX_4X4;
+    /// LoopfilterTxSizes.
+    fn transform(&self, blocks: &Blocks, block: &Block, [row, column]: [usize; 2]) -> Size {
+        match self.plane == 0 && !block.is_lossless {
+            true => blocks.transform_size(row, column),
+            false => transform_size(block, self.plane, self.subsampling),
         }
-        if self.plane == 0 {
-            return unit.tx;
-        }
-        let side = |of: u8, by: usize| of.saturating_sub(by as u8).min(3);
-        Size::new(side(unit.size.w, self.by[0]), side(unit.size.h, self.by[1]))
+    }
+
+    /// isBlockEdge, of a unit of the plane.
+    fn is_beside(&self, block: &Block, [x, y]: [usize; 2]) -> bool {
+        let (at, log, by) = match self.is_across {
+            true => (y, block.size.h, self.by[1]),
+            false => (x, block.size.w, self.by[0]),
+        };
+        let units = (1usize << log >> by).max(1);
+        at % units == 0
     }
 
     /// The adaptive filter strength selection process of §7.14.5.
-    fn level(&self, unit: &Unit) -> i32 {
+    fn level(&self, block: &Block) -> i32 {
         let which = if self.plane == 0 {
             usize::from(self.is_across)
         } else {
             self.plane + 1
         };
         let filter = &self.header.loop_filter;
-        let delta = unit.delta_lf[if self.header.delta_lf_multi { which } else { 0 }];
+        let delta = block.delta_lf[if self.header.delta_lf_multi { which } else { 0 }];
         let level = (i32::from(filter.levels[which]) + i32::from(delta)).clamp(0, 63);
-        let segment = usize::from(unit.segment);
+        let segment = usize::from(block.segment);
         let level = (level + self.header.segmentation.loop_filter(segment, which)).clamp(0, 63);
-        (level + (filter.intra_delta << (level >> 5))).clamp(0, 63)
+        if !filter.has_deltas {
+            return level;
+        }
+        let deltas = &self.header.known.deltas;
+        let mut delta = deltas.references[block.references[0] as usize];
+        if block.references[0] > 0 {
+            let is_moved = block.modes[0] >= NEAREST && !block.is_global();
+            delta += deltas.modes[usize::from(is_moved)];
+        }
+        (level + (i32::from(delta) << (level >> 5))).clamp(0, 63)
     }
 }
 
@@ -154,8 +176,8 @@ impl Filter {
 
     /// The sample filtering process of §7.14.6, across an edge before the sample `at`, those of a side `step` apart.
     #[inline]
-    fn apply(&self, samples: &mut [u16], at: usize, step: usize) {
-        let get = |i: isize| i32::from(samples[at.wrapping_add_signed(i * step as isize)]);
+    fn apply<S: Sample>(&self, samples: &mut [S], at: usize, step: usize) {
+        let get = |i: isize| samples[at.wrapping_add_signed(i * step as isize)].get();
         // The samples behind the edge and before it, each from the edge on.
         let q = |i: usize| get(i as isize);
         let p = |i: usize| get(-1 - i as isize);
@@ -202,15 +224,15 @@ impl Filter {
                 sum += tap * from[(i + 1 + j).saturating_sub(n).min(2 * n + 1)];
             }
             let to = at.wrapping_add_signed((i as isize - n as isize) * step as isize);
-            samples[to] = ((sum + (1 << (log - 1))) >> log) as u16;
+            samples[to] = S::of((sum + (1 << (log - 1))) >> log);
         }
     }
 
     /// The narrow filter process of §7.14.6.3.
     #[inline]
-    fn narrow(
+    fn narrow<S: Sample>(
         &self,
-        samples: &mut [u16],
+        samples: &mut [S],
         at: usize,
         step: usize,
         is_steep: bool,
@@ -218,7 +240,7 @@ impl Filter {
     ) {
         let half = 1 << (self.depth - 1);
         let clamp = |value: i32| value.clamp(-half, half - 1);
-        let to = |value: i32| (clamp(value - half) + half) as u16;
+        let to = |value: i32| S::of(clamp(value - half) + half);
         let filter = if is_steep { clamp(p1 - q1) } else { 0 };
         let filter = clamp(filter + 3 * (q0 - p0));
         let (behind, before) = (clamp(filter + 4) >> 3, clamp(filter + 3) >> 3);

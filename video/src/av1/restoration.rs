@@ -3,19 +3,21 @@
 //! A stripe is 64 rows of luma, the first one 56, and reads two rows of the ones around it as they were before CDEF: `Edges`
 //! keeps those. The planes are filtered in their place.
 
+use super::blocks::{Blocks, Restored};
 use super::header::Header;
-use super::picture::{Picture, Plane, Restored};
 use super::superres::Scale;
+use crate::{Plane, Sample};
 
 /// How far a filter reads beyond a sample.
 const REACH: usize = 3;
 
 /// The rows of a plane's stripes that lie at the bounds between them, before CDEF and as wide as the frame is shown.
 #[derive(Default)]
-pub struct Edges {
+pub struct Edges<S> {
     /// Two rows before each bound and two behind it.
-    rows: Vec<u16>,
+    rows: Vec<S>,
     width: usize,
+    count: usize,
 }
 
 /// Where the first bound between a plane's stripes is, and how far one is from the next.
@@ -23,38 +25,52 @@ fn stripes(halves: u8) -> (usize, usize) {
     (56 >> halves, 64 >> halves)
 }
 
-impl Edges {
-    pub fn of(plane: &Plane, halves: u8, scale: Option<Scale>, most: i32) -> Edges {
+impl<S: Sample> Edges<S> {
+    pub fn begins(&mut self) {
+        self.rows.clear();
+        self.count = 0;
+    }
+
+    /// Those of a plane of this width and height, whose rows change no more but for CDEF up to one behind `ready`.
+    pub fn goes_on(
+        &mut self,
+        plane: &Plane<S>,
+        [width, height]: [usize; 2],
+        halves: u8,
+        ready: usize,
+        scale: Option<Scale>,
+        most: i32,
+    ) {
         let (first, every) = stripes(halves);
-        let width = scale.as_ref().map_or(plane.width, Scale::width);
-        let mut edges = Edges {
-            rows: Vec::new(),
-            width,
-        };
-        for bound in (first..plane.height).step_by(every) {
+        self.width = width;
+        loop {
+            let bound = first + self.count * every;
+            if bound >= height || bound > ready {
+                return;
+            }
             for y in bound - 2..bound + 2 {
-                let from = plane.row(y.min(plane.height - 1));
-                let at = edges.rows.len();
-                edges.rows.resize(at + width, 0);
+                let from = &plane.samples[y.min(height - 1) * plane.stride..][..plane.stride];
+                let at = self.rows.len();
+                self.rows.resize(at + width, S::default());
                 match &scale {
-                    Some(scale) => scale.row(from, &mut edges.rows[at..], most),
-                    None => edges.rows[at..].copy_from_slice(&from[..width]),
+                    Some(scale) => scale.row(from, &mut self.rows[at..], most),
+                    None => self.rows[at..].copy_from_slice(&from[..width]),
                 }
             }
+            self.count += 1;
         }
-        edges
     }
 
     /// The row `i` of the four at a bound.
-    fn row(&self, bound: usize, i: usize) -> &[u16] {
+    fn row(&self, bound: usize, i: usize) -> &[S] {
         &self.rows[(bound * 4 + i) * self.width..][..self.width]
     }
 }
 
 /// A stripe at work: its rows with `REACH` more on each side, as the filters read them.
 #[derive(Default)]
-pub struct Stripe {
-    samples: Vec<u16>,
+pub struct Stripe<S> {
+    samples: Vec<S>,
     stride: usize,
     /// Its rows in the plane.
     first: usize,
@@ -62,60 +78,66 @@ pub struct Stripe {
     scratch: Box<SelfGuided>,
 }
 
-impl Stripe {
+impl<S: Sample> Stripe<S> {
     /// How many a plane of a height has.
     pub fn count(height: usize, halves: u8) -> usize {
         let (first, every) = stripes(halves);
         1 + height.saturating_sub(first).div_ceil(every)
     }
 
-    /// Reads the stripe of a number.
-    pub fn read(&mut self, plane: &Plane, edges: &Edges, halves: u8, number: usize) {
+    /// Reads the stripe of a number, of a plane of this width and height.
+    pub fn read(
+        &mut self,
+        plane: &Plane<S>,
+        [width, height]: [usize; 2],
+        edges: &Edges<S>,
+        halves: u8,
+        number: usize,
+    ) {
         let (first, every) = stripes(halves);
-        let end = (first + number * every).min(plane.height);
+        let end = (first + number * every).min(height);
         self.first = (first + number * every).saturating_sub(every);
         self.count = end - self.first;
-        self.stride = plane.width + 2 * REACH;
+        self.stride = width + 2 * REACH;
         self.samples.clear();
         for i in 0..self.count + 2 * REACH {
             let row = if i < REACH && number > 0 {
                 edges.row(number - 1, i.saturating_sub(1))
-            } else if i >= REACH + self.count && end < plane.height {
+            } else if i >= REACH + self.count && end < height {
                 edges.row(
                     number,
-                    2 + (i - REACH - self.count).min(1).min(plane.height - 1 - end),
+                    2 + (i - REACH - self.count).min(1).min(height - 1 - end),
                 )
             } else {
                 let y = (self.first + i)
                     .saturating_sub(REACH)
                     .clamp(self.first, end - 1);
-                &plane.row(y)[..plane.width]
+                &plane.samples[y * plane.stride..][..width]
             };
             self.samples.extend([row[0]; REACH]);
             self.samples.extend_from_slice(row);
-            self.samples.extend([row[plane.width - 1]; REACH]);
+            self.samples.extend([row[width - 1]; REACH]);
         }
     }
 
-    /// Filters the part of the stripe that is in a column of the plane's units, and gives how many samples it has.
+    /// Filters the part of the stripe that is in a column of the plane's units.
     pub fn filter(
         &mut self,
-        picture: &mut Picture,
+        to: &mut Plane<S>,
+        (width, depth): (usize, u8),
+        blocks: &Blocks,
         header: &Header,
-        plane: usize,
-        column: usize,
+        [plane, column]: [usize; 2],
         halves: u8,
-        depth: u8,
-    ) -> usize {
+    ) {
         let Some(restoration) = &header.restoration[plane] else {
-            return 0;
+            return;
         };
-        let [across, down] = picture.restored_across[plane];
+        let [across, down] = blocks.restored_across[plane];
         let row = ((self.first + (8 >> halves)) / restoration.unit).min(down - 1);
-        let to = &mut picture.planes[plane];
         let from = column * restoration.unit;
         let end = if column + 1 == across {
-            to.width
+            width
         } else {
             from + restoration.unit
         };
@@ -128,7 +150,7 @@ impl Stripe {
         };
         let stride = to.stride;
         let to = &mut to.samples[self.first * stride + from..];
-        match picture.restored[plane][row * across + column] {
+        match blocks.restored[plane][row * across + column] {
             Restored::Not => (),
             Restored::Wiener(coefficients) => part.wiener(to, stride, coefficients),
             Restored::SelfGuided { set, weights } => {
@@ -136,22 +158,21 @@ impl Stripe {
                     .filter(&part, to, stride, usize::from(set), weights);
             }
         }
-        part.w * part.h
     }
 }
 
 /// The samples of a unit in a stripe, which begin `REACH` before the unit's own on both sides.
-struct Part<'a> {
-    samples: &'a [u16],
+struct Part<'a, S> {
+    samples: &'a [S],
     stride: usize,
     w: usize,
     h: usize,
     depth: u8,
 }
 
-impl Part<'_> {
+impl<S: Sample> Part<'_, S> {
     /// The Wiener filter process of §7.17.4.
-    fn wiener(&self, to: &mut [u16], stride: usize, coefficients: [[i8; 3]; 2]) {
+    fn wiener(&self, to: &mut [S], stride: usize, coefficients: [[i8; 3]; 2]) {
         // The Wiener coefficient process of §7.17.5.
         let [down, across] = coefficients.map(|of| {
             let [a, b, c] = of.map(i32::from);
@@ -166,11 +187,7 @@ impl Part<'_> {
         let mut lines: Vec<i32> = Vec::with_capacity(self.w * (self.h + 6));
         for row in self.samples.chunks(self.stride).take(self.h + 6) {
             lines.extend(row.windows(7).take(self.w).map(|from| {
-                let sum: i32 = from
-                    .iter()
-                    .zip(across)
-                    .map(|(s, tap)| i32::from(*s) * tap)
-                    .sum();
+                let sum: i32 = from.iter().zip(across).map(|(s, tap)| s.get() * tap).sum();
                 ((sum + (1 << (first - 1))) >> first).clamp(-offset, limit - offset)
             }));
         }
@@ -182,7 +199,7 @@ impl Part<'_> {
                     .enumerate()
                     .map(|(t, tap)| lines[t * self.w + x] * tap)
                     .sum();
-                *to = ((sum + (1 << (last - 1))) >> last).clamp(0, most) as u16;
+                *to = S::of(((sum + (1 << (last - 1))) >> last).clamp(0, most));
             }
         }
     }
@@ -205,7 +222,14 @@ struct SelfGuided {
 }
 
 impl SelfGuided {
-    fn filter(&mut self, of: &Part, to: &mut [u16], stride: usize, set: usize, weights: [i8; 2]) {
+    fn filter<S: Sample>(
+        &mut self,
+        of: &Part<S>,
+        to: &mut [S],
+        stride: usize,
+        set: usize,
+        weights: [i8; 2],
+    ) {
         for pass in 0..2 {
             let [reach, strength] = [SETS[set][pass * 2], SETS[set][pass * 2 + 1]];
             if reach > 0 {
@@ -219,19 +243,19 @@ impl SelfGuided {
         for (y, to) in to.chunks_mut(stride).take(of.h).enumerate() {
             let from = &of.samples[(y + REACH) * of.stride + REACH..];
             for (x, to) in to[..of.w].iter_mut().enumerate() {
-                let sample = i32::from(from[x]) << 4;
+                let sample = from[x].get() << 4;
                 let of_pass = |pass: usize| match SETS[set][pass * 2] {
                     0 => sample,
                     _ => self.filtered[pass][y * of.w + x],
                 };
                 let sum = own * sample + first * of_pass(0) + second * of_pass(1);
-                *to = ((sum + (1 << 10)) >> 11).clamp(0, most) as u16;
+                *to = S::of(((sum + (1 << 10)) >> 11).clamp(0, most));
             }
         }
     }
 
     /// The first part of the box filter process of §7.17.3: A and B.
-    fn boxes(&mut self, of: &Part, reach: usize, strength: u32, pass: usize) {
+    fn boxes<S: Sample>(&mut self, of: &Part<S>, reach: usize, strength: u32, pass: usize) {
         let side = 2 * reach + 1;
         let n = (side * side) as u32;
         let scale = ((1 << 20) + n * n * strength / 2) / (n * n * strength);
@@ -250,7 +274,7 @@ impl SelfGuided {
             self.sums
                 .extend(row[from..].windows(side).take(across).map(|samples| {
                     samples.iter().fold([0; 2], |[sum, squares], sample| {
-                        let sample = u32::from(*sample);
+                        let sample = sample.get() as u32;
                         [sum + sample, squares + sample * sample]
                     })
                 }));
@@ -283,7 +307,7 @@ impl SelfGuided {
     }
 
     /// Its second part: a pass's samples, with four more bits.
-    fn pass(&mut self, of: &Part, pass: usize) {
+    fn pass<S: Sample>(&mut self, of: &Part<S>, pass: usize) {
         let across = of.w + 2;
         let made = &mut self.filtered[pass];
         made.clear();
@@ -303,7 +327,7 @@ impl SelfGuided {
                     _ => [sum(rows[0], 3, 4), sum(rows[1], 4, 4), sum(rows[2], 3, 4)],
                 };
                 let [a, b]: [u32; 2] = std::array::from_fn(|i| sums.iter().map(|sum| sum[i]).sum());
-                let value = a * u32::from(*sample) + b;
+                let value = a * sample.get() as u32 + b;
                 ((value + (1 << (shift - 1))) >> shift) as i32
             }));
         }

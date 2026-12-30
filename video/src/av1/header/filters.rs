@@ -9,12 +9,26 @@ pub struct LoopFilter {
     /// Of the vertical and the horizontal edges of luma, and of the two chroma planes.
     pub levels: [u8; 4],
     pub sharpness: u8,
-    /// loop_filter_ref_deltas[ INTRA_FRAME ] where the deltas are enabled.
-    pub intra_delta: i32,
+    /// loop_filter_delta_enabled.
+    pub has_deltas: bool,
 }
 
+/// loop_filter_ref_deltas and loop_filter_mode_deltas, which a frame has of one before it.
+#[derive(Clone, Copy, Debug)]
+pub struct Deltas {
+    /// By the frame that a block is made from, the first of which is the frame itself.
+    pub references: [i8; 8],
+    pub modes: [i8; 2],
+}
+
+/// What setup_past_independence has.
+pub const DELTAS: Deltas = Deltas {
+    references: [1, 0, 0, 0, -1, 0, -1, -1],
+    modes: [0; 2],
+};
+
 impl LoopFilter {
-    pub fn read(bits: &mut Bits, is_mono: bool) -> Option<LoopFilter> {
+    pub fn read(bits: &mut Bits, is_mono: bool, deltas: &mut Deltas) -> Option<LoopFilter> {
         let mut of = LoopFilter::default();
         of.levels[0] = bits.f(6)? as u8;
         of.levels[1] = bits.f(6)? as u8;
@@ -23,18 +37,11 @@ impl LoopFilter {
             of.levels[3] = bits.f(6)? as u8;
         }
         of.sharpness = bits.f(3)? as u8;
-        if bits.flag()? {
-            of.intra_delta = 1;
-            if bits.flag()? {
-                // Those of eight kinds of reference, the first of which is the frame itself, and of two kinds of mode.
-                for i in 0..10 {
-                    let delta = match bits.flag()? {
-                        true => bits.su(7)?,
-                        false => continue,
-                    };
-                    if i == 0 {
-                        of.intra_delta = delta;
-                    }
+        of.has_deltas = bits.flag()?;
+        if of.has_deltas && bits.flag()? {
+            for delta in deltas.references.iter_mut().chain(&mut deltas.modes) {
+                if bits.flag()? {
+                    *delta = bits.su(7)? as i8;
                 }
             }
         }

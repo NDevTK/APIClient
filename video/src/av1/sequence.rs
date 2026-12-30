@@ -18,9 +18,17 @@ pub struct Sequence {
     pub is_large: bool,
     pub filter_intra: bool,
     pub intra_edge_filter: bool,
+    /// enable_interintra_compound, enable_masked_compound, enable_warped_motion, enable_dual_filter, enable_jnt_comp and enable_ref_frame_mvs.
+    pub mixes_intra: bool,
+    pub masks: bool,
+    pub warps: bool,
+    pub dual_filter: bool,
+    pub distance_weights: bool,
+    pub motion_fields: bool,
     /// Given for all frames, or None where each says it.
     pub screen_content_tools: Option<bool>,
     pub integer_mv: Option<bool>,
+    /// OrderHintBits, 0 where no frame says its place among the others.
     pub order_hint_bits: u32,
     pub superres: bool,
     pub cdef: bool,
@@ -54,6 +62,15 @@ pub struct Color {
 const UNSPECIFIED: u8 = 2;
 
 impl Sequence {
+    /// get_relative_dist: how far a frame is behind another by their order hints, or before it where that is less than 0.
+    pub fn apart(&self, a: u32, b: u32) -> i32 {
+        let Some(last) = self.order_hint_bits.checked_sub(1) else {
+            return 0;
+        };
+        let (apart, sign) = (a as i32 - b as i32, 1 << last);
+        (apart & (sign - 1)) - (apart & sign)
+    }
+
     pub fn read(bits: &mut Bits) -> Option<Sequence> {
         let mut of = Sequence::default();
         let profile = bits.f(3)?;
@@ -131,12 +148,14 @@ impl Sequence {
     }
 
     fn inter_tools(&mut self, bits: &mut Bits) -> Option<()> {
-        // Inter-intra and masked compounds, warped motion, and two filters.
-        bits.f(4)?;
+        self.mixes_intra = bits.flag()?;
+        self.masks = bits.flag()?;
+        self.warps = bits.flag()?;
+        self.dual_filter = bits.flag()?;
         let has_order_hint = bits.flag()?;
         if has_order_hint {
-            // Distance weights and the motion fields of other frames.
-            bits.f(2)?;
+            self.distance_weights = bits.flag()?;
+            self.motion_fields = bits.flag()?;
         }
         self.screen_content_tools = match bits.flag()? {
             true => None,
@@ -153,6 +172,11 @@ impl Sequence {
 }
 
 impl Color {
+    /// How often the sides of a plane are halved.
+    pub fn halves(&self, plane: usize) -> [u8; 2] {
+        if plane > 0 { self.subsampling } else { [0; 2] }
+    }
+
     fn read(bits: &mut Bits, profile: u32) -> Option<Color> {
         let is_high = bits.flag()?;
         let depth = match (profile, is_high) {

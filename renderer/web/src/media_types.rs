@@ -27,6 +27,7 @@ pub enum Family {
 pub const DECODED: &[Family] = &[
     Family::H264,
     Family::Vp9,
+    Family::Av1,
     Family::Aac,
     Family::Mp3,
     Family::Opus,
