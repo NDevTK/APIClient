@@ -1,6 +1,6 @@
 //! A decoded picture, with what a later one takes from it.
 
-use crate::{Color, Plane};
+use crate::{Budget, Color, Plane, Taken, Wrong};
 
 /// Stands for no reference.
 pub const NOBODY: u32 = 0;
@@ -15,7 +15,6 @@ pub struct Motion {
     pub pictures: [Vec<u32>; 2],
 }
 
-#[derive(Clone)]
 pub struct Frame {
     /// Another for each picture of a decoder, from 1 on.
     pub number: u32,
@@ -30,20 +29,27 @@ pub struct Frame {
     /// §8.2.1 PicOrderCnt.
     pub order: i32,
     pub motion: Motion,
+    _taken: Taken,
 }
 
 impl Frame {
     /// One of this size, in the place of another of whose room it makes use.
-    pub fn new(old: Option<Frame>, [width, height]: [usize; 2]) -> Frame {
+    pub fn new(
+        old: Option<Frame>,
+        [width, height]: [usize; 2],
+        budget: &Budget,
+    ) -> Result<Frame, Wrong> {
         if let Some(old) = old.filter(|old| [old.width, old.height] == [width, height]) {
-            return old;
+            return Ok(old);
         }
+        // Its samples and motion have 2.2 bytes for each of luma, and the decoder has something for each macroblock too.
+        let taken = budget.takes(width * height / 2 * 5).ok_or(Wrong::Full)?;
         let plane = |width: usize, height: usize| Plane {
             samples: vec![128; width * height],
             stride: width,
         };
         let (fours, eights) = (width * height / 16, width * height / 64);
-        Frame {
+        Ok(Frame {
             number: NOBODY,
             width,
             height,
@@ -65,6 +71,7 @@ impl Frame {
                 indices: [vec![-1; eights], vec![-1; eights]],
                 pictures: [vec![NOBODY; eights], vec![NOBODY; eights]],
             },
-        }
+            _taken: taken,
+        })
     }
 }

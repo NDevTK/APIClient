@@ -308,7 +308,35 @@ fn films() -> Vec<Act> {
     };
     let request = Request(1);
     let bytes = || Bytes::new(vec![0xFF; 5000]).expect("short");
-    vec![
+    let line_goes_on = || {
+        says(
+            3,
+            films::Does::Line {
+                stretches: List::new(vec![stretch(2, 0, 1); films::Does::SHOTS]).expect("short"),
+                is_last: false,
+            },
+        )
+    };
+    // Each of these is one more for as long as it is said.
+    let ends =
+        (10..2000).flat_map(|of| [says(of, films::Does::Opens), says(of, films::Does::Ends)]);
+    let pieces = (0..2000).flat_map(|piece| {
+        let shots = List::new(vec![shot; usize::from(piece % 2 == 0)]).expect("short");
+        let named = films::Does::Shots {
+            piece,
+            head: 0,
+            shots,
+        };
+        let bytes = Bytes::new(vec![]).expect("short");
+        let other = films::Does::Bytes {
+            piece: most - piece,
+            bytes,
+        };
+        [says(3, named), says(3, other)]
+    });
+    let more = ends.chain([says(3, films::Does::Opens)]).chain(pieces);
+    let more = more.chain((0..200).map(|_| line_goes_on()));
+    let all = vec![
         says(1, films::Does::Ends),
         says(1, films::Does::Goes { clock }),
         says(1, films::Does::File { request }),
@@ -326,7 +354,7 @@ fn films() -> Vec<Act> {
             films::Does::Shots {
                 piece: 1,
                 head: most,
-                shots: List::new(vec![shot; 4000]).expect("short"),
+                shots: List::new(vec![shot; films::Does::SHOTS]).expect("short"),
             },
         ),
         says(
@@ -351,7 +379,8 @@ fn films() -> Vec<Act> {
                 is_last: true,
             },
         ),
-    ]
+    ];
+    all.into_iter().chain(more).collect()
 }
 
 /// A second database, whose name is half a unit.

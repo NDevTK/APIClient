@@ -8,13 +8,14 @@ use std::sync::Arc;
 use apiclient_messages::films::{Break, Shot, Stretch};
 use media::isobmff::{self, fragment, movie};
 use media::track::{Codec, Sample, micros};
+use video::Budget;
 use video::h264::{Decoder, Frame};
 
 /// A picture by its piece and its place there.
 pub type Name = (u32, u32);
 
 /// Bytes that somebody keeps for it.
-type Held = Box<dyn Deref<Target = [u8]> + Send>;
+pub type Held = Box<dyn Deref<Target = [u8]> + Send>;
 
 enum Bytes {
     File(Held),
@@ -62,6 +63,8 @@ pub struct Reel {
     line: Vec<Stretch>,
     /// With the head that it is for, and the last picture that it took.
     decoder: Option<(u32, Decoder)>,
+    /// What the frames of that may have, together with those of the other films.
+    budget: Budget,
     last: Option<Name>,
     /// Those that are decoded and may be asked for yet, or none where that was in vain.
     ready: BTreeMap<Name, Option<Arc<Frame>>>,
@@ -73,28 +76,41 @@ pub struct Reel {
 }
 
 impl Reel {
+    /// One without any picture yet.
+    pub fn new(budget: Budget) -> Reel {
+        Reel {
+            budget,
+            ..Reel::default()
+        }
+    }
+
+    /// Nobody sees it: it keeps nothing that its bytes make again.
+    pub fn rests(&mut self) {
+        (self.decoder, self.last) = (None, None);
+        self.ready.clear();
+    }
+
     /// Of the first track of a file whose pictures are decoded here, or one without any.
-    pub fn of_file(file: Held) -> Reel {
-        read(&file).map_or_else(Reel::default, |(record, shots)| {
-            let to = shots.len() as u32;
-            let piece = Piece {
-                head: 0,
-                shots,
-                bytes: Bytes::File(file),
-            };
-            let mut reel = Reel {
-                heads: BTreeMap::from([(0, record)]),
-                pieces: BTreeMap::from([(0, piece)]),
-                ..Reel::default()
-            };
-            let all = Stretch {
-                piece: 0,
-                from: 0,
-                to,
-            };
-            reel.lays(&[all], true);
-            reel
-        })
+    pub fn of_file(file: Held, budget: Budget) -> Reel {
+        let mut reel = Reel::new(budget);
+        let Some((record, shots)) = read(&file) else {
+            return reel;
+        };
+        let to = shots.len() as u32;
+        let piece = Piece {
+            head: 0,
+            shots,
+            bytes: Bytes::File(file),
+        };
+        reel.heads.insert(0, record);
+        reel.pieces.insert(0, piece);
+        let all = Stretch {
+            piece: 0,
+            from: 0,
+            to,
+        };
+        reel.lays(&[all], true);
+        reel
     }
 
     pub fn has_head(&mut self, head: u32, record: &[u8]) {
@@ -267,7 +283,8 @@ impl Reel {
             self.began = shown;
         }
         if self.decoder.as_ref().map(|(head, _)| *head) != Some(piece.head) {
-            let new = self.heads.get(&piece.head).map(|of| Decoder::new(of));
+            let new = self.heads.get(&piece.head);
+            let new = new.map(|of| Decoder::new(of, self.budget.clone()));
             self.decoder = new.and_then(Result::ok).map(|new| (piece.head, new));
         }
         let (decoder, bytes) = (self.decoder.as_mut(), piece.bytes(name.1));
@@ -326,12 +343,16 @@ pub mod tests {
     use super::*;
 
     /// 16 pictures, of which some are shown before others that are decoded first.
-    const FILM: &[u8] = include_bytes!("../../../video/tests/films/arithmetic.mp4");
+    pub const FILM: &[u8] = include_bytes!("../../../video/tests/films/arithmetic.mp4");
     /// As many of the same size, with another record.
     const OTHER: &[u8] = include_bytes!("../../../video/tests/films/lengths.mp4");
 
+    pub fn budget() -> Budget {
+        Budget::new(1 << 24)
+    }
+
     pub fn reel() -> Reel {
-        Reel::of_file(Box::new(FILM))
+        Reel::of_file(Box::new(FILM), budget())
     }
 
     fn sum(of: &Frame) -> u64 {
@@ -371,7 +392,7 @@ pub mod tests {
     #[test]
     fn what_is_no_film_has_no_pictures() {
         for end in [0, 8, 40, 700] {
-            assert!(Reel::of_file(Box::new(&FILM[..end])).is_empty());
+            assert!(Reel::of_file(Box::new(&FILM[..end]), budget()).is_empty());
         }
     }
 
@@ -380,7 +401,7 @@ pub mod tests {
         let mut film = FILM.to_vec();
         // From the picture at 1.1 seconds on, behind which that at 1.2 comes to the decoder.
         film[5218..6280].fill(0xFF);
-        let mut reel = Reel::of_file(Box::new(film));
+        let mut reel = Reel::of_file(Box::new(film), budget());
         assert!(reel.picture(10).is_some() && reel.broken().is_none());
         assert!(reel.picture(11).is_none());
         let broken = reel.broken().expect("where it is");
@@ -391,7 +412,7 @@ pub mod tests {
     /// A film as a page appends it: this one, the other behind it, and then this one's last eight pictures in place of some of that.
     #[test]
     fn pieces_are_a_film_in_the_order_of_their_line() {
-        let mut film = Reel::default();
+        let mut film = Reel::new(budget());
         let mut wanted = Vec::new();
         let mut line = Vec::new();
         for (number, file, by) in [(0, FILM, 0), (1, OTHER, 1_600_000)] {
@@ -406,7 +427,7 @@ pub mod tests {
             film.has_shots(number, number, &shots[..5]);
             film.has_shots(number, number, &shots[5..]);
             bytes.iter().for_each(|of| film.has_bytes(number, of));
-            wanted.extend(sums(&mut Reel::of_file(Box::new(file))));
+            wanted.extend(sums(&mut Reel::of_file(Box::new(file), budget())));
             line.push(Stretch {
                 piece: number,
                 from: 0,

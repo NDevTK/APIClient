@@ -20,11 +20,15 @@ use apiclient_sandbox::read_only::Handed;
 use apiclient_sandbox::socket::Inbox;
 use apiclient_sandbox::{Channel, Role, lockdown};
 
-use crate::reel::Reel;
+use crate::reel::Held;
 use crate::screen::{Next, Screen, Wall};
+use video::Budget;
 
 /// The switch that makes the host binary the process of a page's films.
 pub const SWITCH: &str = "--type=films";
+
+/// What the frames of its decoders may have together, in bytes, stands behind this.
+pub const ROOM: &str = "--room=";
 
 /// Tests alone: where it follows SWITCH, the sealed program opens the file named after it before it hears anything.
 pub const OPEN_CONTROL: &str = "--sandbox-control-open";
@@ -72,7 +76,7 @@ struct Playing {
 }
 
 /// Runs the films of one thread.
-fn plays(from: &Receiver<(Film, Told)>, wall: &Wall) {
+fn plays(from: &Receiver<(Film, Told)>, wall: &Wall, budget: &Budget) {
     let mut films: HashMap<Film, Playing> = HashMap::new();
     let mut until: Option<Instant> = None;
     loop {
@@ -88,8 +92,8 @@ fn plays(from: &Receiver<(Film, Told)>, wall: &Wall) {
         for (film, told) in first.into_iter().chain(from.try_iter()) {
             if let Told::Opens(file) = told {
                 let page = (0, Instant::now());
-                let reel = file.map_or_else(Reel::default, |file| Reel::of_file(Box::new(file)));
-                let screen = Screen::new(reel);
+                let file = file.map(|file| Box::new(file) as Held);
+                let screen = Screen::new(file, budget.clone());
                 films.insert(film, Playing { screen, page });
                 continue;
             }
@@ -199,16 +203,19 @@ pub fn main(args: &[String]) -> ! {
         .region()
         .expect("the zone gives it memory to draw in");
     let wall = Arc::new(Wall::new(wall));
+    let room = args.iter().find_map(|of| of.strip_prefix(ROOM));
+    let room = room.and_then(|of| of.parse().ok());
+    let budget = Budget::new(room.expect("the zone says how much its frames may have"));
     let processors = std::thread::available_parallelism().map_or(1, NonZero::get);
     let (up, is_up) = channel();
     let mut threads = Vec::new();
     // A sealed process makes no thread.
     for _ in 0..processors.saturating_sub(1).clamp(1, MOST) {
         let (tell, told) = channel();
-        let (up, wall) = (up.clone(), wall.clone());
+        let (up, wall, budget) = (up.clone(), wall.clone(), budget.clone());
         std::thread::spawn(move || {
             up.send(()).expect("the main thread waits for it");
-            plays(&told, &wall);
+            plays(&told, &wall, &budget);
         });
         is_up.recv().expect("the thread starts");
         threads.push(tell);

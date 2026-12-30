@@ -1,7 +1,10 @@
 //! Decoders of moving pictures: what each frame of a film is as samples, from the bytes that its container gives for it. All state is the decoder's,
 //! and no byte of a stranger's ends it with more than a [`Wrong`].
 
+mod budget;
 pub mod h264;
+
+pub use budget::{Budget, Taken};
 
 /// Why bytes are no picture.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -10,6 +13,8 @@ pub enum Wrong {
     Broken,
     /// They are of a part of it that nobody here reads: which.
     Unknown(&'static str),
+    /// Their picture is larger than what the `Budget` has yet.
+    Full,
 }
 
 /// How samples stand for colours: the numbers of ITU-T H.273 for the primaries, the transfer and the matrix, and whether they use all of their range.
