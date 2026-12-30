@@ -481,11 +481,15 @@ fn functions_are_called_while_a_picture_is_on_its_way() {
         if turn == 1000 {
             all = explorer.records.iter().map(spelled).collect();
             let picture = picture.take().expect("the page has one");
-            explorer.came(picture, Came::Unsent);
+            let answer = Answer::Failed;
+            explorer.came(picture, Came::Answer { answer, took: 1.0 });
         }
     }
     assert!(all.iter().any(|of| of == "send: GET sent/{}/1"), "{all:?}");
-    assert!(!all.iter().any(|of| of == "nobody: GET loaded/0"), "{all:?}");
+    assert!(
+        !all.iter().any(|of| of == "nobody: GET loaded/0"),
+        "{all:?}"
+    );
     let all: Vec<String> = explorer.records.iter().map(spelled).collect();
     assert!(all.iter().any(|of| of == "nobody: GET loaded/0"), "{all:?}");
     assert!(!all.iter().any(|of| of.contains("loaded/1")), "{all:?}");

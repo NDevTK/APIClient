@@ -434,10 +434,11 @@ impl Explorer<'_> {
         self.drops();
         let other = self.world.switch(mine);
         let base = self.uncalled.bases.len();
+        let number = self.uncalled.number();
         self.uncalled.bases.push(Base {
             at,
             by: self.queue.stage,
-            number: self.uncalled.number(),
+            number,
             stand: Stand::at(other, way),
         });
         self.wait_to_be_called(found, base, MADE);
