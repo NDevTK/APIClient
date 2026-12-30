@@ -225,14 +225,14 @@ fn bars(view: &View<'_>, of: Ref<Node>) -> Vec<Bar> {
     let (port, bars, is_left, own) = if of == laid.document() {
         let run = laid.run;
         let own = laid.boxes.bars.as_ref();
-        (view.window(), run.bars(), run.is_bar_left(), own)
+        (view.window(), run.shown_bars(), run.is_bar_left(), own)
     } else {
         let Some((port, (own, _))) = view.scroller(of).zip(laid.inside_of(of)) else {
             return Vec::new();
         };
         (
             port,
-            own.fragment.bars,
+            own.fragment.shown_bars(),
             own.fragment.is_bar_left,
             Some(&own.style.bars),
         )

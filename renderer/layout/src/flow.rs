@@ -281,6 +281,8 @@ pub(crate) struct State {
     pub(crate) baselines: [Option<LayoutUnit>; 2],
     /// As in its fragment.
     pub(crate) bars: Point,
+    /// Whether the first of them is not there, where it has room.
+    is_gutter: bool,
     /// From where to where the margins of what is in its flow go to the sides, and how far down where that is not where its content ends.
     pub(crate) across: [LayoutUnit; 2],
     pub(crate) end: Option<LayoutUnit>,
@@ -480,6 +482,16 @@ impl Run {
             of => of,
         });
         bars(overflow, &self.window.bars, self.is_over)
+    }
+
+    /// The same without the room for one that is not there.
+    pub fn shown_bars(&self) -> Point {
+        let mut bars = self.bars();
+        let is_there = self.is_over[1] && self.window.overflow[1] != Overflow::Hidden;
+        if !is_there && self.window.overflow[1] != Overflow::Scroll {
+            bars[0] = LayoutUnit::ZERO;
+        }
+        bars
     }
 
     /// Whether the first of them is at the left.
@@ -897,7 +909,8 @@ impl Layouter {
                     Ok(content) => {
                         // A bar that comes for the content makes the fieldset wider where that is as wide as what is in it.
                         let last = state.kids.last().and_then(|(_, id)| *id);
-                        let has_bar = last.is_some_and(|id| !self.get(id).bars[0].is_zero());
+                        let has_bar =
+                            last.is_some_and(|id| !self.get(id).shown_bars()[0].is_zero());
                         if has_bar && !layout.is_over[1] {
                             (layout.is_over[1], layout.state) = (true, None);
                             run.stack.push(Frame::Layout(layout));
@@ -1409,7 +1422,8 @@ impl Layouter {
         };
         // What a fieldset has of its content box is with the bars that are always there.
         let bar = style.inside.as_ref().map_or(bars[0], |inside| {
-            let is_new = is_over[1] && inside.overflow[1] == Overflow::Auto;
+            let is_auto = inside.overflow[1] == Overflow::Auto && !inside.bars.is_stable;
+            let is_new = is_over[1] && is_auto;
             inside.bars.wide[0].of_many(u32::from(is_new))
         });
         let content = content.map(|width| width + across + bar);
@@ -1514,6 +1528,7 @@ impl Layouter {
             boxes: Vec::new(),
             baselines: [None; 2],
             bars,
+            is_gutter: style.overflow[1] != Overflow::Scroll && !is_over[1],
             across: [LayoutUnit::MAX, LayoutUnit::ZERO],
             end: None,
             start: None,
@@ -1947,6 +1962,7 @@ fn replaced(natural: Natural, space: Space, state: &State) -> Fragment {
         size,
         parts: Parts::Blocks(Vec::new()),
         bars: [LayoutUnit::ZERO; 2],
+        is_gutter: false,
         is_bar_left: false,
         reach: Extent::default(),
         moved: None,
@@ -1985,6 +2001,7 @@ pub(crate) fn bars(overflow: [Overflow; 2], bars: &Bars, is_over: [bool; 2]) -> 
     [1, 0].map(|axis: usize| match overflow[axis] {
         Overflow::Scroll => bars.wide[1 - axis],
         Overflow::Auto if is_over[axis] => bars.wide[1 - axis],
+        Overflow::Auto | Overflow::Hidden if axis == 1 && bars.is_stable => bars.wide[0],
         _ => LayoutUnit::ZERO,
     })
 }
@@ -2786,6 +2803,7 @@ impl State {
             is_asked: false,
             bars: self.bars,
             is_bar_left: self.is_rtl,
+            is_gutter: self.is_gutter,
             parts,
             before,
             behind,

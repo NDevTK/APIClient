@@ -2240,6 +2240,11 @@ fn what_is_seen_keeps_its_place_as_something_above_it_changes() {
 }
 
 #[test]
+fn a_box_has_room_for_a_scroll_bar_that_is_not_there() {
+    check("scroll-gutters");
+}
+
+#[test]
 fn a_page_says_how_wide_the_scroll_bars_of_its_boxes_are() {
     check("scroll-bars-of-own");
 }

@@ -304,7 +304,7 @@ impl One {
                 port: [window.start, window.size],
                 whole: window.whole(),
                 at: [0, 1].map(|axis: usize| window.at[axis] - first[axis]),
-                bars: view.laid().run.bars(),
+                bars: view.laid().run.shown_bars(),
                 is_left: window.start[0] != LayoutUnit::ZERO,
                 colors: root.map_or(Colors::LIGHT, |root| bar_colors(&view.style(root))),
                 own: view
