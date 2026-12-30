@@ -4615,6 +4615,9 @@ impl Visited {
             Event::Said(message) => unreachable!("{message:?} is a part of a request"),
             Event::Asked(asked) => {
                 worker.open += 1;
+                if is_visits {
+                    self.reels.asks(&asked);
+                }
                 return match self.asks(who, asked, zone) {
                     Ok(owed) => {
                         heard.owed.extend(owed);
