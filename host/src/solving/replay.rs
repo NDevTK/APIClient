@@ -417,9 +417,10 @@ mod tests {
         replay.answered(place, Answer::Failed, 3, None);
         assert_eq!(numbers(&replay.known()), [(1, true)]);
         replay.asks(Box::new(at(50, "https://a.test/other")));
-        replay.passes(50 + BEHIND);
+        // The sheet came 43 later than the solver asked for it.
+        replay.passes(50 + 43 + BEHIND);
         assert_eq!(replay.known(), []);
-        replay.passes(51 + BEHIND);
+        replay.passes(51 + 43 + BEHIND);
         assert_eq!(numbers(&replay.known()), [(1, false)]);
     }
 

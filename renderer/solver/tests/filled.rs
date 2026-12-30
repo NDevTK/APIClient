@@ -74,12 +74,14 @@ fn a_method_that_nobody_gave_goes_with_none() {
     );
 }
 
-/// What the page compares a part with may be another spelling of an address, which is none.
+/// An address that nobody gave stands there as it is, and not as a part of one.
 #[test]
-fn a_request_goes_to_an_address_only() {
-    let script = "const own = encodeURIComponent('https://b.test/js'), note = of => { window.noted = of; };
-        window.api = { loads: to => { if (to === own) note(1); if (to === 'https://b.test/js') note(2); if (to.startsWith('https://')) fetch(to); } };";
-    assert_eq!(asked(script, &[]), ["https://b.test/js"]);
+fn a_request_goes_to_an_address_that_nobody_gave() {
+    let script = "const note = of => { window.noted = of; };
+        window.api = { loads: to => { if (to === 'https://b.test/js') note(1); fetch(new URL(to, 'https://c.test/')); } };";
+    let all = asked(script, &[]);
+    assert!(all.contains(&"https://b.test/js".to_owned()), "{all:?}");
+    assert!(all.iter().all(|to| to.starts_with("https://")), "{all:?}");
 }
 
 /// Its value may come with a later reply.

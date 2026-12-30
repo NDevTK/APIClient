@@ -75,7 +75,14 @@ impl Waits {
             for run in runs {
                 match &run.text {
                     Some(own) => text += own,
-                    None => text += &spells(self.values.get(&at)?),
+                    None => {
+                        let value = self.values.get(&at)?;
+                        // Nothing of the page's stands before one that an address begins with.
+                        match text.is_empty() && is_address(value) {
+                            true => text += value,
+                            false => text += &spells(value),
+                        }
+                    }
                 }
                 at += 1;
             }
