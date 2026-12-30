@@ -486,21 +486,8 @@ impl<L: Deref<Target = List>> Picture<L> {
 
     /// Whether a group, or one that it is in, shows nothing in an area and changes nothing there.
     fn is_beside(&self, group: Node, area: Area) -> bool {
-        let is_far =
-            |at: u32, area| self.extents[at as usize].is_some_and(|own| !is_near(own, area));
-        if self.filters.is_empty() {
-            return self.list.chain(group).any(|at| is_far(at, area));
-        }
-        // What is in a group with a filter is somewhere else before that.
-        let chain: Vec<u32> = self.list.chain(group).collect();
-        let mut area = area;
-        chain.into_iter().rev().any(|at| {
-            let is_beside = is_far(at, area);
-            if let Some(made) = &self.filters[at as usize] {
-                area = made.needs(area);
-            }
-            is_beside
-        })
+        let is_far = |at: u32| self.extents[at as usize].is_some_and(|own| !is_near(own, area));
+        self.list.chain(group).any(is_far)
     }
 
     /// Of which area the items of a group are needed for this area of the picture.

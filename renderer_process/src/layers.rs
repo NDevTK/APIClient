@@ -252,7 +252,7 @@ fn open(list: &List, of: Moving<'_>) -> Vec<bool> {
         let Some(root) = root(&whole, *place) else {
             continue;
         };
-        let by = seen_in(list, *place).and_then(|at| by[at as usize]);
+        let by = place.transform.and_then(|at| by[at as usize]);
         open[root as usize] |= *first[root as usize].get_or_insert(by) != by;
     }
     let fades = |group: u32| of.moving.iter().any(|[_, own]| *own == Some(group));
@@ -281,21 +281,6 @@ fn root(roots: &[Node], of: Place) -> Node {
 /// The transforms from one to the first that it is in.
 fn chain(list: &List, from: Node) -> impl Iterator<Item = u32> + '_ {
     std::iter::successors(from, |at| list.transforms[*at as usize].parent)
-}
-
-/// The transform that moves what is in a place: that around the outermost plane that is drawn flat first, for what is in one.
-fn seen_in(list: &List, of: Place) -> Node {
-    let groups = std::iter::successors(of.group, |at| list.groups[*at as usize].parent);
-    let planes = groups.filter_map(|at| {
-        let filters = list.groups[at as usize].filters.as_ref()?;
-        let is_plane = |step: &Filter| matches!(step, Filter::Plane(_));
-        filters
-            .steps
-            .iter()
-            .any(is_plane)
-            .then_some(filters.transform)
-    });
-    planes.last().unwrap_or(of.transform)
 }
 
 /// Those of the page's transforms by which the window moves layers, as they are found: each behind the one that it is in.
@@ -361,7 +346,7 @@ impl Grounds<'_> {
 
     /// Whether what is in the transform is in no group with something that is not.
     fn is_whole(&self, transform: u32) -> bool {
-        let is_in = |of: Place| chain(self.list, seen_in(self.list, of)).any(|at| at == transform);
+        let is_in = |of: Place| chain(self.list, of.transform).any(|at| at == transform);
         let own = self.list.runs.iter().map(|run| run.place);
         let own = own.filter(|of| is_in(*of));
         let mut groups: Vec<u32> = own.filter_map(|of| root(self.roots, of)).collect();
@@ -389,15 +374,13 @@ impl Grounds<'_> {
         let mut last = None;
         self.list.runs.iter().all(|run| {
             let of = run.place;
-            if last.replace(of) == Some(of) || !is_in(seen_in(self.list, of)) {
+            if last.replace(of) == Some(of) || !is_in(of.transform) {
                 return true;
             }
-            // What cuts things in a plane that is drawn flat is in that.
-            let own = (seen_in(self.list, of) == of.transform).then_some(of.clip);
             let groups =
                 std::iter::successors(of.group, |at| self.list.groups[*at as usize].parent);
             let mut cuts = groups.filter_map(|at| self.list.groups[at as usize].clip);
-            own.is_none_or(&mut is_free) && cuts.all(|of| is_free(Some(of)))
+            is_free(of.clip) && cuts.all(|of| is_free(Some(of)))
         })
     }
 
@@ -696,7 +679,7 @@ fn layered_by(
     shared: &[bool],
 ) -> (Layers, Option<Vec<usize>>) {
     let kinds = kinds(list, of, (&scrollers, &stuck));
-    let kind = |of: Place| match seen_in(list, of) {
+    let kind = |of: Place| match of.transform {
         Some(at) => kinds[at as usize].clone(),
         None => ((Ground::Page, None), Extent::Own),
     };

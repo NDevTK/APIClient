@@ -94,10 +94,6 @@ cases! {
     // The curves of a rounded one, whose clips meet its lines.
     outline_lines within 2,
     placed,
-    planes within 2,
-    // Chrome mixes nothing into the pixels at the right and the lower side of a plane in the space of others.
-    plane_sides within 96,
-    spaces within 96,
     shadows,
     spread,
     text_grounds within 1,

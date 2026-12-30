@@ -1,8 +1,9 @@
 //! css-transforms-1 §11 Mathematical Description of Transform Functions, and those of css-transforms-2 §7: the matrix of a list of them,
 //! and the one that a box is drawn and measured by.
 //!
-//! Residual. Not covered: `transform-box`. The next diff builds: the reference box by layout's fragment. Absence shows as: a box with a border
-//! and `transform-box: content-box` that turns around another point than in Chrome.
+//! Residual. Not covered: `perspective` of the box around, `transform-style: preserve-3d`, in which boxes share a space, and
+//! `transform-box`. The next diff builds: the first two where a matrix is made flat, and the reference box by layout's fragment. Absence
+//! shows as: a card that turns over in a scene and is as high as before it turned.
 
 use crate::grammar::Grammar;
 use crate::keywords::kw;
@@ -82,19 +83,6 @@ fn turned(degrees: f64) -> [f64; 2] {
     [math::sin(angle), math::cos(angle)]
 }
 
-/// The determinant of some columns in the rows that are named, of which there are as many.
-fn size(columns: &[[f64; 4]], rows: &[usize]) -> f64 {
-    let [first, others @ ..] = columns else {
-        return 1.0;
-    };
-    let each = rows.iter().enumerate().map(|(at, row)| {
-        let left: Vec<usize> = rows.iter().copied().filter(|of| of != row).collect();
-        let sign = if at % 2 == 0 { 1.0 } else { -1.0 };
-        sign * first[*row] * size(others, &left)
-    });
-    each.sum()
-}
-
 impl Matrix {
     pub const IDENTITY: Matrix = Matrix::scale([1.0; 3]);
 
@@ -153,13 +141,6 @@ impl Matrix {
         }))
     }
 
-    /// The same for what has its origin at a place.
-    pub fn at(&self, [x, y, z]: [f64; 3]) -> Matrix {
-        Matrix::shift([x, y, z])
-            .after(self)
-            .after(&Matrix::shift([-x, -y, -z]))
-    }
-
     /// Whether `matrix()` says it: css-transforms-2 §9 "Serialization of the computed value of <transform-list>".
     pub fn is_plane(&self) -> bool {
         let [x, y, z, shift] = self.0;
@@ -167,27 +148,9 @@ impl Matrix {
             && [z[2], shift[3]] == [1.0; 2]
     }
 
-    /// §6.2 Backface-visibility: whether the back of the plane is seen, as Blink's TransformationMatrix::IsBackFaceVisible has it. A plane
-    /// that is seen from its side alone shows neither.
-    pub fn shows_back(&self) -> bool {
-        let m = &self.0;
-        size(m, &[0, 1, 2, 3]) * size(&[m[0], m[1], m[3]], &[0, 1, 3]) < 0.0
-    }
-
-    /// css-transforms-1 §3: whether there is a way back, without which nothing of the box is displayed.
-    pub fn is_invertible(&self) -> bool {
-        let size = size(&self.0, &[0, 1, 2, 3]);
-        size != 0.0 && size.is_finite()
-    }
-
     pub fn flat(&self) -> Flat {
         let [x, y, _, shift] = self.0;
-        // One that is as far away everywhere is only made smaller by that.
-        let far = match [x[3], y[3]] == [0.0; 2] && shift[3] > 0.0 {
-            true => shift[3],
-            false => 1.0,
-        };
-        Flat([x, y, shift].map(|column| [column[0] / far, column[1] / far, column[3] / far]))
+        Flat([x, y, shift].map(|column| [column[0], column[1], column[3]]))
     }
 
     /// The matrix of one function for a box of a size.
@@ -263,22 +226,9 @@ pub fn of(style: &Style, size: [f64; 2]) -> Option<Matrix> {
     ];
     let whole = all.into_iter().flatten();
     let whole = whole.reduce(|whole, own| whole.after(&own));
-    whole.map(|whole| whole.at(origin(style, size)))
-}
-
-/// css-transforms-2 §6.1 `perspective`: what a box of a size does to what is in its space, from its own corner. None for `none`.
-pub fn perspective(style: &Style, size: [f64; 2]) -> Option<Matrix> {
-    let value = style.named("perspective");
-    if value.is(kw::NONE) {
-        return None;
-    }
-    let far = arguments(value.values(), value.items());
-    let origin = style.named("perspective-origin");
-    let origin = arguments(origin.values(), origin.items());
-    let place = |axis: usize| origin.get(axis).map_or(0.0, |of| of.length(size[axis]));
-    let at = [place(0), place(1), 0.0];
-    let own = Matrix::function("perspective", &far, size);
-    Some(own.at(at))
+    let origin = origin(style, size);
+    let back = Matrix::shift(origin.map(|side| -side));
+    whole.map(|whole| Matrix::shift(origin).after(&whole).after(&back))
 }
 
 /// css-transforms-1 §5 The transform-origin property: the place, from the corner of the box.
@@ -320,22 +270,8 @@ impl Flat {
         }))
     }
 
-    /// The same in space, where it leaves the depth as it is.
-    pub fn in_space(&self) -> Matrix {
-        let [x, y, shift] = self.0;
-        let column = |of: [f64; 3]| [of[0], of[1], 0.0, of[2]];
-        let depth = [0.0, 0.0, 1.0, 0.0];
-        Matrix([column(x), column(y), depth, column(shift)])
-    }
-
     pub fn shift([x, y]: [f64; 2]) -> Flat {
         Flat([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [x, y, 1.0]])
-    }
-
-    /// No part of it is further away than another.
-    pub fn is_even(&self) -> bool {
-        let [x, y, shift] = self.0;
-        [x[2], y[2], shift[2]] == [0.0, 0.0, 1.0]
     }
 
     /// It moves the plane and does nothing else.

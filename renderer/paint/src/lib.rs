@@ -20,7 +20,6 @@ mod marks;
 mod outline;
 mod paint;
 mod parts;
-mod planes;
 mod reach;
 mod scrolls;
 mod selected;

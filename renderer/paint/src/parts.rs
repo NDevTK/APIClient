@@ -9,11 +9,10 @@
 //! in it that floats, is positioned, is cut or stands in a line, whose boxes are gone over one by one. The next diff builds: spans with groups
 //! of their own. Absence shows as: a page of very many such boxes whose frames cost more the more it has, though little of it changes.
 
-use crate::paint::{Drawing, Has, Held, In, OWN, Page, clip_of};
-use crate::planes::Turned;
+use crate::paint::{Drawing, Has, Held, In, OWN, Page, clip_of, transform_of};
 use crate::selected::{Compared, InLines, Marks, Selected};
 use raster::filter::{Backdrop, Filters};
-use raster::list::{Clip, Group, Node as At, Place, Run};
+use raster::list::{Clip, Group, Node as At, Place, Run, Transform};
 use renderer_base::hash::{Numbered, Seeded};
 use renderer_css::style::Style;
 use renderer_dom::Node;
@@ -111,8 +110,6 @@ enum By {
         part: Option<u32>,
         decorated: Vec<Same<Style>>,
         canvas: Option<Ref<Node>>,
-        /// It stands in the space of the element that it is a child of.
-        joins: bool,
     },
 }
 
@@ -240,7 +237,6 @@ impl Key {
             part: unit.part.map(|part| part.number()),
             decorated: decorated(laid, found, unit.decoration),
             canvas,
-            joins: found.joins(laid, unit),
         };
         Key::new(by, (unit.space, unit.clip))
     }
@@ -316,7 +312,7 @@ pub(crate) fn window(laid: Laid<'_>) -> Area {
 #[derive(Clone, Debug, PartialEq)]
 struct Made {
     runs: Vec<Run>,
-    transforms: Vec<Turned>,
+    transforms: Vec<Transform>,
     clips: Vec<Clip>,
     groups: Vec<(Group, Held)>,
     /// What the group around it has of it.
@@ -497,9 +493,9 @@ fn nodes((space, clip): In) -> [At; 3] {
 impl Made {
     /// `to`: each node, and whether it is a transform, a clip or a group.
     fn with(self, to: &impl Fn(At, usize) -> At) -> Made {
-        let transforms = self.transforms.into_iter().map(|mut of| {
-            of.of.parent = to(of.of.parent, 0);
-            of
+        let transforms = self.transforms.into_iter().map(|of| Transform {
+            parent: to(of.parent, 0),
+            ..of
         });
         let clips = self.clips.into_iter().map(|of| Clip {
             parent: to(of.parent, 1),
@@ -721,8 +717,9 @@ impl Drawing {
             is_whole &= found.ends(&began);
             first = [began.transforms, began.clips].map(|of| of as u32);
             if is_whole {
+                let gaps = &mut self.painted.gaps;
                 let own = found.transforms[began.transforms..].iter();
-                inner.extend(own.map(Turned::of));
+                inner.extend(own.map(|of| transform_of(of, gaps)));
                 cuts.extend(
                     found.clips[began.clips..]
                         .iter()
