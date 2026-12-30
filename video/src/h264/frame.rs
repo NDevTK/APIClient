@@ -186,6 +186,12 @@ pub struct Desk {
 }
 
 impl Desk {
+    /// How much of the budget one for a picture of this size has.
+    pub fn weight([width, height]: [usize; 2]) -> usize {
+        // Samples and motion as a frame has them, and 130 bytes for each macroblock.
+        width * height * 3
+    }
+
     /// One for a picture of this size: the first of these that is, or a new one.
     pub fn of(old: &mut Vec<Desk>, size: [usize; 2], budget: &Budget) -> Result<Desk, Wrong> {
         old.retain(|of| of.size == size);
@@ -194,8 +200,7 @@ impl Desk {
             return Ok(old);
         }
         let [width, height] = size;
-        // Samples and motion as a frame has them, and 130 bytes for each macroblock.
-        let taken = budget.takes(width * height * 3).ok_or(Wrong::Full)?;
+        let taken = budget.takes(Desk::weight(size)).ok_or(Wrong::Full)?;
         let plane = |width: usize, height: usize| Plane {
             samples: vec![128; width * height],
             stride: width,

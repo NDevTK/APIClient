@@ -1,6 +1,7 @@
 //! The films of a page (messages/src/films.rs), which a process in the sandbox makes pictures of (film_process.rs): the zone's side of that. A page has one
 //! of its own once its visit has a film. What the process says is a stranger's word, and one that says what it must not is ended.
 
+mod crew;
 mod draw;
 pub mod film_process;
 mod reel;

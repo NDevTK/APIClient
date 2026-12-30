@@ -165,6 +165,13 @@ impl Decoder {
         Ok(frame)
     }
 
+    /// For how many more pictures of the last one's size there is room.
+    pub fn fits(&self) -> usize {
+        let size = self.held.last().map(|of| [of.frame.width, of.frame.height]);
+        let each = size.map(|size| Frame::weight(size) + Desk::weight(size));
+        each.map_or(usize::MAX, |each| self.budget.left() / each)
+    }
+
     /// Whether a sample is a picture that no other is made from, so that nothing misses one that is left out.
     pub fn is_last(&self, sample: &[u8]) -> bool {
         let mut parts = self.units(sample).filter_map(Result::ok);
@@ -195,8 +202,8 @@ impl Decoder {
         })
     }
 
-    /// Reads what a sample says of its picture, which is made as the work that comes with it runs: what the next sample needs of this one is known already. An
-    /// error leaves all as it was, but for parameter sets.
+    /// Reads what a sample says of its picture, which is made as the work that comes with it runs: what the next sample needs of this one is known already. All is
+    /// as before where there is no room for it (`Wrong::Full`).
     pub fn begins(&mut self, sample: &[u8]) -> Result<(Arc<Frame>, Work), Wrong> {
         let mut parts: Vec<Part> = Vec::new();
         for unit in self.units(sample) {
