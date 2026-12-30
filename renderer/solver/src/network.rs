@@ -40,7 +40,7 @@ use std::rc::Rc;
 pub struct Marks {
     /// Its texts do not give all of its answers.
     pub forced: bool,
-    /// A source holds another text than on the visit.
+    /// A source holds another text than on the visit, or somebody did something to the page.
     pub pinned: bool,
 }
 
@@ -48,7 +48,8 @@ impl Marks {
     pub(crate) fn of(way: &Way) -> Marks {
         Marks {
             forced: way.given() > 0,
-            pinned: way.has_acts() || way.sources.count_changed() > 0,
+            // One that is due did nothing yet, and a path that is made again has it due from its start.
+            pinned: !way.acts.is_empty() || way.sources.count_changed() > 0,
         }
     }
 
