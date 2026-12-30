@@ -21,7 +21,7 @@ use apiclient_messages::visit::{
 };
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, Filter, List, Mode, On, Paths,
-    Policy, Reader, Redirect, Request, Str, ToHost, ToRenderer, Waits, Way, frame,
+    Policy, Reader, Redirect, Request, Str, ToHost, ToRenderer, VisitIs, Waits, Way, frame,
 };
 use apiclient_renderer::{Answer, Asked, Broken, Event, Renderer, Reply};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
@@ -177,6 +177,12 @@ fn opens(address: &str) -> Opens {
     Opens::at(address).expect("a short address")
 }
 
+/// The address of a page without what stands below its name, where the server has the same one, as that of a single-page app does.
+fn page_of(address: &str) -> &str {
+    let name = address.find(".html/").map(|at| at + ".html".len());
+    &address[..name.unwrap_or(address.len())]
+}
+
 /// What a server that has the pages of testing/findings says to a request, which leaves only where a visit makes it.
 fn server(asked: &Asked) -> Answer {
     if asked.way.forced || asked.way.pinned {
@@ -198,7 +204,7 @@ fn server(asked: &Asked) -> Answer {
         .splitn(4, '/')
         .nth(3)
         .expect("an address has a path");
-    let file = findings_directory().join("pages").join(path);
+    let file = findings_directory().join("pages").join(page_of(path));
     let (status, body) = match std::fs::read(file) {
         Ok(body) => (200, body),
         Err(_) => (404, Vec::new()),
@@ -270,7 +276,7 @@ fn solve_with(heard: &mut Heard, number: u32, server: fn(&Asked) -> Answer) -> S
                 Long::Record { record } => said.records.push(record),
                 Long::Did { at, did } => said.did.push((at, did)),
                 Long::Finding { finding } => said.findings.push(finding),
-                Long::Better { .. } | Long::Proposes { .. } => {}
+                Long::Better { .. } => {}
                 Long::Attacked { run, .. } => said.attacked.push(run),
                 Long::Unled { record, by_person } => {
                     said.by_default.extend((!by_person).then_some(record));
@@ -312,12 +318,14 @@ fn row(of: &Value) -> (String, Option<Attack>) {
         .expect("a page is opened");
     let address = text(&opened["open"]);
     let (rest, hash) = address.split_once('#').unwrap_or((&address, ""));
-    let (page, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let (whole, query) = rest.split_once('?').unwrap_or((rest, ""));
     let filled = |part: &str| part.replace('W', WITNESS);
+    let page = page_of(whole);
     let name = opened["name"].as_str().map(filled);
     let mut set = BTreeSet::new();
     set.extend(name.is_some().then_some("window.name"));
     set.extend((!hash.is_empty()).then_some("location.hash"));
+    set.extend((whole != page).then_some("location.pathname"));
     // What the attacker's server answers is asked for by the address.
     let is_asked = query.contains('W') || of["serve"].is_string() || of["surface"].is_boolean();
     set.extend(is_asked.then_some("location.search"));
@@ -334,7 +342,7 @@ fn row(of: &Value) -> (String, Option<Attack>) {
         "" => "a".to_owned(),
         hash => spelled(&filled(hash), "`"),
     };
-    let attack = (set, format!("{page}?{sent}#{fragment}"), name);
+    let attack = (set, format!("{}?{sent}#{fragment}", filled(whole)), name);
     let visit = format!("{page}?{visited}#a");
     let attack = match &steps[..] {
         [_] => Some(attack),
@@ -1034,6 +1042,7 @@ fn stand_in(mode: &str) -> ! {
             heard: 0,
             woken: 0,
             again: 0,
+            visit: VisitIs::Goes,
         })
     };
     let part = |long: Long| {

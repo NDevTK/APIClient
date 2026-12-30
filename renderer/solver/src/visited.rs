@@ -161,7 +161,6 @@ impl Visited {
             unexplained: 0,
             assumed: Vec::new(),
             made_up: Vec::new(),
-            heard_of: Vec::new(),
             uncalled: None,
         }
     }

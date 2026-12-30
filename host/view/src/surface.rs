@@ -181,8 +181,6 @@ pub struct ApiRow {
     pub provenance: Provenance,
     /// The requests, by method and address, that its path was given a reply to which no server sent, the last first.
     pub made_up: Vec<String>,
-    /// The origins of the documents that said something which its path heard, on paths that no visit was seen to take.
-    pub heard_of: Vec<String>,
     /// The function of the page whose call its path began with, where nothing in the page was seen to call it.
     pub uncalled: Option<String>,
     /// The renderer said more of it than is read: the rest is not here.
@@ -298,11 +296,10 @@ impl ApiRow {
         steps.any(|step| matches!(step, Step::Act(_)))
     }
 
-    /// What its path rests on that is not the visit's, the less the nearer: a call that nobody made, replies that no server sent and what
-    /// other documents said, and other texts and answers. Of two that come to one request the nearer has the examples.
+    /// What its path rests on that is not the visit's, the less the nearer: a call that nobody made, replies that no server sent, and other
+    /// texts and answers. Of two that come to one request the nearer has the examples.
     pub fn rests_on(&self) -> (bool, usize, u32) {
-        let told = self.made_up.len() + self.heard_of.len();
-        (self.uncalled.is_some(), told, self.strays)
+        (self.uncalled.is_some(), self.made_up.len(), self.strays)
     }
 }
 

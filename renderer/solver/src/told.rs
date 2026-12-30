@@ -8,7 +8,8 @@
 //! Residual. Not covered: what the visit posted because the person did something, and what is answered to that. The next diff builds: the zone says of a message
 //! which ones it was posted behind. Absence shows as: a button that opens a sign-in in a frame, and nothing of what the page does with its word.
 //!
-//! What a path says that is not the visit's is no input of these: see talk.rs.
+//! Residual. Not covered: a path that somebody forced. The next diff builds: what such a path posts as a proposal to the solver of the document that is to hear
+//! it (docs/renderer-design.md section 12). Absence shows as: a page that asks its frame for more behind a switch, with none of what comes of the answer.
 //!
 //! Residual. Not covered: a document of this origin that comes into a frame of another renderer. The next diff builds: it is opened and read on the paths as on
 //! the visit. Absence shows as: an endpoint that only the second document of an embedded site asks for.
@@ -74,14 +75,6 @@ impl Explorer<'_> {
         if !is_heard {
             return;
         }
-        if let Input::Posted(Posted {
-            from: crate::Sender::Window([from, to]),
-            place,
-            ..
-        }) = &input
-        {
-            self.was_told([*to, *from], *place);
-        }
         let number = u32::try_from(self.told.all.len()).expect("what is in memory");
         self.told.all.push(input);
         let at = self.pages.interpreter.start + at;
@@ -109,9 +102,7 @@ impl Explorer<'_> {
     /// Whether the path may hear the one of this number now.
     pub(crate) fn may_hear(&self, here: &Here, number: u32) -> bool {
         let next = self.told.all.get(number as usize);
-        let is_forced = Marks::of(&here.way).forced;
-        // What the visit heard next was said to who had not heard this.
-        let Some(next) = next.filter(|_| !is_forced && here.way.heard().next().is_none()) else {
+        let Some(next) = next.filter(|_| !Marks::of(&here.way).forced) else {
             return false;
         };
         let read = match next {
@@ -146,14 +137,8 @@ impl Explorer<'_> {
     /// Until this one comes the page stands, and somebody may do something to it.
     pub(crate) fn passes_to_told(&mut self, here: &mut Here, given: &Given) {
         let passes = given.at - self.time();
-        if given.id() != TOLD {
-            return;
-        }
-        if passes > 0.0 {
+        if given.id() == TOLD && passes > 0.0 {
             self.invites(here, Stands::Passes(passes));
-        }
-        if matches!(self.told.get(given.heard()), Input::Posted(_)) {
-            self.stands_in_talk(here);
         }
     }
 

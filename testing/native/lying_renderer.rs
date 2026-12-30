@@ -27,10 +27,10 @@ use apiclient_messages::visit::{
     Act as PointerAct, Delta, Did, Disposition, Header, How, Input, Menu, Opens, Owner, Place,
     Size, Target, Zoom,
 };
-use apiclient_messages::windows::{Change, Event, Navigable, Post, Proposed, To};
+use apiclient_messages::windows::{Change, Navigable, Post, To};
 use apiclient_messages::{
     AddressSpace, Bytes, Cache, Client, Credentials, Destination, Document, FrameOf, List, Mode,
-    Paths, Policy, Reader, Redirect, Request, Str, ToHost, ToRenderer, Waits, Way, frame,
+    Paths, Policy, Reader, Redirect, Request, Str, ToHost, ToRenderer, VisitIs, Waits, Way, frame,
 };
 use apiclient_net_stack::websockets::websocket_basic_handshake_stream::compute_sec_websocket_accept;
 use apiclient_sandbox::{Channel, Role, lockdown};
@@ -1221,6 +1221,7 @@ fn lies(own: &str) -> Vec<Lie> {
             memory: 0,
             done: 0,
             again: 0,
+            visit: VisitIs::Goes,
             heard: 0,
             woken: 0,
         })],
@@ -1237,10 +1238,6 @@ fn lies(own: &str) -> Vec<Lie> {
         ("wakes a service worker", speaks_as_a_service()),
         ("does something to databases", does_to_databases()),
         ("asks for locks", asks_for_locks()),
-        (
-            "says that a path rests on a document that it heard nothing of",
-            rests_on_another(),
-        ),
         (
             "loads a script by a POST",
             crosses(&own(""), &json, |of| {
@@ -1266,34 +1263,6 @@ fn lies(own: &str) -> Vec<Lie> {
         acts,
     });
     of_visits.chain(of_solvers).collect()
-}
-
-/// What a path says to another document, behind what it says that a third one told it.
-fn rests_on_another() -> Vec<Act> {
-    let none = Event {
-        place: 0,
-        digest: None,
-    };
-    let of = Proposed {
-        own: Navigable(0),
-        other: Navigable(1),
-        origin: Str::new("*").expect("short"),
-        value: Bytes::new(Vec::new()).expect("short"),
-        is: Event {
-            place: 1,
-            digest: Some(1),
-        },
-        before: none,
-        heard: none,
-        is_forced: false,
-        with: List::new(vec![Str::new("https://bank.test").expect("short")]).expect("one"),
-    };
-    let bytes = Long::Proposes { of }.bytes().expect("it has room");
-    vec![asks(ToHost::Part {
-        document: PAGE,
-        bytes: Bytes::new(bytes).expect("short"),
-        last: true,
-    })]
 }
 
 /// A request that no page makes, and behind it many questions, each of which names the one before it.
@@ -2335,6 +2304,7 @@ fn asks_by_itself(
                 memory: 0,
                 done: 0,
                 again: 0,
+                visit: VisitIs::Goes,
                 heard: 0,
                 woken: 0,
             };
@@ -2928,6 +2898,7 @@ fn goes_round(
                 memory: 0,
                 done: 0,
                 again: 0,
+                visit: VisitIs::Goes,
                 heard: 0,
                 woken: 0,
             };

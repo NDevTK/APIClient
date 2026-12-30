@@ -56,7 +56,6 @@ impl Unread {
             message,
             ToRenderer::Input { .. }
                 | ToRenderer::Posted { .. }
-                | ToRenderer::Proposed { .. }
                 | ToRenderer::Goes { .. }
                 | ToRenderer::Stores { .. }
                 | ToRenderer::Pasted { .. }

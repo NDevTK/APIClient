@@ -317,7 +317,9 @@ fn without_unnamed(nodes: Vec<Node>) -> Vec<Node> {
 
 /// The body, of which an object is open where the page went through the members of one that nobody has, which had none on this path but those that
 /// it was asked for: an argument, or a part of a reply that was made up. It is the one that has a member of that; or, since what goes through the
-/// members of an object copies them to one of its own, the first that is empty, or the whole.
+/// members of an object copies them to one of its own, the first that is empty. The whole is it where the call that made the request was given the
+/// object and no other part of the body is of what that was given: who copies one argument into the headers or the options sends another in the body,
+/// and what a page went through as it began is no matter of a request.
 ///
 /// Of the members of such an object those are left out that it has for no more than that something asked for them, as a client that asks any body
 /// whether it has a method: a field of a body is one that the page put there, or of which the page knows the name and compares
@@ -365,9 +367,11 @@ pub(crate) fn with_open(store: &Store, body: Body, names: &[Name], way: &Way) ->
             holders.push(i);
         }
         let is_empty = |node: &Node| matches!(node.value, Value::Object { count: 0, .. });
+        let is_own = way.called().is_some_and(|called| called.source == source);
+        let whole = || (is_own && !nodes.iter().any(|node| of.is_in(node))).then_some(0);
+        let any = || nodes.iter().position(is_empty).or_else(whole);
         // What was given has the members that it has, unless the path took it for one with more.
-        let any = || nodes.iter().position(is_empty).unwrap_or(0);
-        let Some(at) = found.or_else(|| is_made.then(any)) else {
+        let Some(at) = found.or_else(|| any().filter(|_| is_made)) else {
             continue;
         };
         if matches!(nodes[at].value, Value::Object { .. }) {
@@ -419,6 +423,16 @@ impl Caller<'_> {
                 && (self.is_made || wanted.held.is_further);
             is_its && self.member(&wanted.held.pointer) == name
         })
+    }
+
+    /// Whether a part of the node is anything of the source.
+    fn is_in(&self, node: &Node) -> bool {
+        let runs = match &node.value {
+            Value::Leaf { runs, .. } => Some(runs),
+            _ => None,
+        };
+        let mut from = runs.into_iter().flatten().flat_map(|run| &run.from);
+        from.any(|place| self.names[place.source as usize] == self.source)
     }
 
     /// Whether the node is a member of it.

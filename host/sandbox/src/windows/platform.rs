@@ -10,6 +10,9 @@ use windows_sys::Win32::System::Console::{
     STD_OUTPUT_HANDLE, SetStdHandle,
 };
 use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
+};
 
 /// QueryPerformanceCounter, the monotonic clock, in nanoseconds since boot.
 pub(crate) fn monotonic_ns() -> u64 {
@@ -24,6 +27,11 @@ pub(crate) fn monotonic_ns() -> u64 {
     );
     u64::try_from(count as u128 * 1_000_000_000 / freq as u128)
         .expect("the monotonic clock's nanoseconds fit a u64")
+}
+
+pub(crate) fn goes_first() {
+    // SAFETY: it is this thread, and nothing else is touched.
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) };
 }
 
 /// bcryptprimitives!ProcessPrng, which Chromium's base/rand_util_win.cc reads: the process's per-CPU RNG,

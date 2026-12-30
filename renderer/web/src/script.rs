@@ -6,6 +6,7 @@ use crate::canvas;
 use crate::element;
 use crate::frames;
 use crate::given::{Given, GivenText};
+use crate::history;
 use crate::image;
 use crate::imports;
 use crate::inner_text;
@@ -131,6 +132,12 @@ pub enum Prepares {
     Judged(Value),
 }
 
+/// An unknown address in the `src` of the script that is empty at hand. Nothing is asked for there, and a driver is told of it.
+fn empty_address(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Value> {
+    let is_empty = |of: &Value| text::len(store, mem, *of) == 0 && text::has_parts(store, mem, *of);
+    source_of(store, mem, r).filter(is_empty)
+}
+
 /// Trusted Types §3.8 "Prepare the script text", as far as no code of the page runs for it: whether `execute` has to ask what the text is.
 /// So it has for an unknown one of which the path does not know whether it is empty.
 fn is_open(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, source: Value) -> bool {
@@ -185,7 +192,9 @@ pub fn prepare(
         return Prepared::Nothing;
     };
     match by {
-        Prepares::Page if is_open(interpreter, mem, r, source) => {
+        Prepares::Page
+            if is_open(interpreter, mem, r, source) || empty_address(store, mem, r).is_some() =>
+        {
             return Prepared::Runs(source, Value::FALSE);
         }
         Prepares::Judged(text) => source = text,
@@ -524,8 +533,14 @@ pub fn shown(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Valu
 fn judges(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
     const JUDGED: i32 = 1;
+    const TOLD: i32 = 2;
     let (r, store) = (s.object(A), s.interpreter.store);
-    if s.stage() == 0 {
+    if s.stage() == 0
+        && let Some(address) = empty_address(store, s.mem, r)
+    {
+        return history::tell_host(s, "script", address, GOT, TOLD);
+    }
+    if s.stage() != JUDGED {
         let source = s.frame[B];
         if text::len(store, s.mem, source) == 0
             && let Some(question) = nodes::emptiness(store, s.mem, source)

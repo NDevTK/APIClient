@@ -1,8 +1,10 @@
 //! What a script reads from outside of its page: who says what it holds, and which texts it can hold.
 
+use renderer_base::Text;
+use renderer_js::pattern;
 pub use renderer_web::auxiliary::OPENER;
 pub use renderer_web::filling::{CHOSEN, TYPED};
-use renderer_web::{media, notification, push};
+use renderer_web::{address, media, notification, push};
 
 /// Whether a cross-origin page sets it (docs/spec/attacker-sources.md).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -28,8 +30,6 @@ pub struct Source {
     pub class: Class,
     /// A pattern that all its texts match and no other text does, or `None` for any text.
     pub texts: Option<&'static str>,
-    /// Patterns of those that are taken where one of them does, the first before the next.
-    pub wishes: &'static [&'static str],
 }
 
 const PATH: &str = "^(?:\\/(?:\\.{3,}|\\.*(?:[!$&-,\\-0-;=@A-\\[\\]_a-z~]|%(?:[013-9a-fA-F][\\da-fA-F]|2[\\da-dfA-DF]))\
@@ -90,7 +90,7 @@ pub fn replied_to(name: &str) -> Option<(u32, &str)> {
 /// The name of what a page or a service worker hears one after another, without its number: a message, a request that is made up, what a
 /// server pushes or a notification.
 pub fn unnumbered(name: &str) -> Option<String> {
-    ["message", "posted", "request", "pushed", "shown", "said"]
+    ["message", "posted", "request", "pushed", "shown"]
         .iter()
         .find_map(|kind| {
             let rest = name.strip_prefix(kind)?.strip_prefix(' ')?;
@@ -107,6 +107,11 @@ pub const STATUS: &str = "status of ";
 /// Of a source that is a header of a reply, the name of that header and the source that the text of the reply is: see `Headers::read`.
 pub fn header(name: &str) -> Option<(&str, &str)> {
     name.strip_prefix("header ")?.split_once(" of ")
+}
+
+/// Whether the source is the path of an address. Of another query a server mostly has the same page, of another path mostly not.
+pub fn is_path(name: &str) -> bool {
+    name == "location.pathname" || name.starts_with("request ") && !name.ends_with(" query")
 }
 
 /// Whether the source is what a server says beside the text of its reply.
@@ -130,7 +135,7 @@ pub fn source(name: &str) -> Source {
         //
         // Residual: a `%` that is no escape and one that spells a dot are left out, though the parser keeps some of them. The diff
         // that gives a pattern what must not follow says which; until then no text with one is proposed.
-        "location.pathname" => (Class::Other, Some(PATH)),
+        "location.pathname" => (Class::Address, Some(PATH)),
         "document.referrer" => (Class::Attacker, Some(REFERRER)),
         // HTML §9.3.3 Posting messages: any data, of whoever has the window.
         name if name.starts_with("message ") => match name.ends_with(" origin") {
@@ -168,14 +173,24 @@ pub fn source(name: &str) -> Source {
             _ => (Class::Other, None),
         },
     };
-    let wishes: &[&str] = match texts {
+    Source { class, texts }
+}
+
+/// Patterns of the texts of the source that are taken where one of them does, the first before the next, on the page of this address.
+///
+/// Of paths those are the ones below the page's own, and then those beside it: the nearer an address is to the page's, the more likely it is that a
+/// server which has one document for many has this one there.
+pub fn wishes(name: &str, address: &str) -> Vec<String> {
+    let all: &[&str] = match source(name).texts {
         Some(ORIGIN) => &ORIGINS,
         Some(REFERRER) => &REFERRERS,
         _ => &[],
     };
-    Source {
-        class,
-        texts,
-        wishes,
-    }
+    let mut parts = address::parts(address).into_iter();
+    let own = parts.find(|(part, _)| name == "location.pathname" && *part == name);
+    let near = own.iter().flat_map(|(_, path)| {
+        let beside = path.rfind('/').map_or("", |at| &path[..=at]);
+        [path, beside].map(|of| format!("^{}", pattern::literal(&Text::from(of))))
+    });
+    all.iter().map(|of| (*of).to_owned()).chain(near).collect()
 }

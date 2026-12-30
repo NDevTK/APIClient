@@ -11,12 +11,12 @@ pub use conversation::{Broken, Conversation, Heard};
 use requests::is_first_of_worker;
 pub use requests::{Answer, Asked, Comes, Reply};
 
-use apiclient_messages::films::Film;
+use apiclient_messages::films::{Film, Times};
 use apiclient_messages::fonts::{File, Shared};
 use apiclient_messages::picture::MEMORY;
 use apiclient_messages::records::{Compose, Long};
 use apiclient_messages::visit::{Clip, Content, Goes, Input, Opens, Size, Stores, Window};
-use apiclient_messages::windows::{Navigable, Posted, Proposed};
+use apiclient_messages::windows::{Navigable, Posted};
 use apiclient_messages::{Bytes, Document, Paths, Request, Str, ToHost, ToRenderer, frame};
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
 use apiclient_sandbox::read_only::ReadOnlyMemory;
@@ -285,8 +285,9 @@ impl Renderer {
         &mut self,
         (document, film): (Document, Film),
         (at, size): (u64, Size),
-        pixels: Option<&[u8]>,
+        shown: Option<(Times, &[u8])>,
     ) {
+        let (times, pixels) = shown.unzip();
         let memory = pixels.map(ReadOnlyMemory::of);
         let (beside, pixels) = match memory {
             Some(Ok(of)) => match self.peer.hand_memory(&of) {
@@ -312,6 +313,7 @@ impl Renderer {
             film,
             at,
             size,
+            times: times.unwrap_or(Times { begins: 0, ends: 0 }),
             pixels,
         };
         self.says(&message, beside);
@@ -332,15 +334,6 @@ impl Renderer {
         self.pieces(&posted.bytes(), |bytes, last| ToRenderer::Posted {
             document,
             at,
-            bytes,
-            last,
-        });
-    }
-
-    /// Brings a document, which has all paths, what a path of another solver's said.
-    pub fn proposes(&mut self, document: Document, of: &Proposed) {
-        self.pieces(&of.bytes(), |bytes, last| ToRenderer::Proposed {
-            document,
             bytes,
             last,
         });

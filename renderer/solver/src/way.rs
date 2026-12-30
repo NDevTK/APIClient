@@ -1,6 +1,6 @@
 //! What the driver knows of a path beside its world. The two sides of a fork share all of it but the last question.
 
-use crate::act::{Act, Does};
+use crate::act::Act;
 use crate::compose::Composing;
 use crate::fact::{Fact, Held, Learned, Step, Wanted, digest};
 use crate::network::{Given, Made, Open, Requests};
@@ -9,10 +9,10 @@ use crate::sources::{Read, Source, Sources};
 use crate::station::Station;
 use crate::step;
 use crate::table::Table;
-use crate::talk::Proposal;
 use crate::trail::Trail;
 use renderer_base::{Text, decode, json};
 use renderer_heap::Root;
+use renderer_js::builtins::text::in_case;
 use renderer_js::store::{Name, Store};
 use renderer_page::Rest;
 use renderer_page::source::{Class, replied};
@@ -158,11 +158,6 @@ pub(crate) struct Way {
     pub requests: Requests,
     /// The replies to its requests that nobody sent.
     pub made: Trail<Rc<Made>>,
-    /// The messages that it posted to other renderers and the visit did not, by `Event::digest`, and whether it did or heard one: see talk.rs.
-    pub said: Table<()>,
-    pub talks: bool,
-    /// The windows of its frames whose document it asked for and the visit did not.
-    pub own_frames: Table<()>,
     /// It is the page as a visitor has it who was here before, whose storage has what the page asks it for, and whose requests are answered: see
     /// kept.rs. So is all that parts from it.
     pub is_kept: bool,
@@ -499,7 +494,10 @@ impl Way {
             |of| (of.class, of.read.clone()),
         );
         let json = self.made(&held.steps);
-        let text = json.and_then(|json| json::text(&json, &held.pointer));
+        let text = match held.is_name {
+            true => json::name(&held.pointer),
+            false => json.and_then(|json| json::text(&json, &held.pointer)),
+        };
         let text = Text::from_units(&text.unwrap_or_default());
         self.sources.push(Source {
             name: held.name,
@@ -547,6 +545,7 @@ impl Way {
                     of[from as usize..(from + count) as usize].to_vec()
                 }
                 Step::Decode { plus } => decode::decoded(texts.pop()?, *plus)?,
+                Step::Case { upper } => in_case(&texts.pop()?, *upper),
             };
             texts.push(next);
         }
@@ -564,11 +563,9 @@ impl Way {
         self.read().filter(changed)
     }
 
-    /// The path as a visit of the page, if it is one that the page alone shows: none that heard what another document said on a path of its own, whose steps
-    /// nobody here knows.
+    /// The path as a visit of the page, if it is one.
     pub fn unforced(&self) -> Option<Unforced<'_>> {
-        let is_one = self.given() == 0 && self.heard().next().is_none();
-        is_one.then_some(Unforced(self))
+        (self.given() == 0).then_some(Unforced(self))
     }
 
     /// What follows is done by nobody: the path is no visit from here on.
@@ -600,28 +597,6 @@ impl Way {
     /// Whether it found an item in the storage that the visit has not.
     pub fn has_items(&self) -> bool {
         self.is_kept || self.made.iter().any(|made| made.is_item())
-    }
-
-    /// What it heard of the paths of others, in this order.
-    pub fn heard(&self) -> impl Iterator<Item = &Proposal> {
-        self.acts.iter().filter_map(|act| match &act.does {
-            Does::Hears(of) => Some(&**of),
-            _ => None,
-        })
-    }
-
-    /// The origins of the documents that had a hand in these, each once.
-    pub fn heard_of(&self) -> Vec<String> {
-        let mut all = Vec::new();
-        for origin in self
-            .heard()
-            .flat_map(|of| of.with.iter().chain([&of.origin]))
-        {
-            if !all.contains(origin) {
-                all.push(origin.clone());
-            }
-        }
-        all
     }
 
     pub fn count_acts(&self) -> usize {

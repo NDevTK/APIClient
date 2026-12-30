@@ -448,7 +448,6 @@ fn told(of: &solver::Record, asked: Option<Request>, texts: &mut Texts) -> Optio
         unexplained: of.unexplained,
         assumed: list(of.assumed.iter().map(|of| Str::new(*of)))?,
         made_up: list(of.made_up.iter().map(|of| text(of)))?,
-        heard_of: list(of.heard_of.iter().map(|of| Str::new(of.clone())))?,
         uncalled: maybe(of.uncalled.as_ref(), |of| text(of))?,
     };
     debug_assert!(

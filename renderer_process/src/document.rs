@@ -2,11 +2,11 @@
 
 use crate::images::{self, Asked, Files};
 use crate::records::{Texts, renewed, set};
-use crate::visit::{Found, Told, all_of, done, filled, goes_on, posted, proposed, seen, stored};
+use crate::visit::{Found, Told, all_of, done, filled, goes_on, posted, seen, stored};
 use apiclient_messages::records::Compose;
 use apiclient_messages::visit::{self, Content, Goes, Input as Given, Opens, Size, Stores};
 use apiclient_messages::visited::Seen;
-use apiclient_messages::windows::{Posted, Proposed};
+use apiclient_messages::windows::Posted;
 use apiclient_messages::{Document as Number, On, Paths, Str, ToHost, Waits, custom_data};
 use encoding::{Decoder, Encoding};
 use renderer_faces::Shared;
@@ -15,7 +15,7 @@ use renderer_js::store::Store;
 use renderer_solver::record::{Better, Question, Record};
 use renderer_solver::{
     Ask, Attacked, Came, Clip, Comes, ComposeInput, Composed, End, Ends, Explorer, Finding, Finds,
-    Input, Load, Present, Proposal, Renewed, Shown, Sizes, TextPiece, Visit, Window, picker,
+    Input, Load, Present, Renewed, Shown, Sizes, TextPiece, Visit, Window, picker,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -140,8 +140,6 @@ pub struct Document<'s> {
     explorer: Option<Box<Explorer<'s>>>,
     /// What the person did before that, each with its moment.
     done_early: Vec<(f64, renderer_solver::Input)>,
-    /// The same of what other solvers said.
-    said_early: Vec<Proposal>,
     /// What the visit of a page that is solved asked for and kept before that.
     seen_early: Vec<renderer_solver::Seen>,
     beside: HashMap<Number, Beside>,
@@ -238,7 +236,6 @@ impl<'s> Document<'s> {
             coming: Coming::Opens(Vec::new()),
             explorer: None,
             done_early: Vec::new(),
-            said_early: Vec::new(),
             beside: HashMap::new(),
             gaps: Known::default(),
             texts: Texts::default(),
@@ -341,9 +338,6 @@ impl<'s> Document<'s> {
                 false => explorer.is_told(at, input),
             }
         }
-        for said in self.said_early.drain(..) {
-            explorer.is_proposed(said);
-        }
         for seen in self.seen_early.drain(..) {
             explorer.sees(&seen);
         }
@@ -405,6 +399,11 @@ impl<'s> Document<'s> {
     /// See `ToHost::Resting`: how much of what it did was of paths that heard another renderer at their end, and how many times one did.
     pub fn at_end(&self) -> [u64; 2] {
         self.explorer.as_ref().map_or([0; 2], |of| of.counts.heard)
+    }
+
+    pub fn visit_is(&self) -> renderer_solver::VisitIs {
+        let of = self.explorer.as_ref();
+        of.map_or(renderer_solver::VisitIs::Goes, |of| of.visit_is)
     }
 
     pub fn is_visits(&self) -> bool {
@@ -484,27 +483,6 @@ impl<'s> Document<'s> {
             let message = Posted::of(&bytes).expect("the zone says what it brings");
             self.does(at, posted(message));
         }
-    }
-
-    /// The next bytes of what a path of another document's solver said.
-    pub fn proposed(&mut self, bytes: &[u8], last: bool) {
-        self.content.extend_from_slice(bytes);
-        if last {
-            let bytes = std::mem::take(&mut self.content);
-            let said = Proposed::of(&bytes).expect("the zone says what it brings");
-            let said = proposed(&said);
-            self.inputs += 1;
-            match &mut self.explorer {
-                Some(explorer) => explorer.is_proposed(said),
-                None => self.said_early.push(said),
-            }
-            self.runs = self.work > 0;
-        }
-    }
-
-    /// See [`renderer_solver::Explorer::proposes`].
-    pub fn proposes(&mut self) -> Vec<Proposal> {
-        self.solver().proposes()
     }
 
     /// The next bytes of what it does for a traversal of its page's history.

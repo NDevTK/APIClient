@@ -1238,7 +1238,6 @@ mod tests {
             attacked: None,
             provenance: Provenance::Observed,
             made_up: vec![],
-            heard_of: vec![],
             uncalled: None,
             is_cut: false,
             written: Vec::new(),

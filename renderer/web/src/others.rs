@@ -7,7 +7,6 @@ use crate::frames::{self, Frame};
 use crate::member::{thread, web};
 use crate::service_workers::does::{Client, Worker};
 use crate::service_workers::{self, scope};
-use crate::talk::{self, Event};
 use crate::visit::{self, Bounds, Happened};
 use crate::{boxes, broadcast, channel, kept, target, tasks, window, worker};
 use renderer_dom::Tree;
@@ -20,11 +19,6 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// The numbers from here on are given by who runs the page, those before by `enters`, and 0 is the window of the first document.
 const OTHERS: u32 = 1 << 31;
-
-/// Whether who runs the page gave the window this number.
-pub fn is_given(window: u32) -> bool {
-    window >= OTHERS
-}
 
 /// How a frame came to be there: whether a script made it, or the parser, and then whether a request for its document follows. Said of those whose
 /// containers are here alone.
@@ -136,9 +130,7 @@ record! {
         /// The number of the last message from outside.
         came: u32,
         /// Of each message that the page posted to another renderer, what tells it and all before it from others: see `posted_first`.
-        pub posted: List<Value>,
-        /// What stands between its windows and those of others: see `talk`.
-        pub talks: List<Value>,
+        posted: List<Value>,
     }
 }
 
@@ -416,8 +408,9 @@ const PORTS: u32 = 1000;
 /// window (`channel::send`), and `ports` has three `Row`s: what is said of the ports that go along, and the numbers of those that start and that
 /// close once it is said.
 ///
-/// Residual. Not covered: of a path that is not the visit, a message with a port, one by a port and one to a channel, which go nowhere. The next diff builds:
-/// a line for each end of a port. Absence shows as: a page that hands its frame a port behind a click, with nothing of what comes back by it.
+/// Residual. Not covered: a message of a path that is not the visit, which goes nowhere. The next diff builds: the messages of the visit as
+/// answers of the path that nobody forced, and those of the others as proposals to other solvers. Absence shows as: a page whose embedded
+/// documents tell it what to ask for, with none of that among its endpoints.
 pub fn posts(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
@@ -426,20 +419,10 @@ pub fn posts(
     ports: Ref<Row>,
 ) {
     is_posted(interpreter, mem, to, kept);
-    let [said, starts, closes] = cells(mem, ports);
-    let notes = thread(interpreter).notes;
-    if to.as_number().is_none()
-        && let [kind, other, own, target] = channel::goes_to(mem, Row::at(to))
-        && kind == Value::int(channel::Kind::Far as i32)
-    {
-        let windows = [own, other].map(number);
-        let target = text::whole(interpreter.store, mem, target).to_string();
-        let is_told = !notes && mem.get(Row::at(said)).cells.is_empty();
-        talk::says(interpreter, mem, (windows, target), kept, is_told);
-    }
-    if !notes {
+    if !thread(interpreter).notes {
         return;
     }
+    let [said, starts, closes] = cells(mem, ports);
     if mem.get(Row::at(said)).cells.len() / 3 > PORTS {
         return boxes::missed(interpreter, "a message with more than 1000 ports");
     }
@@ -670,11 +653,11 @@ pub enum From<'a> {
     Channel(u32, &'a str),
 }
 
-/// The message of this number, and at this place of its line (`talk::Event`), comes, with ports that have these: §9.3.3 step 8, the task, or §9.4.4 step 7.
+/// The message of this number comes, with ports that have these: §9.3.3 step 8, the task, or §9.4.4 step 7.
 pub fn posted(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
-    (from, [number, place]): (From<'_>, [u32; 2]),
+    (from, number): (From<'_>, u32),
     (value, ports): (&[u8], &[u32]),
 ) {
     let of = posting(interpreter, mem);
@@ -704,11 +687,6 @@ pub fn posted(
             });
         }
     };
-    let is = Event {
-        place,
-        digest: None,
-    };
-    talk::hears(interpreter, mem, [to, from], is);
     let Some(to) = find(interpreter, mem, to) else {
         return;
     };

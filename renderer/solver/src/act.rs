@@ -2,10 +2,10 @@
 //! and the person clicks, or fills fields and sends them. A path that stands goes on in one other for each such act, in the order that all paths have. None is ever cut off.
 
 use crate::explorer::{Explorer, Here, Item, Waiting};
+use crate::fact::AS_A_NAME;
 use crate::queue::{Arm, Rank, To};
 use crate::stand::Stand;
 use crate::step::{ATTACKER, Key, Step};
-use crate::talk::Proposal;
 use crate::uncalled::Called;
 use crate::way::{Acting, Way};
 use renderer_js::store::{Name, Store};
@@ -26,8 +26,6 @@ pub(crate) struct Act {
 pub(crate) enum Does {
     /// The attacker's page, which opened this one, posts a message to it. It is the one of this number on its path.
     Post(u32),
-    /// The page hears what a path of another document said: see talk.rs.
-    Hears(Rc<Proposal>),
     /// The service worker that is solved hears this, of this number on its path among all of these.
     ///
     /// Residual. Not covered: whose act that is, so its path is taken for one that nobody makes, and is in no finding. The next diff builds: the
@@ -85,7 +83,8 @@ pub(crate) struct Filled {
     button: Option<Target>,
 }
 
-/// The name of a message or of a reply, or of a value in one, without its number; any other name as it is.
+/// The name of a message or of a reply, or of a value in one, without its number, and of a member's name that of the names of its object; any other
+/// name as it is.
 pub(crate) fn of_any(store: &Store, name: Name) -> Name {
     let text = store.text(name).to_string();
     let reply = |text: &str| {
@@ -93,8 +92,12 @@ pub(crate) fn of_any(store: &Store, name: Name) -> Name {
         let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
         Some(format!("reply{rest}"))
     };
-    let without = unnumbered(&text).or_else(|| reply(&text));
-    without.map_or(name, |text| store.name(&text))
+    let short = unnumbered(&text).or_else(|| reply(&text));
+    let member = short.as_deref().unwrap_or(&text).strip_suffix(AS_A_NAME);
+    match member.and_then(|member| member.rsplit_once('/')) {
+        Some((object, _)) => store.name(&format!("{object}{AS_A_NAME}")),
+        None => short.map_or(name, |text| store.name(&text)),
+    }
 }
 
 impl Way {
@@ -146,7 +149,6 @@ impl Act {
             self.does,
             Does::Click(_, None)
                 | Does::Fill(_, None)
-                | Does::Hears(_)
                 | Does::Serve(..)
                 | Does::Call(_)
                 | Does::TakesUp
@@ -206,7 +208,7 @@ impl Act {
                 });
                 return all;
             }
-            Does::Hears(_) | Does::Serve(..) | Does::Call(_) | Does::TakesUp | Does::Drops => {
+            Does::Serve(..) | Does::Call(_) | Does::TakesUp | Does::Drops => {
                 unreachable!("a finding is made of what somebody can do")
             }
             Does::Any(_) => unreachable!("a path has the act that was done"),
@@ -292,19 +294,6 @@ impl Explorer<'_> {
                 self.has_posted = true;
                 true
             }
-            Does::Hears(of) => {
-                let number = here.way.heard().count() + 1;
-                self.threw
-                    .push((format!("TALK ran {:?} {number}", of.is.place), false));
-                let name = format!("said {number} by {}", of.origin);
-                if of.is_forced {
-                    here.way.force();
-                }
-                here.way.talks = true;
-                let given = (&of.origin[..], &of.value[..], &name[..]);
-                self.pages
-                    .hears_said(&mut self.world, (of.windows, of.is), given)
-            }
             Does::Serve(of, number) => {
                 self.pages.makes(&mut self.world, *of, *number);
                 here.way.force();
@@ -339,11 +328,13 @@ impl Explorer<'_> {
         }
         let at = self.moment(here);
         here.way.acting = match does {
-            Does::Call(_) | Does::TakesUp | Does::Any(_) | Does::Drops => Acting::Over,
-            _ if here.way.rounds == LOADED => Acting::Stood,
-            Does::Post(_) | Does::Hears(_) | Does::Serve(..) | Does::Click(..) | Does::Fill(..) => {
-                Acting::Task
+            Does::Post(_) | Does::Serve(..) | Does::Click(..) | Does::Fill(..)
+                if here.way.rounds == LOADED =>
+            {
+                Acting::Stood
             }
+            Does::Post(_) | Does::Serve(..) | Does::Click(..) | Does::Fill(..) => Acting::Task,
+            _ => Acting::Over,
         };
         here.way.acts.push(Act { at, does });
         here.way.stood += 1;
@@ -431,9 +422,6 @@ impl Explorer<'_> {
             return;
         }
         let is_over = stands == Stands::Over;
-        if is_over {
-            self.stands_in_talk(here);
-        }
         self.finds_uncalled(here, stands);
         if is_over && here.is_visits() {
             self.sees_end(here);
@@ -457,7 +445,6 @@ impl Explorer<'_> {
                     return;
                 }
                 here.way.rounds = LOADED;
-                self.stands_in_talk(here);
             }
             // The more its scripts did since the last time, the more of what is there hears by now.
             _ => {
@@ -474,7 +461,7 @@ impl Explorer<'_> {
                 return;
             }
         }
-        self.has_stood |= here.is_visits();
+        self.stands_visit(here);
         self.tells_attacked();
         let all = self.taken(here);
         here.way.takes(&all);

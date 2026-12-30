@@ -289,57 +289,6 @@ pub fn stand_in(mem: &Mem, v: Value) -> Option<Value> {
     }
 }
 
-thread_local! {
-    pub static NOTES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-pub fn note(what: String) {
-    NOTES.with_borrow_mut(|all| {
-        if all.len() < 30 {
-            all.push(what.chars().take(230).collect())
-        }
-    });
-}
-
-/// What it is and was made of.
-pub fn shown(store: &Store, mem: &Mem, v: Value) -> String {
-    let mut out = String::new();
-    let mut at = as_unknown(v);
-    for _ in 0..5 {
-        let Some(r) = at else { break };
-        let of = mem.get(r);
-        let source = if of.source == Value::HOLE {
-            String::new()
-        } else {
-            text::whole(store, mem, of.source).to_string()
-        };
-        let example = if of.example == Value::HOLE {
-            "-".to_owned()
-        } else if text::is_text(of.example) {
-            format!(
-                "{:?}",
-                text::whole(store, mem, of.example)
-                    .to_string()
-                    .chars()
-                    .take(24)
-                    .collect::<String>()
-            )
-        } else {
-            format!("{:?}", of.example)
-        };
-        out += &format!(
-            "[{source} ex {example} set {:?} t{} al{} sp{} as{}]",
-            of.settled,
-            of.truth,
-            of.always,
-            !of.spot.is_none(),
-            !of.asked.is_none()
-        );
-        at = of.first.some();
-    }
-    out
-}
-
 /// An unknown out of `source`, with an example or a hole.
 pub fn from_outside(store: &Store, mem: &mut Mem, source: Name, example: Value) -> Value {
     let (r, unknown) = mem.make::<Unknown>(0);
@@ -358,16 +307,8 @@ pub fn from_outside(store: &Store, mem: &mut Mem, source: Name, example: Value) 
 
 /// An unknown of the sort that is made of others, and of which no example is at hand. A text goes on with the least of them, whose units say
 /// that it is of one that nobody knows.
-#[track_caller]
 pub fn without_example(store: &Store, mem: &mut Mem, of: &[Value], sort: Sort) -> Value {
-    let by = std::panic::Location::caller();
-    note(format!(
-        "without at {}:{} {}",
-        by.file().rsplit('/').next().unwrap_or(""),
-        by.line(),
-        of.first().map_or(String::new(), |v| shown(store, mem, *v))
-    ));
-    let v = derived(mem, of, Value::HOLE);
+    let v = untold(mem, of);
     always(mem, v, sort);
     match sort {
         Sort::Text => as_text(store, mem, v, Value::name(Name::EMPTY.0)),
@@ -377,7 +318,7 @@ pub fn without_example(store: &Store, mem: &mut Mem, of: &[Value], sort: Sort) -
 
 /// The text of the unknown `v`, which is none itself, with the units that its example has as one.
 pub fn as_text(store: &Store, mem: &mut Mem, v: Value, units: Value) -> Value {
-    let text = derived(mem, &[v], Value::HOLE);
+    let text = untold(mem, &[v]);
     always(mem, text, Sort::Text);
     let r = as_unknown(text).expect("just made");
     let part = text::part(store, mem, r, units);
@@ -443,7 +384,8 @@ pub fn of_text(mem: &Mem, v: Value) -> Value {
 }
 
 /// Runs `operation` on the values if the path knows them. Otherwise the result is an unknown made of them, whose example
-/// is what the operation gives on theirs, if they have some and it gives anything.
+/// is what the operation gives on theirs, if they have some. It throws where that does.
+#[track_caller]
 pub fn operate<const N: usize>(
     mem: &mut Mem,
     of: [Value; N],
@@ -459,14 +401,48 @@ pub fn operate<const N: usize>(
         return operation(mem, values);
     }
     let examples = all(of.map(|v| example(mem, v)));
-    let example = examples.map_or(Value::HOLE, |values| {
-        operation(mem, values).unwrap_or(Value::HOLE)
-    });
+    let example = match examples.map(|values| operation(mem, values)) {
+        None | Some(Err(Fault::Object | Fault::Unknown)) => Value::HOLE,
+        Some(example) => example?,
+    };
     Ok(derived(mem, &of, example))
 }
 
-/// An unknown with this example, made of the values that the path does not know.
+/// An unknown with this example, made of the values that the path does not know. An operation on values that all have an example gives one
+/// with an example, or the path of the visit would have to guess what it goes on with.
+#[track_caller]
 pub fn derived(mem: &mut Mem, of: &[Value], example: Value) -> Value {
+    let by = std::panic::Location::caller();
+    if example == Value::HOLE && of.iter().all(|v| self::example(mem, *v).is_some()) {
+        lost(by.file(), by.line(), "an operation");
+    }
+    made_of(mem, of, example)
+}
+
+/// The same of what the built-in of this name gave.
+pub fn given_by(mem: &mut Mem, of: &[Value], example: Value, name: &'static str) -> Value {
+    if example == Value::HOLE && of.iter().all(|v| self::example(mem, *v).is_some()) {
+        lost(file!(), line!(), name);
+    }
+    made_of(mem, of, example)
+}
+
+/// An unknown made of these, whatever they are, that no operation gave: nobody can say what it may be.
+pub fn untold(mem: &mut Mem, of: &[Value]) -> Value {
+    made_of(mem, of, Value::HOLE)
+}
+
+/// An operation gave no example though all that it was done with have one.
+#[cold]
+fn lost(file: &'static str, line: u32, name: &'static str) {
+    let said = format!("the example is lost in {name}");
+    if cfg!(debug_assertions) {
+        panic!("{file}:{line}: {said}");
+    }
+    renderer_base::check::reached(file, line, said);
+}
+
+fn made_of(mem: &mut Mem, of: &[Value], example: Value) -> Value {
     let from = of.iter().filter(|v| known(mem, **v).is_none());
     let mut from = from.filter_map(|v| as_unknown(*v));
     let (first, second) = (
@@ -474,10 +450,7 @@ pub fn derived(mem: &mut Mem, of: &[Value], example: Value) -> Value {
         from.next().unwrap_or_default(),
     );
     // An example is a value the path could have, and no unknown.
-    let example = match as_unknown(example) {
-        Some(_) => Value::HOLE,
-        None => example,
-    };
+    let example = self::example(mem, example).unwrap_or(Value::HOLE);
     let (r, unknown) = mem.make::<Unknown>(0);
     unknown.example = example;
     unknown.first = first;
@@ -486,6 +459,7 @@ pub fn derived(mem: &mut Mem, of: &[Value], example: Value) -> Value {
 }
 
 /// The same of what is a text whatever comes from outside, so that no path settles it to be anything else.
+#[track_caller]
 pub fn derived_text(mem: &mut Mem, of: &[Value], example: Value) -> Value {
     let v = derived(mem, of, example);
     always(mem, v, Sort::Text);
@@ -867,32 +841,6 @@ pub fn answer(store: &Store, mem: &mut Mem, question: Question, negated: bool) -
 pub fn ask(store: &Store, mem: &mut Mem, path: Ref<Path>, question: Question) -> Option<bool> {
     let (question, negated) = behind(store, mem, question);
     if let Some(answer) = fixed(store, mem, question) {
-        if question
-            .likely(store, mem)
-            .is_some_and(|likely| likely != answer)
-        {
-            let v = match question {
-                Question::Truth(v)
-                | Question::Nullish(v)
-                | Question::Match(_, v, _)
-                | Question::Json(v)
-                | Question::Is(v, _)
-                | Question::Compare(_, v, _) => v,
-            };
-            let of = if let Question::Match(p, ..) = question {
-                text::whole(store, mem, Value::name(store.pattern(p).source.0))
-                    .to_string()
-                    .chars()
-                    .take(40)
-                    .collect()
-            } else {
-                format!("{question:?}").chars().take(50).collect::<String>()
-            };
-            note(format!(
-                "fixed {answer} unlike it {of} {}",
-                shown(store, mem, v)
-            ));
-        }
         return Some(answer != negated);
     }
     let answer = std::mem::take(&mut mem.edit(path).answer);
@@ -1118,8 +1066,8 @@ fn whole_number(mem: &mut Mem, r: Ref<Unknown>, domain: Ref<Domain>) {
 /// Gives an unknown whose example an answer contradicts that the path was given the least value that has all which was settled of it.
 fn stands_in(store: &Store, mem: &mut Mem, v: Value, r: Ref<Unknown>) {
     let is = |sort: &Sort| settled(mem, Question::Is(v, *sort)) == Some(true);
-    // One with members is an object, and not null.
-    let sort = SORTS.into_iter().rev().find(is);
+    // One with members is an object, and not null. The name of a member is a text without being asked.
+    let sort = self::sort(mem, v).or_else(|| SORTS.into_iter().rev().find(is));
     let truth = mem.get(r).truth;
     let least = match (sort, truth) {
         (Some(Sort::Text), 2) => Value::name(store.name("a").0),

@@ -13,14 +13,15 @@ use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use apiclient_messages::films::{Break, Clock, Does, Film, FromFilms, ToFilms, tiles_of};
+use apiclient_messages::films::{Break, Clock, Does, Film, FromFilms, Times, ToFilms, tiles_of};
 use apiclient_messages::fonts::Shared;
 use apiclient_messages::picture::{Frame, Ground, Layer, TILE, TILE_BYTES, TILES, UNSHOWN, Wanted};
 use apiclient_messages::sounds;
 use apiclient_messages::visit::Size;
 use apiclient_messages::{Bytes, Reader, frame};
+use apiclient_sandbox::platform::monotonic_ns;
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
 use apiclient_sandbox::read_only::ReadOnlyMemory;
 use apiclient_sandbox::region::Region;
@@ -45,8 +46,8 @@ pub enum Heard {
     Drawn(Film, Frame),
     /// The film stops at this picture, which is broken. Once of each.
     Breaks(Film, Break),
-    /// What a canvas is to have: the time that was named, the size, and where the tiles are until `Films::took`, or none of a picture that is not.
-    Shows(Film, u64, Size, Vec<u32>),
+    /// What a canvas is to have: the time that was named, the size, where the tiles are until `Films::takes`, or none of a picture that is not, and its times.
+    Shows(Film, u64, Size, Vec<u32>, Times),
 }
 
 /// So many messages may wait that it did not read.
@@ -129,7 +130,11 @@ impl Said {
                     }
                     all.push(Heard::Breaks(own.of, at));
                 }
-                FromFilms::Shows { film, places } => {
+                FromFilms::Shows {
+                    film,
+                    places,
+                    times,
+                } => {
                     let Some(own) = self.its(film)? else { continue };
                     let what = || broke(format!("a picture of {film:?} that nobody asked for so"));
                     let (at, size) = own.asked.pop_front().ok_or_else(what)?;
@@ -140,7 +145,7 @@ impl Said {
                     {
                         return Err(what());
                     }
-                    all.push(Heard::Shows(own.of, at, size, places.to_vec()));
+                    all.push(Heard::Shows(own.of, at, size, places.to_vec(), times));
                 }
                 FromFilms::Crashed { what } => return Err(Gone::Crashed(what.to_string())),
             }
@@ -207,18 +212,24 @@ fn is_no_page(frame: &Frame) -> bool {
 }
 
 impl Films {
-    /// Starts the process, which `program` is with these arguments behind its name. `room`: how many bytes the frames of its decoders may have.
+    /// Starts the process, which `program` is with these arguments behind its name. `room`: how many bytes the frames of its decoders may have. `began`: when the
+    /// page's time did.
     pub fn start(
         pump: &Pump,
         program: &Path,
         room: u64,
+        began: Instant,
         args: &[&OsStr],
     ) -> Result<Films, Refused> {
         let memory = Region::new(sounds::MEMORY);
         let (ours, theirs) = channel();
         let room = format!("{}{room}", film_process::ROOM);
         let own = [program.as_os_str(), OsStr::new(film_process::SWITCH)];
-        let args = args.iter().copied().chain([OsStr::new(&room)]);
+        let before = u64::try_from(began.elapsed().as_nanos()).expect("no page is so old");
+        let began = monotonic_ns().saturating_sub(before);
+        let began = format!("{}{began}", film_process::BEGAN);
+        let args = args.iter().copied();
+        let args = args.chain([OsStr::new(&room), OsStr::new(&began)]);
         let args: Vec<_> = own.into_iter().chain(args).collect();
         let child = Sandboxed::spawn(Spec {
             role: Role::Films,
@@ -326,10 +337,10 @@ impl Films {
         all.into_flattened()
     }
 
-    /// Tells it the clock of a film. `now`: the time of the page.
-    pub fn goes(&mut self, of: Film, now: u32, clock: Clock) {
+    /// Tells it the clock of a film.
+    pub fn goes(&mut self, of: Film, clock: Clock) {
         if let Some(film) = self.said.numbers.get(&of).copied() {
-            self.say(&ToFilms::Goes { film, now, clock });
+            self.say(&ToFilms::Goes { film, clock });
         }
     }
 

@@ -26,7 +26,8 @@ use apiclient_messages::visit::{
 };
 use apiclient_messages::windows::{self, Navigable, Post, To};
 use apiclient_messages::{
-    Bytes, Credentials, Document, Field, List, On, Piece, Request, Str, ToHost, Waits, frame,
+    Bytes, Credentials, Document, Field, List, On, Piece, Request, Str, ToHost, VisitIs, Waits,
+    frame,
 };
 use apiclient_net_stack::websockets::websocket_basic_handshake_stream::compute_sec_websocket_accept;
 use apiclient_sandbox::Channel;
@@ -651,6 +652,7 @@ fn made(last: u32, how: u64) -> ToHost {
             heard: chance.one(&[0, u64::MAX]),
             woken: chance.one(&[0, u64::MAX]),
             again: chance.one(&[0, u64::MAX]),
+            visit: VisitIs::Goes,
         },
     }
 }

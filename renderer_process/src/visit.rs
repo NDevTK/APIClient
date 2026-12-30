@@ -17,9 +17,7 @@ use apiclient_messages::visit::{
     Stores, Target, Window as Sizes, Zoom, effect,
 };
 use apiclient_messages::visited::Seen;
-use apiclient_messages::windows::{
-    self, Change, Entered as Stated, From, Navigable, Post, Posted, Proposed, To,
-};
+use apiclient_messages::windows::{Change, Entered as Stated, From, Navigable, Post, Posted, To};
 use apiclient_messages::{Bytes, List, Str, custom_data};
 use encoding::Encoding;
 use raster::image::Pixels;
@@ -28,8 +26,8 @@ use renderer_solver::{
     Act, Aim, Area as Kind, Around, Asks, Became, Browser, Choice as Chosen, Copied as Copies,
     Did as Done, Disposition as Stands, Edit, Entry, File, FilmDoes, Flags, Framing, Happened,
     Hints, How as Entered, Inherited, Input, Keys, Left, Navigated, NavigationType, Noted, Permits,
-    Permitted, Pointer, Proposal, Routed, Says, Sender, Sent, Sizes as Lengths, Steps, Timing,
-    Typed, Visit, Window, others,
+    Permitted, Pointer, Routed, Says, Sender, Sent, Sizes as Lengths, Steps, Timing, Typed, Visit,
+    Window, others,
 };
 
 /// What the person allows, in the page's terms.
@@ -582,53 +580,10 @@ pub fn posted(of: Posted) -> Input {
         origin: of.origin.to_string(),
         number: of.number,
         read: of.read,
-        place: of.place,
         is_acted: of.is_acted,
         value: of.value.to_vec(),
         ports: of.ports.iter().map(|port| port.0).collect(),
     })
-}
-
-/// What a path of another document's solver said.
-pub fn proposed(of: &Proposed) -> Proposal {
-    Proposal {
-        windows: [of.own.0, of.other.0],
-        origin: of.origin.to_string(),
-        value: of.value.to_vec(),
-        is: event(of.is),
-        before: event(of.before),
-        heard: event(of.heard),
-        is_forced: of.is_forced,
-        with: of.with.iter().map(|of| of.to_string()).collect(),
-    }
-}
-
-fn event(of: windows::Event) -> renderer_solver::Event {
-    renderer_solver::Event {
-        place: of.place,
-        digest: of.digest,
-    }
-}
-
-/// The same of a path of this one's, for the other. `None` where no message holds it.
-pub fn proposes(of: Proposal) -> Option<Long> {
-    let event = |of: renderer_solver::Event| windows::Event {
-        place: of.place,
-        digest: of.digest,
-    };
-    let with = of.with.into_iter().map(Str::new);
-    let of = Proposed {
-        own: Navigable(of.windows[0]),
-        other: Navigable(of.windows[1]),
-        origin: Str::new(of.origin)?,
-        value: Bytes::new(of.value)?,
-        is: event(of.is),
-        before: event(of.before),
-        heard: event(of.heard),
-        is_forced: of.is_forced,
-        with: List::new(with.collect::<Option<Vec<_>>>()?)?,
-    };
-    Some(Long::Proposes { of })
 }
 
 /// What the visit of the page did, for its solver.

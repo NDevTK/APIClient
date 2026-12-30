@@ -860,8 +860,7 @@ pub enum Changed<'a> {
     /// A message from another renderer, and the numbers of the ports that came with it.
     Posted {
         from: From<'a>,
-        /// See `others::posted`.
-        number: [u32; 2],
+        number: u32,
         value: &'a [u8],
         ports: &'a [u32],
     },

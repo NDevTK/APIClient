@@ -2,7 +2,7 @@
 //! worker and back, and HTML §9.5 Broadcasting to other browsing contexts. Who hears one is found by the storage key of who posts it, which the zone has
 //! of its own record.
 
-use apiclient_messages::windows::{From, Navigable, Post, Proposed, To};
+use apiclient_messages::windows::{From, Navigable, Post, To};
 
 use super::Session;
 use crate::isolation::Wall;
@@ -52,15 +52,6 @@ impl Session {
                 self.solving.brings_letter(page, post, hears);
             }
         }
-    }
-
-    /// A path of a page's solver posts one.
-    pub(super) fn proposes(&mut self, page: PageId, of: Proposed) {
-        let wall = Wall {
-            popups: self.popups(),
-            isolation: &self.zone.isolation,
-        };
-        self.solving.proposes(page, of, &wall);
     }
 
     pub(super) fn key_at(&self, root: Root) -> Option<String> {

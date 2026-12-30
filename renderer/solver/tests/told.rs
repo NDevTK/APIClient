@@ -18,7 +18,6 @@ fn says(text: &str, read: u32) -> Input {
         origin: "https://b.test".to_owned(),
         number: 1,
         read,
-        place: 0,
         is_acted: false,
         value,
         ports: Vec::new(),

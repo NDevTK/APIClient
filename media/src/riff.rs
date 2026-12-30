@@ -1,31 +1,15 @@
-//! WAVE in the Resource Interchange File Format, and RFC 9639 FLAC.
+//! WAVE in the Resource Interchange File Format.
 
+use crate::Facts;
 use crate::track::{Codec, Sample, Track};
-use crate::{Facts, number};
 
 pub fn facts(bytes: &[u8]) -> Option<Facts> {
-    let duration = match bytes.starts_with(b"fLaC") {
-        true => lossless(bytes)?,
-        false => wave(bytes)?,
-    };
+    let duration = wave(bytes)?;
     Some(Facts {
         duration: (duration * 1e6).round() / 1e6,
         size: None,
         pictures: None,
         has_sound: true,
-    })
-}
-
-/// §8.2 Streaminfo: the samples of all and those of a second. A file that does not know how many it has is as long as it plays.
-fn lossless(bytes: &[u8]) -> Option<f64> {
-    let packed = number(bytes, 18, 8)?;
-    let (rate, samples) = (packed >> 44, packed & 0xF_FFFF_FFFF);
-    if rate == 0 {
-        return None;
-    }
-    Some(match samples {
-        0 => f64::INFINITY,
-        samples => samples as f64 / rate as f64,
     })
 }
 

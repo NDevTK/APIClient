@@ -280,11 +280,6 @@ impl Conversation {
                 last: true,
                 ..
             }
-            | ToRenderer::Proposed {
-                document,
-                last: true,
-                ..
-            }
             | ToRenderer::Goes {
                 document,
                 last: true,
@@ -312,14 +307,9 @@ impl Conversation {
                     }
                     _ => false,
                 };
-                // No visit hears what a path of a solver said.
-                let is_heard = match message {
-                    ToRenderer::Proposed { .. } => !is_visit,
-                    _ => is_visit || is_others,
-                };
                 assert!(
-                    stands && is_heard,
-                    "{document:?} is none that hears it: {message:?}"
+                    stands && (is_visit || is_others),
+                    "{document:?} has no person before it"
                 );
                 *self.inputs.entry(page).or_default() += 1;
                 if let ToRenderer::Input {
@@ -359,7 +349,6 @@ impl Conversation {
             }
             ToRenderer::Content { .. }
             | ToRenderer::Posted { .. }
-            | ToRenderer::Proposed { .. }
             | ToRenderer::Goes { .. }
             | ToRenderer::Stores { .. }
             | ToRenderer::Pasted { .. }
@@ -805,7 +794,7 @@ mod tests {
     use apiclient_messages::windows::Navigable;
     use apiclient_messages::{
         Bytes, Cache, Client, Credentials, Destination, End, FrameOf, List, Mode, On, Policy,
-        Redirect, Str, Waits, Way,
+        Redirect, Str, VisitIs, Waits, Way,
     };
 
     /// Document 1 has its bytes and is visited, and document 2 waits for more and is solved.
@@ -876,6 +865,7 @@ mod tests {
             memory: 0,
             done: 0,
             again: 0,
+            visit: VisitIs::Goes,
             heard: 0,
             woken: 0,
         };
@@ -1177,6 +1167,7 @@ mod tests {
             memory: 0,
             done: 0,
             again: 0,
+            visit: VisitIs::Goes,
             heard: 0,
             woken: 0,
         }
@@ -1467,6 +1458,7 @@ mod tests {
                     memory: 0,
                     done: 0,
                     again: 0,
+                    visit: VisitIs::Goes,
                     heard: 0,
                     woken: 0,
                 }],
@@ -1483,6 +1475,7 @@ mod tests {
                     memory: 0,
                     done: 0,
                     again: 0,
+                    visit: VisitIs::Goes,
                     heard: 0,
                     woken: 0,
                 }],

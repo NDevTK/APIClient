@@ -3,7 +3,7 @@
 //! unknown: a part that has none says so.
 
 use crate::field::{choice, record};
-use crate::{Bytes, Credentials, Field, List, Piece, Str, Wrong, visit, windows};
+use crate::{Bytes, Credentials, Field, List, Piece, Str, Wrong, visit};
 
 /// The most bytes of a record. One that has more is not said but as a gap.
 pub const LONGEST: usize = 2 * 1024 * 1024;
@@ -33,8 +33,6 @@ choice! {
         /// The page asks for that of a record that was said before with nothing of an attacker's: by itself as it is opened, or as the person does
         /// something there.
         Unled { record: u32, by_person: bool, } = 10,
-        /// A path posted a message to the document of another renderer.
-        Proposes { of: windows::Proposed, } = 11,
     }
 }
 
@@ -176,8 +174,6 @@ record! {
         pub assumed: List<Str<256>, 256>,
         /// The requests, by method and address, that the path was given a reply to which no server sent, the last first.
         pub made_up: List<Text, 256>,
-        /// The origins of the documents whose solvers' paths said something that the path heard.
-        pub heard_of: List<Str<1024>, 64>,
         /// The function of the page whose call the path began with, where nothing in the page was seen to call it.
         pub uncalled: Option<Text>,
     }
@@ -897,7 +893,6 @@ mod tests {
             unexplained: 1,
             assumed: List::new(vec![Str::new("a key of a Map").unwrap()]).unwrap(),
             made_up: List::new(vec![text("GET https://a.test/api/me")]).unwrap(),
-            heard_of: List::new(vec![Str::cut("https://b.test")]).unwrap(),
             uncalled: Some(text("save at 1:20 of script 3")),
         };
         let question = Question {

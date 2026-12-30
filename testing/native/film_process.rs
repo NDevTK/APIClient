@@ -6,10 +6,11 @@
 
 use std::ffi::OsStr;
 use std::io::{Read, Write};
+use std::time::{Duration, Instant};
 
 use apiclient_films::film_process::{self, EXIT_REFUSED, OPEN_CONTROL, SWITCH};
 use apiclient_films::{Films, Gone, Heard};
-use apiclient_messages::films::{Break, Clock, Does, Film, FromFilms};
+use apiclient_messages::films::{Break, Clock, Does, Film, FromFilms, Times};
 use apiclient_messages::picture::{
     Area, Frame, Ground, Layer, Number, TILE, TILE_BYTES, TILES, Tile, Wanted, Writes,
 };
@@ -114,6 +115,7 @@ fn stand_in(mode: &str) -> ! {
             all.flat_map(|of| say(&of)).collect()
         }
         "shows-unasked" => say(&FromFilms::Shows {
+            times: Times { begins: 0, ends: 1 },
             film,
             places: List::default(),
         }),
@@ -158,10 +160,13 @@ fn stand_in(mode: &str) -> ! {
     }
 }
 
+/// The page's time is at 500 milliseconds.
 fn start(pump: &Pump, args: &[&str]) -> Films {
     let me = std::env::current_exe().expect("this binary's path");
     let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
-    Films::start(pump, &me, 1 << 24, &args).expect("a sandbox")
+    let began = Instant::now().checked_sub(Duration::from_millis(500));
+    let began = began.expect("the machine runs for longer");
+    Films::start(pump, &me, 1 << 24, began, &args).expect("a sandbox")
 }
 
 /// The next frames that it says, or how it is gone.
@@ -197,7 +202,7 @@ fn two_films_are_drawn(pump: &Pump) {
     };
     for (film, rate) in [(Film(1), 1.0), (Film(2), 0.0)] {
         films.opens(film, &file);
-        films.goes(film, 1000, clock(rate));
+        films.goes(film, clock(rate));
     }
     let mut moments = Vec::new();
     let mut stands = 0;
@@ -221,6 +226,8 @@ fn two_films_are_drawn(pump: &Pump) {
             films.shown(film, frame.number, SIZE, wanted());
         }
     }
+    // The first one may be there before the film goes.
+    moments[0] = moments[0].max(1000);
     let wanted: Vec<u32> = (0..16).map(|at| 1000 + 100 * at).collect();
     let is_near = |(own, wanted): (&u32, &u32)| (*wanted..wanted + 90).contains(own);
     assert!(moments.iter().zip(&wanted).all(is_near), "{moments:?}");
@@ -244,7 +251,7 @@ fn a_broken_film_is_said(pump: &Pump) {
         loud: Number(1.0),
         is_shifted: false,
     };
-    films.goes(Film(1), 0, clock);
+    films.goes(Film(1), clock);
     loop {
         for heard in hears(pump, &mut films).expect("its words") {
             match heard {
@@ -277,7 +284,7 @@ fn a_canvas_has_pictures(pump: &Pump) {
     let mut wanted = all.into_iter();
     while wanted.len() > 0 {
         for heard in hears(pump, &mut films).expect("its words") {
-            let Heard::Shows(of, at, size, places) = heard else {
+            let Heard::Shows(of, at, size, places, times) = heard else {
                 assert!(matches!(heard, Heard::Drawn(..)), "{heard:?}");
                 continue;
             };
@@ -291,6 +298,15 @@ fn a_canvas_has_pictures(pump: &Pump) {
                 // The first of its columns is red, down to the last row.
                 let last = &pixels[4 * width * (height - 1)..][..4];
                 assert!(last[0] > 200 && last[1] < 60 && last[2] < 60, "{last:?}");
+                assert_eq!(times.begins, at.min(1_500_000));
+                assert_eq!(
+                    times.ends,
+                    if at > 1_500_000 {
+                        u64::MAX
+                    } else {
+                        at + 100_000
+                    }
+                );
             }
         }
     }
@@ -328,24 +344,27 @@ fn a_sound_is_there_before_its_moment(pump: &Pump) {
     };
     // What is said to the process goes out as the pump turns, each message once the one before it is taken.
     let wait = |films: &mut Films, is: &dyn Fn((u32, u32, f32)) -> bool| {
-        let by = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let by = Instant::now() + Duration::from_secs(10);
         while !is(there(films)) {
-            assert!(std::time::Instant::now() < by, "{:?}", there(films));
-            let next = std::time::Instant::now() + std::time::Duration::from_millis(5);
+            assert!(Instant::now() < by, "{:?}", there(films));
+            let next = Instant::now() + Duration::from_millis(5);
             if let Some(Next::Peer(_, event)) = pump.next_any(Some(next)) {
                 films.hear(event).expect("it goes on");
             }
         }
     };
-    let began = std::time::Instant::now();
-    films.goes(Film(1), 1000, clock(1.0));
+    // No later than the page's time.
+    let began = Instant::now();
+    films.goes(Film(1), clock(1.0));
     wait(&mut films, &|(from, to, loud)| {
-        from > 48_000 && to > 55_000 && loud > 1.0
+        from >= 24_000 && to > 55_000 && loud > 1.0
     });
-    let now = 1000 + began.elapsed().as_millis() as u32;
-    films.goes(Film(1), now, clock(0.0));
-    let most = (now + 200) * 48;
-    wait(&mut films, &|(_, to, _)| to < most);
+    films.goes(Film(1), clock(0.0));
+    // It ends where the page is then, though there was some for a while.
+    wait(&mut films, &|(_, to, _)| {
+        let now = 500 + began.elapsed().as_millis() as u32;
+        to < (now + 150) * 48
+    });
     films.stop();
 }
 

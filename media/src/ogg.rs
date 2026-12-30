@@ -1,7 +1,7 @@
 //! RFC 3533 The Ogg Encapsulation Format, of Vorbis, Opus (RFC 7845) and FLAC.
 
 use crate::track::Codec;
-use crate::{Facts, number};
+use crate::{Facts, flac, number};
 
 /// A stream of an Ogg file. Its packets may lie in pieces there, so here is a copy of them.
 pub struct Stream {
@@ -30,12 +30,14 @@ fn page(bytes: &[u8], at: usize) -> Option<(u64, &[u8])> {
     Some((position, page.get(head..(head + size).min(page.len()))?))
 }
 
-/// The first stream of a file, of sound in Opus or Vorbis. It is over where another one begins.
+/// The first stream of a file, of sound in Opus, Vorbis or FLAC. It is over where another one begins.
 pub fn stream(file: &[u8]) -> Option<Stream> {
     let own = page(file, 0)?.1;
     let headers = match own {
         _ if own.starts_with(b"OpusHead") => 2,
         _ if own.starts_with(b"\x01vorbis") => 3,
+        // RFC 9639 §10.1 Ogg Mapping: how many headers there are beside the first.
+        _ if own.starts_with(b"\x7FFLAC") => 1 + number(own, 7, 2)? as usize,
         _ => return None,
     };
     let serial = file.get(14..18)?;
@@ -77,8 +79,9 @@ pub fn stream(file: &[u8]) -> Option<Stream> {
     bytes.truncate(begins);
     let packets = all.split_off(headers.min(all.len()));
     let mut own = all.iter().map(|of| &bytes[of.at..][..of.length]);
-    let codec = match headers {
-        2 => Codec::Opus(own.next()?.into()),
+    let codec = match page(file, 0)?.1.first()? {
+        b'O' => Codec::Opus(own.next()?.into()),
+        0x7F => Codec::Flac(flac::info(own.next()?.get(13..)?)?),
         _ => {
             // As Matroska has the three.
             let all = [own.next()?, own.next()?, own.next()?];

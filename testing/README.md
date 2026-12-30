@@ -102,7 +102,7 @@ built, and whether its renderer lived. `testing/orb_native.mjs` has a script, an
 origin, of many types and contents, and compares which of them load with Chrome. `testing/integrity_native.mjs` loads scripts, styles and modules that state an `integrity`
 and compares each answer with Chrome's. `testing/style_requests_native.mjs` compares what a page's style sheets have it ask for, the
 sheets that they import, faces and images, with what Chrome does. `testing/solving_sends_native.mjs` looks at what a server is asked beside
-what the page does on a visit, and at what comes of the answers, `testing/frame_solver_native.mjs` has a frame of another site solved under its own origin, `testing/talk_native.mjs` a page and a frame of another site whose paths ask and answer each other, `testing/window_paths_native.mjs` the windows and the frames that only a path makes, and `testing/navigation_native.mjs` the headers of each navigation, a page's own and the person's, with those that
+what the page does on a visit, and at what comes of the answers, `testing/frame_solver_native.mjs` has a frame of another site solved under its own origin, `testing/window_paths_native.mjs` the windows and the frames that only a path makes, and `testing/navigation_native.mjs` the headers of each navigation, a page's own and the person's, with those that
 Chrome sent for the same acts, and what a page finds of the cookies, the storage and the history state that another left.
 
 These read what a server is asked by a session without a window, each run as

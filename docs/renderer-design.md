@@ -272,7 +272,7 @@ The messages start from what a page, its requests and the window need, divided a
 | The machine's fonts | `Face`: which font, or none; `FontBytes`: its tables alone, as memory that nobody can write | `AskFace`: a family, a generic one, a face's own name or a character; `AskFont`, once of each font |
 | Input and the window | `Input`, with its moment on the page's clock: the window's sizes, the pointer, the wheel and the keys so far; editing command, display, visibility | `Resting`: how many inputs it had by then; the cursor, as what the page did; `Took` (which input, prevented or not), menu, dialog, an ask for the clipboard |
 | Frames | `Shown`: which frame the window shows, and which part of the page and of each box that scrolls is wanted | `Drawn`: a frame with its number, the moment of the page's clock, the page's size and its tiles, its layers and the boxes in it that scroll, how many turns of the wheel it has, and where another may be for something else in the page; `Moves`: when something that the person sees is another by an animation alone |
-| Films (`messages/src/films.rs`) | `FilmPicture`: the pixels of a film at a time, or that it has none | `Film`: a video has a new film, which the zone has the file of by the number of its request, or whose bytes and order the page says itself (Media Source Extensions); where it stands and how fast it goes from there on; it is there no more; a canvas asks for its picture of a time |
+| Films (`messages/src/films.rs`) | `FilmPicture`: the pixels of a film at a time and from when until when it shows them, or that it has none | `Film`: a video has a new film, which the zone has the file of by the number of its request, or whose bytes and order the page says itself (Media Source Extensions); where it stands and how fast it goes from there on; it is there no more; a canvas asks for its picture of a time |
 | Findings and the API's records | the names already known | `Record`, `Found`, `Gap`, `Threw`, `Reached` |
 | Parked paths | `Resume`, `Rest` | `Parked`: its value, what it waits for, its bytes |
 | Other renderers, of a page's frames or its popups | `Posted`, with the zone's stamp and its moment; `Tree`: a navigable is there, has another name, or is gone | `Frame`: what a document did to a frame of its own, with its name, sandbox, permissions and content box; `Post`; `Goes`: a navigation of another window; `Focuses`; `Passes`: an input is the frame's |
@@ -305,7 +305,7 @@ side makes room for; a download is a request whose answer the zone keeps for the
 - **A video's clock is path state, and its pictures are not.** The element's position is a function of its path's clock (`renderer/web/src/player.rs`), and which picture
   belongs to a time is one of the file alone. So the visit says when the one is no more what its last word comes to, a process of the zone's
   decodes and draws (`host/films`), and the frame has a layer that names the film. A solver plays the same film by the same clock and draws none.
-  Where a script draws the video on a canvas, its path waits for those pixels as for an answer from outside, and the canvas names the film and the time.
+  Where a script draws the video on a canvas, its path waits for those pixels as for an answer from outside, and the canvas names the film and when that picture begins: one that two frames draw is asked for once, and those that follow are asked for ahead.
 - **A sound follows the page's clock, not the other way round.** The device's own is another one, so its reader (`host/loudspeaker`) takes the samples of the moment that the
   device is at, a thousandth faster or slower where the two drift apart. A path needs no word of a device, plays the same with none, and starts a sound so
   much later as a device needs (`LEAD` in `renderer/web/src/player.rs`).
@@ -478,10 +478,8 @@ world spans two processes, and no path waits for another process.
 
 - What a path does that a document of another origin can notice is a *said* event: a message, a navigation of a window with its name and its referrer, a window
   that closes or opens, and a cookie that another host of the site reads. What the path has of these from others is *heard*. Both lie on the path in one line,
-  and lines part where paths do, so what the paths of a document said and heard is a tree. An event is known by how many messages its page had posted with it
-  and by a digest of what all of these were, so what two paths said alike is one event; one that the visit took is known by its place between the two
-  windows, which the zone counts. Each names the one before it there and the last that had come back (`renderer/web/src/talk.rs`). The zone keeps none of them: it finds whose
-  the window is and what the renderer there calls it, stamps the origin, and hands it on (`Solving::proposes`).
+  and lines part where paths do, so what the paths of a document said and heard is a tree. An event names the one before it on its line. The zone puts the
+  origin of the sender on it and keeps it by these numbers, and orders nothing by what it says.
 - A run hears an event that it *fits*: it said all that the line of the sender had heard of it, it heard all that this line said to it before, and it rests on no
   other line of that sender. So what answers a message goes to the run that posted it, at that place or behind it, where a run that is past the due point
   hears it as it stands, since no two processes promise an order between a message and a timer. Only where no such run is left is one made again up to there.
@@ -490,9 +488,9 @@ world spans two processes, and no path waits for another process.
   where (`records::Run`). A record of such a run names the documents that had a hand in it, since who sends it has to have those windows open.
 - A thing is said each time, whatever its shape: the third message of a kind may be the one that matters. A line whose last one brought nothing new is ranked
   behind, as with acts.
-- Where several senders speak, the runs that fit are as many as their combinations. Which of them hears an event is a choice of the scheduler: docs/scheduler-policy.md,
-  "Who hears a message".
-- A channel of a solver never speaks to one of a visit: what a path posts is a message of its own (`Long::Proposes`), which the zone brings to solvers alone.
+- Where several senders speak, the runs that fit are as many as their combinations. Which of them hears an event is a choice of the scheduler, whose evidence
+  is how many senders the frames of real pages have at once.
+- A channel of a solver never speaks to one of a visit. The zone asserts it where it routes a `Post`: the sender's role is the receiver's.
 - Where a path is not forced, the places that hold an attacker's text are unknowns of the receiver, with the sender's document and source as their provenance. A
   text that the receiver's sink wants goes back as a question, "this leaf of this post is that", and a post is a place of the sender's path at which its solver
   may ask, as at a sink. The sender's document runs with the answer. Only what it then posts is delivered, so nothing is inverted
@@ -518,8 +516,8 @@ world spans two processes, and no path waits for another process.
 
 1. Until a later one: an IntersectionObserver sees no more than its own window; a frame that stands in one group with something else by a
    blending, a filter or a mask, or by two opacities, has an empty place.
-2. Of the solver of such documents, which each renderer's first one has: the documents that come beside the first; the documents that only a path makes, with
-   navigations, closes, ports and cookies as events; the question to the sender and the run that shows it.
+2. Of the solver of such documents, which each renderer's first one has: the documents that come beside the first; what forced paths say, between documents that
+   the visit has; the documents that only a path makes, with navigations, closes and cookies as events; the question to the sender and the run that shows it.
 3. What the first left out.
 
 ### Workers that outlive their page

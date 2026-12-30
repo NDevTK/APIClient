@@ -2,7 +2,7 @@
 //! origin, which the host takes from its own record of the document.
 
 use crate::field::choice;
-use crate::films::{self, Film};
+use crate::films::{self, Film, Times};
 use crate::fonts::{File, Font, Question, Shared as SharedFont};
 use crate::picture::{Frame, Wanted};
 use crate::requests::{
@@ -117,12 +117,13 @@ choice! {
             file: File,
             bytes: Option<SharedFont>,
         } = 10,
-        /// What a film shows at a time that `films::Does::Shows` named, in that size: its pixels come beside this, row by row, or it is none.
+        /// What a film shows at a time that `films::Does::Shows` named, in that size, and how long: its pixels come beside this, row by row, or it is none.
         FilmPicture {
             document: Document,
             film: Film,
             at: u64,
             size: Size,
+            times: Times,
             pixels: Option<SharedFont>,
         } = 49,
         /// The window shows this frame, and this part of the page is to be drawn from now on. Where that is nothing, it shows none of the frames so
@@ -167,9 +168,6 @@ choice! {
             bytes: Bytes<{ ToRenderer::BODY }>,
             last: bool,
         } = 19,
-        /// The next bytes of a `windows::Proposed` for the document, which has all paths, and whether they are the last, as `Content` has them. It is no input of the
-        /// visit.
-        Proposed { document: Document, bytes: Bytes<{ ToRenderer::BODY }>, last: bool, } = 50,
         /// The next bytes of a `visit::Goes` for the document's page, and whether they are the last, as `Content` has them.
         Goes {
             document: Document,
@@ -256,6 +254,7 @@ choice! {
             done: u64,
             /// How much of that went into making paths again whose worlds had gone.
             again: u64,
+            visit: VisitIs,
             /// How much of it went into paths that had come to their end and heard then what the visit heard of other renderers, and how often one did.
             heard: u64,
             woken: u64,
@@ -412,6 +411,19 @@ choice! {
         Other = 3,
         /// No path: it is so of the page.
         Page = 4,
+    }
+}
+
+choice! {
+    /// How far the path of the visit is, in the renderer that has all paths: until it stands nobody does anything to the page there, and the results lack what
+    /// comes of that.
+    pub enum VisitIs {
+        /// It has work.
+        Goes = 1,
+        /// For the answer to this request.
+        Waits { request: Request, } = 2,
+        /// The loaded page stood, for somebody to do something, behind so much work of the document.
+        Stood { done: u64, } = 3,
     }
 }
 
