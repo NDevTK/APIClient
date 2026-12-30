@@ -607,7 +607,11 @@ impl Explorer<'_> {
             return;
         };
         let is_json = told.head.kind_of_content().contains("json");
-        if told.ends != Some(Ends::Whole) || !(200..300).contains(&told.head.status) || !is_json {
+        if told.is_taken
+            || told.ends != Some(Ends::Whole)
+            || !(200..300).contains(&told.head.status)
+            || !is_json
+        {
             return;
         }
         let body = told.body();
