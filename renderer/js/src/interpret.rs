@@ -131,6 +131,8 @@ enum How {
 }
 
 /// How many shapes of values without a property say that a site asks any value for it.
+///
+/// A heuristic, counted on three apps that the solver is worked on with (Airflow, NocoDB, Open WebUI): docs/scheduler-policy.md has the counts.
 const PROBED: usize = 4;
 const NO_SHAPE: ShapeId = ShapeId(u32::MAX);
 const UNSEEN: Seen = Seen {
