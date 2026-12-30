@@ -7,6 +7,7 @@
 //!
 //! Sets are kept once and named by number, so an automaton's state is a few numbers.
 
+use renderer_base::hash::Seeded;
 use renderer_regexp::{Flags, Instruction, Program};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -58,7 +59,12 @@ pub(crate) struct Automaton {
     numbers: HashMap<Box<[Thread]>, u32>,
     /// The threads each part begins with: the pattern, then each look behind.
     begins: Vec<u32>,
-    /// Threads visited since the last ask.
+    /// What each state came to by a character, by its numbers and the character: a search comes to the same state by many texts. It follows from
+    /// the pattern alone, and is the search's own as the numbers of the sets are.
+    steps: HashMap<Box<[u32]>, Box<[u32]>, Seeded>,
+    /// The state and the character that are looked for there.
+    from: Vec<u32>,
+    /// Threads visited since the last ask. A step that is found again visits none.
     pub visited: u64,
 }
 
@@ -97,6 +103,8 @@ impl Automaton {
             sets: Vec::new(),
             numbers: HashMap::new(),
             begins: Vec::new(),
+            steps: HashMap::default(),
+            from: Vec::new(),
             visited: 0,
         };
         let starts: Vec<u32> = [0]
@@ -158,6 +166,17 @@ impl Automaton {
         if self.decided(state).is_some() {
             return;
         }
+        self.from.clear();
+        self.from.extend(state.iter().chain([&c]));
+        if let Some(to) = self.steps.get(&self.from[..]) {
+            return state.copy_from_slice(to);
+        }
+        let from = self.from[..].into();
+        self.goes_on(state, c);
+        self.steps.insert(from, (&*state).into());
+    }
+
+    fn goes_on(&mut self, state: &mut [u32], c: u32) {
         let (asked, on) = self.behinds(state, Some(c));
         let came = self.came(
             state[1],
