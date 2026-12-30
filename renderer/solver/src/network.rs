@@ -1375,7 +1375,7 @@ impl Explorer<'_> {
     }
 
     /// Whether the address is of the page's origin.
-    fn is_own(&self, address: &str) -> bool {
+    pub(crate) fn is_own(&self, address: &str) -> bool {
         let origin = |address: &str| {
             let url = url::Url::parse(address, None);
             url.map(|url| url.origin().to_string())
