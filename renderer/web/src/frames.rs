@@ -13,7 +13,6 @@
 //! saves nothing, and an `object` that shows what stands in it.
 
 use crate::address::{self, Resolved};
-use crate::auxiliary;
 use crate::blob;
 use crate::body;
 use crate::boxes::{self, View, content_size};
@@ -164,7 +163,6 @@ enum Way {
 const OPENED: u32 = 1;
 const CLOSES: u32 = 2;
 const ALONE: u32 = 4;
-const APART: u32 = 8;
 
 /// How many frames a page may have. One more is an element that shows nothing: Chrome 159, which counts those of all its renderers.
 const MOST: u32 = 1000;
@@ -343,11 +341,6 @@ pub fn is_alone(mem: &Mem, frame: Ref<Frame>) -> bool {
     mem.get(frame).tab & ALONE != 0
 }
 
-/// No other finds this window of a tab, and it is known to no script but its own: see `auxiliary::alone`.
-pub fn stands_apart(mem: &mut Mem, frame: Ref<Frame>) {
-    mem.edit(frame).tab |= ALONE | APART;
-}
-
 pub fn is_opened_by_script(mem: &Mem, frame: Ref<Frame>) -> bool {
     mem.get(frame).tab & OPENED != 0
 }
@@ -415,20 +408,6 @@ fn around(mem: &Mem, frame: Ref<Frame>) -> Option<Ref<Window>> {
     let around = window::showing(mem, mem.get(element).owner())?;
     let realm = realm_here(mem, mem.get(around).frame)?;
     (window::of_realm(mem, realm) == around).then_some(around)
-}
-
-/// The window whose document has the next one of the frame come: the one around it, or for a window that a script opened, the opener's, whose origin the
-/// documents have that come there: see `auxiliary`.
-fn beside(interpreter: &Interpreter<'_>, mem: &Mem, frame: Ref<Frame>) -> Ref<Window> {
-    if !mem.get(frame).element.is_none() {
-        return around(mem, frame).expect("a frame that is alive has a window around it");
-    }
-    let opener = mem.get(frame).opener.some();
-    let realm = opener.and_then(|opener| realm_here(mem, opener));
-    match realm {
-        Some(realm) => window::of_realm(mem, realm),
-        None => window::window(interpreter, mem),
-    }
 }
 
 /// The navigable of the document that its container is in.
@@ -552,6 +531,11 @@ pub fn realm_here(mem: &Mem, frame: Ref<Frame>) -> Option<Ref<Realm>> {
     of.realm.some().filter(|_| of.is_far & FAR == 0)
 }
 
+/// Whether what the frame shows is in another renderer.
+pub fn is_far(mem: &Mem, frame: Ref<Frame>) -> bool {
+    mem.get(frame).is_far & FAR != 0
+}
+
 /// Those that show a document of this renderer: that of the page's own first, and then the frames and the windows that its scripts opened.
 pub fn shown_here(interpreter: &Interpreter<'_>, mem: &Mem, own: Ref<Frame>) -> Vec<Ref<Frame>> {
     let mut all = all(interpreter, mem);
@@ -559,11 +543,6 @@ pub fn shown_here(interpreter: &Interpreter<'_>, mem: &Mem, own: Ref<Frame>) -> 
     all.retain(|frame| *frame != own && realm_here(mem, *frame).is_some() && is_alive(mem, *frame));
     all.insert(0, own);
     all
-}
-
-/// Whether what the frame shows is in another renderer.
-pub fn is_far(mem: &Mem, frame: Ref<Frame>) -> bool {
-    mem.get(frame).is_far & FAR != 0
 }
 
 /// Runs this in the realm of the document that the frame shows.
@@ -677,10 +656,8 @@ fn begin(
     address: Value,
     kind: &str,
 ) {
-    let around = beside(interpreter, mem, frame);
+    let around = around(mem, frame).expect("a frame that is alive has a window around it");
     let old = mem.get(frame).realm.some();
-    let sizes = old.filter(|_| mem.get(frame).element.is_none());
-    let sizes = sizes.map(|old| mem.get(mem.get(window::of_realm(mem, old)).extent).sizes());
     let name = match old {
         Some(old) => within(interpreter, mem, old, |interpreter, mem| {
             window::target_name(interpreter, mem)
@@ -703,11 +680,6 @@ fn begin(
         mem.edit(own).is_hidden = (is_hidden != 0).into();
         let extent = mem.get(own).extent;
         mem.edit(extent).is_hidden = is_hidden;
-        if let Some(sizes) = sizes {
-            // It is that of a tab, whatever is around the one that opened it.
-            root::begin(interpreter, mem, None, Flags::NONE);
-            window::begin_with(interpreter, mem, sizes);
-        }
         sandboxes(interpreter, mem, frame);
     });
     let proxy = mem.get(realm).global;
@@ -729,10 +701,6 @@ fn sandboxes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>
 /// §7.1.5 "determining the creation sandboxing flags" of a document of the frame: by its container, and by what is around that.
 fn given(interpreter: &Interpreter<'_>, mem: &Mem, frame: Ref<Frame>) -> Flags {
     let element = mem.get(frame).element;
-    if element.is_none() {
-        // A sandbox that lacks `allow-popups-to-escape-sandbox` opens no window here: see `auxiliary`.
-        return Flags::NONE;
-    }
     let words = attribute_of(interpreter, mem, element, "sandbox");
     let words = words.map(|words| text::whole(interpreter.store, mem, words).to_string());
     let around = around(mem, frame).map_or(0, |around| mem.get(mem.get(around).frame).flags);
@@ -870,14 +838,7 @@ pub fn is_there(interpreter: &Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>)
 
 /// The document around it waits for it, and so does that one's load event.
 fn delays(mem: &mut Mem, frame: Ref<Frame>) {
-    // Nobody waits for the window of a tab.
-    let Some(around) = around(mem, frame) else {
-        debug_assert!(
-            mem.get(frame).element.is_none(),
-            "one that is alive has a window around it"
-        );
-        return;
-    };
+    let around = around(mem, frame).expect("a frame that is alive has a window around it");
     let all = mem.get(around).tasks;
     if std::mem::replace(&mut mem.edit(frame).delays, 1) == 0 {
         mem.edit(all).frames_open += 1;
@@ -1192,10 +1153,6 @@ pub fn shows(s: &mut Step<'_, '_>) -> Next {
     let frames = rendering::of(s.interpreter, s.mem);
     s.mem.edit(frames).pictured += 1;
     let number = s.mem.get(frame).shown;
-    if s.mem.get(frame).element.is_none() {
-        // No container is to hear that it is loaded.
-        return Next::Return(Value::UNDEFINED);
-    }
     if number == 0 {
         // Nothing came, and no one says when that is loaded.
         return s.run_last(web(s.interpreter.store).frame_loads, [value(frame)]);
@@ -1330,21 +1287,10 @@ fn show(
     );
 }
 
-/// The frame that this request is to bring a document, if it did not go elsewhere meanwhile.
-pub fn asking(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> Option<Ref<Frame>> {
-    let of = match mem.get(r).element.some() {
-        Some(element) => of_element(interpreter, mem, element),
-        None => {
-            let mut all = others::all(interpreter, mem).into_iter();
-            all.find(|frame| mem.get(*frame).request == r && is_alive(mem, *frame))
-        }
-    };
-    of.filter(|frame| mem.get(*frame).request == r)
-}
-
 /// The document that another renderer has is loaded, as the container is to say.
 pub fn is_loaded(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
-    if let Some(frame) = asking(interpreter, mem, r) {
+    let frame = of_element(interpreter, mem, mem.get(r).element);
+    if let Some(frame) = frame.filter(|frame| mem.get(*frame).request == r) {
         mem.edit(frame).request = Ref::NONE;
         let machine = web(interpreter.store).frame_loads;
         tasks::queue(interpreter, mem, machine, [value(frame)]);
@@ -1364,9 +1310,7 @@ pub fn chosen(interpreter: &mut Interpreter<'_>, mem: &mut Mem, name: &str) -> O
     sweep(interpreter, mem);
     let near = all(interpreter, mem);
     let near = [own, top(interpreter, mem)].into_iter().chain(near);
-    let mut others = others::all(interpreter, mem);
-    others.retain(|frame| mem.get(*frame).tab & APART == 0);
-    let mut all = near.chain(others);
+    let mut all = near.chain(others::all(interpreter, mem));
     all.find(|frame| target_name(interpreter, mem, *frame) == name)
 }
 
@@ -1418,14 +1362,14 @@ pub fn may_go(interpreter: &Interpreter<'_>, mem: &Mem, frame: Ref<Frame>, to: V
 }
 
 /// §7.4.2.2 "navigate" a frame by a request that was not sent: to another document than it shows. Of one whose container is not here who runs
-/// the page is asked for that, but for the window of a tab that is a path's alone (`Thread::has_tabs`): there the document comes as in a frame.
+/// the page is asked for that.
 pub fn navigate(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     frame: Ref<Frame>,
     r: Ref<Request>,
 ) {
-    if mem.get(frame).element.is_none() && !is_paths(interpreter, mem, frame) {
+    if mem.get(frame).element.is_none() {
         let to = mem.get(r).address;
         let realm = realm_here(mem, frame).filter(|_| javascript::is_one(interpreter, mem, to));
         if let Some(realm) = realm {
@@ -1455,7 +1399,7 @@ pub fn navigate(
     aim.give(interpreter.store, mem, r);
     mem.edit(frame).way = way(aim.replaces) as u16;
     delays(mem, frame);
-    let around = beside(interpreter, mem, frame);
+    let around = around(mem, frame).expect("a frame that is alive has a window around it");
     let realm = node::realm_of(mem, mem.get(around).document).expect("a window has one");
     let to = mem.get(r).address;
     within(interpreter, mem, realm, |interpreter, mem| {
@@ -1488,12 +1432,6 @@ pub fn navigate(
         }
         asks(interpreter, mem, frame, r);
     });
-}
-
-/// Whether it is a window that a script of the page opened on a path whose tabs nobody else has.
-pub fn is_paths(interpreter: &mut Interpreter<'_>, mem: &Mem, frame: Ref<Frame>) -> bool {
-    let of = mem.get(frame);
-    thread(interpreter).has_tabs && of.outer.is_none() && of.tab & (OPENED | APART) != 0
 }
 
 /// The frame of this number that who runs the page has go somewhere. With `is_first` it stood there before the page was left, and is not to go where
@@ -1564,9 +1502,7 @@ fn asks(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, r: 
     aim.window = target_name(interpreter, mem, frame);
     aim.give(store, mem, r);
     let (own, element) = (interpreter.realm, mem.get(frame).element);
-    let declared = element
-        .some()
-        .and_then(|element| permissions_policy::Stated::of(interpreter, mem, element).declared);
+    let declared = permissions_policy::Stated::of(interpreter, mem, element).declared;
     mem.edit(frame).declared = declared.map_or(Value::HOLE, |declared| {
         let origin = declared.origin().to_string();
         Value::name(interpreter.store.name(&origin).0)
@@ -1791,16 +1727,13 @@ fn refuses(
 /// Residual. Not covered: pictures, sound and video, which leave an empty document here. The next diff builds: the documents that §7.5.6
 /// makes for them. Absence shows as: a frame with a picture as its address that is empty.
 pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
-    let answer = mem.get(r).answer;
-    let Some(mut frame) = asking(interpreter, mem, r) else {
+    let of = mem.get(r);
+    let (answer, element) = (of.answer, of.element);
+    let Some(frame) = of_element(interpreter, mem, element) else {
         return;
     };
-    let is_tabs = mem.get(frame).element.is_none();
-    let is_apart = is_tabs && Aim::of(interpreter.store, mem, r).is_alone;
-    if is_apart && mem.get(frame).tab & APART == 0 {
-        // HTML §7.1.3.2 "enforce a response's opener policy": the document goes on in another group, and the window that was opened is closed.
-        others::is_left(interpreter, mem, frame);
-        frame = auxiliary::alone(interpreter, mem, None);
+    if mem.get(frame).request != r {
+        return;
     }
     mem.edit(frame).request = Ref::NONE;
     let (store, number): (&Store, _) = (interpreter.store, mem.get(r).number);
@@ -1810,11 +1743,7 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request
     if answer == Value::TRUE {
         return is_elsewhere(interpreter, mem, frame, number);
     }
-    // HTML §7.4.2.2 has the check of `X-Frame-Options` and of `frame-ancestors` for what is in a frame.
-    let is_refused = |interpreter: &mut Interpreter<'_>, mem: &mut Mem| {
-        !is_tabs && refuses(interpreter, mem, frame, body::of(answer))
-    };
-    if answer == Value::NULL || is_refused(interpreter, mem) {
+    if answer == Value::NULL || refuses(interpreter, mem, frame, body::of(answer)) {
         return is_elsewhere(interpreter, mem, frame, 0);
     }
     let reply = body::of(answer);
@@ -1888,7 +1817,7 @@ fn comes_in(
     let kind = kind(interpreter.store, mem, frame);
     match mem.get(frame).realm.some() {
         Some(realm) if is_kept => {
-            let around = beside(interpreter, mem, frame);
+            let around = around(mem, frame).expect("a frame that is alive has a window around it");
             within(interpreter, mem, realm, |interpreter, mem| {
                 window::begin_again(interpreter, mem, around, address, &kind);
             });

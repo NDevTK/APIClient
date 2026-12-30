@@ -111,10 +111,11 @@ impl Texts {
         left.append(&mut right);
     }
 
-    fn cut(&mut self, cutting: Cutting) {
+    /// `places`: the first unit inside, and how many are.
+    fn cut(&mut self, places: impl Fn(&[u16]) -> (u32, u32)) {
         let of = self.last();
         let units: Vec<u16> = of.iter().filter_map(|unit| unit.is).collect();
-        let (from, length) = cutting.of(&units);
+        let (from, length) = places(&units);
         let (mut at, mut inside) = (0, Vec::new());
         for unit in &of {
             let is_in = match unit.is {
@@ -317,7 +318,7 @@ pub(crate) fn parts(
                 continue;
             }
             Next::Cut(cutting) => {
-                texts.cut(cutting);
+                texts.cut(|of| cutting.of(of));
                 continue;
             }
             Next::Decode(plus) => {
@@ -455,7 +456,8 @@ pub(crate) fn of_steps(steps: &[fact::Step], held: &impl Fn(Name) -> Option<Text
                 texts.source(*source, &held(*source).expect("it was read"));
             }
             fact::Step::Join => texts.join(),
-            fact::Step::Cut(cutting) => texts.cut(*cutting),
+            fact::Step::Cut(cutting) => texts.cut(|of| cutting.of(of)),
+            fact::Step::Group(group) => texts.cut(|of| group.place(of).unwrap_or_default()),
             fact::Step::Decode { plus } => texts.decode(*plus),
         }
     }

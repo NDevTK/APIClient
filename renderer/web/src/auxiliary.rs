@@ -1,9 +1,6 @@
 //! HTML §7.3.2.2 "Auxiliary browsing contexts": the windows of other tabs that a document of this renderer opened, and what a script does with them
 //! and with the one that opened its own. Each is one of `others`, without a container, and begins with an `about:blank` that is here.
 //!
-//! Those of a path that nobody has before them are the page's own (`Thread::has_tabs`): the document that such a window goes to is asked for as that of a
-//! frame, and one of the page's origin stands in the same world, one that `noopener` or an opener policy keeps apart among them (`alone`).
-//!
 //! Residual. Not covered: a sandbox that a window would have from its opener, so a document in one that lacks `allow-popups-to-escape-sandbox`
 //! opens none; and an activation by the person, which here is one of all tabs that this
 //! renderer has a document in. The next diff builds: the words of a sandbox at a tab. Absence shows as: a sandboxed advertisement whose link
@@ -44,40 +41,6 @@ pub fn opens(
         return None;
     }
     window::spends(interpreter, mem);
-    let frame = begins(interpreter, mem, (opener, name, goes), popup);
-    if thread(interpreter).notes {
-        let of = mem.get(frame);
-        let (window, opener) = (of.number, Some(mem.get(opener).number));
-        let name = frames::target_name(interpreter, mem, frame);
-        let opens = Became::Opens {
-            window,
-            opener,
-            name,
-            popup,
-        };
-        visit::happened(interpreter, mem, || Happened::Windows(opens));
-    }
-    Some(frame)
-}
-
-/// The same for one of a path that has no opener and that no other finds, as `noopener` has it.
-pub fn alone(
-    interpreter: &mut Interpreter<'_>,
-    mem: &mut Mem,
-    popup: Option<Bounds>,
-) -> Ref<Frame> {
-    let frame = begins(interpreter, mem, (Ref::NONE, "", true), popup);
-    frames::stands_apart(mem, frame);
-    frame
-}
-
-/// A new window with an `about:blank`, beside that of the realm that runs. `goes`: whether it is for another address.
-fn begins(
-    interpreter: &mut Interpreter<'_>,
-    mem: &mut Mem,
-    (opener, name, goes): (Ref<Frame>, &str, bool),
-    popup: Option<Bounds>,
-) -> Ref<Frame> {
     let name = Value::name(interpreter.store.name(name).0);
     let frame = others::opens(interpreter, mem, (opener, name));
     let above = window::window(interpreter, mem);
@@ -98,12 +61,22 @@ fn begins(
         window::begin_with(interpreter, mem, sizes);
         // By §7.3.2.1 it is the opener's address, and in Chrome 159 nothing.
         window::set_referrer(interpreter, mem, Value::name(Name::EMPTY.0));
-        if !opener.is_none() {
-            storage::copies(interpreter, mem, mem.get(above).root);
-        }
+        storage::copies(interpreter, mem, mem.get(above).root);
         frames::begin_blank(interpreter, mem, frame);
     });
-    frame
+    if thread(interpreter).notes {
+        let of = mem.get(frame);
+        let (window, opener) = (of.number, Some(mem.get(opener).number));
+        let name = frames::target_name(interpreter, mem, frame);
+        let opens = Became::Opens {
+            window,
+            opener,
+            name,
+            popup,
+        };
+        visit::happened(interpreter, mem, || Happened::Windows(opens));
+    }
+    Some(frame)
 }
 
 /// The tab of such a window is there: its document has this number and these sizes.
@@ -205,14 +178,9 @@ pub fn closes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame
     tasks::queue(interpreter, mem, web(interpreter.store).is_closing, given);
 }
 
-/// The task behind that: "definitely close" is what who runs the page does, or the page itself where the window is its own.
+/// The task behind that: "definitely close" is what who runs the page does.
 pub fn is_closing(s: &mut Step<'_, '_>) -> Next {
-    let frame = frames::at(s.at(A));
-    if frames::is_paths(s.interpreter, s.mem, frame) {
-        others::is_left(s.interpreter, s.mem, frame);
-        return Next::Return(Value::UNDEFINED);
-    }
-    let window = s.mem.get(frame).number;
+    let window = s.mem.get(frames::at(s.at(A))).number;
     visit::happened(s.interpreter, s.mem, || Happened::Closes(window));
     Next::Return(Value::UNDEFINED)
 }

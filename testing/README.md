@@ -102,7 +102,7 @@ built, and whether its renderer lived. `testing/orb_native.mjs` has a script, an
 origin, of many types and contents, and compares which of them load with Chrome. `testing/integrity_native.mjs` loads scripts, styles and modules that state an `integrity`
 and compares each answer with Chrome's. `testing/style_requests_native.mjs` compares what a page's style sheets have it ask for, the
 sheets that they import, faces and images, with what Chrome does. `testing/solving_sends_native.mjs` looks at what a server is asked beside
-what the page does on a visit, and at what comes of the answers, `testing/frame_solver_native.mjs` has a frame of another site solved under its own origin, `testing/window_paths_native.mjs` the windows and the frames that only a path makes, and `testing/navigation_native.mjs` the headers of each navigation, a page's own and the person's, with those that
+what the page does on a visit, and at what comes of the answers, `testing/frame_solver_native.mjs` has a frame of another site solved under its own origin, and `testing/navigation_native.mjs` the headers of each navigation, a page's own and the person's, with those that
 Chrome sent for the same acts, and what a page finds of the cookies, the storage and the history state that another left.
 
 These read what a server is asked by a session without a window, each run as
@@ -230,6 +230,18 @@ node testing/poc_chrome.mjs <chrome> <out.json> <result file or directory>...
 
 `testing/findings/` holds small pages with attacks on them, each attack with its steps and the verdict a solver must give
 it (`rows.json`). `node testing/findings/check.mjs <chrome>` performs them all in real Chrome against a local server.
+
+`testing/published_holes.mjs` names published apps and widgets with a client-side hole that is known and mended, each at the version with it and at one
+without. `testing/findings/published.mjs` performs the advisory's own proof on both in real Chrome, and then says whether the solver finds the
+hole, by how much work, and whether it claims one where none is. Rows that are held back are run and counted, and nobody mends anything for them:
+
+```
+node testing/findings/published.mjs --dir <directory of the archives> --chrome <binary> --host <apiclient-host> [--rows <name>,<name>] [--units 100]
+```
+
+`.github/workflows/published-holes.yml` does so once a week. What a finding is stands in `<name>-<version>.said.json` of the directory alone and is
+never printed: one at a version without the hole may be a hole that nobody was told of. Such a row is run by hand, and what comes of it goes to the
+person and into no file of the repository.
 
 ## Rules that are not style
 

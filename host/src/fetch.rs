@@ -777,11 +777,11 @@ impl Fetch {
     /// person's Send: most of what a path fills with made-up values would teach nothing but the server's refusal, and some would leave something there. That
     /// is a choice, which this function alone has, and no protection: a server may do anything at a GET.
     ///
-    /// Residual. Not covered: the WebSocket of a path that is none of the visit's. The next diff builds: one that such a path has open, with what the
-    /// server says on it. Absence shows as: a page that speaks to its server by a socket behind a question, with no message of either.
+    /// Residual. Not covered: the document of a frame, a window or a navigation of a path that is none of the visit's, and its WebSocket. The next
+    /// diff builds: such a document as part of that path. Absence shows as: a frame that only such a path makes, with nothing in it.
     fn is_asked(&self) -> bool {
-        let may = || request_headers::method_is_safe(&self.method) && !self.is_websocket();
-        self.r.asker != Asker::Solver || may()
+        let is_none = self.r.destination.is_navigation() || self.is_websocket();
+        self.r.asker != Asker::Solver || request_headers::method_is_safe(&self.method) && !is_none
     }
 
     /// Whether an exchange of it may start under `leaves`.

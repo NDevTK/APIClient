@@ -535,6 +535,11 @@ impl Way {
                     let (from, count) = cutting.of(&of);
                     of[from as usize..(from + count) as usize].to_vec()
                 }
+                Step::Group(group) => {
+                    let of = texts.pop()?;
+                    let (from, count) = group.place(&of).unwrap_or_default();
+                    of[from as usize..(from + count) as usize].to_vec()
+                }
                 Step::Decode { plus } => decode::decoded(texts.pop()?, *plus)?,
             };
             texts.push(next);

@@ -16,6 +16,7 @@ use renderer_js::property::Key;
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::{HIDDEN, Name, PLAIN};
 use renderer_js::trace::Trace;
+use renderer_js::unknown;
 use renderer_js::wasm;
 
 /// What is still to be copied into an object that was made, its first cell.
@@ -218,8 +219,15 @@ fn copy(s: &mut Step<'_, '_>, seen: usize, open: usize, v: Value) -> Result<Valu
             if primitive.as_symbol().is_some() {
                 return Err(refuse(s, "[object Symbol]"));
             }
-            let new = s.interpreter.wrap(s.mem, primitive);
-            (new.expect("neither undefined nor null"), None, Value::HOLE)
+            // That of an unknown number or truth value has it for its value: `Step::to_object`.
+            let known = unknown::known(s.mem, primitive);
+            let example = known.or_else(|| unknown::of_sort(s.mem, primitive));
+            let new = example.and_then(|v| s.interpreter.wrap(s.mem, v));
+            let new = new.expect("neither undefined nor null");
+            if class == Class::Primitive {
+                s.mem.edit(new).set_own_cell(0, primitive);
+            }
+            (new, None, Value::HOLE)
         }
         Class::Date => {
             let (time, above) = (own(s), intrinsic(s, Intrinsic::DatePrototype));

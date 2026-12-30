@@ -5,11 +5,12 @@ use super::{Ends, fire, shown};
 use crate::encoding;
 use crate::exception;
 use crate::given::Given;
-use crate::media_types::{ALL, Family};
+use crate::media_types::{ALL, Container, Family};
 use crate::member::{Built, attribute, does, thread, type_error, web};
 use crate::player::{self, Does, Shot};
 use crate::{platform, tasks};
 use media::isobmff::{self, fragment, movie};
+use media::matroska::stream::{self, Cluster, Part};
 use media::track::{Codec, micros};
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
@@ -40,10 +41,13 @@ record! {
         rest: List<u8>,
         before: u64,
         next: u64,
-        /// The samples that a movie fragment named and whose bytes did not come yet, `WAITS` words for each.
+        /// The samples that a movie fragment named and whose bytes did not come yet, `WAITS` words for each. Of WebM those that came, from the first on that does not say how
+        /// long it is, which the next of its track says.
         waits: List<u64>,
-        /// What was in the last movie box.
+        /// What was in the last movie box, or of WebM the information and the tracks of its segment.
         movie: List<u8>,
+        /// Of WebM `Progress`.
+        progress: List<u64>,
         /// The codecs that its type names, by their places in `ALL`, and the TrackBuffers of what came.
         kinds: List<u8>,
         tracks: List<Value>,
@@ -97,6 +101,74 @@ mod flag {
     pub const REMOVES: u16 = 8;
     /// The next frame begins a group in each of the tracks.
     pub const GROUP: u16 = 16;
+    /// Its bytes are WebM, and not MP4.
+    pub const WEBM: u16 = 32;
+}
+
+/// Of the duration of a frame of WebM that waits: it says none.
+const OPEN: i64 = i64::MIN;
+
+/// How far the bytes of WebM are read.
+#[derive(Default)]
+struct Progress {
+    cluster: Option<Cluster>,
+    /// Of the frames of sound and of pictures the longest, or 0.
+    longest: [i64; 2],
+}
+
+impl Progress {
+    fn of(words: &[u64]) -> Progress {
+        let &[is_in, time, last, end, sound, pictures] = words else {
+            return Progress::default();
+        };
+        let some = |of: u64| Some(of).filter(|of| *of != u64::MAX);
+        Progress {
+            cluster: (is_in != 0).then_some(Cluster {
+                time: some(time).map(|of| of as i64),
+                last: last as i64,
+                end: some(end),
+            }),
+            longest: [sound as i64, pictures as i64],
+        }
+    }
+
+    /// Takes those that say how long they are out of what waits, up to the first that does not. Behind the end of a cluster all do.
+    fn whole(
+        &mut self,
+        tracks: &[stream::Own],
+        waits: &mut Vec<(u64, (usize, Frame))>,
+    ) -> Vec<(u64, (usize, Frame))> {
+        let mut first = i64::MAX;
+        for (_, (track, of)) in waits.iter_mut() {
+            let is_video = tracks[*track].track.codec.is_video();
+            let longest = &mut self.longest[usize::from(is_video)];
+            match of.duration {
+                OPEN if self.cluster.is_some() => first = first.min(of.decoded),
+                // Chrome 159's guess for the last of a cluster (`webm_cluster_parser.h`).
+                OPEN if *longest > 0 => of.duration = *longest,
+                OPEN => of.duration = if is_video { 63_000 } else { 23_000 },
+                own => *longest = own.max(*longest),
+            }
+        }
+        let given = waits.extract_if(.., |(_, (_, of))| of.decoded < first);
+        given.collect()
+    }
+
+    fn words(&self) -> [u64; 6] {
+        let of = self.cluster.unwrap_or(Cluster {
+            time: None,
+            last: 0,
+            end: None,
+        });
+        [
+            self.cluster.is_some().into(),
+            of.time.map_or(u64::MAX, |of| of as u64),
+            of.last as u64,
+            of.end.unwrap_or(u64::MAX),
+            self.longest[0] as u64,
+            self.longest[1] as u64,
+        ]
+    }
 }
 
 /// What a task of `run` does: with a MediaSource, and with a SourceBuffer.
@@ -126,21 +198,31 @@ pub fn make(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     parent: Ref<Object>,
-    kinds: &[Family],
+    (container, kinds): (Container, &[Family]),
 ) -> Ref<Object> {
     let (r, new) = mem.make::<Buffer>(0);
     (new.flags, new.parent) = (flag::GROUP, parent);
     (new.window, new.group) = ([0.0, f64::INFINITY], [NONE, 0]);
-    names(mem, r, kinds);
+    names(mem, r, container, kinds);
     let state = Value::handle::<{ tag::STATE }, _>(r);
     platform::make(interpreter, mem, Home::SourceBuffer, state)
 }
 
-fn names(mem: &mut Mem, r: Ref<Buffer>, kinds: &[Family]) {
+fn names(mem: &mut Mem, r: Ref<Buffer>, container: Container, kinds: &[Family]) {
     let place = |of: &Family| ALL.iter().position(|family| family == of);
     let kinds = kinds.iter().map(|of| place(of).expect("one of them") as u8);
     let kinds = List::default().extend(mem, kinds);
-    mem.edit(r).kinds = kinds;
+    let own = match container {
+        Container::Webm => flag::WEBM,
+        Container::Mp4 => 0,
+    };
+    let of = mem.edit(r);
+    of.kinds = kinds;
+    if of.flags & flag::WEBM != own {
+        of.flags ^= flag::WEBM;
+        // What was read of the other says nothing of this one.
+        (of.movie, of.progress) = (List::default(), List::default());
+    }
 }
 
 pub fn is_updating(mem: &Mem, r: Ref<Object>) -> bool {
@@ -342,6 +424,10 @@ fn resets(mem: &mut Mem, r: Ref<Buffer>) {
     (new.rest, new.waits) = (List::default(), List::default());
     (new.before, new.next) = (0, 0);
     let mut group = group(new);
+    let words: Vec<u64> = mem.get(r).progress.iter(mem).collect();
+    let mut progress = Progress::of(&words);
+    progress.cluster = None;
+    puts_progress(mem, r, &progress);
     let all = track_buffers(mem, r);
     let mut tracks = tracks_of(mem, &all);
     group.resets(&mut tracks);
@@ -349,6 +435,11 @@ fn resets(mem: &mut Mem, r: Ref<Buffer>) {
     for (r, (_, track)) in all.iter().zip(&tracks) {
         puts(mem, *r, track, Vec::new());
     }
+}
+
+fn puts_progress(mem: &mut Mem, r: Ref<Buffer>, progress: &Progress) {
+    let words = List::default().extend(mem, progress.words());
+    mem.edit(r).progress = words;
 }
 
 fn family(codec: &Codec) -> (Family, &'static str) {
@@ -360,6 +451,7 @@ fn family(codec: &Codec) -> (Family, &'static str) {
         Codec::Aac(_) => (Family::Aac, "aac"),
         Codec::Mp3 => (Family::Mp3, "mp3"),
         Codec::Opus(_) => (Family::Opus, "opus"),
+        Codec::Vorbis(_) => (Family::Vorbis, "vorbis"),
         Codec::Flac(_) => (Family::Flac, "flac"),
         Codec::Pcm(_) => (Family::Pcm, "pcm"),
     }
@@ -432,7 +524,7 @@ fn parses(mem: &mut Mem, r: Ref<Buffer>, bytes: &[u8], tells: &mut Tells) -> Res
         let count = waits.iter().take_while(|of| of[1] <= end).count();
         if count > 0 {
             let given = waits.drain(..count).map(|of| (of[1], waited(of)));
-            enters(mem, r, given.collect(), (bytes, before), tells)?;
+            enters(mem, r, given.collect(), (bytes, before), &[], tells)?;
             came.has_frames = true;
         }
         let rest = next
@@ -461,18 +553,9 @@ fn parses(mem: &mut Mem, r: Ref<Buffer>, bytes: &[u8], tells: &mut Tells) -> Res
                     return Err(unparsed(mem.get(r)));
                 }
                 initialized(mem, r, &all)?;
-                let new = mem.edit(r);
-                new.first = new.pieces;
-                let head = new.first;
-                for of in &all {
-                    let codec = of.codec.clone();
-                    tells.has(|| Does::Head { head, codec });
-                }
+                begins(mem, r, &all, content, tells);
                 came.begins = Some(isobmff::duration(content));
                 content.clone_into(&mut movie);
-                let kept = List::default().extend(mem, content.iter().copied());
-                let new = mem.edit(r);
-                (new.movie, new.flags) = (kept, new.flags | flag::BEGUN);
             }
             b"moof" => {
                 if movie.is_empty() {
@@ -499,6 +582,116 @@ fn parses(mem: &mut Mem, r: Ref<Buffer>, bytes: &[u8], tells: &mut Tells) -> Res
     let of = mem.edit(r);
     (of.rest, of.waits) = (rest, waits);
     (of.before, of.next) = (before + kept as u64, next);
+    Ok(came)
+}
+
+/// What comes from now on goes by this initialization segment. `head`: what is kept of that.
+fn begins(
+    mem: &mut Mem,
+    r: Ref<Buffer>,
+    all: &[media::track::Track],
+    head: &[u8],
+    tells: &mut Tells,
+) {
+    let new = mem.edit(r);
+    new.first = new.pieces;
+    let number = new.first;
+    for of in all {
+        let codec = of.codec.clone();
+        tells.has(|| Does::Head {
+            head: number,
+            codec,
+        });
+    }
+    let kept = List::default().extend(mem, head.iter().copied());
+    let new = mem.edit(r);
+    (new.movie, new.flags) = (kept, new.flags | flag::BEGUN);
+}
+
+/// The same of WebM, whose frames say each for itself where they are. One that does not say how long it is waits for the next of its track, or for the end of its
+/// cluster, and what comes behind it waits with it.
+fn parses_webm(
+    mem: &mut Mem,
+    r: Ref<Buffer>,
+    bytes: &[u8],
+    tells: &mut Tells,
+) -> Result<Came, String> {
+    let mut came = Came::default();
+    let of = mem.get(r);
+    let (before, mut next) = (of.before, of.next);
+    let head: Vec<u8> = of.movie.iter(mem).collect();
+    let mut head = (!head.is_empty()).then(|| stream::head_of(&head));
+    let words: Vec<u64> = of.progress.iter(mem).collect();
+    let mut progress = Progress::of(&words);
+    let waits: Vec<u64> = of.waits.iter(mem).collect();
+    let waits = waits.as_chunks::<WAITS>().0.iter();
+    let mut waits: Vec<(u64, (usize, Frame))> = waits.map(|of| (of[1], waited(*of))).collect();
+    loop {
+        let rest = &bytes[(next - before) as usize..];
+        let is_open = !rest.is_empty() || progress.cluster.is_some_and(|of| of.end == Some(next));
+        let found = match is_open {
+            true => stream::next(&mut progress.cluster, head.as_ref(), rest, next),
+            false => Ok(None),
+        };
+        let found = found.map_err(|of| of.0.unwrap_or_else(|| unparsed(mem.get(r))))?;
+        let is_over = found.is_none();
+        let (part, count) = found.unwrap_or((Part::End, 0));
+        match part {
+            Part::Other => {}
+            Part::Head(of) => {
+                let new = stream::head_of(&rest[of.clone()]);
+                let all: Vec<_> = new.tracks.iter().map(|of| of.track.clone()).collect();
+                if all.is_empty() {
+                    return Err(unparsed(mem.get(r)));
+                }
+                initialized(mem, r, &all)?;
+                begins(mem, r, &all, &rest[of], tells);
+                came.begins = Some(new.duration);
+                (head, progress.longest) = (Some(new), [0; 2]);
+            }
+            Part::Frame(of) => {
+                let last = waits.iter_mut().rev().find(|(_, own)| own.0 == of.track);
+                if let Some((_, (_, last))) = last.filter(|(_, own)| own.1.duration == OPEN) {
+                    last.duration = of.shown - last.shown;
+                }
+                let frame = Frame {
+                    decoded: of.shown,
+                    shown: of.shown,
+                    duration: of.duration.unwrap_or(OPEN),
+                    length: of.bytes.len() as u32,
+                    is_sync: of.is_sync,
+                };
+                waits.push((next + of.bytes.end as u64, (of.track, frame)));
+            }
+            Part::End => {
+                let known = head.as_ref().map_or(&[][..], |of| &of.tracks);
+                let given = progress.whole(known, &mut waits);
+                if !given.is_empty() {
+                    let delays: Vec<i64> = known.iter().map(|of| of.delay).collect();
+                    enters(mem, r, given, (bytes, before), &delays, tells)?;
+                    came.has_frames = true;
+                }
+            }
+        }
+        if is_over {
+            break;
+        }
+        next += count as u64;
+    }
+    let first = waits
+        .iter()
+        .map(|(end, (_, of))| end - u64::from(of.length));
+    let kept = first.min().unwrap_or(next).min(next) - before;
+    let rest = List::default().extend(mem, bytes[kept as usize..].iter().copied());
+    let words = waits.iter().flat_map(|(end, (track, of))| {
+        let [a, b, c, d] = of.words();
+        [*track as u64, *end, a, b, c, d]
+    });
+    let waits = List::default().extend(mem, words);
+    puts_progress(mem, r, &progress);
+    let of = mem.edit(r);
+    (of.rest, of.waits) = (rest, waits);
+    (of.before, of.next) = (before + kept, next);
     Ok(came)
 }
 
@@ -534,12 +727,13 @@ fn named(
     waits
 }
 
-/// Gives frames, each with the place of its track, to the track buffers.
+/// Gives frames, each with the place of its track, to the track buffers. `delays`: how much earlier than a frame of each track begins what is made of it is heard.
 fn enters(
     mem: &mut Mem,
     r: Ref<Buffer>,
     mut given: Vec<(u64, (usize, Frame))>,
     (bytes, before): (&[u8], u64),
+    delays: &[i64],
     tells: &mut Tells,
 ) -> Result<(), String> {
     // Those of several tracks come in the order in which they are decoded.
@@ -563,8 +757,9 @@ fn enters(
                 &bytes[end - of.length as usize..end]
             });
             let shots = made.frames.iter();
+            let delay = delays.get(made.track).copied().unwrap_or(0);
             let shots = shots.map(|of| Shot {
-                shown: of.shown,
+                shown: of.shown.saturating_sub(delay),
                 duration: of.duration,
                 length: of.length,
                 is_sync: of.is_sync,
@@ -629,7 +824,10 @@ pub fn run(s: &mut Step<'_, '_>) -> Next {
     bytes.extend(new.bytes.iter(s.mem));
     s.work.charge(bytes.len() as u64 / COPIED);
     let mut tells = Tells::new(s.interpreter);
-    let came = parses(s.mem, buffer, &bytes, &mut tells);
+    let came = match s.mem.get(buffer).flags & flag::WEBM {
+        0 => parses(s.mem, buffer, &bytes, &mut tells),
+        _ => parses_webm(s.mem, buffer, &bytes, &mut tells),
+    };
     told(s.interpreter, s.mem, r, tells);
     match came {
         Ok(came) => {
@@ -720,7 +918,9 @@ fn between(call: &mut Call<'_, '_>, what: &str) -> Result<Ref<Buffer>, Stop> {
     let (_, buffer) = still(call)?;
     let parent = call.mem.get(buffer).parent;
     super::opens_again(call.interpreter, call.mem, parent);
-    if !call.mem.get(buffer).waits.is_empty() {
+    let of = call.mem.get(buffer);
+    let is_in = of.flags & flag::WEBM != 0 && of.progress.get(call.mem, 0) == Some(1);
+    if is_in || !of.waits.is_empty() {
         let why = format!(
             "The {what} may not be set while the SourceBuffer's append state is 'PARSING_MEDIA_SEGMENT'."
         );
@@ -895,14 +1095,14 @@ pub const MEMBERS: &[Built] = &[
             return Err(type_error(call, "The type provided is empty"));
         }
         let (_, buffer) = still(call)?;
-        let Some(kinds) = super::taken(call, &given) else {
+        let Some((container, kinds)) = super::taken(call, &given) else {
             let why = format!("Changing to the type provided ('{given}') is not supported.");
             return Err(exception::throw(call, "NotSupportedError", &why));
         };
         let parent = call.mem.get(buffer).parent;
         super::opens_again(call.interpreter, call.mem, parent);
         resets(call.mem, buffer);
-        names(call.mem, buffer, &kinds);
+        names(call.mem, buffer, container, &kinds);
         Ok(Value::UNDEFINED)
     }),
     does("remove", |call| {

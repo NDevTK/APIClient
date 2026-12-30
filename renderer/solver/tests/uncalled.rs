@@ -5,6 +5,7 @@ mod ahem;
 
 use renderer_solver::record::{Record, Run, Runs};
 use renderer_solver::{Answer, Came, Explorer, Reply, Visit, Waits};
+use std::collections::HashSet;
 
 const ADDRESS: &str = "https://a.test/p/";
 
@@ -52,6 +53,10 @@ fn run(ceiling: usize, script: &str) -> Vec<Record> {
         }
     }
     assert!(explorer.findings.is_empty(), "{:?}", explorer.findings);
+    let told: HashSet<u32> = explorer.records.iter().map(|of| of.number).collect();
+    let better = explorer.better.iter().map(|of| of.record);
+    let untold: Vec<u32> = better.filter(|of| !told.contains(of)).collect();
+    assert!(untold.is_empty(), "nobody was told of {untold:?}");
     explorer.records
 }
 

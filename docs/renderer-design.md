@@ -505,12 +505,8 @@ world spans two processes, and no path waits for another process.
   the document's own refusals and with the cookies that it has there, which needs nothing of the container; or through a relay of its container.
 - Such a document is a document of Level 1 as any other, of its own site, with its solver begun behind that of the page that the person sees and
   within the same share. It is found and named in the results under its own origin, with the page that holds it.
-- The document of a frame on the visit's path is the page's own act. A solver is given the visit's reply for it. For a frame or a window that only
-  another path makes, by a click, a route or a form with a target, the document is asked for as any safe request of a path is, by the same budget and pace, and the
-  zone judges its response by the rules that the visit's has: refusals of framing, sandbox, opener policy, embedder policy. One of the renderer's
-  own origin then stands in the world of the path, so it forks, waits and is made again with that, and the handles of the opener and the container
-  are real; the person's acts reach what stands in it. A window that `noopener` or an opener policy keeps apart is in the same world too, and no other finds
-  it there (`auxiliary::alone`). One of another origin is recorded, and nobody loads it by now.
+- The document of a frame on the visit's path is the page's own act. A solver is given the visit's reply for it, and
+  a frame that only another path makes is recorded and loaded by nobody.
 
 **In which order the rest of it is built.** Each is whole for what it covers, and names at its site what the next adds.
 

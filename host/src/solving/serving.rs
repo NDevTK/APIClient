@@ -80,7 +80,6 @@ impl Solving {
             is_anew: false,
             is_for_own_site: false,
             is_unstored: false,
-            opener_policy: Default::default(),
             reached: Reached::default(),
             is_solved: script.is_some(),
         });

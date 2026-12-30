@@ -1,0 +1,129 @@
+# Google Chrome for Testing 159.0.8154.112
+video/webm => false
+audio/webm => false
+video/webm; codecs="vp9, opus" => true
+video/webm; codecs="vp8" => true
+audio/webm; codecs="vp8" => false
+video/webm; codecs="vp8.0" => false
+audio/webm; codecs="vp8.0" => false
+video/webm; codecs="vp9" => true
+audio/webm; codecs="vp9" => false
+video/webm; codecs="vp9.0" => false
+audio/webm; codecs="vp9.0" => false
+video/webm; codecs="vp9.1" => false
+audio/webm; codecs="vp9.1" => false
+video/webm; codecs="vp09.00.10.08" => true
+audio/webm; codecs="vp09.00.10.08" => false
+video/webm; codecs="vp09.00" => false
+audio/webm; codecs="vp09.00" => false
+video/webm; codecs="vp09" => false
+audio/webm; codecs="vp09" => false
+video/webm; codecs="av01.0.05M.08" => true
+audio/webm; codecs="av01.0.05M.08" => false
+video/webm; codecs="av1" => false
+audio/webm; codecs="av1" => false
+video/webm; codecs="opus" => true
+audio/webm; codecs="opus" => true
+video/webm; codecs="Opus" => true
+audio/webm; codecs="Opus" => true
+video/webm; codecs="vorbis" => true
+audio/webm; codecs="vorbis" => true
+video/webm; codecs="flac" => false
+audio/webm; codecs="flac" => false
+video/webm; codecs="avc1.42E01E" => false
+audio/webm; codecs="avc1.42E01E" => false
+video/webm; codecs="mp4a.40.2" => false
+audio/webm; codecs="mp4a.40.2" => false
+video/webm; codecs="mp3" => false
+audio/webm; codecs="mp3" => false
+video/webm; codecs="vp8,vorbis" => true
+audio/webm; codecs="vp8,vorbis" => false
+video/webm; codecs="vp9, opus" => true
+audio/webm; codecs="vp9, opus" => false
+video/webm; codecs="opus,opus" => true
+audio/webm; codecs="opus,opus" => true
+video/webm; codecs="vp9,nonsense" => false
+audio/webm; codecs="vp9,nonsense" => false
+VIDEO/WEBM;CODECS="vp9" => true
+video/x-matroska; codecs="vp9" => false
+video/webm;codecs=vp9 => true
+589,3953,4115,4329,4949,225
+head 4.008 1,4.008,64,36,buffered,none, none
+offset 0
+1 4.008 4,4.008,64,36,buffered,0.0000-0.9810, 0.0000-0.9810
+2 4.008 4,4.008,64,36,buffered,0.0000-1.9810, 0.0000-1.9810
+4 4.008 4,4.008,64,36,buffered,0.0000-1.9810 2.9810-3.9810, 0.0000-1.9810 2.9810-3.9810
+whole 0.0000-3.9810
+end 0.0000-4.0000
+4.021 4,4.021,64,36,buffered,0.0000-4.0210, 0.0000-4.0210
+removed 0.0000-1.5000 3.0000-4.0000
+bytes 0 none
+bytes 1477 0.0000-0.0200
+bytes 1688 0.0000-0.0810
+bytes 1899 0.0000-0.1410
+bytes 2110 0.0000-0.2010
+bytes 2321 0.0000-0.2810
+bytes 2532 0.0000-0.3410
+bytes 2743 0.0000-0.4010
+bytes 2954 0.0000-0.5000
+bytes 3165 0.0000-0.5810
+bytes 3376 0.0000-0.6410
+bytes 3587 0.0000-0.7210
+bytes 3798 0.0000-0.8000
+bytes 4009 0.0000-0.8810
+bytes 4220 0.0000-0.9210
+bytes 4431 0.0000-1.0000
+bytes 5486 0.0000-1.0210
+bytes 5697 0.0000-1.1000
+bytes 5908 0.0000-1.1410
+bytes 6119 0.0000-1.2010
+bytes 6330 0.0000-1.3000
+bytes 6541 0.0000-1.3410
+bytes 6752 0.0000-1.4010
+bytes 6963 0.0000-1.5000
+bytes 7174 0.0000-1.5410
+bytes 7385 0.0000-1.6410
+bytes 7596 0.0000-1.7000
+bytes 7807 0.0000-1.7610
+bytes 8018 0.0000-1.8410
+bytes 8229 0.0000-1.9000
+bytes 8440 0.0000-1.9610
+bytes 8651 0.0000-1.9810
+in a cluster sequence
+4,4.008,64,36,buffered,0.0000-1.9810,
+no duration 0 none
+no duration 1899 0.0000-0.1000
+no duration 2110 0.0000-0.2000
+no duration 2532 0.0000-0.3000
+no duration 2743 0.0000-0.4000
+no duration 3165 0.0000-0.5000
+no duration 3376 0.0000-0.6000
+no duration 3587 0.0000-0.7000
+no duration 4009 0.0000-0.8000
+no duration 4220 0.0000-0.9000
+no duration 4431 0.0000-1.0000
+no duration 5908 0.0000-1.1000
+no duration 6119 0.0000-1.2000
+offset in a cluster threw InvalidStateError: Failed to set the 'timestampOffset' property on 'SourceBuffer': The timestamp offset may not be set while the SourceBuffer's append state is 'PARSING_MEDIA_SEGMENT'.
+aborted 0.0000-1.2000
+offset 1
+0.0000-1.9810
+sequence 0.0000-2.0000 1.019 4,4.008,64,36,buffered,0.0000-2.0000,
+6
+open 0.0000-0.9810
+closed 0.0000-1.9810
+anew 0.0000-2.9810 4,4.008,64,36,buffered,0.0000-2.9810,
+no head closed error,updateend none NaN 4 PipelineStatus::CHUNK_DEMUXER_ERROR_APPEND_FAILED: Found Cluster element before Info.
+nonsense closed error,updateend none NaN 4 PipelineStatus::CHUNK_DEMUXER_ERROR_APPEND_FAILED: Unexpected element ID 0x6e6f
+nonsense behind ended update,updateend,error,updateend none 4.008 3 PipelineStatus::CHUNK_DEMUXER_ERROR_APPEND_FAILED: Unexpected element ID 0x6e6f
+one kind closed error,updateend none NaN 4 PipelineStatus::CHUNK_DEMUXER_ERROR_APPEND_FAILED: Audio stream codec opus doesn't match SourceBuffer codecs.
+other kind closed error,updateend none NaN 4 PipelineStatus::CHUNK_DEMUXER_ERROR_APPEND_FAILED: Video stream codec vp9 doesn't match SourceBuffer codecs.
+sound alone closed error,updateend none NaN 4 PipelineStatus::CHUNK_DEMUXER_ERROR_APPEND_FAILED: Video stream codec vp9 doesn't match SourceBuffer codecs.
+no time ended update,updateend,error,updateend none 4.008 3 PipelineStatus::CHUNK_DEMUXER_ERROR_APPEND_FAILED: Got a block before cluster timecode.
+short ended update,updateend,update,updateend,error,updateend none 4.008 3 PipelineStatus::CHUNK_DEMUXER_ERROR_APPEND_FAILED: RunSegmentParserLoop: stream parsing failed. append_window_start=0 append_window_end=inf
+laced ended update,updateend,error,updateend none 4.008 3 PipelineStatus::CHUNK_DEMUXER_ERROR_APPEND_FAILED: Lacing 1 is not supported yet.
+MP4 open update,updateend none NaN null
+change undefined
+back undefined
+changed 0.0000-1.9810
+ended 4.021 4,4.021,64,36,buffered,0.0000-4.0210,
