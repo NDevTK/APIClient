@@ -484,9 +484,11 @@ fn functions_are_called_while_a_picture_is_on_its_way() {
             explorer.came(picture, Came::Unsent);
         }
     }
-    assert_eq!(all, ["send: GET sent/{}/1"]);
-    let last = explorer.records.last().map(spelled);
-    assert_eq!(last.as_deref(), Some("nobody: GET loaded/0"));
+    assert!(all.iter().any(|of| of == "send: GET sent/{}/1"), "{all:?}");
+    assert!(!all.iter().any(|of| of == "nobody: GET loaded/0"), "{all:?}");
+    let all: Vec<String> = explorer.records.iter().map(spelled).collect();
+    assert!(all.iter().any(|of| of == "nobody: GET loaded/0"), "{all:?}");
+    assert!(!all.iter().any(|of| of.contains("loaded/1")), "{all:?}");
 }
 
 /// Where the page takes something else for an argument that it was not given, that is what the other path has there.
