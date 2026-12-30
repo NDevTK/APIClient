@@ -225,6 +225,38 @@ fn a_world_is_made_again_behind_a_long_script() {
     assert_eq!(short, free);
 }
 
+/// A font's bytes are those of its reply, and no path has them for itself.
+#[test]
+fn a_font_that_came_is_kept_as_its_reply() {
+    let store = renderer_page::asked_store();
+    let markup = "<script>new FontFace('A', 'url(/a.ttf)').load().then((face) => print(face.status))</script>";
+    let visit = Visit::of(&[("location.href", "https://a.test/")]);
+    let mut explorer = Explorer::new(&store, markup, &visit);
+    explorer.calls_uncalled = false;
+    let (mut at_first, mut most) = (None, 0);
+    while !explorer.ended.iter().any(|end| end.is_visits) {
+        explorer.turn(1000);
+        most = most.max(taken());
+        for ask in explorer.asks() {
+            assert_eq!(ask.sent.address, "https://a.test/a.ttf");
+            let answer = Answer::Reply(Reply {
+                status: 200,
+                body: b"true".repeat(1 << 18).into(),
+                ..Reply::default()
+            });
+            (at_first, most) = (Some(taken()), 0);
+            explorer.came(ask.number, Came::Answer { answer, took: 1.0 });
+        }
+    }
+    let visit = explorer.ended.iter().find(|end| end.is_visits);
+    assert_eq!(visit.expect("just seen").printed, ["loaded"]);
+    let at_first = at_first.expect("the page asks for it");
+    assert!(
+        most < at_first + (1 << 19),
+        "{at_first} bytes with the reply, {most} behind it"
+    );
+}
+
 /// A reply that comes while a worker computes has its moment behind what the worker did by then, and has it again where the page is made again: a build
 /// with asserts compares how much was done at each question.
 #[test]
