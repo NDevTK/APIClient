@@ -179,6 +179,8 @@ impl Group {
                 Stage::Decode { plus } => {
                     spells = Some(spells.map_or((1, *plus), |(times, _)| (times + 1, *plus)));
                 }
+                // What is in the case stays as it is.
+                Stage::Case { .. } => {}
                 _ => return None,
             }
         }

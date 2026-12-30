@@ -588,6 +588,22 @@ fn a_key_from_outside_is_solved() {
     assert!(free.contains(&("", "none / 1 true")), "{free:?}");
 }
 
+/// A text that is compared in one case is sought in it, whatever the one at hand has.
+#[test]
+fn a_text_in_another_case_is_solved() {
+    let source = "var h = unknown('h', 'Home');
+        print(h.toLowerCase() === 'edit' ? 'edit' : 'some', h.toUpperCase().startsWith('A-') ? 'a' : 'none');";
+    let (free, _, _) = solve(source);
+    let begins = |held: &str, printed: &str| {
+        let is_it = |(h, p): &&(String, String)| h.to_lowercase().starts_with(held) && p == printed;
+        free.iter().any(|of| is_it(&of))
+    };
+    assert!(
+        begins("home", "some none") && begins("edit", "edit none") && begins("a-", "some a"),
+        "{free:?}"
+    );
+}
+
 /// Chooses by a fixed row of numbers.
 struct Chance(u64);
 

@@ -296,6 +296,7 @@ fn is_same(store: &Store, mem: &Mem, a: Value, b: Value) -> bool {
         (Step::Join, Step::Join) => true,
         (Step::Cut(a), Step::Cut(b)) => a == b,
         (Step::Decode { plus: a }, Step::Decode { plus: b }) => a == b,
+        (Step::Case { upper: a }, Step::Case { upper: b }) => a == b,
         _ => false,
     };
     a.len() == b.len() && a.iter().zip(&b).all(same)

@@ -5,6 +5,7 @@ use crate::groups::{Content, Group};
 use crate::sources::{Source, Sources};
 use crate::trail::Trail;
 use renderer_base::{Text, decode};
+use renderer_js::builtins::text::in_case;
 use renderer_js::origin::{ALL, Bound, Cutting, Places};
 use renderer_js::store::Name;
 use renderer_js::unknown::Holds;
@@ -513,6 +514,10 @@ impl Sought {
                     Made::Known(units) => Made::Known(decode::decoded(units, *plus)?),
                     Made::Sought(sought) => Made::Sought(sought.decoded(*plus)?),
                 },
+                Step::Case { upper } => match made.pop()? {
+                    Made::Known(units) => Made::Known(in_case(&units, *upper)),
+                    Made::Sought(sought) => Made::Sought(sought.in_case(*upper)?),
+                },
                 Step::Group(group) => match made.pop()? {
                     Made::Known(units) => {
                         let (from, count) = group.place(&units).unwrap_or_default();
@@ -628,6 +633,14 @@ impl Sought {
         let after = std::mem::take(&mut self.back);
         self.units = [&before[..], &self.units[..], &after[..]].concat();
         self.stage_around(Text::from_units(&before), Text::from_units(&after));
+    }
+
+    /// `None` where the text at hand has another length in that case.
+    fn in_case(mut self, upper: bool) -> Option<Sought> {
+        self.settle();
+        let units = in_case(&self.units, upper);
+        self.stages.push(Stage::Case { upper });
+        (units.len() == self.units.len()).then_some(Sought { units, ..self })
     }
 
     /// `None` where a search cannot count the stages and no match says what they lead to.
