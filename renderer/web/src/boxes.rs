@@ -20,7 +20,7 @@ use crate::sheets::{self, Styled};
 use crate::shown;
 use crate::state::States;
 use crate::tree::is_connected;
-use crate::{intersection, platform, rendering, scroll_bar, svg_files, window};
+use crate::{intersection, platform, rendering, scroll_anchor, scroll_bar, svg_files, window};
 use renderer_base::Work;
 use renderer_css::containers;
 use renderer_css::counter_style::CounterStyles;
@@ -669,7 +669,11 @@ impl Source for Sized<'_> {
 /// takes.
 pub fn ready(s: &mut Step<'_, '_>) -> Result<Arc<Styled>, Next> {
     frames::measures(s)?;
-    ready_as_is(s)
+    let styled = ready_as_is(s)?;
+    if scroll_anchor::is_due(s.interpreter, s.mem) {
+        scroll_anchor::adjusts(s, &styled)?;
+    }
+    Ok(styled)
 }
 
 /// The same for the window in the size that it was found in last.

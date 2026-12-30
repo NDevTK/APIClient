@@ -2205,6 +2205,11 @@ fn a_window_has_bars_as_wide_as_its_root_says() {
 }
 
 #[test]
+fn what_is_seen_keeps_its_place_as_something_above_it_changes() {
+    check("scroll-anchors");
+}
+
+#[test]
 fn a_page_says_how_wide_the_scroll_bars_of_its_boxes_are() {
     check("scroll-bars-of-own");
 }

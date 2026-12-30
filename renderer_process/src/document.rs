@@ -18,7 +18,7 @@ use renderer_solver::{
 };
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// A document on its way.
 enum Coming {
@@ -689,6 +689,13 @@ impl<'s> Document<'s> {
     pub fn time(&self) -> Option<f64> {
         let (at, since) = self.told.filter(|_| self.is_visits())?;
         Some(f64::from(at) + since.elapsed().as_secs_f64() * 1000.0)
+    }
+
+    /// When the page of the visit is so old.
+    pub fn due(&self, at: u32) -> Option<Instant> {
+        let (told, since) = self.told.filter(|_| self.is_visits())?;
+        let more = Duration::from_millis(at.saturating_sub(told).into());
+        since.checked_add(more)
     }
 
     /// Goes on for as much work and says what came of it, by this time if one is given. What waits behind that.

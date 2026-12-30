@@ -807,7 +807,11 @@ impl Painting {
                     }
                     (
                         hole,
-                        Filled::Here(inner.painted.into(), inner.seen, inner.own_bars),
+                        Filled::Here(
+                            inner.painted.into(),
+                            inner.seen,
+                            inner.own_bars.map(Box::new),
+                        ),
                     )
                 });
                 let mut all: Vec<_> = near.collect();

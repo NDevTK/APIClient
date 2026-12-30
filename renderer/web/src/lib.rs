@@ -138,6 +138,7 @@ pub mod scan;
 pub mod scheduler;
 pub mod scheme;
 pub mod script;
+mod scroll_anchor;
 pub mod scroll_bar;
 pub mod search_params;
 pub mod security_policy;
@@ -208,6 +209,7 @@ use renderer_idl::Home;
 /// The records of this crate.
 pub const KINDS: &[Kind] = &[
     Kind::of::<collection::Collection>(),
+    Kind::of::<scroll_anchor::Anchors>(),
     Kind::of::<window::Window>(),
     Kind::of::<audio::Context>(),
     Kind::of::<audio::Unit>(),

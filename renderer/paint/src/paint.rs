@@ -213,7 +213,7 @@ impl Hole {
 /// What is laid into a hole.
 pub enum Filled {
     /// What a document shows, and what its window shows of that: the port is from the corner of the hole.
-    Here(Box<Painted>, Seen, Option<OwnBars>),
+    Here(Box<Painted>, Seen, Option<Box<OwnBars>>),
     /// The picture of another renderer, which this number names: see `Paint::Place`.
     Elsewhere(u32),
 }
@@ -268,7 +268,7 @@ impl Painted {
             let writes = inner.writes.map(|(at, space)| (at, within(space)));
             self.writes = self.writes.or(writes);
             list.lay(inner.list, place, Shape::Rect(port), matrix);
-            for (own, [x, y]) in bars::of_window(&seen, bars) {
+            for (own, [x, y]) in bars::of_window(&seen, bars.map(|own| *own)) {
                 let matrix = Matrix::shift(area.left + x, area.top + y);
                 list.lay(own, place, Shape::Rect(area), matrix);
             }
