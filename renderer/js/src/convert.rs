@@ -201,7 +201,10 @@ pub fn to_primitive(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 if !is_object(v) => Next::Return(v),
         // What nobody gave yet has a text of its own where it is made one, as a class for addresses has.
-        0 if hint != Hint::Number && spot::is_given_object(s.interpreter.store, s.mem, v) => {
+        0 if hint != Hint::Number
+            && (spot::is_given_object(s.interpreter.store, s.mem, v)
+                || spot::is_open_item(s.interpreter.store, s.mem, v)) =>
+        {
             let text = s.interpreter.store.name(spot::TEXT);
             s.get_name(v, text, OWN, 10)
         }

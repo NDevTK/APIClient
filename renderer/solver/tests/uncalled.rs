@@ -690,6 +690,24 @@ fn an_object_that_nobody_gave_is_not_known_as_a_text() {
     assert_eq!(records(script), all);
 }
 
+/// Neither is an item of storage that nobody stored, which a page reads as JSON and sends.
+#[test]
+fn an_item_that_nobody_stored_is_not_known_as_a_text() {
+    let script = "const read = key => { const of = localStorage.getItem(key); return of && JSON.parse(of); };
+        const token = read('token'), headers = {}; if (token) headers.authorization = token; fetch('me', { headers });";
+    let all = run(1 << 33, script);
+    let sent = all.iter().filter_map(|of| of.headers.first());
+    let sent: Vec<String> = sent
+        .map(|(_, runs)| {
+            runs.iter()
+                .map(|run| run.text.clone().unwrap_or("{}".to_owned()))
+                .collect()
+        })
+        .collect();
+    assert!(!sent.is_empty(), "{all:?}");
+    assert!(!sent.iter().any(|of| of.contains("object")), "{sent:?}");
+}
+
 /// A method that is a member of what nobody gave is not known, whatever the page does with its letters, and what the page has where there is none is.
 #[test]
 fn a_method_that_nobody_gave_is_not_known() {

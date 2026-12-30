@@ -502,6 +502,20 @@ pub fn is_given_object(store: &Store, mem: &Mem, v: Value) -> bool {
     is_object && may_be_function(store, mem, v)
 }
 
+/// Whether a source of this name is an item of one of the areas of HTML §12.2 "The API", by its key.
+pub fn is_item(name: &str) -> bool {
+    ["localStorage.", "sessionStorage."]
+        .iter()
+        .any(|area| name.starts_with(area))
+}
+
+/// Whether the value is an object that the JSON of an item of storage is without any member: nobody stored that, and a path only took the item for one.
+pub fn is_open_item(store: &Store, mem: &Mem, v: Value) -> bool {
+    let of = v.as_object().map(|r| mem.get(r));
+    let of = of.filter(|of| of.is(Class::Json) && store.keys(of.shape()).next().is_none());
+    of.is_some() && source(store, mem, v).is_some_and(|name| is_item(&name))
+}
+
 /// Where the elements of an array stand in a text of JSON, of which the path knows none.
 pub fn elements_at(mem: &Mem, v: Value) -> Option<Ref<Spot>> {
     let array = v.as_object().filter(|r| mem.get(*r).is(Class::Array))?;
