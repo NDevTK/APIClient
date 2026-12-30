@@ -354,7 +354,7 @@ fn films() -> Vec<Act> {
             films::Does::Shots {
                 piece: 1,
                 head: most,
-                shots: List::new(vec![shot; 4000]).expect("short"),
+                shots: List::new(vec![shot; films::Does::SHOTS]).expect("short"),
             },
         ),
         says(
