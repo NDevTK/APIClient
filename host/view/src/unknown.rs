@@ -9,6 +9,11 @@ pub const PARAMETER: &str = "location.search?";
 pub const TYPED: &str = "typed in ";
 pub const CHOSEN: &str = "chosen in ";
 
+/// Of a source that is a header of a reply, the name of that header and the source that the text of the reply is.
+pub fn header(name: &str) -> Option<(&str, &str)> {
+    name.strip_prefix("header ")?.split_once(" of ")
+}
+
 /// What a value has of the units that it was made of.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum How {
@@ -88,7 +93,7 @@ impl Unknown {
                 false => Some("path"),
             },
             name if name.starts_with(STATUS) => Some("status"),
-            _ => None,
+            name => header(name).map(|(name, _)| name),
         })
     }
 

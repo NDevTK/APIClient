@@ -1,12 +1,14 @@
 //! Fetch §5.1 Headers class, and §2.2.2 Headers, which it stands for.
 
 use crate::given::{Given, GivenText};
-use crate::member::{Built, NEW, does};
+use crate::member::{Built, NEW, does, next_type_error, steps};
 use crate::platform;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
+use renderer_js::machine::{Machine, Next, OWN, Step};
+use renderer_js::need;
 use renderer_js::object::{Object, ObjectValue, Row, tag};
 use renderer_js::spot;
 use renderer_js::store::Store;
@@ -20,6 +22,8 @@ record! {
         /// The number of a `Guard`.
         guard: u16,
         gap: u32,
+        /// The source that the text of the reply is which a server sent these with, or a hole.
+        pub reply: Value,
         /// Of each header its name in small letters, its value, and its name as it is sent, by turns.
         list: List,
     }
@@ -103,7 +107,7 @@ fn bytes(value: &str) -> Vec<u8> {
 impl Headers {
     pub fn new(mem: &mut Mem, guard: Guard, list: List) -> Ref<Headers> {
         let (r, new) = mem.make::<Headers>(0);
-        (new.guard, new.list) = (guard as u16, list);
+        (new.guard, new.reply, new.list) = (guard as u16, Value::HOLE, list);
         r
     }
 
@@ -168,6 +172,41 @@ impl Headers {
             whole = text::join(store, mem, whole, value).unwrap_or(whole);
         }
         Some(whole)
+    }
+
+    /// The same for a script that reads it into the first own cell, with this stage behind it. What a server sent under the name is a source, as the text
+    /// of its reply is: `header <name> of <that of the text>`. Those of RFC 9110 §8 Representation Data and Metadata say how the body is read, so that
+    /// another one would be another body's, and are what they are.
+    ///
+    /// Residual. Not covered: a header that the server did not send, and all of them together, as `getAllResponseHeaders()` and an iterator have them. The
+    /// next diff builds: a question whether it is there, and a text joined of the sources. Absence shows as: a value out of the one or the other that a
+    /// record says is written in the page's code.
+    pub fn read(
+        s: &mut Step<'_, '_>,
+        r: Ref<Headers>,
+        name: &str,
+        read: i32,
+    ) -> Result<Option<Value>, Next> {
+        let store: &Store = s.interpreter.store;
+        let named = Value::name(store.name(name).0);
+        if s.stage() == read {
+            let text = s.at(OWN);
+            let at = Headers::of_name(s.mem, r, named)[0].0;
+            s.mem.get(r).list.set(s.mem, at + 1, text);
+            Headers::remove(s.mem, r, named, 1);
+            return Ok(Some(text));
+        }
+        let reply = s.mem.get(r).reply;
+        let Some(value) = Headers::get(store, s.mem, r, name) else {
+            return Ok(None);
+        };
+        let is_asked = s.interpreter.asks_sources && reply != Value::HOLE;
+        if !is_asked || name.starts_with("content-") || text::has_parts(store, s.mem, value) {
+            return Ok(Some(value));
+        }
+        let of = text::whole(store, s.mem, reply).to_string();
+        let source = Value::name(store.name(&format!("header {name} of {of}")).0);
+        Err(s.run(Machine::ReadSource, [source, value], OWN, read))
     }
 
     /// §5.1 "append" a header, and with `sets` in the place of those of its name.
@@ -242,10 +281,12 @@ impl Headers {
 
     /// Another list of the same headers and the same guard.
     pub fn copy(mem: &mut Mem, r: Ref<Headers>) -> Ref<Headers> {
-        let (guard, list) = (mem.get(r).guard(), *mem.get(r).list);
+        let (guard, reply, list) = (mem.get(r).guard(), mem.get(r).reply, *mem.get(r).list);
         let all: Vec<Value> = (0..list.len()).filter_map(|i| list.get(mem, i)).collect();
         let list = List::default().extend(mem, all);
-        Headers::new(mem, guard, list)
+        let new = Headers::new(mem, guard, list);
+        mem.edit(new).reply = reply;
+        new
     }
 
     /// Adds the headers of another list, but for those that the guard refuses.
@@ -384,10 +425,14 @@ pub const MEMBERS: &[Built] = &[
         Headers::remove(call.mem, r, name, 0);
         Ok(Value::UNDEFINED)
     }),
-    does("get", |call| {
-        let (r, name) = (this(call), name_of(call)?);
-        let found = Headers::get(call.interpreter.store, call.mem, r, &name);
-        Ok(found.unwrap_or(Value::NULL))
+    steps("get", 1, |s| {
+        let r = of(s.mem, s.this_node());
+        let name = text::whole(s.interpreter.store, s.mem, s.given(0)).to_string();
+        if !is_token(&name) {
+            return next_type_error(s, "Invalid name");
+        }
+        let found = need!(Headers::read(s, r, &name.to_ascii_lowercase(), 1));
+        Next::Return(found.unwrap_or(Value::NULL))
     }),
     does("has", |call| {
         let (r, name) = (this(call), name_of(call)?);

@@ -101,7 +101,7 @@ fn described(name: &[u8], entry: &[u8]) -> Option<Described> {
         b"vp08" => Codec::Vp8,
         b"vp09" => Codec::Vp9,
         b"av01" => Codec::Av1(own(b"av1C")?),
-        b"Opus" => Codec::Opus(own(b"dOps")?),
+        b"Opus" => Codec::Opus(headed(find(more, &[b"dOps"])?)?),
         b"fLaC" => Codec::Flac(own(b"dfLa")?),
         b".mp3" => Codec::Mp3,
         // Of QuickTime's version 1 the box lies in another one.
@@ -169,4 +169,19 @@ fn descriptor(mut bytes: &[u8], tag: u8) -> Option<&[u8]> {
         }
         bytes = &bytes[end..];
     }
+}
+
+/// Encapsulation of Opus in ISOBMFF §4.3.2 Opus Specific Box, as the header that RFC 7845 §5.1 has for the same: of another version, and with its numbers from the lowest byte on.
+fn headed(own: &[u8]) -> Option<Box<[u8]>> {
+    let ([version, count, skip, skip2, rate @ .., gain, gain2], rest) =
+        own.split_first_chunk::<10>()?;
+    if *version != 0 {
+        return None;
+    }
+    let mut all = b"OpusHead\x01".to_vec();
+    all.extend([*count, *skip2, *skip]);
+    all.extend(rate.iter().rev());
+    all.extend([*gain2, *gain]);
+    all.extend(rest);
+    Some(all.into())
 }

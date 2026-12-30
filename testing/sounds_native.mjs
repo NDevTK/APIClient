@@ -29,6 +29,7 @@ const FILES = {
   'click.wav': ['audio/wav', wave(2, (time) => (time >= 1 && time < 1.02 ? [0.8, 0.8] : [0, 0]))],
   'lc.mp4': ['audio/mp4', readFileSync(new URL('sound/tests/sounds/lc.mp4', ROOT))],
   'layer3.mp3': ['audio/mpeg', readFileSync(new URL('sound/tests/sounds/layer3.mp3', ROOT))],
+  ...Object.fromEntries(['opus.webm', 'voice.webm', 'opus.ogg', 'vorbis.webm', 'vorbis.ogg'].map((name) => [name, [`audio/${name.split('.')[1]}`, readFileSync(new URL(`sound/tests/sounds/${name}`, ROOT))]])),
 };
 /* Each case has what the page does, and what of each channel is to be heard: a tone and how loud that is. */
 const LEFT = [440, 0.5], RIGHT = [880, 0.25], NOTHING = [440, 0];
@@ -47,7 +48,7 @@ const CASES = {
   'two at once': ['const a = await plays("tone.wav"), b = await plays("other.wav")', LEFT, RIGHT, [1500, 0.2]],
 };
 /* Sounds in other formats that are heard from their beginning to their end: how loud each channel is over a second, by ffmpeg. */
-const CODED = { 'lc.mp4': [0.2335, 0.1783], 'layer3.mp3': [0.2115, 0.1569] };
+const CODED = { 'lc.mp4': [0.2335, 0.1783], 'layer3.mp3': [0.2115, 0.1569], 'opus.webm': [0.0557, 0.0557], 'voice.webm': [0.0518, 0.0518], 'opus.ogg': [0.0543, 0.0543], 'vorbis.webm': [0.0559, 0.0559], 'vorbis.ogg': [0.0556, 0.0556] };
 const PAGE = `<!doctype html><title>sounds</title><body><script>
 const tells = (what) => fetch('/told?' + encodeURIComponent(what), { mode: 'no-cors' }), nap = (ms) => new Promise((r) => setTimeout(r, ms));
 onerror = (what) => tells(what); onunhandledrejection = (e) => tells(e.reason);

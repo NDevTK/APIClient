@@ -12,8 +12,10 @@ pub enum Codec {
     /// ISO/IEC 14496-3 §1.6.2.1 AudioSpecificConfig.
     Aac(Box<[u8]>),
     Mp3,
-    /// Encapsulation of Opus in ISOBMFF §4.3.2 Opus Specific Box.
+    /// RFC 7845 §5.1 Identification Header, with its first eight letters.
     Opus(Box<[u8]>),
+    /// Matroska codec specifications, A_VORBIS: the three packets that a stream of it begins with, behind their count and the sizes of two.
+    Vorbis(Box<[u8]>),
     /// Encapsulation of FLAC in ISOBMFF §3.3.2 FLAC Specific Box.
     Flac(Box<[u8]>),
     /// The format chunk of a WAVE file, whose samples are not coded.

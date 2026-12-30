@@ -444,6 +444,21 @@ impl<'s> Pages<'s> {
         frame.is_some_and(|frame| frames::is_retiring(&world.mem, frame))
     }
 
+    /// Whether the page had a window of this number by now, or it is one that who runs the page gave the number.
+    pub fn has_window(&self, world: &World, window: u32) -> bool {
+        others::had(&self.interpreter, &world.mem, window)
+    }
+
+    /// See [`others::has_others`].
+    pub fn has_others(&self, world: &World) -> bool {
+        others::has_others(&self.interpreter, &world.mem)
+    }
+
+    /// See [`others::posted_first`].
+    pub fn posted_first(&self, world: &World, count: u32) -> Option<u32> {
+        others::posted_first(&self.interpreter, &world.mem, count)
+    }
+
     /// Another document of the page's origin comes into the window of the number `window`, whose container is in another renderer. `number`: see
     /// [`Sent::document`]. Its text comes as that of the first, with [`Pages::feed`], and a picture is there at once. Nothing where that window is
     /// gone.

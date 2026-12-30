@@ -162,9 +162,12 @@ pub fn does(of: FilmDoes, request: impl Fn(u32) -> Option<Request>, say: impl Fn
             let of = kind(!codec.is_video());
             let (coding, record) = match codec {
                 Codec::Avc(record) => (Coding::Avc, record),
+                Codec::Vp9 => (Coding::Vp9, Box::default()),
                 Codec::Aac(record) => (Coding::Aac, record),
                 Codec::Mp3 => (Coding::Mp3, Box::default()),
                 Codec::Pcm(record) => (Coding::Pcm, record),
+                Codec::Opus(record) => (Coding::Opus, record),
+                Codec::Vorbis(record) => (Coding::Vorbis, record),
                 _ => (Coding::Other, Box::default()),
             };
             // One that is so long is none.

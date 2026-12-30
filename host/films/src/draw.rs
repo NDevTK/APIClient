@@ -2,7 +2,7 @@
 
 use apiclient_messages::picture::{Number, TILE};
 use std::sync::Arc;
-use video::h264::Frame;
+use video::Frame;
 
 /// The pixels of a tile, whose colours are multiplied by their alpha.
 pub type Pixels = [[u8; 4]; (TILE * TILE) as usize];

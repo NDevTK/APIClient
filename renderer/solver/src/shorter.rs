@@ -9,10 +9,13 @@
 //! a finding with a click that opens something and one that closes it.
 
 use crate::act::Act;
+use crate::attack::Attack;
 use crate::explorer::{Aim, Explorer, Here, Item, Waiting};
 use crate::queue::Rank;
 use crate::stand::Stand;
+use crate::table::Table;
 use crate::way::{Later, Way};
+use renderer_base::Text;
 use std::rc::Rc;
 
 /// What a path is to ask for with fewer steps than another did.
@@ -43,7 +46,43 @@ impl Way {
     }
 }
 
+/// The text with `to` in each place of `from`, if it has one.
+fn respelled(text: &Text, from: &Text, to: &Text) -> Option<Text> {
+    let [text, from, to] = [text, from, to].map(ToString::to_string);
+    text.contains(&from)
+        .then(|| Text::from(&text.replace(&from, &to)[..]))
+}
+
 impl Explorer<'_> {
+    /// The attack fired with its signs as escapes, which a page may have asked for and mostly does not. It runs once more with them as they are, and is
+    /// stated so where that fires.
+    pub(crate) fn tries_plain(&mut self, here: &Here, attack: &Attack, count: usize) {
+        let Some(mut plain) = attack.plain(count) else {
+            return;
+        };
+        let mut texts = Table::default();
+        let mut is_there = false;
+        for of in here.way.read() {
+            let held = respelled(&of.held, &attack.payload, &plain.payload);
+            is_there |= held.is_some();
+            texts.set(of.name.0, held.unwrap_or_else(|| of.held.clone()));
+        }
+        if !is_there {
+            return;
+        }
+        let mut way = here.way.start(Later::of(texts));
+        way.is_led = true;
+        let rank = Rank::of(Rc::default(), &here.way);
+        plain.rank = rank.clone();
+        self.queue.put(Item::World(Box::new(Waiting {
+            stand: Stand::start(way),
+            from: u32::MAX,
+            others: here.way.asked(),
+            aim: Some(Aim::attack(plain)),
+            rank,
+        })));
+    }
+
     /// `aim`: what each path is to come to.
     pub(crate) fn tries_shorter(&mut self, here: &Here, aim: impl Fn(Rank) -> Aim) {
         for (at, act) in here.way.acts.iter().enumerate() {

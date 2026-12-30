@@ -890,7 +890,11 @@ fn at_once(address: &str, query: &str) -> Reply {
         match comes {
             Comes::Head(head) => whole = head,
             Comes::Bytes(bytes) => body.extend(bytes),
-            Comes::Ends(_) | Comes::Socket(_) | Comes::Markup(_) | Comes::Forbidden(_) => {}
+            Comes::Ends(_)
+            | Comes::Socket(_)
+            | Comes::Markup(_)
+            | Comes::Told(_)
+            | Comes::Forbidden(_) => {}
         }
     }
     Reply {
@@ -1574,6 +1578,12 @@ fn types_of_media_are_what_chrome_takes_them_for() {
 #[test]
 fn a_media_source_goes_as_in_chrome() {
     check("mediasource");
+}
+
+/// The same of WebM, whose clusters come cut anywhere.
+#[test]
+fn a_media_source_takes_webm_as_in_chrome() {
+    check("mediasource-webm");
 }
 
 /// Chrome has none for the pictures of one file, and this browser for those of any.

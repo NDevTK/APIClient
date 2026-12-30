@@ -11,7 +11,7 @@
 use crate::record::{Body, Field, Kind, Node, Place, Run, Runs, Tag, Value, Wired};
 use crate::recorder::OPERATIONS;
 use renderer_js::store::Store;
-use renderer_page::source::{STATUS, replied_to, unnumbered};
+use renderer_page::source::{STATUS, header, replied_to, unnumbered};
 use std::collections::BTreeSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use url::percent;
@@ -83,6 +83,9 @@ fn any(store: &Store, name: String) -> String {
     };
     let mut of = Alike::new(store, std::iter::empty());
     of.says((method, name.starts_with(STATUS)));
+    if let Some((header, _)) = header(&name) {
+        of.says(header);
+    }
     of.address(&vec![address]);
     format!("reply to {:x}", of.digest())
 }
