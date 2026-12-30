@@ -11,16 +11,16 @@ use crate::builtins::{
 use crate::convert::{To, Unary};
 use crate::interpret::Interpreter;
 use crate::machine::native::{A, NEW_TARGET, OWN, THIS};
-use crate::machine::{Machine, Next, Step};
+use crate::machine::{Early, Machine, Next, Step};
 use crate::need;
 use crate::number;
 use crate::object::{Class, ObjectValue};
 use crate::operate::{self, Kind};
 use crate::realm::Intrinsic::*;
-use crate::spot::Sort;
+use crate::spot::{self, Sort};
 use crate::store::{HIDDEN, Name};
 use crate::text;
-use crate::unknown;
+use crate::unknown::{self, Question};
 use renderer_base::decode;
 use renderer_heap::{Mem, Value};
 
@@ -103,16 +103,38 @@ pub const NATIVES: &[Native] = &[
         construct,
     )
     .constructor(NumberConstructor, NumberPrototype),
-    now(NumberConstructor, "isFinite", 1, |call| {
-        is(call, f64::is_finite)
-    }),
-    now(NumberConstructor, "isInteger", 1, |call| {
-        is(call, is_integer)
-    }),
-    now(NumberConstructor, "isNaN", 1, |call| is(call, f64::is_nan)),
-    now(NumberConstructor, "isSafeInteger", 1, |call| {
-        is(call, |v| is_integer(v) && v.abs() <= SAFE)
-    }),
+    quick(
+        NumberConstructor,
+        "isFinite",
+        1,
+        |call| is_quickly(call, f64::is_finite),
+        0,
+        |s| is(s, f64::is_finite),
+    ),
+    quick(
+        NumberConstructor,
+        "isInteger",
+        1,
+        |call| is_quickly(call, is_integer),
+        0,
+        |s| is(s, is_integer),
+    ),
+    quick(
+        NumberConstructor,
+        "isNaN",
+        1,
+        |call| is_quickly(call, f64::is_nan),
+        0,
+        |s| is(s, f64::is_nan),
+    ),
+    quick(
+        NumberConstructor,
+        "isSafeInteger",
+        1,
+        |call| is_quickly(call, is_safe),
+        0,
+        |s| is(s, is_safe),
+    ),
     now(Global, "parseFloat", 1, |call| {
         let units = text::units(call.interpreter.store, call.mem, call.argument(0));
         let units = number::trimmed(&units);
@@ -125,16 +147,22 @@ pub const NATIVES: &[Native] = &[
     now(Global, "parseInt", 2, parse_int)
         .takes(To::Any, &[To::Text, To::Number])
         .gives(Sort::Number),
-    now(Global, "isFinite", 1, |call| {
-        Ok(Value::boolean(call.number(0).is_finite()))
-    })
-    .takes(To::Any, &[To::Number])
-    .gives(Sort::Boolean),
-    now(Global, "isNaN", 1, |call| {
-        Ok(Value::boolean(call.number(0).is_nan()))
-    })
-    .takes(To::Any, &[To::Number])
-    .gives(Sort::Boolean),
+    quick(
+        Global,
+        "isFinite",
+        1,
+        |call| is_quickly(call, f64::is_finite).filter(|_| call.argument(0).as_number().is_some()),
+        0,
+        |s| is_as_number(s, f64::is_finite),
+    ),
+    quick(
+        Global,
+        "isNaN",
+        1,
+        |call| is_quickly(call, f64::is_nan).filter(|_| call.argument(0).as_number().is_some()),
+        0,
+        |s| is_as_number(s, f64::is_nan),
+    ),
     now(Global, "decodeURI", 1, |call| decode(call, b";/?:@&=+$,#"))
         .takes(To::Any, &[To::Text])
         .gives(Sort::Text),
@@ -540,20 +568,60 @@ fn is_integer(v: f64) -> bool {
     v.is_finite() && v.trunc() == v
 }
 
-fn is(call: &mut Call<'_, '_>, test: fn(f64) -> bool) -> Result<Value, Stop> {
-    let v = call.argument(0);
-    // What is no number for sure passes no test of one.
-    if unknown::sort(call.mem, v).is_some_and(|sort| sort != Sort::Number) {
-        return Ok(Value::FALSE);
+fn is_safe(v: f64) -> bool {
+    is_integer(v) && v.abs() <= SAFE
+}
+
+fn is_quickly(call: &mut Call<'_, '_>, test: fn(f64) -> bool) -> Option<Value> {
+    let v = unknown::known(call.mem, call.argument(0))?;
+    let is = v.as_number().is_some_and(test);
+    call.interpreter.spend(0).then(|| Value::boolean(is))
+}
+
+/// §21.1.2.2 Number.isFinite ( number ), §21.1.2.3 isInteger, §21.1.2.4 isNaN and §21.1.2.5 isSafeInteger.
+fn is(s: &mut Step<'_, '_>, test: fn(f64) -> bool) -> Next {
+    if !need!(may_be_number(s)) {
+        return Next::Return(Value::FALSE);
     }
+    passes(s, test)
+}
+
+/// §19.2.2 isFinite ( number ) and §19.2.3 isNaN ( number ).
+fn is_as_number(s: &mut Step<'_, '_>, test: fn(f64) -> bool) -> Next {
+    match s.stage() {
+        0 => {
+            need!(may_be_number(s));
+            s.convert(Unary::Number, A, 1)
+        }
+        _ => passes(s, test),
+    }
+}
+
+/// Whether the argument is a number, or may be one. Of a value that stands in a JSON text the path is asked that, as by `typeof`.
+fn may_be_number(s: &mut Step<'_, '_>) -> Early<bool> {
+    let v = s.at(A);
+    if spot::of(s.mem, v).is_some() {
+        return s.ask_whether(Question::Is(v, Sort::Number));
+    }
+    Ok(unknown::sort(s.mem, v).is_none_or(|sort| sort == Sort::Number))
+}
+
+/// Whether the number in the first cell passes the test. One that stands in a JSON text is finite (RFC 8259 §6 Numbers), and a test that a whole
+/// number, a part of one and the greatest pass alike is about nothing else.
+fn passes(s: &mut Step<'_, '_>, test: fn(f64) -> bool) -> Next {
+    let v = s.at(A);
     let is_it = |v: Value| Value::boolean(v.as_number().is_some_and(test));
-    if let Some(v) = unknown::known(call.mem, v) {
-        return Ok(is_it(v));
+    if let Some(v) = unknown::known(s.mem, v) {
+        return Next::Return(is_it(v));
     }
-    let example = unknown::example(call.mem, v).map_or(Value::HOLE, is_it);
-    let is = unknown::derived(call.mem, &[v], example);
-    unknown::always(call.mem, is, Sort::Boolean);
-    Ok(is)
+    let is_of_json = spot::of(s.mem, v).is_some() && unknown::sort(s.mem, v) == Some(Sort::Number);
+    if is_of_json && test(0.0) == test(f64::MAX) && test(0.5) == test(0.0) {
+        return Next::Return(Value::boolean(test(0.0)));
+    }
+    let example = unknown::example(s.mem, v).map_or(Value::HOLE, is_it);
+    let is = unknown::derived(s.mem, &[v], example);
+    unknown::always(s.mem, is, Sort::Boolean);
+    Next::Return(is)
 }
 
 fn greatest(call: &Call<'_, '_>, least: f64, beats: fn(f64, f64) -> bool) -> Value {

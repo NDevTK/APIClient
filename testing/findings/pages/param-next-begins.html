@@ -1,0 +1,8 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>param-next-begins</title>
+<script>
+const found = /[#&]next=([^&]*)/.exec(location.hash);
+const next = found && decodeURIComponent(found[1]);
+if (next && /^https?:\/\//.test(next)) location = next;
+</script>

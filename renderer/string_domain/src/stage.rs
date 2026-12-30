@@ -1,5 +1,6 @@
 //! Which text a question was about, where the text sought is a part of it or it is a part of the text sought.
 
+use crate::capture::Capture;
 use renderer_base::Text;
 
 /// What stands between the text sought and the string of a question.
@@ -9,10 +10,26 @@ pub enum Stage {
     Around(Text, Text),
     Cut(Cut),
     Split(Split),
+    /// What a group of a match holds that is looked for from the text's beginning on. A text without the match, or where the group takes no part, has no
+    /// answer to anything.
+    Capture(Capture),
     /// The text that this one spells with escapes: `renderer_base::decode`. A text that spells none has no answer to anything.
     Decode {
         plus: bool,
     },
+    /// The text in capitals, or in small letters. Of letters past ASCII a search proves nothing.
+    Case {
+        upper: bool,
+    },
+}
+
+/// The unit in the case, where it is an ASCII letter.
+pub(crate) fn in_case(unit: u16, upper: bool) -> u16 {
+    match u8::try_from(unit) {
+        Ok(unit) if upper => unit.to_ascii_uppercase().into(),
+        Ok(unit) => unit.to_ascii_lowercase().into(),
+        Err(_) => unit,
+    }
 }
 
 /// The units of a text between two places counted by the units in it that are this one. The places are numbered: 0 is the start,
@@ -108,7 +125,11 @@ impl Cut {
 pub(crate) fn reach(stages: &[Stage]) -> Option<u32> {
     let cuts = stages.iter().filter_map(|stage| match stage {
         Stage::Cut(cut) => Some(cut),
-        Stage::Around(..) | Stage::Split(_) | Stage::Decode { .. } => None,
+        Stage::Around(..)
+        | Stage::Split(_)
+        | Stage::Capture(_)
+        | Stage::Decode { .. }
+        | Stage::Case { .. } => None,
     });
     let cuts: Vec<&Cut> = cuts.collect();
     let last = cuts.iter().rposition(|cut| cut.asks_end())?;
@@ -122,21 +143,19 @@ pub(crate) fn reach(stages: &[Stage]) -> Option<u32> {
     Some(reach)
 }
 
-/// Whether a search can count these stages. None counts from the end of a text that a split ends or that was decoded, or counts
-/// so in units that were put before what a split left: how long that is, no count says. None
-/// decodes twice, since the second one takes escapes of escapes that no list of characters names.
+/// Whether a search can count these stages. None counts from the end of a text that a split or a match ends or that was decoded, or counts
+/// so in units that were put before what a split left: how long that is, no count says.
 pub fn is_counted(stages: &[Stage]) -> bool {
     let mut left = false;
     let mut unknown = false;
-    let mut decoded = false;
     for stage in stages {
         match stage {
             Stage::Split(split) => (left, unknown) = (true, unknown || split.to.is_some()),
-            Stage::Decode { .. } if decoded => return false,
-            Stage::Decode { .. } => (unknown, decoded) = (true, true),
+            Stage::Capture(_) => (left, unknown) = (true, true),
+            Stage::Decode { .. } => unknown = true,
             Stage::Around(before, _) => unknown |= left && !before.is_empty(),
             Stage::Cut(cut) if unknown && cut.asks_end() => return false,
-            Stage::Cut(_) => {}
+            Stage::Cut(_) | Stage::Case { .. } => {}
         }
     }
     true

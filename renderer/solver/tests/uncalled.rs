@@ -483,9 +483,12 @@ fn a_body_that_the_caller_makes_is_open() {
         "const save = of => {{ const sent = {{}}; for (const [k, v] of Object.entries(of)) sent[k] = v; return {sends}; }};"
     );
     let none = format!("const save = () => {{ const sent = {{}}; return {sends}; }};");
+    let options =
+        "const save = (sent, more) => fetch('save', { method: 'POST', body: JSON.stringify({ own: sent }), ...more });"
+            .to_owned();
     assert_eq!(
-        [own, kept, none].map(|script| of(&script)),
-        [(1, true), (0, true), (0, false)]
+        [own, kept, none, options].map(|script| of(&script)),
+        [(1, true), (0, true), (0, false), (1, false)]
     );
 }
 

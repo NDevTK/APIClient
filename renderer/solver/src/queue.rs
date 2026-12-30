@@ -116,6 +116,8 @@ pub(crate) struct Rank {
     pub goes_on: bool,
     began: Option<u64>,
     acted: u32,
+    /// It had come to its end, and goes on for what another renderer said, until it comes to rest behind that.
+    pub hears: bool,
     /// It is one of [`Kept`](crate::kept::Kept).
     pub visitors: Option<Visitor>,
 }
@@ -252,6 +254,8 @@ struct Lane {
     /// How much work it had, twice as much for each act, and less where it brings more than others: see [`Yield`].
     had: u64,
     brings: Yield,
+    /// What it did in all: its work, the requests that no path had made, and its turns.
+    did: [u64; 3],
 }
 
 /// How many new requests came of how much work, the last of it counted for most.
@@ -316,8 +320,9 @@ pub(crate) enum Turn {
 /// The lane of the paths of a visitor who was here before.
 const VISITOR: Of = (0, Kind::Visitor, 0);
 
-/// How many acts a path with a call has at the least, the call itself not counted.
-const CALLS: usize = 0;
+/// The lane of the calls that asked for nothing yet, one for all: which path was the first to hold what a function needs is chance, and that
+/// one had acts says nothing of what the function asks for.
+const CALLS: Of = (0, Kind::Call, 0);
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
 pub(crate) enum Kind {
@@ -583,13 +588,12 @@ impl Lane {
 impl Queue {
     /// The next of the functions that nothing called is one of this kind, or there is none.
     pub fn is_to_call(&mut self, kind: Option<usize>) {
-        let lane = (CALLS, Kind::Call, 0);
-        if self.next_call.is_none() && kind.is_some() && !self.has_waiting(lane) {
+        if self.next_call.is_none() && kind.is_some() && !self.has_waiting(CALLS) {
             let new = || Lane {
                 brings: CALLS_BRING,
                 ..Lane::default()
             };
-            let lane = self.lanes.entry(lane).or_insert_with(new);
+            let lane = self.lanes.entry(CALLS).or_insert_with(new);
             lane.had = lane.had.max(self.now);
         }
         self.next_call = kind;
@@ -608,7 +612,7 @@ impl Queue {
         if of == VISITOR {
             return self.has_visitor;
         }
-        let is_next = of == (CALLS, Kind::Call, 0) && self.next_call.is_some();
+        let is_next = of == CALLS && self.next_call.is_some();
         is_next
             || self
                 .lanes
@@ -673,12 +677,10 @@ impl Queue {
 
     /// The next of the calls: the one that waits, or none for a further function.
     fn next_call(&mut self) -> Turn {
-        let is_next = |_: &usize| self.last.0 == CALLS;
         let lane = self.lanes.get(&self.last).expect("it was found");
         let waiting = lane.calls.iter();
         let waiting = waiting.map(|(stage, all)| (*stage, all.first().copied()));
-        let next = self.next_call.filter(is_next);
-        let next = next.map(|kind| (Stage::of(kind, false, 0), None));
+        let next = self.next_call.map(|kind| (Stage::of(kind, false, 0), None));
         // Of two of which the same is said, the one that is further.
         let next = waiting
             .chain(next)
@@ -723,15 +725,15 @@ impl Queue {
         let kind = match call {
             _ if item.is_attack() => Kind::Attack,
             _ if item.rank().only_ticks() => return (0, Kind::Timer, item.rank().ticks.ilog2()),
-            Some(arm) if self.calls.contains_key(&arm) => Kind::Call,
+            Some(arm) if self.calls.contains_key(&arm) => return CALLS,
             Some(_) => Kind::Called,
             None if of.is_visits_with_acts => Kind::Act,
             None if of.has_items => Kind::Items,
             None => Kind::Path,
         };
         // A call that nobody made is no act of somebody, and what comes of it is there for that alone.
-        let is_calls = matches!(kind, Kind::Call | Kind::Called);
-        (of.steps - usize::from(is_calls), kind, of.repeats)
+        let is_called = kind == Kind::Called;
+        (of.steps - usize::from(is_called), kind, of.repeats)
     }
 
     pub fn arm(&mut self, to: To) -> Arm {
@@ -904,6 +906,11 @@ impl Queue {
         self.owed.push_front(item);
     }
 
+    /// What each lane did: the units of its work, the requests that no path had made, and its turns.
+    pub fn did(&self) -> impl Iterator<Item = (Of, [u64; 3])> {
+        self.lanes.iter().map(|(of, lane)| (*of, lane.did))
+    }
+
     /// The last turn took so much work, and the page made so many requests in it that no path had made.
     ///
     /// Gives the kinds of the call that had it.
@@ -922,6 +929,9 @@ impl Queue {
             _ => lane.brings.share(self.brings),
         };
         lane.had += (work * 4 / share) << Self::halves(self.last);
+        for (did, more) in lane.did.iter_mut().zip([work, asked, 1]) {
+            *did += more;
+        }
         kinds
     }
 

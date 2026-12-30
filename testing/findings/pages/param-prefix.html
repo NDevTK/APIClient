@@ -1,0 +1,9 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>param-prefix</title>
+<div id="out"></div>
+<script>
+// A parameter that the page's own links have, and that nobody gave here.
+const view = new URLSearchParams(location.hash.slice(1)).get('view');
+if (/^panel-/.test(view)) out.innerHTML = view.slice(6);
+</script>

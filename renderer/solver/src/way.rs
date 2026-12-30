@@ -12,6 +12,7 @@ use crate::table::Table;
 use crate::trail::Trail;
 use renderer_base::{Text, decode, json};
 use renderer_heap::Root;
+use renderer_js::builtins::text::in_case;
 use renderer_js::store::{Name, Store};
 use renderer_page::Rest;
 use renderer_page::source::{Class, replied};
@@ -110,6 +111,8 @@ pub(crate) struct Way {
     asks: Option<(u32, (u32, u32))>,
     /// Which of them had an answer that is not that of its texts: see [`Way::with`].
     told: Trail<u32>,
+    /// What it answered about texts, by a digest of the question.
+    settled: Table<Rc<Fact>>,
     /// How often it went on with what nobody did: see [`Way::force`].
     forces: u32,
     /// The comparisons of an unknown's size that a path with a call was asked once, by their arms: see [`Way::goes_round`].
@@ -383,6 +386,8 @@ impl Way {
             None => {}
             Some(Learned::Text(mut fact)) => {
                 (fact.given, fact.number) = (given, Some(number));
+                let fact = Rc::new(fact);
+                way.settled.set(fact.question(), fact.clone());
                 way.learn(fact);
             }
             Some(Learned::Value(mut wanted)) => {
@@ -411,6 +416,13 @@ impl Way {
             }
         }
         way
+    }
+
+    /// What the path answered to the same question about the same units of its sources, which hold one text each: a page that reads a parameter again
+    /// asks the same of it again.
+    pub fn answered_before(&self, fact: &Fact) -> Option<bool> {
+        let settled = self.settled.get(fact.question())?;
+        settled.asks_as(fact).then_some(settled.yes)
     }
 
     /// Whether the last answer is one that the path had at each round of a loop: then it goes on with it for more of them.
@@ -449,13 +461,13 @@ impl Way {
     pub fn seeking(&self, mut fact: Fact) -> Way {
         fact.given = true;
         let mut way = self.clone();
-        way.learn(fact);
+        way.learn(Rc::new(fact));
         way
     }
 
-    fn learn(&mut self, fact: Fact) {
+    fn learn(&mut self, fact: Rc<Fact>) {
         fact.held.iter().for_each(|held| self.know(held));
-        let (fact, own) = (Rc::new(fact.clone()), fact.digest());
+        let own = fact.digest();
         for source in fact.each_source() {
             if let Some(of) = self.sources.get(source) {
                 let learned = Source {
@@ -493,7 +505,10 @@ impl Way {
             |of| (of.class, of.read.clone()),
         );
         let json = self.made(&held.steps);
-        let text = json.and_then(|json| json::text(&json, &held.pointer));
+        let text = match held.is_name {
+            true => json::name(&held.pointer),
+            false => json.and_then(|json| json::text(&json, &held.pointer)),
+        };
         let text = Text::from_units(&text.unwrap_or_default());
         self.sources.push(Source {
             name: held.name,
@@ -541,6 +556,7 @@ impl Way {
                     of[from as usize..(from + count) as usize].to_vec()
                 }
                 Step::Decode { plus } => decode::decoded(texts.pop()?, *plus)?,
+                Step::Case { upper } => in_case(&texts.pop()?, *upper),
             };
             texts.push(next);
         }

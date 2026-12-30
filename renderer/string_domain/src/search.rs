@@ -1,8 +1,9 @@
 //! The search for a shortest text that every test answers as asked.
 
 use crate::alphabet::{Alphabet, Classes, is_lead, is_trail, units};
+use crate::capture::Captured;
 use crate::pattern::Automaton;
-use crate::stage::{Stage, reach};
+use crate::stage::{Stage, in_case, reach};
 use crate::test::{Counter, Test};
 use renderer_base::{Text, Work, decode};
 use renderer_regexp::{Instruction, Program};
@@ -42,19 +43,42 @@ impl From<(Test, bool)> for Question {
 }
 
 /// A test that runs beside the others, and the answer it has to give.
-struct Runner {
+pub(crate) struct Runner {
     kind: Kind,
     yes: bool,
+    /// Those before the first group of a match, which has the others and the test in it.
     stages: Vec<Stage>,
     /// Whether a text was left out that the test does not hold.
     left_out: bool,
     /// Whether the unit at hand is a `%` by itself. A decoding does not take it: escapes come whole.
-    is_alone: bool,
+    pub is_alone: bool,
+    /// Whether a stage puts it in a case.
+    is_cased: bool,
 }
 
 enum Kind {
     Counter(Counter),
     Pattern(Automaton, Arc<Program>),
+    Captured(Box<Captured>, Arc<Program>),
+}
+
+/// What a runner tells characters apart by. The characters of a decoded text have escapes too.
+struct Teller {
+    is_decoded: bool,
+    /// Whether a stage puts them in a case.
+    is_cased: bool,
+    by: Tells,
+}
+
+enum Tells {
+    /// Units, as ranges.
+    Units(Vec<(u16, u16)>),
+    /// How many escapes spell one, and the unit that may be a space.
+    Escapes,
+    /// A letter and the same in the other case are one behind it, and apart before.
+    Case,
+    /// What the instructions of a program read, a code point at a time or a unit.
+    Program(Arc<Program>, bool),
 }
 
 /// What came of a unit at the stages.
@@ -72,14 +96,93 @@ enum Passed {
 type Left = Option<u32>;
 
 impl Runner {
-    fn new(kind: Kind, yes: bool, stages: Vec<Stage>) -> Runner {
-        Runner {
+    /// `None` where no automaton holds the test or a group before it.
+    fn new(test: &Test, yes: bool, stages: &[Stage]) -> Option<Runner> {
+        let is_capture = |stage: &Stage| matches!(stage, Stage::Capture(_));
+        let at = stages.iter().position(is_capture).unwrap_or(stages.len());
+        let (kind, yes) = match (stages.get(at), test) {
+            (Some(Stage::Capture(of)), _) => {
+                let captured = Captured::new(of, Runner::new(test, yes, &stages[at + 1..])?)?;
+                // A text without the group has neither answer, so the group's own is what is asked.
+                (Kind::Captured(captured.into(), of.program.clone()), true)
+            }
+            (_, Test::Pattern(program)) => {
+                let automaton = Automaton::new(program.clone())?;
+                (Kind::Pattern(automaton, program.clone()), yes)
+            }
+            (_, test) => {
+                let counter = Counter::new(test).expect("every test but a pattern has a counter");
+                (Kind::Counter(counter), yes)
+            }
+        };
+        let is_case = |stage: &Stage| matches!(stage, Stage::Case { .. });
+        Some(Runner {
+            is_cased: stages[..at].iter().any(is_case),
             kind,
             yes,
-            stages,
+            stages: stages[..at].to_vec(),
             left_out: false,
             is_alone: false,
+        })
+    }
+
+    /// Puts what it tells characters apart by to the others. `behind`: whether the text that comes to it is decoded, and whether it is in a case.
+    fn tells(&self, (mut is_decoded, is_cased): (bool, bool), tellers: &mut Vec<Teller>) {
+        let is_cased = is_cased || self.is_cased;
+        let mut tell = |is_decoded, by| {
+            tellers.push(Teller {
+                is_decoded,
+                is_cased,
+                by,
+            })
+        };
+        for stage in &self.stages {
+            match stage {
+                Stage::Split(split) => {
+                    tell(is_decoded, Tells::Units(vec![(split.unit, split.unit)]));
+                }
+                Stage::Decode { .. } => {
+                    is_decoded = true;
+                    tell(is_decoded, Tells::Escapes);
+                }
+                Stage::Case { .. } => tell(is_decoded, Tells::Case),
+                Stage::Around(..) | Stage::Cut(_) => {}
+                Stage::Capture(_) => unreachable!("a group has what is behind it"),
+            }
         }
+        match &self.kind {
+            Kind::Counter(counter) => tell(is_decoded, Tells::Units(counter.units())),
+            Kind::Pattern(automaton, program) => tell(
+                is_decoded,
+                Tells::Program(program.clone(), automaton.code_points()),
+            ),
+            Kind::Captured(captured, program) => {
+                tell(
+                    is_decoded,
+                    Tells::Program(program.clone(), captured.code_points()),
+                );
+                captured.inner().tells((is_decoded, is_cased), tellers);
+            }
+        }
+    }
+
+    /// Whether what is asked in it takes the two halves of a character for one.
+    fn reads_code_points(&self) -> bool {
+        match &self.kind {
+            Kind::Counter(_) => false,
+            Kind::Pattern(automaton, _) => automaton.code_points(),
+            Kind::Captured(captured, _) => {
+                captured.code_points() || captured.inner().reads_code_points()
+            }
+        }
+    }
+
+    fn has_left_out(&self) -> bool {
+        self.left_out
+            || match &self.kind {
+                Kind::Captured(captured, _) => captured.inner().has_left_out(),
+                Kind::Counter(_) | Kind::Pattern(..) => false,
+            }
     }
 
     /// The numbers of its state: the test's, then for each stage the units that came to it, or those a split counts, as far as
@@ -91,18 +194,19 @@ impl Runner {
     fn test_size(&self) -> usize {
         match &self.kind {
             Kind::Counter(_) => 2,
-            Kind::Pattern(..) => 1,
+            Kind::Pattern(..) | Kind::Captured(..) => 1,
         }
     }
 
     /// Reads a character that comes to the stage numbered so; whether the answer can still come out as asked. Decided, the
     /// state is one for all.
-    fn step(&mut self, state: &mut [u32], stage: usize, c: u32, left: Left) -> bool {
+    pub fn step(&mut self, state: &mut [u32], stage: usize, c: u32, left: Left) -> bool {
         // A character is two units at most, and each comes out as one, or as the two of a character it is the last escape of.
         let (mut passed, mut count) = ([0; 4], 0);
+        self.left_out |= self.is_cased && c >= 0x80;
         for (i, unit) in units(c).enumerate() {
             let left = left.map(|left| left - i as u32);
-            // Units that wait at a stage: a second one only where a decoding made two.
+            // Units that wait at a stage: a second one only where a decoding made two, and the halves of a character are none that another takes for more.
             let mut waiting = [(stage, unit, left); 2];
             let mut waits = 1;
             while waits > 0 {
@@ -134,14 +238,14 @@ impl Runner {
             Ok(c) => self.test(state, c.into()),
             Err(half) => {
                 // Half of a character past the BMP: which others are like it the classes do not say of a pattern's.
-                self.left_out |= is_pair && matches!(self.kind, Kind::Pattern(..));
+                self.left_out |= is_pair && !matches!(self.kind, Kind::Counter(_));
                 self.test(state, half.unpaired_surrogate().into())
             }
         })
     }
 
     /// Takes a unit through the stages from this one on, as far as it goes as it is.
-    fn pass(&self, state: &mut [u32], from: usize, unit: u16, mut left: Left) -> Passed {
+    fn pass(&self, state: &mut [u32], from: usize, mut unit: u16, mut left: Left) -> Passed {
         let size = self.test_size();
         for (i, stage) in self.stages.iter().enumerate().skip(from) {
             let at = &mut state[size + i];
@@ -164,6 +268,8 @@ impl Runner {
                         return Passed::Out;
                     }
                 }
+                Stage::Case { upper } => unit = in_case(unit, *upper),
+                Stage::Capture(_) => unreachable!("a group has what is behind it"),
                 Stage::Decode { .. } if self.is_alone => return Passed::Error,
                 Stage::Decode { plus } => {
                     let Some((next, character)) = decode::step(*at, unit, *plus) else {
@@ -199,18 +305,34 @@ impl Runner {
                 }
                 automaton.decided(state[0])
             }
+            Kind::Captured(captured, _) => {
+                if captured.code_points() {
+                    state[0] = captured.step(state[0], c, self.is_alone);
+                } else {
+                    // Its halves come one by one to what is asked of the group.
+                    self.left_out |= c > 0xFFFF && captured.inner().reads_code_points();
+                    for unit in units(c) {
+                        state[0] = captured.step(state[0], unit.into(), self.is_alone);
+                    }
+                }
+                Captured::decided(state[0])
+            }
         };
         decided.is_none_or(|yes| yes == self.yes)
     }
 
     /// The state that a text sought of this length begins in; `None` where the answer cannot come out as asked any more.
-    fn begin(&mut self, length: Left, work: &mut Work) -> Option<Vec<u32>> {
+    pub fn begin(&mut self, length: Left, work: &mut Work) -> Option<Vec<u32>> {
         let (mut state, decided) = match &mut self.kind {
             Kind::Counter(counter) => {
                 let begin = counter.begin();
                 (vec![begin.0, begin.1], counter.decided(begin))
             }
             Kind::Pattern(automaton, _) => (vec![automaton.begin()], None),
+            Kind::Captured(captured, _) => {
+                let begin = captured.begin();
+                (vec![begin], Captured::decided(begin))
+            }
         };
         if decided.is_some_and(|yes| yes != self.yes) {
             return None;
@@ -225,8 +347,9 @@ impl Runner {
                     length.map(|length| length + (before.len() + after.len()) as u32)
                 }
                 Stage::Cut(cut) => cut.length(length),
+                Stage::Case { .. } => length,
                 // No stage behind it asks: see `is_counted`.
-                Stage::Split(_) | Stage::Decode { .. } => None,
+                Stage::Split(_) | Stage::Decode { .. } | Stage::Capture(_) => None,
             });
         }
         // The text around the outermost comes first.
@@ -257,7 +380,7 @@ impl Runner {
     }
 
     /// Whether the text that ends here has the answer, with what stands behind it.
-    fn ends(&mut self, state: &[u32], work: &mut Work) -> bool {
+    pub fn ends(&mut self, state: &[u32], work: &mut Work) -> bool {
         let mut state = state.to_vec();
         for i in 0..self.stages.len() {
             if let Stage::Around(_, after) = &self.stages[i]
@@ -285,6 +408,7 @@ impl Runner {
         let answer = match &mut self.kind {
             Kind::Counter(counter) => counter.answer((state[0], state[1])),
             Kind::Pattern(automaton, _) => Some(automaton.matches(state[0])),
+            Kind::Captured(captured, _) => Some(captured.answers(state[0])),
         };
         self.left_out |= answer.is_none();
         answer == Some(self.yes)
@@ -296,6 +420,18 @@ impl Runner {
 struct Node {
     before: u32,
     character: u32,
+}
+
+const CAPITALS: (u32, u32) = (0x41, 0x5A);
+const SMALL: (u32, u32) = (0x61, 0x7A);
+
+/// The ASCII letters of these in the other case.
+fn others((first, last): (u32, u32)) -> impl Iterator<Item = (u32, u32)> {
+    let of = move |(from, to): (u32, u32)| {
+        let (first, last) = (first.max(from), last.min(to));
+        (first <= last).then_some((first ^ 0x20, last ^ 0x20))
+    };
+    [CAPITALS, SMALL].into_iter().filter_map(of)
 }
 
 /// No node: the empty text goes on from none.
@@ -319,6 +455,8 @@ pub struct Search {
     runners: Vec<Runner>,
     held: usize,
     classes: Classes,
+    /// What tells characters apart, those of a text that is not decoded first.
+    tellers: Vec<Teller>,
     /// Where a text is decoded, the groups of the tests of a text that is not. Taken once the characters are listed.
     raw: Option<Classes>,
     /// Whether such a test looks at the digits of an escape, so that a text with others may have the answers that none has here.
@@ -339,9 +477,9 @@ pub struct Search {
 }
 
 enum Phase {
-    /// Lists what the runner tells apart, from its instruction numbered so on.
+    /// Lists what the teller tells apart, from its instruction numbered so on.
     Classes {
-        runner: usize,
+        teller: usize,
         at: usize,
     },
     /// Goes on from the node by the character numbered so.
@@ -358,39 +496,27 @@ impl Search {
         alphabet: Alphabet,
         questions: impl IntoIterator<Item = Q>,
     ) -> Search {
-        let mut runners = Vec::new();
-        let mut held = 0;
-        for Question { test, yes, stages } in questions.into_iter().map(Q::into) {
-            let kind = match (&test, Counter::new(&test)) {
-                (_, Some(counter)) => Some(Kind::Counter(counter)),
-                (Test::Pattern(program), _) => Automaton::new(program.clone())
-                    .map(|automaton| Kind::Pattern(automaton, program.clone())),
-                _ => unreachable!("every test but a pattern has a counter"),
-            };
-            // A test no automaton holds counts as any text in both its answers.
-            held += usize::from(kind.is_some());
-            runners.extend(kind.map(|kind| Runner::new(kind, yes, stages)));
-        }
-        let decodes = |runner: &Runner| {
-            let mut stages = runner.stages.iter();
-            stages.any(|stage| matches!(stage, Stage::Decode { .. }))
-        };
-        runners.sort_by_key(decodes);
+        // A test no automaton holds counts as any text in both its answers.
+        let held = questions.into_iter().map(Q::into).filter_map(|asked| {
+            let runner = Runner::new(&asked.test, asked.yes, &asked.stages)?;
+            Some((runner, asked.stages))
+        });
+        let (mut runners, asked): (Vec<Runner>, Vec<Vec<Stage>>) = held.unzip();
         // Texts with broken escapes have a decoding as a form too. Those that are proposed for them have the same one, but another
         // length: only where nothing counts the text itself do they stand for all.
         let is_form = |stage: &Stage| matches!(stage, Stage::Decode { plus: true });
-        let counts = |runner: &Runner| {
-            let before = runner.stages.iter().take_while(|stage| !is_form(stage));
+        let counts = |stages: &Vec<Stage>| {
+            let before = stages.iter().take_while(|stage| !is_form(stage));
             let mut before = before.filter(|stage| match stage {
                 Stage::Cut(cut) => cut.last.is_some() || cut.first.is_some() || cut.drop > 0,
                 Stage::Decode { .. } => true,
-                Stage::Around(..) | Stage::Split(_) => false,
+                Stage::Around(..) | Stage::Split(_) | Stage::Capture(_) | Stage::Case { .. } => {
+                    false
+                }
             });
-            before.next().is_some() || !runner.stages.iter().any(is_form)
+            before.next().is_some() || !stages.iter().any(is_form)
         };
-        let has_form = runners
-            .iter()
-            .any(|runner| runner.stages.iter().any(is_form));
+        let has_form = asked.iter().any(|stages| stages.iter().any(is_form));
         // An escape that is known in part and sought in part is none of those proposed.
         let is_digit =
             |unit: u16| char::from_u32(unit.into()).is_some_and(|c| c.is_ascii_hexdigit());
@@ -401,21 +527,32 @@ impl Search {
             }
             _ => false,
         };
-        let parts = |runner: &Runner| {
-            let mut stages = runner.stages.iter();
+        let parts = |stages: &Vec<Stage>| {
+            let mut stages = stages.iter();
             stages.any(is_parted) && stages.any(|stage| matches!(stage, Stage::Decode { .. }))
         };
-        let sees_escapes = has_form && runners.iter().any(counts) || runners.iter().any(parts);
+        // Of what is decoded twice, those that spell a `%` by three escapes are left out.
+        let is_twice = |stages: &Vec<Stage>| {
+            let decodes = stages
+                .iter()
+                .filter(|of| matches!(of, Stage::Decode { .. }));
+            decodes.count() > 1
+        };
+        let sees_escapes = has_form && asked.iter().any(counts)
+            || asked.iter().any(|stages| parts(stages) || is_twice(stages));
         let size = runners.iter().map(Runner::size).sum::<usize>() + 2;
-        let reach = runners
-            .iter()
-            .filter_map(|runner| reach(&runner.stages))
-            .max();
+        let reach = asked.iter().filter_map(|stages| reach(stages)).max();
+        let mut tellers = Vec::new();
+        for runner in &mut runners {
+            runner.tells((false, false), &mut tellers);
+        }
+        tellers.sort_by_key(|teller| teller.is_decoded);
         Search {
             alphabet,
+            held: runners.len(),
             runners,
-            held,
             classes: Classes::default(),
+            tellers,
             raw: None,
             sees_escapes,
             characters: Vec::new(),
@@ -425,7 +562,7 @@ impl Search {
             states: Vec::new(),
             size,
             seen: HashSet::new(),
-            phase: Phase::Classes { runner: 0, at: 0 },
+            phase: Phase::Classes { teller: 0, at: 0 },
         }
     }
 
@@ -447,7 +584,7 @@ impl Search {
         while !work.is_done() && !matches!(self.phase, Phase::Ended(_)) {
             work.charge(1);
             match self.phase {
-                Phase::Classes { runner, at } => self.list(runner, at, work),
+                Phase::Classes { teller, at } => self.list(teller, at, work),
                 Phase::Expand { node, by } => self.expand(node, by, work),
                 Phase::Ended(_) => unreachable!("the loop ends with the search"),
             }
@@ -458,67 +595,62 @@ impl Search {
         }
     }
 
-    fn list(&mut self, runner: usize, at: usize, work: &mut Work) {
+    fn list(&mut self, teller: usize, at: usize, work: &mut Work) {
         let classes = &mut self.classes;
-        let stages = self
-            .runners
-            .get(runner)
-            .map_or(&[][..], |runner| &runner.stages);
-        if at == 0 {
-            let decodes = |stage: &Stage| matches!(stage, Stage::Decode { .. });
-            let before = stages.iter().take_while(|stage| !decodes(stage));
-            let mut splits = before.filter_map(|stage| match stage {
-                Stage::Split(split) => Some(split.unit),
-                _ => None,
-            });
-            if stages.iter().any(decodes) {
-                // The tests of a decoded text come last, so these are the others'.
-                self.raw.get_or_insert_with(|| classes.clone());
-                let digit =
-                    |unit| char::from_u32(u32::from(unit)).is_some_and(|c| c.is_ascii_hexdigit());
-                self.sees_escapes |= splits.any(digit);
+        let Some(Teller {
+            is_decoded,
+            is_cased,
+            by,
+        }) = self.tellers.get(teller)
+        else {
+            self.characters = classes.representatives(&self.alphabet);
+            if let Some(raw) = self.raw.take() {
+                let spelled = |c: &u32| char::from_u32(*c).map(|c| ESCAPED | u32::from(c));
+                let escaped: Vec<u32> = self.characters.iter().filter_map(spelled).collect();
+                self.characters.extend(escaped);
+                let digits = "0123456789abcdefABCDEF".bytes().map(u32::from);
+                self.sees_escapes |= !raw.is_one(digits);
             }
-            for stage in stages {
-                match stage {
-                    Stage::Split(split) => {
-                        classes.units([(split.unit.into(), split.unit.into())]);
-                    }
-                    Stage::Decode { .. } => {
-                        // By how many escapes spell them, and the unit that may be a space.
-                        for range in [(0x80, 0x7FF), (0x800, 0xFFFF), (0x2B, 0x2B)] {
-                            classes.characters([range]);
-                        }
-                    }
-                    Stage::Around(..) | Stage::Cut(_) => {}
-                }
-            }
+            self.characters
+                .extend(self.payload.is_some().then_some(PAYLOAD));
+            work.charge(self.characters.len() as u64);
+            self.begin(work);
+            return;
+        };
+        if *is_decoded {
+            self.raw.get_or_insert_with(|| classes.clone());
         }
-        let more = match self.runners.get(runner).map(|runner| &runner.kind) {
-            None => {
-                self.characters = classes.representatives(&self.alphabet);
-                if let Some(raw) = self.raw.take() {
-                    let spelled = |c: &u32| char::from_u32(*c).map(|c| ESCAPED | u32::from(c));
-                    let escaped: Vec<u32> = self.characters.iter().filter_map(spelled).collect();
-                    self.characters.extend(escaped);
-                    let digits = "0123456789abcdefABCDEF".bytes().map(u32::from);
-                    self.sees_escapes |= !raw.is_one(digits);
-                }
-                self.characters
-                    .extend(self.payload.is_some().then_some(PAYLOAD));
-                work.charge(self.characters.len() as u64);
-                self.begin(work);
-                return;
-            }
-            Some(Kind::Counter(counter)) => {
-                counter.units().into_iter().for_each(|range| {
-                    classes.units([(range.0.into(), range.1.into())]);
+        let more = match by {
+            Tells::Units(ranges) => {
+                for (first, last) in ranges {
+                    let range = (u32::from(*first), u32::from(*last));
+                    classes.units([range]);
+                    if *is_cased {
+                        classes.characters(others(range));
+                    }
                     work.charge(1);
-                });
+                }
                 false
             }
-            Some(Kind::Pattern(automaton, program)) => {
+            Tells::Escapes => {
+                for range in [(0x80, 0x7FF), (0x800, 0xFFFF), (0x2B, 0x2B)] {
+                    classes.characters([range]);
+                }
+                false
+            }
+            Tells::Case => {
+                for range in [CAPITALS, SMALL] {
+                    classes.characters([range]);
+                }
+                false
+            }
+            Tells::Program(program, code_points) => {
                 let mut add = |ranges: &mut dyn Iterator<Item = (u32, u32)>| {
-                    if automaton.code_points() {
+                    let ranges: Vec<(u32, u32)> = ranges.collect();
+                    if *is_cased {
+                        classes.characters(ranges.iter().copied().flat_map(others));
+                    }
+                    if *code_points {
                         classes.characters(ranges)
                     } else {
                         classes.units(ranges)
@@ -539,10 +671,10 @@ impl Search {
             }
         };
         self.phase = if more {
-            Phase::Classes { runner, at: at + 1 }
+            Phase::Classes { teller, at: at + 1 }
         } else {
             Phase::Classes {
-                runner: runner + 1,
+                teller: teller + 1,
                 at: 0,
             }
         };
@@ -618,7 +750,7 @@ impl Search {
 
     fn expand(&mut self, node: usize, by: usize, work: &mut Work) {
         if node == self.nodes.len() {
-            let left_out = self.runners.iter().any(|runner| runner.left_out);
+            let left_out = self.runners.iter().any(Runner::has_left_out);
             let proven = !left_out && !self.sees_escapes;
             self.phase = Phase::Ended(if proven {
                 Answer::None
@@ -704,9 +836,11 @@ impl Search {
             }
         }
         for runner in &mut self.runners {
-            if let Kind::Pattern(automaton, _) = &mut runner.kind {
-                work.charge(std::mem::take(&mut automaton.visited));
-            }
+            work.charge(match &mut runner.kind {
+                Kind::Counter(_) => 0,
+                Kind::Pattern(automaton, _) => std::mem::take(&mut automaton.visited),
+                Kind::Captured(captured, _) => captured.visited(),
+            });
         }
         let before = u32::try_from(node).expect("2^32 texts, more than memory holds");
         self.take(Node { before, character }, state, work);

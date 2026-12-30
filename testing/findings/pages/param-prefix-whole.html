@@ -1,0 +1,8 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>param-prefix-whole</title>
+<div id="out"></div>
+<script>
+const view = new URLSearchParams(location.hash.slice(1)).get('view');
+if (/^panel-[\w ]+$/.test(view)) out.innerHTML = view.slice(6);
+</script>

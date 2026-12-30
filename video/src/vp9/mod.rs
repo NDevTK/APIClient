@@ -292,10 +292,16 @@ impl Decoder {
 
     fn work(&self, now: &mut Now, header: Header, bytes: &[u8]) -> Result<Work, Wrong> {
         let size = whole(header.size);
-        let taken = self.budget.takes(Frame::weight(size)).ok_or(Wrong::Full)?;
-        let desk = {
+        let (taken, desk) = {
             let mut desks = self.desks.lock().unwrap_or_else(PoisonError::into_inner);
-            Desk::of(&mut desks, size, &self.budget)?
+            let mut taken = self.budget.takes(Frame::weight(size));
+            if taken.is_none() {
+                // More pictures were made at once before than there is room for now.
+                desks.truncate(1);
+                taken = self.budget.takes(Frame::weight(size));
+            }
+            let taken = taken.ok_or(Wrong::Full)?;
+            (taken, Desk::of(&mut desks, size, &self.budget)?)
         };
         let mut frame = Frame::new(size, Some(taken));
         frame.crop = [0, size[0] - header.size[0], 0, size[1] - header.size[1]].map(|of| of as u32);

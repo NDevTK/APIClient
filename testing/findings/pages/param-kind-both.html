@@ -1,0 +1,9 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>param-kind-both</title>
+<div id="out"></div>
+<script>
+const views = { list: 1, grid: 1, table: 1 };
+const q = new URLSearchParams(location.hash.slice(1));
+if (views[q.get('kind')] && views[q.get('head')]) out.innerHTML = q.get('head');
+</script>

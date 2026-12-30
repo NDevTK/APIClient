@@ -458,6 +458,39 @@ fn solved<'s>(store: &'s Store, script: &str, visit: &[(&'static str, &str)]) ->
     explorer
 }
 
+/// A path is the attacker's as a query is, and another one than the visit's is an address that the server was not asked for. A page that only tells
+/// its own path, or shows it as the address spells it, has nothing of it.
+#[test]
+fn a_part_of_the_path_is_markup() {
+    let store = renderer_page::asked_store();
+    let visit = [
+        ("location.href", "https://a.test/docs/x?q#a"),
+        ("location.pathname", "/docs/x"),
+    ];
+    let part = "const of = location.pathname.slice(6);";
+    let shows = format!("{part} p.innerHTML = decodeURIComponent(of)");
+    let mut found = solved(&store, &shows, &visit).findings.into_iter();
+    let finding = found.next().expect("one");
+    let Some(Step::Open { address, .. }) = finding.steps.first() else {
+        panic!("{:?}", finding.steps);
+    };
+    let is_there = address.starts_with("https://a.test/docs/x") && address.ends_with("?q#a");
+    assert!(is_there && finding.not_asked, "{address}");
+    assert_eq!(finding.set.len(), 1);
+    assert_eq!(finding.set[0].0, "location.pathname");
+    for script in [
+        "p.innerHTML = location.pathname",
+        "fetch('/seen?page=' + encodeURIComponent(location.pathname))",
+        "fetch('/seen', { method: 'POST', body: location.pathname.slice(1) })",
+    ] {
+        let solved = solved(&store, script, &visit);
+        assert!(solved.findings.is_empty(), "{script}");
+        assert!(solved.attacked.is_empty(), "{script}");
+    }
+    let asks = format!("{part} if (of !== 'x') fetch('/api/' + of)");
+    assert_eq!(solved(&store, &asks, &visit).attacked.len(), 1);
+}
+
 /// A document that is no HTML is opened as one is: an SVG file that somebody uploaded, and a page of XHTML.
 #[test]
 fn a_script_of_an_xml_document_runs() {
@@ -547,11 +580,16 @@ fn check_address(script: &str, sink: Sink, opened: &str, served: &str) {
         referrer: None,
         is_opener: false,
     });
-    let found: Vec<_> = explorer.findings.iter().collect();
-    let [finding] = &found[..] else {
-        panic!("one finding: {found:?} {:?}\n{script}", explorer.unsought());
+    let all: Vec<_> = explorer.findings.iter().collect();
+    let [finding] = &all[..] else {
+        panic!("one finding: {all:?} {:?}\n{script}", explorer.unsought());
     };
-    assert_eq!((finding.sink, &finding.steps), (sink, &steps), "{script}");
+    // Which of the attacks served its program is no matter.
+    let mut found = finding.steps.clone();
+    if let Some(Step::Serve { body, .. }) = found.first_mut() {
+        *body = body.replace("alert(2)", "alert(1)");
+    }
+    assert_eq!((finding.sink, &found), (sink, &steps), "{script}");
     assert!(explorer.unsought().is_empty(), "{script}");
 }
 
@@ -607,6 +645,83 @@ fn an_address_runs_a_program_or_loads_one() {
     ] {
         let script = format!("{text} {before} {load}");
         check_address(&script, Sink::Script, &format!("?q#{opened}"), served);
+    }
+}
+
+/// What an address holds is JSON, spelled as an address has it: a member comes to the sink as itself.
+#[test]
+fn a_member_of_json_in_an_address_runs() {
+    let hash = "const o = JSON.parse(decodeURIComponent(location.hash.slice(1)));";
+    let query = "const o = JSON.parse(new URLSearchParams(location.search).get('o') || '{}');";
+    let load =
+        "const s = document.createElement('script'); s.src = o.url; document.body.append(s);";
+    let shot = "%3Cimg%20src=x:%20onerror=alert(1)%3E";
+    let theirs = "https://attacker.test/";
+    for (script, sink, opened, served) in [
+        (
+            format!("{hash} p.innerHTML = o.a"),
+            Sink::InnerHtml,
+            format!("?q#{{%22a%22:%22{shot}%22}}"),
+            "",
+        ),
+        (
+            format!("{hash} {load}"),
+            Sink::Script,
+            format!("?q#{{%22url%22:%22{theirs}%22}}"),
+            theirs,
+        ),
+        (
+            format!("{query} {load}"),
+            Sink::Script,
+            format!("?q&o={{%22url%22:%22{theirs}%22}}#a"),
+            theirs,
+        ),
+        // What another parameter has to be stays.
+        (
+            format!(
+                "if (new URLSearchParams(location.search).get('kind') !== 'plugin') throw 0; {query} {load}"
+            ),
+            Sink::Script,
+            format!("?q&kind=plugin&o={{%22url%22:%22{theirs}%22}}#a"),
+            theirs,
+        ),
+        (
+            format!("{hash} for (const k in o) p.innerHTML = k"),
+            Sink::InnerHtml,
+            format!("?q#{{%22{shot}%22:null}}"),
+            "",
+        ),
+        // One that is in the document before it has its address.
+        (
+            format!(
+                "{hash} const s = document.createElement('script'); document.body.append(s); s.src = o.url"
+            ),
+            Sink::Script,
+            format!("?q#{{%22url%22:%22{theirs}%22}}"),
+            theirs,
+        ),
+    ] {
+        check_address(&script, sink, &opened, served);
+    }
+}
+
+/// What stands behind a text of several units, or between two of them, is the attacker's as what stands behind one is.
+#[test]
+fn a_part_behind_a_text_runs() {
+    let store = renderer_page::asked_store();
+    let visit = [("location.search", "?q"), ("location.hash", "")];
+    for script in [
+        "const o = JSON.parse(decodeURIComponent(location.search.split('o=')[1])); p.innerHTML = o.a",
+        "const of = location.hash.split('#!')[1]; if (of) p.innerHTML = decodeURIComponent(of.split('&&')[0])",
+        "const s = location.search, i = s.indexOf('of='); if (i > 0) p.innerHTML = decodeURIComponent(s.slice(i + 3))",
+    ] {
+        let explorer = solved(&store, script, &visit);
+        let mut found = explorer.findings.iter();
+        assert!(
+            found.any(|of| of.sink == Sink::InnerHtml),
+            "{script} {:?}",
+            explorer.unsought()
+        );
     }
 }
 
@@ -727,6 +842,45 @@ fn a_message_that_a_page_trusts_runs() {
             "var of = [p, {}]; if (of[e.data.id]) of[e.data.id].innerHTML = e.data.with",
             &[(r#"{"id":0,"with":"I"}"#, PLAIN)],
         ),
+        // A text that two members have a part in: the first ends where the page's own units begin.
+        (
+            "if (e.data.a + '-' + e.data.b === 'x-7') p.innerHTML = e.data.with",
+            &[(r#"{"a":"x","b":"7","with":"I"}"#, PLAIN)],
+        ),
+        (
+            "const of = { 'x-7': p }, at = of[''.concat(e.data.a, '-').concat(e.data.b)]; if (at) at.innerHTML = e.data.with",
+            &[(r#"{"a":"x","b":"7","with":"I"}"#, PLAIN)],
+        ),
+        // Of a table's names the one that leads there may share no part with the first.
+        (
+            "const of = { 'x-one': () => 0, 'x-two': () => 0, 'y-two': m => p.innerHTML = m.with }, f = of[''.concat(e.data.a, '-', e.data.b)]; if (f) f(e.data)",
+            &[(r#"{"a":"y","b":"two","with":"I"}"#, PLAIN)],
+        ),
+        // A page that edits its own texts in place: the element, the kind and the text of it are looked up in three tables.
+        (
+            "const all = { 1: { node: p, keys: { html: 'title' }, texts: { 'html-0,1': 1 } } }, m = e.data.meta, v = e.data.with; if (m && v !== undefined) { const i = all[m.id]; if (i && i.keys[m.t] && m.t === 'html' && i.texts[''.concat(m.t, '-').concat(m.c)] === 1) i.node.innerHTML = v }",
+            &[(
+                r#"{"meta":{"id":1,"t":"html","c":"0,1"},"with":"I"}"#,
+                PLAIN,
+            )],
+        ),
+        // The names of the members are the attacker's too, wherever the object goes.
+        (
+            "for (const k in e.data.rows) p.innerHTML = k",
+            &[(r#"{"rows":{"I":null}}"#, PLAIN)],
+        ),
+        (
+            "Object.keys(e.data).forEach(k => p.innerHTML = k)",
+            &[(r#"{"I":null}"#, PLAIN)],
+        ),
+        (
+            "for (const k in e.data) if (k) p.innerHTML = k; else p.innerHTML = [k].length",
+            &[(r#"{"I":null}"#, PLAIN)],
+        ),
+        (
+            "Object.entries(Object.assign({}, { ...e.data })).forEach(([k]) => p.innerHTML = k)",
+            &[(r#"{"I":null}"#, PLAIN)],
+        ),
         // Nobody but b.test posts as that.
         (
             "if (e.origin === 'https://b.test') p.innerHTML = e.data",
@@ -822,6 +976,8 @@ fn a_group_of_a_match_leads_there() {
             let text = text.replace("%28", "(").replace("%29", ")");
             let number = text.split("alert(").nth(1)?.split(')').next()?;
             let text = text.replace(&format!("alert({number})"), "alert(1)");
+            // Behind the page's own parameters.
+            let text = text.replace("?q=1&", "?");
             Some(text.trim_end_matches("//") == set)
         };
         if !matches!(found, Some((Sink::Eval, [(_, text)])) if is_it(text) == Some(true)) {
@@ -829,6 +985,98 @@ fn a_group_of_a_match_leads_there() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A parameter that a pattern asks for is the same to the search whether the address that was opened has none, a short one or a long one. Of two with one
+/// name the page takes the first or the last, and one that takes no part is none that is empty.
+#[test]
+fn a_parameter_is_sought_whatever_the_opened_address_has() {
+    const FORM: &str = "const of = name => new URLSearchParams(location.hash.slice(1)).get(name);";
+    const FIRST: &str = r"const m = /[#&]p=([^&]*)/.exec(location.hash), of = () => m && m[1];";
+    const LAST: &str =
+        r"let last = null; for (const m of location.hash.matchAll(/[#&]p=([^&]*)/g)) last = m[1];";
+    let store = renderer_page::asked_store();
+    let mut wrong = Vec::new();
+    for (script, is_found) in [
+        (format!("{FORM} if (/^go/.test(of('p'))) eval(of('v'))"), true),
+        (format!("{FORM} if (/^go:/.test(of('p'))) eval(of('p').slice(3))"), true),
+        (format!(r"{FORM} if (/^go:\w*$/.test(of('p'))) eval(of('p').slice(3))"), false),
+        (
+            format!("{FORM} const p = of('p'); if (p && p.split('.')[0] === 'go') eval(p.split('.')[1])"),
+            true,
+        ),
+        (format!("{FIRST} if (/^go:/.test(of())) eval(of().slice(3))"), true),
+        (format!("{FIRST} if (/^go:$/.test(of())) eval(of().slice(3))"), false),
+        (format!("{LAST} if (last && last.startsWith('go')) eval(last.slice(2))"), true),
+        (
+            r"const m = /^#go(=([^&]+))?$/.exec(location.hash); if (m && m[2] !== undefined) eval(m[2])".to_owned(),
+            true,
+        ),
+        (
+            r"const m = /^#go(=(\w*))?$/.exec(location.hash); if (m && !m[2]) eval(m[0].slice(3))".to_owned(),
+            false,
+        ),
+    ] {
+        for hash in ["", "#p", "#p=a", "#p=go:abcdef", "#p=a&v=b"] {
+            let visit = [("location.hash", hash)];
+            let explorer = solved(&store, &script, &visit);
+            if explorer.findings.is_empty() == is_found {
+                let found = &explorer.findings;
+                wrong.push(format!("{hash:?} {script}: {found:?} {:?}", explorer.unsought()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What a page asks again of the units that it asked before has the answer that they had: it is asked no more. Another address has other units, and another
+/// question of the same ones is another question.
+#[test]
+fn what_is_asked_of_other_units_is_asked_again() {
+    const OF: &str = "const of = name => new URLSearchParams(location.hash.slice(1)).get(name);";
+    let store = renderer_page::asked_store();
+    for (script, expected) in [
+        (
+            "of('p'); of('p'); if (of('p') === 'go') eval(of('v'))",
+            Some("#p=go&v="),
+        ),
+        (
+            "const v = of('v'), is = of('p') === 'go'; history.replaceState(null, '', '#p=b'); if (is && of('p') === 'b') eval(v)",
+            Some("p=go"),
+        ),
+        (
+            "const v = of('v'), is = of('p') === 'go'; history.replaceState(null, '', '#p=b'); if (is && of('p') === 'go') eval(v)",
+            None,
+        ),
+        (
+            "const v = of('v'), is = of('p') === 'go'; location.hash = '#p=b'; if (is && of('p') === 'b') eval(v)",
+            Some("p=go"),
+        ),
+        (
+            "const v = of('v'), is = of('p') === 'go'; location.hash = '#p=x' + of('q'); if (is && of('p') === 'xy') eval(v)",
+            Some("q=y"),
+        ),
+        (
+            "if (/^go/.test(of('p')) && !/^go$/.test(of('p')) && of('p') !== 'goa') eval(of('v'))",
+            Some("p=go"),
+        ),
+        (
+            "if (/^go/.test(of('p')) && !/^go/.test(of('p'))) eval(of('v'))",
+            None,
+        ),
+    ] {
+        let visit = [("location.href", "https://a.test/p"), ("location.hash", "")];
+        let explorer = solved(&store, &format!("{OF} {script}"), &visit);
+        let found: Vec<_> = explorer.findings.iter().map(|of| &of.set[0].1).collect();
+        match expected {
+            Some(expected) => assert!(
+                found.first().is_some_and(|of| of.contains(expected)),
+                "{script}: {found:?} {:?}",
+                explorer.unsought()
+            ),
+            None => assert!(found.is_empty(), "{script}: {found:?}"),
+        }
+    }
 }
 
 /// What runs where the person clicks: the listeners of what they click and of what that stands in, and what the element does by itself. What
