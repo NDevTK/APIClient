@@ -15,6 +15,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { named } from '../app_server.mjs';
 import { hostArguments, hostSession } from '../host_session.mjs';
 import { prepared } from '../published_apps.mjs';
 import { solverResult } from '../solver_result.mjs';
@@ -31,7 +32,8 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 /* What the app's own server gives: its files, what it answers at other addresses, and its page where that stands at many. */
 function serving(site, { answers = {}, shell }) {
   return createServer((req, res) => {
-    const path = decodeURIComponent(new URL(req.url, 'http://app.test').pathname);
+    const path = named(req.url);
+    if (path === undefined) return res.writeHead(400).end();
     let file = join(site, path);
     if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
     if (!existsSync(file) && shell?.test(path)) file = join(site, 'index.html');
@@ -45,7 +47,11 @@ function serving(site, { answers = {}, shell }) {
   });
 }
 
-/* RFC 6455: answers each message of a page's by what its server says to that. One that is longer than 64 KB or comes in pieces ends it. */
+/* The object that a text of JSON has, or none. */
+const read = (text) => {
+  try { return Object(JSON.parse(text)); } catch { return undefined; }
+};
+/* RFC 6455: answers each message of a page's by what its server says to that. One that is longer than 64 KB, comes in pieces or is no JSON ends it. */
 function sockets(server, says) {
   server.on('upgrade', (req, socket) => {
     const accepts = createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
@@ -61,7 +67,9 @@ function sockets(server, says) {
         if (held.length < from + length) return undefined;
         const mask = held.subarray(from - 4, from), text = Buffer.from(held.subarray(from, from + length).map((byte, i) => byte ^ mask[i % 4])).toString();
         held = held.subarray(from + length);
-        for (const reply of says(JSON.parse(text))) {
+        const message = read(text);
+        if (message === undefined) return socket.end();
+        for (const reply of says(message)) {
           const bytes = Buffer.from(JSON.stringify(reply));
           if (bytes.length > 125) throw new Error('a reply is one short frame');
           socket.write(Buffer.concat([Buffer.from([0x81, bytes.length]), bytes]));
@@ -140,7 +148,15 @@ if (args.host) {
     await served(name, async (all) => {
       const { visit, way, replies, isHeldBack } = HOLES[name];
       for (const of of all) {
-        const said = await solved(of, visit), page = `${name}-${of.version}`;
+        const page = `${name}-${of.version}`;
+        let said;
+        /* One that cannot be measured says so in its own row, and the next has its turn. */
+        try { said = await solved(of, visit); } catch (error) {
+          isRed = true;
+          table.push([name, of.version, way, 'NOT MEASURED', `the measure ended: ${String(error?.message ?? error).split('\n')[0].slice(0, 160)}`]);
+          console.log(table.at(-1).join(' | '));
+          continue;
+        }
         writeFileSync(join(args.dir, `${page}.said.json`), JSON.stringify(said));
         const own = said.found.map((finding, at) => ({ page: `${page}-${at}`, ...finding }));
         const fired = args.chrome && own.length ? await fires(own) : new Map();
