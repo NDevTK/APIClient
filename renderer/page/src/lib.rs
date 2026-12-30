@@ -270,7 +270,8 @@ pub enum Rest {
     Leaves(Leaves),
     /// A script or a click takes the page to an address that holds something unknown, for a driver that asked with
     /// [`Pages::asks_writes`]: the text as the page gave it, before it is parsed, and the member that did: `location` for that and
-    /// what a Location has, whose setters of a part give the whole address, and `href` for a link.
+    /// what a Location has, whose setters of a part give the whole address, and `href` for a link. `script`: nowhere, but one would be loaded from
+    /// there, were it not empty.
     Goes {
         member: Name,
         text: Value,
@@ -1410,7 +1411,8 @@ impl<'s> Pages<'s> {
             _ => Value::HOLE,
         };
         let running = match running {
-            Value::HOLE | Value::NULL => Ref::NONE,
+            // The last for a script that is judged first: see `script::Prepared`.
+            Value::HOLE | Value::NULL | Value::FALSE => Ref::NONE,
             running => request::request(running),
         };
         let of = world.mem.edit(page);

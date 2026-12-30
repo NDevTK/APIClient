@@ -488,5 +488,8 @@ fn main() {
         "{} records at most that one turn went through beside the page",
         explorer.longest
     );
+    for lane in explorer.lanes() {
+        println!("lane {lane}");
+    }
     println!("{count} records, {done} work");
 }

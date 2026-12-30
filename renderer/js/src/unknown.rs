@@ -1045,7 +1045,7 @@ pub fn fills(mem: &mut Mem, source: Value) {
     }
 }
 
-/// Whether the value stands in the text of a source with [`Unknown::is_full`]: an identifier that a page puts in an address has something in it.
+/// Whether the value stands in the text of a source that is [`FULL`]: an identifier that a page puts in an address has something in it.
 fn is_in_full(mem: &Mem, v: Value) -> bool {
     let Some(mut at) = spot::of(mem, v) else {
         return false;
@@ -1060,8 +1060,8 @@ fn is_in_full(mem: &Mem, v: Value) -> bool {
 /// which was settled of it.
 fn stands_in(store: &Store, mem: &mut Mem, v: Value, r: Ref<Unknown>) {
     let is = |sort: &Sort| settled(mem, Question::Is(v, *sort)) == Some(true);
-    // One with members is an object, and not null.
-    let sort = SORTS.into_iter().rev().find(is);
+    // One with members is an object, and not null. The name of a member is a text without being asked.
+    let sort = self::sort(mem, v).or_else(|| SORTS.into_iter().rev().find(is));
     let truth = match mem.get(r).truth {
         0 if is_in_full(mem, v) => 2,
         truth => truth,

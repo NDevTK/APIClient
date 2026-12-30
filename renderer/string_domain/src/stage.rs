@@ -13,6 +13,19 @@ pub enum Stage {
     Decode {
         plus: bool,
     },
+    /// The text in capitals, or in small letters. Of letters past ASCII a search proves nothing.
+    Case {
+        upper: bool,
+    },
+}
+
+/// The unit in the case, where it is an ASCII letter.
+pub(crate) fn in_case(unit: u16, upper: bool) -> u16 {
+    match u8::try_from(unit) {
+        Ok(unit) if upper => unit.to_ascii_uppercase().into(),
+        Ok(unit) => unit.to_ascii_lowercase().into(),
+        Err(_) => unit,
+    }
 }
 
 /// The units of a text between two places counted by the units in it that are this one. The places are numbered: 0 is the start,
@@ -108,7 +121,7 @@ impl Cut {
 pub(crate) fn reach(stages: &[Stage]) -> Option<u32> {
     let cuts = stages.iter().filter_map(|stage| match stage {
         Stage::Cut(cut) => Some(cut),
-        Stage::Around(..) | Stage::Split(_) | Stage::Decode { .. } => None,
+        Stage::Around(..) | Stage::Split(_) | Stage::Decode { .. } | Stage::Case { .. } => None,
     });
     let cuts: Vec<&Cut> = cuts.collect();
     let last = cuts.iter().rposition(|cut| cut.asks_end())?;
@@ -136,7 +149,7 @@ pub fn is_counted(stages: &[Stage]) -> bool {
             Stage::Decode { .. } => (unknown, decoded) = (true, true),
             Stage::Around(before, _) => unknown |= left && !before.is_empty(),
             Stage::Cut(cut) if unknown && cut.asks_end() => return false,
-            Stage::Cut(_) => {}
+            Stage::Cut(_) | Stage::Case { .. } => {}
         }
     }
     true

@@ -2,6 +2,7 @@
 //! and the person clicks, or fills fields and sends them. A path that stands goes on in one other for each such act, in the order that all paths have. None is ever cut off.
 
 use crate::explorer::{Explorer, Here, Item, Waiting};
+use crate::fact::AS_A_NAME;
 use crate::queue::{Arm, Rank, To};
 use crate::stand::Stand;
 use crate::step::{ATTACKER, Key, Step};
@@ -82,7 +83,8 @@ pub(crate) struct Filled {
     button: Option<Target>,
 }
 
-/// The name of a message or of a reply, or of a value in one, without its number; any other name as it is.
+/// The name of a message or of a reply, or of a value in one, without its number, and of a member's name that of the names of its object; any other
+/// name as it is.
 pub(crate) fn of_any(store: &Store, name: Name) -> Name {
     let text = store.text(name).to_string();
     let reply = |text: &str| {
@@ -90,8 +92,12 @@ pub(crate) fn of_any(store: &Store, name: Name) -> Name {
         let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
         Some(format!("reply{rest}"))
     };
-    let without = unnumbered(&text).or_else(|| reply(&text));
-    without.map_or(name, |text| store.name(&text))
+    let short = unnumbered(&text).or_else(|| reply(&text));
+    let member = short.as_deref().unwrap_or(&text).strip_suffix(AS_A_NAME);
+    match member.and_then(|member| member.rsplit_once('/')) {
+        Some((object, _)) => store.name(&format!("{object}{AS_A_NAME}")),
+        None => short.map_or(name, |text| store.name(&text)),
+    }
 }
 
 impl Way {

@@ -15,7 +15,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use apiclient_messages::films::{Break, Clock, Does, Film, FromFilms, ToFilms, tiles_of};
+use apiclient_messages::films::{Break, Clock, Does, Film, FromFilms, Times, ToFilms, tiles_of};
 use apiclient_messages::fonts::Shared;
 use apiclient_messages::picture::{Frame, Ground, Layer, TILE, TILE_BYTES, TILES, UNSHOWN, Wanted};
 use apiclient_messages::sounds;
@@ -46,8 +46,8 @@ pub enum Heard {
     Drawn(Film, Frame),
     /// The film stops at this picture, which is broken. Once of each.
     Breaks(Film, Break),
-    /// What a canvas is to have: the time that was named, the size, and where the tiles are until `Films::took`, or none of a picture that is not.
-    Shows(Film, u64, Size, Vec<u32>),
+    /// What a canvas is to have: the time that was named, the size, where the tiles are until `Films::takes`, or none of a picture that is not, and its times.
+    Shows(Film, u64, Size, Vec<u32>, Times),
 }
 
 /// So many messages may wait that it did not read.
@@ -130,7 +130,11 @@ impl Said {
                     }
                     all.push(Heard::Breaks(own.of, at));
                 }
-                FromFilms::Shows { film, places } => {
+                FromFilms::Shows {
+                    film,
+                    places,
+                    times,
+                } => {
                     let Some(own) = self.its(film)? else { continue };
                     let what = || broke(format!("a picture of {film:?} that nobody asked for so"));
                     let (at, size) = own.asked.pop_front().ok_or_else(what)?;
@@ -141,7 +145,7 @@ impl Said {
                     {
                         return Err(what());
                     }
-                    all.push(Heard::Shows(own.of, at, size, places.to_vec()));
+                    all.push(Heard::Shows(own.of, at, size, places.to_vec(), times));
                 }
                 FromFilms::Crashed { what } => return Err(Gone::Crashed(what.to_string())),
             }

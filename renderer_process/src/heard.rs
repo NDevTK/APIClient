@@ -4,6 +4,7 @@
 //! goes to who asks the same, whatever its number is: another program takes other turns, and asks in another order.
 
 use crate::Hears;
+use apiclient_messages::films::Times;
 use apiclient_messages::fonts::File;
 use apiclient_messages::{Document as Number, Reader, ToHost, ToRenderer, frame};
 use renderer_page::FilmPicture;
@@ -130,9 +131,15 @@ impl Ears {
                 Hears::FilmPicture(of, pixels) => {
                     let ([low, high], [width, height]) = (halves(of.at), of.size);
                     let head = [low, high, width as u32, height as u32, of.film];
-                    let head = [&head[..], &[u32::from(pixels.is_some())]].concat();
+                    let (times, pixels) = pixels.as_ref().map(|of| (of.0, &of.1)).unzip();
+                    let times = times.map_or([0; 4], |of: Times| {
+                        let [[a, b], [c, d]] = [of.begins, of.ends].map(halves);
+                        [a, b, c, d]
+                    });
+                    let is_there = [u32::from(pixels.is_some())];
+                    let head = [&head[..], &is_there, &times].concat();
                     let head = head.iter().flat_map(|of| of.to_le_bytes());
-                    let pixels = pixels.iter().flatten().flatten().copied();
+                    let pixels = pixels.into_iter().flatten().flatten().copied();
                     (FILM, head.chain(pixels).collect())
                 }
                 Hears::Looks(document, is_on) => {
@@ -242,15 +249,21 @@ impl Again {
                     Word::Heard(Box::new(Hears::Font(File(file), bytes)), Some(question))
                 }
                 FILM => {
-                    let ([low, high], rest) = two(word);
+                    let whole = |[low, high]: [u32; 2]| u64::from(high) << 32 | u64::from(low);
+                    let (at, rest) = two(word);
                     let (size, rest) = two(rest);
-                    let ([film, is_there], bytes) = two(rest);
+                    let ([film, is_there], rest) = two(rest);
+                    let (begins, rest) = two(rest);
+                    let (ends, bytes) = two(rest);
                     let of = FilmPicture {
                         film,
-                        at: u64::from(high) << 32 | u64::from(low),
+                        at: whole(at),
                         size: size.map(|side| side as i32),
                     };
-                    let pixels = (is_there != 0).then(|| bytes.as_chunks::<4>().0.to_vec());
+                    let [begins, ends] = [begins, ends].map(whole);
+                    let times = Times { begins, ends };
+                    let pixels = || (times, bytes.as_chunks::<4>().0.to_vec());
+                    let pixels = (is_there != 0).then(pixels);
                     Word::Heard(Box::new(Hears::FilmPicture(of, pixels)), None)
                 }
                 LOOKS => {

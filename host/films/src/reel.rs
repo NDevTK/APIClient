@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::ops::Range;
 use std::sync::Arc;
 
-use apiclient_messages::films::{Break, Coding, Does};
+use apiclient_messages::films::{Break, Coding, Does, Times};
 use media::track::Codec;
 
 use crate::crew::Crew;
@@ -111,6 +111,18 @@ impl Reel {
     /// When the picture of this number is shown first, in the order in which they are.
     pub fn begins(&self, number: usize) -> u64 {
         u64::try_from(self.placed(number).shown).unwrap_or(0)
+    }
+
+    /// From when until before when it is shown: the last one without end.
+    pub fn times(&self, number: usize) -> Times {
+        Times {
+            begins: self.begins(number),
+            ends: if number + 1 < self.len() {
+                self.begins(number + 1)
+            } else {
+                u64::MAX
+            },
+        }
     }
 
     /// The number of the picture that is shown at a time: the first before any.
@@ -255,13 +267,36 @@ impl Reel {
                 return true;
             }
             begun = decoder.begins(bytes);
-            if begun.as_ref().is_err_and(|why| *why == Wrong::Full) {
-                if !is_wanted {
-                    return false;
+            let is_full = |of: &Result<_, Wrong>| of.as_ref().is_err_and(|why| *why == Wrong::Full);
+            if is_full(&begun) && !is_wanted {
+                return false;
+            }
+            while is_full(&begun) {
+                // The first of those that are made now leaves room behind it, and then those that somebody might ask for: the ones that canvases had, and at last those that
+                // were made ahead.
+                let first = self.begun.pop_front();
+                if let Some(first) = &first {
+                    let is_whole = first.frame.as_ref().is_some_and(|of| of.is_whole());
+                    if first.breaks.is_some() && !is_whole {
+                        (self.broken, self.last) = (first.breaks, Some(name));
+                        self.begun.clear();
+                        return false;
+                    }
                 }
-                // Those that are made now leave room behind them.
-                let mut all = self.begun.iter().filter_map(|of| of.frame.as_ref());
-                all.by_ref().for_each(|of| _ = of.is_whole());
+                let floor = self.floor;
+                let far = |of: &Placed| match of.shown < floor {
+                    true => (1, i64::MAX - of.shown),
+                    false => (0, of.shown),
+                };
+                let all = self.strip.all().iter();
+                let all = all.filter(|of| self.ready.contains_key(&of.name));
+                let old = all.max_by_key(|of| far(of)).map(|of| of.name);
+                if old.is_none() && first.is_none() {
+                    break;
+                }
+                if let Some(old) = old.filter(|_| first.is_none()) {
+                    self.ready.remove(&old);
+                }
                 begun = decoder.begins(bytes);
             }
         }
@@ -451,5 +486,19 @@ pub mod tests {
         film.does(&laid(&line[1..]));
         assert_eq!((film.len(), film.name(15)), (16, last));
         assert_eq!(sums(&mut film), wanted[16..]);
+    }
+
+    /// Of a film that is asked for ahead in a jump, each picture is had with room for hardly more than what the decoder keeps.
+    #[test]
+    fn what_was_made_ahead_gives_way() {
+        // A picture and what it is made at have 5.5 bytes for each of 112 by 80 samples, and this film keeps four.
+        for count in [6, 9, 30] {
+            let mut reel = Reel::of_file(Box::new(FILM), crew(3), Budget::new(count * 49_280));
+            reel.lingers();
+            for number in [0, 3, 4, 2, 8, 9, 7, 15, 10, 11] {
+                assert!(reel.picture(number).is_some(), "{count}: {number}");
+                while reel.goes_ahead(number + 1..number + 9) {}
+            }
+        }
     }
 }
