@@ -618,7 +618,6 @@ pub struct Explorer<'s> {
     pub records: Vec<Record>,
     /// What the controls offer that sources are given in, as they were seen last.
     pub(crate) offers: HashMap<Name, Offers>,
-    pub tids: u32,
     /// What may stand better in the holes of records that were said before.
     pub better: Vec<Better>,
     pub(crate) examples: Examples,
@@ -784,7 +783,6 @@ impl<'s> Explorer<'s> {
             records: Vec::new(),
             offers: HashMap::new(),
             better: Vec::new(),
-            tids: 0,
             examples,
             filled: Filled::default(),
             questions: Vec::new(),
@@ -1754,11 +1752,6 @@ impl<'s> Explorer<'s> {
             self.has_made(&mut here);
             self.hands_over(&mut here);
             let threw = self.pages.threw().into_iter();
-            let threw: Vec<_> = threw.collect();
-            if here.way.is_kept && std::env::var_os("TRACE_KEPT").is_some() {
-                for what in &threw { println!("K{} {} work {} THREW {:.200}", here.way.tid, self.steps().0, here.way.work, what.to_string().replace('\n', " ")); }
-            }
-            let threw = threw.into_iter();
             self.threw.extend(threw.map(|what| (what, is_visit)));
             if is_visit {
                 self.happened(&here);
@@ -1888,10 +1881,6 @@ impl<'s> Explorer<'s> {
                     }
                 }
                 Rest::Ask(asked) => {
-                    if here.rank.visitors.is_some() && std::env::var_os("TRACE_KEPT").is_some() {
-                        let sent = self.pages.sent(&self.world, asked);
-                        println!("K{} {} work {} REQUEST {} {:.160}", here.way.tid, self.steps().0, here.way.work, sent.method, sent.address);
-                    }
                     self.asked(&mut here, asked, true);
                 }
                 Rest::Leaves(leaves) => self.leaves(&mut here, leaves, is_visit),
@@ -1926,9 +1915,6 @@ impl<'s> Explorer<'s> {
                         Some(true) => None,
                         None => time,
                     };
-                    if here.rank.visitors.is_some() && std::env::var_os("TRACE_KEPT").is_some() {
-                        println!("K{} {} work {} questions {} WAITS time {time:?} open {}", here.way.tid, self.steps().0, here.way.work, here.way.questions(), here.way.requests.waits());
-                    }
                     match self.waits(&mut here, time) {
                         Then::Gives => here.ticks |= self.had_the_same(&here.way),
                         Then::Goes => {
@@ -2027,9 +2013,6 @@ impl<'s> Explorer<'s> {
         self.looks_past(&here, true);
         self.assumes(&mut here);
         drop(self.leave());
-        if here.way.is_kept && std::env::var_os("TRACE_KEPT").is_some() {
-            println!("K{} {} work {} questions {} ENDS threw {thrown} visitor {}", here.way.tid, self.steps().0, here.way.work, here.way.questions(), here.rank.visitors.is_some());
-        }
         here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
         here.way.missed = gap.or(here.way.missed);
         self.end(&here, thrown, false);
@@ -2459,12 +2442,6 @@ impl<'s> Explorer<'s> {
             }
         }
         let member = other.as_ref().and_then(Learned::member);
-        if here.rank.visitors.is_some() && std::env::var_os("TRACE_KEPT").is_some() {
-            let (source, f) = self.store.source_of(place.0.min(1 << 30));
-            let of = &source.tree.functions[f as usize];
-            let units: Vec<u16> = (of.from..of.to.min(of.from + 70)).filter_map(|at| source.text.unit(at as usize)).collect();
-            println!("K{} {} work {} Q{number} {place:?} fn {} {} -> {answer} likely {likely:?} {:.260} | {}", here.way.tid, self.worked, here.way.work, source.first_code, of.from, format!("{:?}", match &other { Some(Learned::Value(w)) => format!("{} {:?} {}", w.held.pointer, w.what, w.yes), Some(Learned::Text(f)) => format!("{:?} {}", f.test, f.yes), None => "none".into() }), String::from_utf16_lossy(&units).replace('\n', " "));
-        }
         if number >= here.from
             && let Some(mut visitor) = beside.filter(|_| self.kept.parts(place, member, !answer))
         {
@@ -2481,11 +2458,6 @@ impl<'s> Explorer<'s> {
                 way.lacks.set(member.0, ());
             }
             way.printed = self.pages.interpreter.printed.clone();
-            self.tids += 1;
-            way.tid = self.tids + 1;
-            if std::env::var_os("TRACE_KEPT").is_some() {
-                println!("K{} {} FORKS K{} at question {number} {place:?}", here.way.tid, self.worked, way.tid);
-            }
             let stand = Stand::beside(self.world.fork(), way, !answer);
             let aim = Self::arm(&from, stand, !answer, rank);
             self.kept.put(aim.arm.expect("just made"));

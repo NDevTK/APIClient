@@ -188,9 +188,6 @@ impl Explorer<'_> {
             return false;
         };
         drop(self.leave());
-        if std::env::var_os("TRACE_KEPT").is_some() {
-            println!("K{} {} BACK to {} with {:.200}", here.way.tid, self.worked, self.store.text(source), text.to_string());
-        }
         let stand = self.back(&here.way, source, text);
         self.goes_on(Box::new(Waiting {
             stand,
@@ -307,9 +304,6 @@ impl Explorer<'_> {
         let mut way = here.way.clone();
         way.printed = self.pages.interpreter.printed.clone();
         way.is_kept |= begins;
-        if begins {
-            way.tid = 1;
-        }
         if !has_all {
             self.finds_item(&mut way, source, Text::from(MADE));
         }
