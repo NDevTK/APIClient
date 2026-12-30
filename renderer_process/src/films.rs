@@ -1,12 +1,13 @@
 //! What the visit does with its films, in the zone's terms.
 
-use apiclient_messages::films::{Break, Clock, Does, Shot, Stretch};
+use apiclient_messages::films::{Break, Clock, Coding, Does, Kind, Shot, Stretch};
 use apiclient_messages::picture::Number;
 use apiclient_messages::{Bytes, List, Request};
+use media::track::Codec;
 use renderer_solver::{FilmBreak, FilmDoes, Shot as OfPage};
 
 /// Where a film goes on from.
-fn clock([since, at, rate, end]: [f64; 4]) -> Clock {
+fn clock([since, at, rate, end]: [f64; 4], loud: f64, is_shifted: bool) -> Clock {
     // In microseconds, in which no film is longer.
     let micros = |seconds: f64| (seconds.clamp(0.0, 1e12) * 1e6).round() as u64;
     Clock {
@@ -14,6 +15,8 @@ fn clock([since, at, rate, end]: [f64; 4]) -> Clock {
         at: micros(at),
         end: micros(end),
         rate: Number(rate as f32),
+        loud: Number(loud as f32),
+        is_shifted,
     }
 }
 
@@ -50,6 +53,14 @@ pub fn broken(at: &Break) -> FilmBreak {
     }
 }
 
+fn kind(is_sound: bool) -> Kind {
+    if is_sound {
+        Kind::Sound
+    } else {
+        Kind::Pictures
+    }
+}
+
 /// Says it in as many messages as it takes. `request`: the zone's number of one of the page's.
 pub fn does(of: FilmDoes, request: impl Fn(u32) -> Option<Request>, say: impl Fn(Does)) {
     match of {
@@ -66,18 +77,33 @@ pub fn does(of: FilmDoes, request: impl Fn(u32) -> Option<Request>, say: impl Fn
                 say(Does::Part { bytes, is_last });
             }
         }
-        FilmDoes::Head { head, record } => {
+        FilmDoes::Head { head, codec } => {
+            let of = kind(!codec.is_video());
+            let (coding, record) = match codec {
+                Codec::Avc(record) => (Coding::Avc, record),
+                Codec::Aac(record) => (Coding::Aac, record),
+                Codec::Mp3 => (Coding::Mp3, Box::default()),
+                Codec::Pcm(record) => (Coding::Pcm, record),
+                _ => (Coding::Other, Box::default()),
+            };
             // One that is so long is none.
             if let Some(record) = Bytes::new(record) {
-                say(Does::Head { head, record });
+                say(Does::Head {
+                    of,
+                    head,
+                    coding,
+                    record,
+                });
             }
         }
         FilmDoes::Piece {
+            is_sound,
             piece,
             head,
             shots,
             bytes: all,
         } => {
+            let of = kind(is_sound);
             let shot = |of: &OfPage| Shot {
                 shown: of.shown,
                 duration: of.duration,
@@ -87,14 +113,23 @@ pub fn does(of: FilmDoes, request: impl Fn(u32) -> Option<Request>, say: impl Fn
             for (part, _) in parts(&shots, Does::SHOTS) {
                 let shots = part.iter().map(shot).collect();
                 let shots = List::new(shots).expect("a part is no longer");
-                say(Does::Shots { piece, head, shots });
+                say(Does::Shots {
+                    of,
+                    piece,
+                    head,
+                    shots,
+                });
             }
             for (part, _) in parts(&all, Does::PART) {
                 let bytes = bytes(part);
-                say(Does::Bytes { piece, bytes });
+                say(Does::Bytes { of, piece, bytes });
             }
         }
-        FilmDoes::Line(line) => {
+        FilmDoes::Line {
+            is_sound,
+            stretches: line,
+        } => {
+            let of = kind(is_sound);
             let stretch = |[piece, from, to]: &[u32; 3]| Stretch {
                 piece: *piece,
                 from: *from,
@@ -103,16 +138,22 @@ pub fn does(of: FilmDoes, request: impl Fn(u32) -> Option<Request>, say: impl Fn
             for (part, is_last) in parts(&line, Does::SHOTS) {
                 let stretches = part.iter().map(stretch).collect();
                 let stretches = List::new(stretches).expect("a part is no longer");
-                say(Does::Line { stretches, is_last });
+                say(Does::Line {
+                    of,
+                    stretches,
+                    is_last,
+                });
             }
         }
         FilmDoes::Goes {
+            loud,
+            is_shifted,
             since,
             at,
             rate,
             end,
         } => say(Does::Goes {
-            clock: clock([since, at, rate, end]),
+            clock: clock([since, at, rate, end], loud, is_shifted),
         }),
         FilmDoes::Ends => say(Does::Ends),
     }

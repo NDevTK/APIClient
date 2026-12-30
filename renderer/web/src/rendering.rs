@@ -19,6 +19,7 @@ use crate::picture_document;
 use crate::platform;
 use crate::pointer;
 use crate::request::{self, Request};
+use crate::scroll_anchor::{self, Anchors};
 use crate::shown;
 use crate::smil;
 use crate::tasks::{self, FRAME};
@@ -102,6 +103,8 @@ record! {
         /// One more than `scrolled` was where the window was last brought to its document's target, which it stays at until the page has
         /// loaded or something else scrolls. 0 for none.
         anchored: u32,
+        /// What is scrolled and has something in it stay where it is.
+        pub anchors: Ref<Anchors>,
         /// The animations in its drawings, or none.
         pub drawings: Ref<smil::Moving>,
         /// Whether a `style` attribute may name an image, see `shown`, and how many images of styles came.
@@ -388,6 +391,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
     const SHIFTS: i32 = 23;
     const LOOKED: i32 = 24;
     const SCREENS: i32 = 25;
+    const ADJUSTS: i32 = 26;
     let all = of(s.interpreter, s.mem);
     let nth = |s: &Step<'_, '_>, i: u32| s.mem.get(s.row(SCROLLS)).cells.get(s.mem, i);
     match s.stage() {
@@ -482,7 +486,12 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
                 });
                 let to = [left, top].map(renderer_layout::unit::LayoutUnit::of);
                 let target = node::of_value(cell(s.mem, of, TARGET));
+                let was = crate::boxes::scrolled_at(s.interpreter, s.mem)(target);
                 crate::boxes::keep(s.interpreter, s.mem, target, to);
+                // One that is smooth goes there now.
+                if was != to {
+                    scroll_anchor::is_scrolled(s, target);
+                }
             }
             let scrolls = row(s.mem, scrolls);
             s.set(SCROLLS, scrolls);
@@ -593,6 +602,14 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             }
             if let Err(next) = shown::frame(s) {
                 return next;
+            }
+            s.to(ADJUSTS)
+        }
+        // css-scroll-anchoring-1 §2.2.1: what is laid out by images that came is no change of the document.
+        ADJUSTS => {
+            if scroll_anchor::has_any(s.interpreter, s.mem) {
+                let styled = need!(crate::boxes::ready(s));
+                need!(scroll_anchor::adjusts(s, &styled));
             }
             s.to(SIZES)
         }

@@ -454,10 +454,10 @@ impl Rules {
 
     /// The style rules of the sheets, each with whose it is, on the machine.
     ///
-    /// Residual. Not covered: rules in `@scope` and `@starting-style`, and those for a pseudo-element that is in a state or belongs to
-    /// another, which are left out. The next diffs build: a scope's root with its proximity, the style before the first one, and the
-    /// styles of pseudo-elements. Absence shows as: a page that styles by `@scope` stands unstyled there, and
-    /// `::-webkit-scrollbar-thumb:hover` changes nothing.
+    /// Residual. Not covered: rules in `@scope` and `@starting-style`, and those for a pseudo-element that belongs to another, or is in a
+    /// state that no part of a control or a scroll bar is in, which are left out. The next diffs build: a scope's root with its proximity, the
+    /// style before the first one, and the styles of pseudo-elements. Absence shows as: a page that styles by `@scope` stands unstyled there,
+    /// and `::part(x)::before` shows nothing.
     pub fn new(sheets: &[Used], machine: &Machine) -> Rules {
         Rules::after(&Rules::default(), sheets, machine)
     }
@@ -694,7 +694,7 @@ pub struct Found {
     /// The pseudo-element and its argument, as in `Simple::Element`; none for the element itself.
     pub pseudo: Option<(Element, u32)>,
     /// Those of `pseudo::state` that the pseudo-element has to be in.
-    pub states: u8,
+    pub states: u16,
     pub rule: u32,
     pub specificity: Specificity,
     /// The number of the `Rules` that it is one of, in `Scopes`.
@@ -922,7 +922,7 @@ impl Finding {
 }
 
 /// The order of what is found.
-fn order(found: &Found) -> (Option<(u8, u32)>, u8, u32) {
+fn order(found: &Found) -> (Option<(u8, u32)>, u16, u32) {
     let pseudo = found.pseudo;
     let pseudo = pseudo.map(|(element, argument)| (element as u8, argument));
     (pseudo, found.states, found.rule)

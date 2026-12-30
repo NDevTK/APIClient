@@ -305,6 +305,9 @@ side makes room for; a download is a request whose answer the zone keeps for the
 - **A video's clock is path state, and its pictures are not.** The element's position is a function of its path's clock (`renderer/web/src/player.rs`), and which picture
   belongs to a time is one of the file alone. So the visit says when the one is no more what its last word comes to, a process of the zone's
   decodes and draws (`host/films`), and the frame has a layer that names the film. A solver plays the same film by the same clock and draws none.
+- **A sound follows the page's clock, not the other way round.** The device's own is another one, so its reader (`host/loudspeaker`) takes the samples of the moment that the
+  device is at, a thousandth faster or slower where the two drift apart. A path needs no word of a device, plays the same with none, and starts a sound so
+  much later as a device needs (`LEAD` in `renderer/web/src/player.rs`).
 - **Shared memory and its writer.** What the zone parses it reads only once the writer can change it no more: Linux seals the memory; on
   Windows and macOS the zone copies it once and checks the copy. Tiles need neither. The zone reads them as bytes, with bounds from its own
   record, and by volatile or atomic reads, never as a `&[u8]` over memory another process writes; a writer that changes one spoils its own
@@ -435,6 +438,9 @@ renderer always reads its channel, whatever it has not sent, so two that send ea
   renderer the rest with what it wants (`Wanted.map`): that one draws its tiles as they are seen, with its scroll bars, so letters are as sharp
   as if they were the page's own, and says in the frame by which map they are. The zone uses the matrix for the place and
   the size, for where a pointer is that a document in the frame holds, and for how far a wheel scrolls that.
+- The scroll bars of the window the zone draws by itself, from how large the page is and two colours. Where the page says how they look, by
+  `::-webkit-scrollbar`, the renderer draws their parts and the zone lays them there (`Bars`): the thumbs apart, so that they go with a scroll that
+  the renderer has not heard of.
 - A group with an opacity that has a frame beside other things is several layers (`Group`), of which so much is seen as it says once they are
   laid. The renderer and the zone both count it with what layers cover.
 - The window moves pictures by whole pixels and cuts them. It tells a frame's renderer which part of it is seen, behind all clips around it: a

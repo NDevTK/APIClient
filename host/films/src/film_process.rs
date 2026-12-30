@@ -2,7 +2,8 @@
 //! host/sandbox's `Role::Films`, where it has no file and no network, and hands it each film's file and the memory that it draws in. It ends where the
 //! channel does.
 //!
-//! One thread reads the channel, and each film has one of the others, which decodes it, draws it and says its frames.
+//! One thread reads the channel, and each film has one of a few others, which sees to it that each of its pictures is there in time, and says its frames. A crew
+//! of threads makes the pictures and draws them.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -12,7 +13,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-use apiclient_messages::films::{Clock, Does, Film, FromFilms, ToFilms};
+use apiclient_messages::films::{Clock, Does, Film, FromFilms, Kind, ToFilms};
 use apiclient_messages::picture::Wanted;
 use apiclient_messages::visit::Size;
 use apiclient_messages::{Reader, Str, frame};
@@ -20,8 +21,10 @@ use apiclient_sandbox::read_only::Handed;
 use apiclient_sandbox::socket::Inbox;
 use apiclient_sandbox::{Channel, Role, lockdown};
 
-use crate::reel::Held;
+use crate::crew::Crew;
 use crate::screen::{Next, Screen, Wall};
+use crate::sound::{Heard, mixes};
+use crate::strip::Held;
 use video::Budget;
 
 /// The switch that makes the host binary the process of a page's films.
@@ -35,8 +38,9 @@ pub const OPEN_CONTROL: &str = "--sandbox-control-open";
 /// How the program ends where OPEN_CONTROL's file was not opened.
 pub const EXIT_REFUSED: i32 = 13;
 
-/// How many threads draw at most.
+/// How many threads see to the films at most, and how many there are in the crew.
 const MOST: usize = 4;
+const CREW: usize = 8;
 
 static CHANNEL: OnceLock<Channel> = OnceLock::new();
 /// Held while a message is sent.
@@ -58,10 +62,22 @@ fn crashed(panic: &std::panic::PanicHookInfo<'_>) {
     std::process::abort();
 }
 
+/// The file of a film, which the thread of its pictures and that of its sound have.
+#[derive(Clone)]
+struct Shared(Arc<Handed>);
+
+impl std::ops::Deref for Shared {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
 /// What the thread of a film hears of it.
 enum Told {
     /// It is a new one, with its file or without.
-    Opens(Option<Handed>),
+    Opens(Option<Shared>),
     Does(Does),
     /// Its clock, and the time of the page as that was said.
     Goes(Clock, u32, Instant),
@@ -76,7 +92,7 @@ struct Playing {
 }
 
 /// Runs the films of one thread.
-fn plays(from: &Receiver<(Film, Told)>, wall: &Wall, budget: &Budget) {
+fn plays(from: &Receiver<(Film, Told)>, wall: &Wall, crew: &Crew, budget: &Budget) {
     let mut films: HashMap<Film, Playing> = HashMap::new();
     let mut until: Option<Instant> = None;
     loop {
@@ -93,7 +109,7 @@ fn plays(from: &Receiver<(Film, Told)>, wall: &Wall, budget: &Budget) {
             if let Told::Opens(file) = told {
                 let page = (0, Instant::now());
                 let file = file.map(|file| Box::new(file) as Held);
-                let screen = Screen::new(file, budget.clone());
+                let screen = Screen::new(file, crew.clone(), budget.clone());
                 films.insert(film, Playing { screen, page });
                 continue;
             }
@@ -136,7 +152,30 @@ fn plays(from: &Receiver<(Film, Told)>, wall: &Wall, budget: &Budget) {
     }
 }
 
-fn listen(threads: &[Sender<(Film, Told)>]) -> ! {
+/// What the thread of the sound hears of that, and whether it is nobody else's.
+fn heard(told: &Told) -> (bool, Option<Heard>) {
+    match told {
+        Told::Opens(file) => {
+            let file = file.clone().map(|file| Box::new(file) as Held);
+            (false, Some(Heard::Opens(file)))
+        }
+        Told::Does(does) => match does {
+            Does::Head { of, .. }
+            | Does::Shots { of, .. }
+            | Does::Bytes { of, .. }
+            | Does::Line { of, .. } => match of {
+                Kind::Pictures => (false, None),
+                Kind::Sound => (true, Some(Heard::Does(does.clone()))),
+            },
+            does => (false, Some(Heard::Does(does.clone()))),
+        },
+        Told::Goes(clock, now, since) => (false, Some(Heard::Goes(*clock, *now, *since))),
+        Told::Shown(..) => (false, None),
+        Told::Ends => (false, Some(Heard::Ends)),
+    }
+}
+
+fn listen(threads: &[Sender<(Film, Told)>], sound: &Sender<(Film, Heard)>) -> ! {
     let channel = CHANNEL.get().expect("it is set before anything runs");
     let mut inbox = Inbox::default();
     let mut reader = Reader::<ToFilms>::default();
@@ -156,7 +195,7 @@ fn listen(threads: &[Sender<(Film, Told)>]) -> ! {
             let (film, told) = match message {
                 ToFilms::File { film, file } => {
                     let file = inbox.take_memory(&file.handle, file.length as usize);
-                    (film, Told::Opens(Some(file)))
+                    (film, Told::Opens(Some(Shared(Arc::new(file)))))
                 }
                 ToFilms::Does { film, does } => {
                     let told = match does {
@@ -176,6 +215,15 @@ fn listen(threads: &[Sender<(Film, Told)>]) -> ! {
                     wants,
                 } => (film, Told::Shown(frame, size, wants)),
             };
+            // Its sound is one thread's, whichever has its pictures.
+            let (is_sounds, heard) = heard(&told);
+            if let Some(heard) = heard {
+                let is_taken = sound.send((film, heard)).is_ok();
+                assert!(is_taken, "no thread of this process ends first");
+            }
+            if is_sounds {
+                continue;
+            }
             if matches!(told, Told::Opens(_)) {
                 let least = (0..counts.len()).min_by_key(|at| counts[*at]);
                 let least = least.expect("there is a thread");
@@ -199,32 +247,47 @@ pub fn main(args: &[String]) -> ! {
     let is_first = CHANNEL.set(locked.channel()).is_ok();
     assert!(is_first, "it is set once");
     std::panic::set_hook(Box::new(crashed));
-    let wall = locked
-        .region()
-        .expect("the zone gives it memory to draw in");
-    let wall = Arc::new(Wall::new(wall));
+    let memory = locked.region();
+    let memory = Arc::new(memory.expect("the zone gives it memory to draw in"));
+    let wall = Arc::new(Wall::new(memory.clone()));
     let room = args.iter().find_map(|of| of.strip_prefix(ROOM));
     let room = room.and_then(|of| of.parse().ok());
     let budget = Budget::new(room.expect("the zone says how much its frames may have"));
     let processors = std::thread::available_parallelism().map_or(1, NonZero::get);
     let (up, is_up) = channel();
     let mut threads = Vec::new();
+    let crew = Crew::new(processors.clamp(1, CREW));
     // A sealed process makes no thread.
-    for _ in 0..processors.saturating_sub(1).clamp(1, MOST) {
-        let (tell, told) = channel();
-        let (up, wall, budget) = (up.clone(), wall.clone(), budget.clone());
+    for _ in 0..processors.clamp(1, CREW) {
+        let (up, crew) = (up.clone(), crew.clone());
         std::thread::spawn(move || {
             up.send(()).expect("the main thread waits for it");
-            plays(&told, &wall, &budget);
+            crew.works();
+        });
+        is_up.recv().expect("the thread starts");
+    }
+    for _ in 0..processors.saturating_sub(1).clamp(1, MOST) {
+        let (tell, told) = channel();
+        let (up, wall) = (up.clone(), wall.clone());
+        let (crew, budget) = (crew.clone(), budget.clone());
+        std::thread::spawn(move || {
+            up.send(()).expect("the main thread waits for it");
+            plays(&told, &wall, &crew, &budget);
         });
         is_up.recv().expect("the thread starts");
         threads.push(tell);
     }
+    let (sound, heard) = channel();
+    std::thread::spawn(move || {
+        up.send(()).expect("the main thread waits for it");
+        mixes(&heard, memory);
+    });
+    is_up.recv().expect("the thread starts");
     let _sealed = locked.seal();
     if let Some(at) = args.iter().position(|of| of == OPEN_CONTROL)
         && std::fs::File::open(&args[at + 1]).is_err()
     {
         exit(EXIT_REFUSED);
     }
-    listen(&threads)
+    listen(&threads, &sound)
 }

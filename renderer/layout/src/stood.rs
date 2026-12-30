@@ -94,6 +94,11 @@ impl Known {
         stages.len() as u32 - 1
     }
 
+    /// The transform of this number, without those around it.
+    pub(crate) fn last_of(&self, at: u32) -> Stage {
+        self.0.borrow().stages[at as usize].0
+    }
+
     /// From the outermost on.
     pub(crate) fn stages(&self, last: Option<u32>) -> Vec<Stage> {
         let all = &self.0.borrow().stages;

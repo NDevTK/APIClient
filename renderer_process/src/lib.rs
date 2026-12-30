@@ -11,6 +11,7 @@ mod heard;
 mod images;
 mod layers;
 mod locks;
+mod own_bars;
 mod raster;
 mod records;
 mod requests;
@@ -32,7 +33,7 @@ use hands::Hands;
 use heard::Ears;
 pub use heard::Keeps;
 use images::Files;
-use raster::Told as Draws;
+use raster::{Moment, Told as Draws};
 use renderer_faces::Shared;
 use renderer_solver::{Answer, Came, Counting};
 use requests::{Asks, News, Requests};
@@ -496,7 +497,8 @@ fn solves(
                     let picture = of.picture(&mut |said| say(&said.of(*number)));
                     if let Some((of_its, at, picture)) = picture {
                         let document = requests.document(*number, of_its);
-                        let told = Draws::Looks(document, at, picture);
+                        let due = of.due(at);
+                        let told = Draws::Looks(document, Moment { at, due }, picture);
                         let draw = draw.expect("a visit is given memory to draw in");
                         draw.send(told)
                             .expect("the drawing thread never ends first");

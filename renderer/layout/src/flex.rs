@@ -6,7 +6,9 @@
 //! its place.
 
 use crate::floats::BesideId;
-use crate::flow::{Frame, Layouter, Set, Space, State, bordered, edges, said_height, shifted};
+use crate::flow::{
+    Frame, Layouter, Set, Space, State, bars, bordered, edges, said_height, shifted,
+};
 use crate::form;
 use crate::fragment::{Edge, FragmentId, Loose, Point, Stand, Way};
 use crate::grid::GivenId;
@@ -788,11 +790,7 @@ impl Layouter {
         // The least and the greatest size that its content gives it.
         let content = match main == 0 && !is_replaced {
             true => {
-                let bar = style
-                    .scrolls()
-                    .then_some(style.bar)
-                    .filter(|_| style.overflow[1] == Overflow::Scroll);
-                let around = own[0] + bar.unwrap_or_default();
+                let around = own[0] + bars(style.overflow, &style.bars, [false; 2])[0];
                 self.wanted_widths(waits, id)
                     .map(|widths| widths.map(|width| width + around))
             }

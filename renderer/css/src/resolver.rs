@@ -283,11 +283,17 @@ impl Resolver {
         }
     }
 
-    /// Whether a rule is about a pseudo-element of an element that has its own style.
+    /// Whether a rule is about a pseudo-element of an element that has its own style, in whatever state.
     pub fn has_pseudo(&self, element: Ref<Node>, name: Element) -> bool {
+        self.has_pseudo_in(element, name, 0)
+    }
+
+    /// Whether one is about it in these of `pseudo::state`.
+    pub fn has_pseudo_in(&self, element: Ref<Node>, name: Element, states: u16) -> bool {
         let entry = self.entries.get(element).expect("the element's style");
         let all = entry.pseudo.iter().flat_map(|all| all.iter());
-        all.into_iter().any(|found| found.pseudo == Some((name, 0)))
+        let mut own = all.filter(|found| found.pseudo == Some((name, 0)));
+        own.any(|found| found.states & !states == 0)
     }
 
     /// css-pseudo-4 §4.1 Generated Content Pseudo-elements: whether a rule about this one of an element that has its own style declares its
@@ -369,7 +375,7 @@ impl Resolver {
         rules: &Scopes,
         of: Matching<'_>,
         (element, around): (Ref<Node>, &Arc<Style>),
-        (name, states, own): ((Element, u32), u8, Option<&Text>),
+        (name, states, own): ((Element, u32), u16, Option<&Text>),
     ) -> Arc<Style> {
         let entry = self
             .entries

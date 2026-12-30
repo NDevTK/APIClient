@@ -12,6 +12,7 @@ mod fixup;
 pub mod letter;
 mod parts;
 
+use crate::bars::{Bars, Part as BarPart, is_standard};
 use crate::counters::{Begun, Counters, Passed};
 use crate::drawing::{self, Port};
 use crate::fields::{self, Control, Drawn, Field, Held, Part as ControlPart, Rows, Wide};
@@ -287,6 +288,14 @@ pub trait Source {
     fn style(&mut self, element: Ref<Node>, work: &mut Work) -> Poll<Arc<Style>>;
     /// The style of `::before` or `::after`, if a rule is about it.
     fn pseudo(&mut self, element: Ref<Node>, pseudo: Pseudo) -> Option<Arc<Style>>;
+    /// Whether a rule is about the `::-webkit-scrollbar` of an element that has its style, in whatever state that is.
+    fn has_bars(&mut self, element: Ref<Node>) -> bool;
+    /// In which of `pseudo::state` a part of its bar along an axis is by the pointer.
+    fn bar_states(&self, _: Ref<Node>, _: usize, _: BarPart) -> u16 {
+        0
+    }
+    /// The style of one of a bar's pseudo-elements in these of `pseudo::state`, if a rule is about it then.
+    fn bar(&mut self, element: Ref<Node>, pseudo: Pseudo, states: u16) -> Option<Arc<Style>>;
     /// Whether a rule is about the `::first-letter` of an element that has its style.
     fn has_letter(&mut self, element: Ref<Node>) -> bool;
     /// The style of that, whose text is in an element that has the other style.
@@ -419,8 +428,8 @@ pub struct Boxes {
     pub words: Vec<(One<TextStyle>, Vec<u16>)>,
     /// css-overflow-3 §3.3 Overflow Viewport Propagation: that of the window, which the root or its body said.
     pub window: [Overflow; 2],
-    /// css-scrollbars-1 §3 Scrollbar Thickness: how wide the root has the bars of the window. None without a root.
-    pub bar: Option<LayoutUnit>,
+    /// The bars of the window. None without a root.
+    pub bars: Option<Bars>,
     /// css-writing-modes-4 §8 "principal writing mode", which the body says, or the root without one: whether its text goes from the right.
     pub is_rtl: bool,
     /// What was laid out as something else, since it is not built.
@@ -509,7 +518,7 @@ impl Boxes {
             faces: Arc::default(),
             words: Vec::new(),
             window: [Overflow::Visible; 2],
-            bar: None,
+            bars: None,
             is_rtl: false,
             gaps: BTreeSet::new(),
             wants: Wants::default(),
@@ -711,7 +720,9 @@ impl Boxes {
 
     /// Gives what an element shows its new style, where it has a box of its own that both are laid out the same by.
     fn restyle(&mut self, source: &mut dyn Source, contents: &mut Contents, r: Ref<Node>) -> bool {
-        let has_own = self.kept.get(r).is_some_and(|own| own.holds.is_none());
+        let kept = self.kept.get(r);
+        let has_own =
+            kept.is_some_and(|own| own.holds.is_none() && own.styled.own.bars.own.is_none());
         let is_root = self.first_shown.of == r;
         if !source.mem().stands(r) || !has_own || is_root || self.containers.get(r).is_some() {
             return false;
@@ -1132,7 +1143,7 @@ impl Builder {
     /// Makes those of a document, all but those that stand among `boxes`, whom each change was told of.
     pub fn new(mem: &Mem, root: Ref<Node>, boxes: Option<Boxes>) -> Builder {
         let mut boxes = boxes.unwrap_or_else(|| Boxes::new(mem));
-        (boxes.root, boxes.window, boxes.bar) = (None, [Overflow::Visible; 2], None);
+        (boxes.root, boxes.window, boxes.bars) = (None, [Overflow::Visible; 2], None);
         Builder::of(mem, root, boxes)
     }
 
@@ -1688,7 +1699,7 @@ impl Builder {
     /// What layout asks of the style of an element, by where it stands.
     fn styled(
         &mut self,
-        source: &dyn Source,
+        source: &mut dyn Source,
         contents: &mut Contents,
         (r, style, is_top): (Ref<Node>, &Arc<Style>, bool),
     ) -> Styled {
@@ -1699,8 +1710,26 @@ impl Builder {
         if is_root || is_body {
             self.boxes.is_rtl = styled.text.is_rtl;
         }
-        if is_root {
-            self.boxes.bar = Some(styled.own.bar);
+        let scrolls = |of: &Overflow| matches!(of, Overflow::Auto | Overflow::Scroll);
+        if is_root || is_body || styled.own.overflow.iter().any(scrolls) {
+            let bars = Bars::of_page(source, r, style);
+            // ScrollbarStyleSource: those of the window are what the body says, where the root has nothing of css-scrollbars-1.
+            let has_box = !matches!(styled.own.outer, Outer::None | Outer::Contents);
+            let is_free = self
+                .stack
+                .first()
+                .is_none_or(|root| !is_standard(&root.style));
+            if is_root || is_body && is_free && has_box && bars.is_some() {
+                let mut own = bars.clone().unwrap_or_else(|| styled.own.bars.clone());
+                // The gutter is what the root says.
+                if let Some(of_root) = &self.boxes.bars {
+                    own.is_stable = of_root.is_stable;
+                }
+                self.boxes.bars = Some(own);
+            }
+            if let Some(bars) = bars {
+                contents.styles.with_bars(&mut styled, bars);
+            }
         }
         if (is_root || is_body) && self.boxes.window[0] == Overflow::Visible {
             self.boxes.window = styled.own.overflow;

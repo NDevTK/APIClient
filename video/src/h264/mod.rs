@@ -24,11 +24,12 @@ pub use frame::Frame;
 use crate::{Budget, Wrong};
 use bits::Bits;
 use deblock::Filter;
-use macroblock::{Macroblock, NONE, Slice};
+use frame::{BAND, Desk};
+use macroblock::{NONE, Reference, Slice};
 use references::{Held, Orders};
 use sets::{Sequence, Set};
 use slice::Header;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// §7.4.1 "nal_unit_type".
 const PART: u8 = 1;
@@ -39,26 +40,93 @@ const SET: u8 = 8;
 pub struct Decoder {
     /// Bytes that say how long a unit of a sample is.
     wide: usize,
-    sequences: Vec<Option<Sequence>>,
-    sets: Vec<Option<Set>>,
+    sequences: Vec<Option<Arc<Sequence>>>,
+    sets: Vec<Option<Arc<Set>>>,
     held: Vec<Held>,
     orders: Orders,
-    /// Frames that were given out, whose room is used again once nobody has them.
-    room: Vec<Arc<Frame>>,
     budget: Budget,
-    macroblocks: Vec<Macroblock>,
-    differences: [Vec<[u8; 2]>; 2],
+    /// Those that no picture is made at now.
+    desks: Desks,
     /// The number of the last frame.
     number: u32,
 }
 
-/// A picture whose slices are read one after the other.
-struct Picture {
-    frame: Frame,
+type Desks = Arc<Mutex<Vec<Desk>>>;
+
+/// A slice that is read but for its macroblocks, which begin behind so many bits of its payload.
+struct Part {
+    set: Arc<Set>,
+    sequence: Arc<Sequence>,
     header: Header,
-    filters: Vec<Filter>,
-    /// How many macroblocks it has so far.
-    count: usize,
+    payload: Vec<u8>,
+    at: usize,
+    lists: [Vec<Reference>; 2],
+}
+
+/// The making of a picture, on whichever thread. It waits there for the rows of others that it takes something from, all of which are of works that began before it.
+pub struct Work {
+    frame: Arc<Frame>,
+    /// §8.2.1 PicOrderCnt, that of the frame but where the order begins anew behind it.
+    order: i32,
+    parts: Vec<Part>,
+    desk: Option<Desk>,
+    desks: Desks,
+}
+
+impl Work {
+    pub fn run(mut self) -> Result<(), Wrong> {
+        let mut desk = self.desk.take().expect("it is not taken before");
+        let made = self.makes(&mut desk);
+        let mut desks = self.desks.lock().unwrap_or_else(PoisonError::into_inner);
+        desks.push(desk);
+        made
+    }
+
+    fn makes(&self, desk: &mut Desk) -> Result<(), Wrong> {
+        let filter = |of: &Part| Filter {
+            kind: of.header.deblocking,
+            offsets: of.header.offsets,
+        };
+        let filters: Vec<Filter> = self.parts.iter().map(filter).collect();
+        let mut count = 0;
+        for (number, part) in self.parts.iter().enumerate() {
+            if part.header.first as usize != count {
+                return Err(Wrong::Broken);
+            }
+            let slice = Slice {
+                sequence: &part.sequence,
+                set: &part.set,
+                header: &part.header,
+                lists: &part.lists,
+                number: number as u16,
+                filters: &filters,
+                order: self.order,
+                desk,
+                frame: &self.frame,
+            };
+            count += slice.decode(Bits::from(&part.payload, part.at))?;
+        }
+        if count < desk.all.len() {
+            return Err(Wrong::Broken);
+        }
+        let rows = self.frame.height / 16;
+        deblock::row(desk, &filters, rows - 1);
+        // The others were given as the row of macroblocks behind the next was read.
+        let given = rows.saturating_sub(2) / (BAND / 16);
+        let is_reference = self.parts[0].header.is_reference;
+        for at in given..self.frame.bands() {
+            let motion = is_reference.then_some(&desk.motion);
+            self.frame.gives(at, &desk.planes, motion);
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        // Of one that is whole nothing is left to say.
+        self.frame.breaks();
+    }
 }
 
 impl Decoder {
@@ -71,10 +139,8 @@ impl Decoder {
             sets: vec![None; 256],
             held: Vec::new(),
             orders: Orders::default(),
-            room: Vec::new(),
             budget,
-            macroblocks: Vec::new(),
-            differences: [Vec::new(), Vec::new()],
+            desks: Desks::default(),
             number: 0,
         };
         let mut rest = record.get(5..).ok_or(Wrong::Broken)?;
@@ -92,24 +158,108 @@ impl Decoder {
         Ok(new)
     }
 
-    /// The picture that a sample of the file is. An error leaves what came before as it is, and the next picture that needs no other is right again.
+    /// The picture that a sample of the file is.
     pub fn decode(&mut self, sample: &[u8]) -> Result<Arc<Frame>, Wrong> {
+        let (frame, work) = self.begins(sample)?;
+        work.run()?;
+        Ok(frame)
+    }
+
+    /// For how many more pictures of the last one's size there is room.
+    pub fn fits(&self) -> usize {
+        let size = self.held.last().map(|of| [of.frame.width, of.frame.height]);
+        let each = size.map(|size| Frame::weight(size) + Desk::weight(size));
+        each.map_or(usize::MAX, |each| self.budget.left() / each)
+    }
+
+    /// Whether a sample is a picture that no other is made from, so that nothing misses one that is left out.
+    pub fn is_last(&self, sample: &[u8]) -> bool {
+        let mut parts = self.units(sample).filter_map(Result::ok);
+        let is_part =
+            |unit: &&[u8]| matches!(unit.first().map(|of| of & 0x1F), Some(PART | REFRESH));
+        parts
+            .find(is_part)
+            .is_some_and(|unit| unit[0] >> 5 & 3 == 0)
+    }
+
+    /// The units of a sample, each behind its length.
+    fn units<'a>(
+        &self,
+        sample: &'a [u8],
+    ) -> impl Iterator<Item = Result<&'a [u8], Wrong>> + use<'a> {
+        let wide = self.wide;
         let mut rest = sample;
-        let mut picture = None;
-        while !rest.is_empty() {
-            let long = rest.get(..self.wide).ok_or(Wrong::Broken)?;
-            let long = long.iter().fold(0, |all, of| all << 8 | usize::from(*of));
-            let unit = rest.get(self.wide..).and_then(|rest| rest.get(..long));
-            let unit = unit.ok_or(Wrong::Broken)?;
-            rest = &rest[self.wide + long..];
+        std::iter::from_fn(move || {
+            if rest.is_empty() {
+                return None;
+            }
+            let long = rest
+                .get(..wide)
+                .map(|long| long.iter().fold(0, |all, of| all << 8 | usize::from(*of)));
+            let unit = long.and_then(|long| rest.get(wide..)?.get(..long));
+            rest = unit.map_or(&[], |unit| &rest[wide + unit.len()..]);
+            Some(unit.ok_or(Wrong::Broken))
+        })
+    }
+
+    /// Reads what a sample says of its picture, which is made as the work that comes with it runs: what the next sample needs of this one is known already. All is
+    /// as before where there is no room for it (`Wrong::Full`).
+    pub fn begins(&mut self, sample: &[u8]) -> Result<(Arc<Frame>, Work), Wrong> {
+        let mut parts: Vec<Part> = Vec::new();
+        for unit in self.units(sample) {
+            let unit = unit?;
             match unit.first().map(|of| of & 0x1F) {
-                Some(PART | REFRESH) => self.slice(unit, &mut picture)?,
-                Some(SEQUENCE | SET) if picture.is_none() => self.reads(unit)?,
+                Some(PART | REFRESH) => {
+                    let part = self.part(unit)?;
+                    // One that begins again is what stands for the same picture once more.
+                    if parts.is_empty() || part.header.first > 0 {
+                        parts.push(part);
+                    }
+                }
+                Some(SEQUENCE | SET) if parts.is_empty() => self.reads(unit)?,
                 Some(2..=4) => return Err(Wrong::Unknown("slices in parts")),
                 _ => {}
             }
         }
-        self.ends(picture.ok_or(Wrong::Broken)?)
+        let first = parts.first().ok_or(Wrong::Broken)?;
+        let (header, sequence) = (first.header.clone(), first.sequence.clone());
+        let size = |of: &Sequence| [of.width, of.height].map(|of| 16 * of as usize);
+        let is_same = |of: &Part| size(&of.sequence) == size(&sequence);
+        if !parts.iter().all(is_same) || parts.len() >= usize::from(NONE) {
+            return Err(Wrong::Broken);
+        }
+        let size = size(&sequence);
+        let taken = self.budget.takes(Frame::weight(size)).ok_or(Wrong::Full)?;
+        let desk = {
+            let mut desks = self.desks.lock().unwrap_or_else(PoisonError::into_inner);
+            Desk::of(&mut desks, size, &self.budget)?
+        };
+        let mut frame = Frame::new(size, Some(taken));
+        if (self.held.iter()).any(|of| [of.frame.width, of.frame.height] != size) {
+            self.held.clear();
+        }
+        self.orders.fills(&mut self.held, &header, &sequence);
+        self.number = self.number.wrapping_add(1).max(1);
+        frame.number = self.number;
+        (frame.crop, frame.color) = (sequence.crop, sequence.color);
+        let order = self.orders.order(&header, &sequence);
+        for part in &mut parts {
+            part.lists = references::lists(&self.held, &part.header, order, &part.sequence)?;
+        }
+        let later = self.orders.marks(&mut self.held, &header, &sequence);
+        frame.order = later.unwrap_or(order);
+        let frame = Arc::new(frame);
+        if header.is_reference {
+            (self.orders).holds(&mut self.held, &header, frame.clone());
+        }
+        let work = Work {
+            frame: frame.clone(),
+            order,
+            parts,
+            desk: Some(desk),
+            desks: self.desks.clone(),
+        };
+        Ok((frame, work))
     }
 
     /// The next sample is one that needs no other, from another place of the film.
@@ -124,129 +274,38 @@ impl Decoder {
         match unit.first().map(|of| of & 0x1F) {
             Some(SEQUENCE) => {
                 let (number, of) = Sequence::read(&payload)?;
-                self.sequences[number as usize] = Some(of);
+                self.sequences[number as usize] = Some(Arc::new(of));
             }
             Some(SET) => {
                 let all = &self.sequences;
-                let named = |i: u32| all.get(i as usize).and_then(Option::as_ref);
+                let named = |i: u32| all.get(i as usize)?.as_deref();
                 let (number, of) = Set::read(&payload, named)?;
-                self.sets[number as usize] = Some(of);
+                self.sets[number as usize] = Some(Arc::new(of));
             }
             _ => {}
         }
         Ok(())
     }
 
-    fn slice(&mut self, unit: &[u8], picture: &mut Option<Picture>) -> Result<(), Wrong> {
+    fn part(&self, unit: &[u8]) -> Result<Part, Wrong> {
         let payload = bits::payload(&unit[1..]);
         let mut bits = Bits::new(&payload);
         let [first, kind, number] = [(); 3].map(|()| bits.unsigned());
         let set = self.sets.get(number as usize).and_then(Option::as_ref);
-        let set = set.ok_or(Wrong::Broken)?;
+        let set = set.ok_or(Wrong::Broken)?.clone();
         let sequence = self.sequences[set.sequence as usize].as_ref();
-        let sequence = sequence.ok_or(Wrong::Broken)?;
+        let sequence = sequence.ok_or(Wrong::Broken)?.clone();
         let of_unit = (unit[0] >> 5 & 3, unit[0] & 0x1F);
         let names = [first, kind, number];
-        let header = Header::read(&mut bits, of_unit, sequence, set, names)?;
-        let picture = match picture {
-            Some(picture) if first > 0 => picture,
-            // The rest of what stands for the same picture again.
-            Some(_) => return Ok(()),
-            None => {
-                let new = Self::begins(
-                    &mut self.held,
-                    &mut self.orders,
-                    (&mut self.room, &self.budget),
-                    &mut self.number,
-                    (sequence, &header),
-                )?;
-                let count = (sequence.width * sequence.height) as usize;
-                self.macroblocks.clear();
-                self.macroblocks.resize(count, Macroblock::NEW);
-                for of in &mut self.differences {
-                    of.resize(16 * count, [0; 2]);
-                }
-                picture.insert(new)
-            }
-        };
-        let size = [sequence.width, sequence.height].map(|of| 16 * of as usize);
-        let is_same = [picture.frame.width, picture.frame.height] == size;
-        if !is_same || picture.filters.len() >= usize::from(NONE) {
-            return Err(Wrong::Broken);
-        }
-        let lists = references::lists(&self.held, &header, picture.frame.order, sequence)?;
-        let slice = Slice {
-            sequence,
+        let header = Header::read(&mut bits, of_unit, &sequence, &set, names)?;
+        let at = bits.at();
+        Ok(Part {
             set,
-            header: &header,
-            lists: &lists,
-            number: picture.filters.len() as u16,
-            frame: &mut picture.frame,
-            all: &mut self.macroblocks,
-            differences: &mut self.differences,
-        };
-        picture.filters.push(Filter {
-            kind: header.deblocking,
-            offsets: header.offsets,
-        });
-        picture.count += slice.decode(bits)?;
-        Ok(())
-    }
-
-    /// The first slice of a picture: its place among the others, and room for it.
-    fn begins(
-        held: &mut Vec<Held>,
-        orders: &mut Orders,
-        (room, budget): (&mut Vec<Arc<Frame>>, &Budget),
-        number: &mut u32,
-        (sequence, header): (&Sequence, &Header),
-    ) -> Result<Picture, Wrong> {
-        let size = [sequence.width, sequence.height].map(|of| 16 * of as usize);
-        if held
-            .iter()
-            .any(|of| [of.frame.width, of.frame.height] != size)
-        {
-            held.clear();
-        }
-        orders.fills(held, header, sequence);
-        room.retain(|of| [of.width, of.height] == size);
-        let free = room.iter().position(|of| Arc::strong_count(of) == 1);
-        let old = free.and_then(|free| Arc::into_inner(room.swap_remove(free)));
-        let mut frame = Frame::new(old, size, budget)?;
-        *number = number.wrapping_add(1).max(1);
-        frame.number = *number;
-        frame.order = orders.order(header, sequence);
-        (frame.crop, frame.color) = (sequence.crop, sequence.color);
-        Ok(Picture {
-            frame,
-            header: header.clone(),
-            filters: Vec::new(),
-            count: 0,
-        })
-    }
-
-    /// All slices of the picture were read.
-    fn ends(&mut self, picture: Picture) -> Result<Arc<Frame>, Wrong> {
-        let Picture {
-            mut frame,
+            sequence,
             header,
-            filters,
-            count,
-        } = picture;
-        if count < self.macroblocks.len() {
-            return Err(Wrong::Broken);
-        }
-        deblock::all(&mut frame, &self.macroblocks, &filters);
-        let set = self.sets[header.set as usize].as_ref();
-        let sequence = set.and_then(|set| self.sequences[set.sequence as usize].as_ref());
-        let sequence = sequence.ok_or(Wrong::Broken)?;
-        let order = self.orders.marks(&mut self.held, &header, sequence);
-        frame.order = order.unwrap_or(frame.order);
-        let frame = Arc::new(frame);
-        if header.is_reference {
-            self.orders.holds(&mut self.held, &header, frame.clone());
-        }
-        self.room.push(frame.clone());
-        Ok(frame)
+            payload,
+            at,
+            lists: Default::default(),
+        })
     }
 }

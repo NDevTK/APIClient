@@ -46,7 +46,7 @@ pub fn as_header(name: &str, text: &str) -> Option<String> {
 }
 
 /// What of a request no script can have asked for, if something is: its method, or one of its headers. The zone refuses it by this, and the renderer
-/// asserts it where it makes one.
+/// asserts it where it makes one. A person reads the text, and a value may be a token of theirs, so the text has a header's name alone.
 pub fn refused<'a>(
     method: &str,
     headers: impl IntoIterator<Item = (&'a [u8], &'a [u8])>,
@@ -56,9 +56,11 @@ pub fn refused<'a>(
     }
     headers.into_iter().find_map(|(name, value)| {
         let said = String::from_utf8_lossy(name);
-        if !is_token(name) || !is_value(value) {
-            let value = String::from_utf8_lossy(value);
-            return Some(format!("the header {said:?} with {value:?}"));
+        if !is_token(name) {
+            return Some(format!("a header with the name {said:?}"));
+        }
+        if !is_value(value) {
+            return Some(format!("the value of the header {said:?}"));
         }
         let is_browsers = forbidden_request_header(name, value);
         is_browsers.then(|| format!("the header {said:?}, which the browser sets"))
@@ -264,6 +266,11 @@ mod tests {
         ] {
             assert!(with("GET", name, value).is_some(), "{name:?} {value:?}");
         }
+        let token = with("GET", "Authorization", "Bearer 7f3a\n");
+        assert_eq!(
+            token.as_deref(),
+            Some("the value of the header \"Authorization\"")
+        );
     }
 
     #[test]

@@ -306,6 +306,8 @@ fn films() -> Vec<Act> {
         at: u64::MAX,
         end: 0,
         rate: Number(f32::MIN),
+        loud: Number(f32::MAX),
+        is_shifted: true,
     };
     let request = Request(1);
     let bytes = || Bytes::new(vec![0xFF; 5000]).expect("short");
@@ -313,6 +315,7 @@ fn films() -> Vec<Act> {
         says(
             3,
             films::Does::Line {
+                of: films::Kind::Sound,
                 stretches: List::new(vec![stretch(2, 0, 1); films::Does::SHOTS]).expect("short"),
                 is_last: false,
             },
@@ -324,12 +327,14 @@ fn films() -> Vec<Act> {
     let pieces = (0..2000).flat_map(|piece| {
         let shots = List::new(vec![shot; usize::from(piece % 2 == 0)]).expect("short");
         let named = films::Does::Shots {
+            of: films::Kind::Sound,
             piece,
             head: 0,
             shots,
         };
         let bytes = Bytes::new(vec![]).expect("short");
         let other = films::Does::Bytes {
+            of: films::Kind::Sound,
             piece: most - piece,
             bytes,
         };
@@ -346,6 +351,8 @@ fn films() -> Vec<Act> {
         says(
             2,
             films::Does::Head {
+                of: films::Kind::Sound,
+                coding: films::Coding::Other,
                 head: most,
                 record: bytes(),
             },
@@ -353,6 +360,7 @@ fn films() -> Vec<Act> {
         says(
             2,
             films::Does::Shots {
+                of: films::Kind::Pictures,
                 piece: 1,
                 head: most,
                 shots: List::new(vec![shot; films::Does::SHOTS]).expect("short"),
@@ -361,6 +369,7 @@ fn films() -> Vec<Act> {
         says(
             2,
             films::Does::Bytes {
+                of: films::Kind::Sound,
                 piece: 7,
                 bytes: bytes(),
             },
@@ -368,6 +377,7 @@ fn films() -> Vec<Act> {
         says(
             2,
             films::Does::Line {
+                of: films::Kind::Sound,
                 stretches: List::new(line).expect("short"),
                 is_last: true,
             },
@@ -650,6 +660,7 @@ fn drawn(number: u32) -> ToHost {
             down: 0,
             thumb: 0,
             track: 0,
+            bars: None,
             holds: none(),
             writes: None,
             lines: List::new(Vec::new()).expect("none"),

@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<style>
+body { margin: 0; font: 10px/1 Ahem } .g { scrollbar-gutter: stable; width: 100px; height: 40px; overflow: auto; margin-bottom: 2px }
+.g > p { margin: 0; width: 50%; height: 10px }
+.tall > p { height: 90px } .wide > p { width: 300px } .hidden { overflow: hidden } .visible { overflow: visible } .clip { overflow: clip } .scroll { overflow: scroll }
+.thin { scrollbar-width: thin } .none { scrollbar-width: none } .own::-webkit-scrollbar { width: 7px }
+.rtl { direction: rtl } .fits { width: max-content } .float { float: left; width: auto } .flex { display: flex } .flex > p { flex: 1; width: auto }
+.inline { display: inline-block; width: auto } .x { overflow: scroll hidden } .border { border: 3px solid; padding: 5px } .abs { position: relative } .abs > p { position: absolute; right: 0; width: 10px }
+</style>
+<div class="g"><p></div><div class="g tall"><p></div><div class="g wide"><p></div><div class="g hidden"><p></div><div class="g hidden tall"><p></div>
+<div class="g visible"><p></div><div class="g clip"><p></div><div class="g scroll"><p></div><div class="g thin"><p></div><div class="g none"><p></div>
+<div class="g own"><p></div><div class="g rtl"><p></div><div class="g fits">xxxx<p></div><div class="g float">xxxx<p></div><div class="g flex"><p></div>
+<div class="g inline">xx<p></div><div class="g x"><p></div><div class="g border"><p></div><div class="g abs"><p></div><div class="g grid" style="display: grid"><p></div>
+<script>/*print*/</script>
+<script>
+const says = of => { const [a, b] = [of, of.lastElementChild].map(e => e.getBoundingClientRect()); print(of.className, a.width, of.clientWidth, of.clientHeight, of.clientLeft, of.scrollWidth, b.left - a.left, b.width); };
+const all = document.querySelectorAll(".g");
+all.forEach(says);
+all[0].lastElementChild.style.height = "90px"; says(all[0]);
+all[0].lastElementChild.style.height = ""; says(all[0]);
+all[0].style.scrollbarGutter = "auto"; says(all[0]);
+const frame = css => new Promise(r => { const f = document.createElement("iframe"); f.srcdoc = `<!doctype html><style>body { margin: 0 } ${css}</style><p>`; f.onload = () => { const d = f.contentDocument.documentElement; print(css, d.clientWidth, d.getBoundingClientRect().width); r(); }; document.body.append(f); });
+(async () => { for (const css of ["html { scrollbar-gutter: stable }", "body { scrollbar-gutter: stable }", "html { scrollbar-gutter: stable; overflow: hidden }", "html { scrollbar-gutter: stable } p { height: 900px }", "html { scrollbar-gutter: stable; scrollbar-width: thin }"]) await frame(css); })();
+</script>

@@ -1,0 +1,30 @@
+<!doctype html>
+<body></body>
+<script>/*print*/
+  // Those of the window have the style of the body, or else of the root, where neither property of css-scrollbars-1 says something of the root.
+  const own = "::-webkit-scrollbar { width: 6px; height: 4px }";
+  const styles = [own, `body${own}`, `html${own}`, `body${own} html::-webkit-scrollbar { width: 9px }`,
+    `${own} html { scrollbar-width: thin }`, `${own} body { scrollbar-width: thin }`, `${own} html { overflow: scroll } body { overflow: scroll; height: 50px }`,
+    `body::-webkit-scrollbar { display: none }`, `${own} html { zoom: 2 }`, `${own} body { display: none }`, `body${own} body { display: contents }`];
+  const all = styles.map((style) => {
+    const frame = document.createElement("iframe");
+    frame.srcdoc = `<!doctype html><style>${style}</style><div style="height: 3000px; width: 3000px"></div>`;
+    document.body.append(frame);
+    return new Promise((r) => frame.onload = () => r(frame));
+  });
+  Promise.all(all).then((frames) => {
+    const says = (of, name) => print(name, 300 - of.documentElement.clientWidth, 150 - of.documentElement.clientHeight,
+      of.body.offsetWidth - of.body.clientWidth);
+    frames.forEach((frame, i) => says(frame.contentDocument, styles[i]));
+    const { contentDocument: of } = frames[1];
+    of.styleSheets[0].cssRules[0].style.width = "12px";
+    says(of, "later");
+    of.body.className = "none";
+    of.styleSheets[0].insertRule(".none::-webkit-scrollbar { display: none }", 1);
+    says(of, "none");
+    of.body.style.scrollbarColor = "red blue";
+    says(of, "colours of the body");
+    of.documentElement.style.scrollbarColor = "red blue";
+    says(of, "colours");
+  });
+</script>
