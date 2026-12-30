@@ -2098,6 +2098,8 @@ impl Parts {
         let of = mem.get(r);
         let is_page = match of.purpose() {
             Use::Navigation => !Aim::is_of_form(mem, r),
+            // Of a window that a script opened, and not of a frame.
+            Use::Frame => of.element.is_none() && !Aim::is_of_form(mem, r),
             purpose => purpose == Use::Window,
         };
         Parts {
