@@ -172,7 +172,7 @@ const MADE_BEHIND: f64 = 1.0;
 pub(crate) const MADE: &str = "{}";
 
 /// A request that has no answer on its path yet.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct Open {
     /// Its number in the page.
     id: u32,

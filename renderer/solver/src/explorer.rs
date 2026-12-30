@@ -20,6 +20,7 @@ use crate::plan::Plan;
 use crate::queue::{BESIDE, Queue, Rank, To, Turn};
 use crate::record::{self, Better, Record};
 use crate::recorder::Recorder;
+use crate::rounds::Rounds;
 use crate::shorter::Asks;
 use crate::sources::{Read, Source};
 use crate::stand::{Parts, Replay, Stand, drifts};
@@ -270,6 +271,8 @@ pub(crate) enum Item {
     Attack(Box<Attack>),
     /// A path or a side without what it was made of.
     Gone(Box<Gone>),
+    /// Several sides of one path without theirs, of which the first has its turn next.
+    Rounds(Box<Rounds>),
     /// What stands in the place of one while that goes.
     None,
 }
@@ -287,6 +290,7 @@ impl Item {
                 has_items: false,
             },
             Item::Gone(gone) => gone.lane,
+            Item::Rounds(all) => all.side().lane,
             Item::None => unreachable!("it is there but while it goes"),
         }
     }
@@ -295,7 +299,7 @@ impl Item {
     pub fn is_attack(&self) -> bool {
         let aim = match self {
             Item::World(path) => path.aim.as_ref(),
-            Item::Side(_) => return false,
+            Item::Side(_) | Item::Rounds(_) => return false,
             Item::Gone(gone) => gone.aim.as_deref(),
             Item::None => unreachable!("it is there but while it goes"),
             Item::Seek(seek) => Some(&seek.aim),
@@ -311,6 +315,7 @@ impl Item {
             Item::Seek(seek) => &seek.aim.rank,
             Item::Attack(attack) => &attack.rank,
             Item::Gone(gone) => &gone.rank,
+            Item::Rounds(all) => all.rank(),
             Item::None => unreachable!("it is there but while it goes"),
         }
     }
@@ -322,6 +327,7 @@ impl Item {
             Item::Seek(seek) => &mut seek.aim.rank,
             Item::Attack(attack) => &mut attack.rank,
             Item::Gone(gone) => &mut gone.rank,
+            Item::Rounds(_) => unreachable!("each has its own"),
             Item::None => unreachable!("it is there but while it goes"),
         }
     }
@@ -935,7 +941,7 @@ impl<'s> Explorer<'s> {
         let mut work = Work::new(self.begun.left);
         match next {
             None | Some(Turn::Visitor) => {}
-            Some(Turn::Of(Item::Side(_) | Item::Gone(_) | Item::None)) => {
+            Some(Turn::Of(Item::Side(_) | Item::Gone(_) | Item::Rounds(_) | Item::None)) => {
                 unreachable!("it was opened")
             }
             Some(Turn::Of(Item::World(waiting)))
