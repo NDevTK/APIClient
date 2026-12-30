@@ -592,7 +592,8 @@ pub(crate) fn own_name_in(step: &mut Step<'_, '_>) -> Next {
 }
 
 /// The name of the property. The cells hold the object, the key, a `Row` of the names so far, the object that is looked at, and its
-/// own names.
+/// own names. Those of the object above all others stand behind a hole and are asked for last, by themselves: every object has them, and a key
+/// that a page looks something up by is seldom one.
 fn named(step: &mut Step<'_, '_>, own_only: bool) -> Early<Option<Value>> {
     let key = step.at(B);
     if step.stage() == 0 {
@@ -604,6 +605,11 @@ fn named(step: &mut Step<'_, '_>, own_only: bool) -> Early<Option<Value>> {
     if step.stage() == 1 {
         if step.at(E) != Value::HOLE {
             let own = *step.mem.get(step.row(E)).cells;
+            let is_last = step.mem.get(step.object(D)).prototype.is_none();
+            if is_last && step.at(D) != step.at(A) {
+                let names = step.row(C);
+                Row::push(step.mem, names, Value::HOLE);
+            }
             for i in 0..own.len() {
                 let name = Key::from_kept(own.get(step.mem, i).expect("a key"));
                 let (names, name) = (step.row(C), name.value(step.mem));
@@ -627,7 +633,12 @@ fn named(step: &mut Step<'_, '_>, own_only: bool) -> Early<Option<Value>> {
     let names: Vec<Value> = (0..names.len())
         .map(|i| names.get(step.mem, i).expect("a name"))
         .collect();
-    among(step, key, &names)
+    for names in names.split(|name| *name == Value::HOLE) {
+        if let Some(name) = among(step, key, names)? {
+            return Ok(Some(name));
+        }
+    }
+    Ok(None)
 }
 
 /// A property of a value in a JSON text that has none there: whether the value is of the sort that has it is asked of the path, and

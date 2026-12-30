@@ -922,7 +922,10 @@ impl Explorer<'_> {
             })
         };
         let is_none = |v| matches!(v, Value::UNDEFINED | Value::NULL);
-        let is_text = |v: Value| text::is_text(v) && as_unknown(v).is_none();
+        let is_text = |v: Value| {
+            let is_it = text::is_text(v) && as_unknown(v).is_none();
+            is_it && !METHODS.contains(&&text::whole(store, mem, v).to_string()[..])
+        };
         let is_looked_for = || interpret::is_asked_inside(mem, &self.world.stack);
         let (question, negated) = unknown::behind(store, mem, question);
         let answer = match question {
@@ -945,6 +948,27 @@ impl Explorer<'_> {
             _ => return None,
         };
         Some(answer != negated)
+    }
+
+    /// Whether the question is if a text is one of the names that every object has, as a key is asked that names something on an object: the first
+    /// path takes it for none.
+    pub(crate) fn is_of_every_object(&self, question: Question) -> bool {
+        if !matches!(
+            question,
+            Question::Match(_, _, 0) | Question::Compare(Compare::StrictEqual, ..)
+        ) {
+            return false;
+        }
+        let (store, mem) = (self.store, &self.world.mem);
+        let holds = |text: &str| {
+            let text = Value::name(store.name(text).0);
+            let known = question.map(|v| Some(if as_unknown(v).is_some() { text } else { v }));
+            known.is_some_and(|known| known.of_known(store, mem) == Ok(true))
+        };
+        // A pattern of the page's own that has one of them has as well what is none.
+        METHODS
+            .iter()
+            .any(|name| holds(name) && !holds(&format!("{name}s")))
     }
 
     /// Whether no path with the call of this one asked for anything.
