@@ -18,6 +18,21 @@ pub(crate) fn monotonic_ns() -> u64 {
     (ts.tv_sec as u64) * 1_000_000_000 + ts.tv_nsec as u64
 }
 
+/// sched(7): in turn before all that are not so, which RLIMIT_RTPRIO has to allow, or by a nice value, for which there is RLIMIT_NICE.
+pub(crate) fn goes_first() {
+    const FIRST: libc::c_int = 8;
+    const NICE: libc::c_int = -10;
+    // SAFETY: all of it is plain numbers, of which zeros are some.
+    let mut turn: libc::sched_param = unsafe { std::mem::zeroed() };
+    turn.sched_priority = FIRST;
+    // SAFETY: it is this thread, by the number 0, and `turn` is read before the call returns.
+    let is_first = unsafe { libc::sched_setscheduler(0, libc::SCHED_RR, &turn) } == 0;
+    if !is_first {
+        // SAFETY: Linux has a nice value for each thread, and 0 is this one.
+        unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, NICE) };
+    }
+}
+
 /// getrandom(2) from the urandom source, which blocks only until the pool is first initialized.
 pub(crate) fn fill_random(out: &mut [u8]) {
     let mut got = 0;

@@ -742,10 +742,17 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>, told
     fields.extend(texts);
     let kind = match asked {
         Some(asked) if asked.is_prefetch => RequestKind::Asset,
-        Some(asked) if asked.destination == Destination::Frame => match record.body {
-            Some(_) => RequestKind::Call,
-            None => RequestKind::Page,
-        },
+        Some(asked)
+            if matches!(
+                asked.destination,
+                Destination::Frame | Destination::Document
+            ) =>
+        {
+            match record.body {
+                Some(_) => RequestKind::Call,
+                None => RequestKind::Page,
+            }
+        }
         Some(asked) if asked.destination != Destination::None => RequestKind::Asset,
         _ if record.is_page => RequestKind::Page,
         _ => RequestKind::Call,

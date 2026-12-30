@@ -107,7 +107,7 @@ struct Use {
 }
 
 /// Where a text becomes a program.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Sink {
     /// Those that give it to a parser as markup, and of the first the scripts run too.
     DocumentWrite,
@@ -224,7 +224,8 @@ pub(crate) struct Site {
     calls: Vec<(u32, u32)>,
     place: Stands,
     /// How the text is made of its sources, without its known texts, which only say where the parser stands, and without its
-    /// cuts: a loop over the parts of an address uses each in one way, whether another part stands behind it or not.
+    /// cuts: a loop over the parts of an address uses each in one way, whether another part stands behind it or not. Each step is there once, for a
+    /// loop that adds to what an element holds has as many as it went round.
     steps: Vec<Step>,
 }
 
@@ -241,7 +242,8 @@ struct SentFrom {
 /// could meet come to it once.
 #[derive(Default)]
 pub(crate) struct Sites {
-    /// What this loses: of two cuts of one source at one call with the same callers, the first that fires is stated alone.
+    /// What this loses: of two cuts of one source at one call with the same callers, and of two texts that the same sources make there in another
+    /// order, the first that fires is stated alone.
     /// With how many steps each fired at the least.
     fired: HashMap<Rc<Site>, usize>,
     /// The requests to the attacker's server that were stated.
@@ -251,7 +253,11 @@ pub(crate) struct Sites {
     /// Those that a path came to with nothing in what the attacker sets.
     filled: HashSet<Rc<Site>>,
     /// The texts for a place, by their numbers, that were sought there without what a path was asked. Another path to the place has other answers alone.
-    alone: HashSet<(Rc<Site>, usize)>,
+    /// One that was given an answer may lack more than that attack may set, so it stands for no other.
+    alone: HashSet<(Rc<Site>, usize, bool)>,
+    /// What was stated of each sink: the texts that the sources hold and the number of steps. The address of an attacker's script is the same at each
+    /// place that loads it, and one attack.
+    stated: HashSet<(Sink, Vec<(String, String)>, usize)>,
     /// Those where no program was found to run and nothing proves that none does, with the sink of each.
     open: HashMap<Rc<Site>, Sink>,
     /// The questions that the sources were asked on each path that came with these digests of them.
@@ -344,6 +350,7 @@ impl Explorer<'_> {
             () if named("href") => Sink::Link,
             () if named("action") => Sink::Form,
             () if named("src") => Sink::Frame,
+            () if named("script") => Sink::Script,
             () => Sink::Location,
         };
         self.reach(here, sink, text, &Takes::Address);
@@ -446,6 +453,7 @@ impl Explorer<'_> {
                 (Stands::Address(before), self.calls())
             }
         };
+        let mut known = HashSet::new();
         let site = Rc::new(Site {
             calls,
             place,
@@ -457,6 +465,7 @@ impl Explorer<'_> {
                     Step::Of(name) => Step::Of(act::of_any(self.store, *name)),
                     step => without_text(step),
                 })
+                .filter(|step| known.insert(step.clone()))
                 .collect(),
         });
         let tried = Tried {
@@ -590,7 +599,7 @@ impl Explorer<'_> {
         // What the path was asked of these units goes, and nothing else: all other texts, the sender of a message and what the person does stay.
         let source = self.sources_of(&of.way, &fact).pop();
         let source = source.filter(|name| self.is_attackers(&of.way, *name));
-        let is_new = (self.sites.alone).insert((of.site.clone(), attack.turn));
+        let is_new = (self.sites.alone).insert((of.site.clone(), attack.turn, of.way.given() > 0));
         let put = source.filter(|_| is_new);
         let put = put.map(|source| Put::Part(source, fact));
         let aim = Aim::attack(Attack { payload, ..attack });
@@ -693,7 +702,9 @@ impl Explorer<'_> {
                 return true;
             }
             self.sites.fired.insert(attack.of.site.clone(), count);
-            self.findings.push(finding);
+            if (self.sites.stated).insert((attack.of.sink, finding.set.clone(), count)) {
+                self.findings.push(finding);
+            }
             self.tries_shorter(here, |rank| {
                 Aim::attack(Attack {
                     rank,
@@ -714,6 +725,18 @@ fn spelled(payload: &Text, steps: &[Step]) -> Text {
         return payload.clone();
     }
     with_plain(payload.units(), steps, "")
+}
+
+/// The signs that every part of an address may have.
+const SIGNS: &str = "()/.=:,;!*-_";
+
+/// A text that these steps are to make, as the part of an address that they are taken from has it. `None` for one that no address spells.
+pub(crate) fn in_address(text: &Text, steps: &[Step]) -> Option<Text> {
+    if !steps.iter().any(|step| matches!(step, Step::Decode { .. })) {
+        return Some(text.clone());
+    }
+    let is_whole = char::decode_utf16(text.units()).all(|c| c.is_ok());
+    is_whole.then(|| with_plain(text.units(), steps, &format!("{SIGNS}{{}}[]")))
 }
 
 /// The same with these signs as they are, but for those that the page parts the text at.
@@ -737,7 +760,6 @@ impl Attack {
     /// The same as a person reads it, which fired with so many steps: the signs that every part of an address may have stand as they are. `None` where they
     /// do already.
     pub fn plain(&self, count: usize) -> Option<Attack> {
-        const SIGNS: &str = "()/.=:,;!*-_";
         let steps = &self.of.steps;
         let is_escaped = steps.iter().any(|step| matches!(step, Step::Decode { .. }));
         let own = is_escaped

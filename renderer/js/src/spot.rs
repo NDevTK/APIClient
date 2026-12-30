@@ -419,21 +419,19 @@ fn other_name(store: &Store, mem: &mut Mem, place: Ref<Spot>, keys: &[Value]) ->
     };
     let mut all = (0..).map(letters);
     let example = all.find(|name| !spelled.contains(name));
-    let mut whole = mem.get(place);
-    while let Some(above) = whole.above.some() {
-        whole = mem.get(above);
-    }
-    let of = whole.key;
+    let of = whole_of(mem, place);
     let example = Value::name(
         store
             .name(&example.expect("there are more names than keys"))
             .0,
     );
     let name = unknown::as_text(store, mem, of, example);
-    let at = Spot::member(mem, place, name);
-    mem.edit(at).is_whole = NAME;
-    let r = as_unknown(name).expect("just made");
-    mem.edit(r).spot = at;
+    if is_told(store, mem, of) {
+        let at = Spot::member(mem, place, name);
+        mem.edit(at).is_whole = NAME;
+        let r = as_unknown(name).expect("just made");
+        mem.edit(r).spot = at;
+    }
     for (key, text) in keys.iter().zip(texts) {
         let other = if as_unknown(*key).is_some() {
             *key
@@ -444,6 +442,33 @@ fn other_name(store: &Store, mem: &mut Mem, place: Ref<Spot>, keys: &[Value]) ->
         unknown::settle(store, mem, is_it, false);
     }
     name
+}
+
+/// The unknown that holds the text of a place.
+pub fn whole_of(mem: &Mem, place: Ref<Spot>) -> Value {
+    let mut at = mem.get(place);
+    while let Some(above) = at.above.some() {
+        at = mem.get(above);
+    }
+    at.key
+}
+
+/// Whether the names of the members of that text are sources. They are where somebody sends it. What is made up for a call that nobody made
+/// (`is_of_code`) stands for what the page's own code hands over there: its values are asked of the path, for the function branches on them, and its
+/// names are not, for the code that calls it writes those.
+pub fn is_told(store: &Store, mem: &Mem, text: Value) -> bool {
+    let (mut left, mut is_told) = (Vec::from_iter(as_unknown(text)), false);
+    while let Some(of) = left.pop() {
+        let of = mem.get(of);
+        left.extend(of.made_of());
+        if let Some(name) = of.source() {
+            if is_of_code(&store.text(name).to_string()) {
+                return false;
+            }
+            is_told = true;
+        }
+    }
+    is_told
 }
 
 /// The value of a JSON text of which the path was given that it is one, where the text at hand is none, or there is none at hand.
@@ -493,13 +518,8 @@ pub fn named(store: &Store, mem: &mut Mem, value: Value, key: Key) -> Option<Val
     };
     let of = mem.get(at?);
     let above = of.above.some().filter(|_| of.key == key.kept())?;
-    let mut whole = mem.get(above);
-    while let Some(above) = whole.above.some() {
-        whole = mem.get(above);
-    }
-    let source = whole.key;
-    let read = as_unknown(source).and_then(|of| mem.get(of).source());
-    if read.is_none_or(|name| is_of_code(&store.text(name).to_string())) {
+    let source = whole_of(mem, above);
+    if !is_told(store, mem, source) {
         return None;
     }
     let text = Value::name(name.0);

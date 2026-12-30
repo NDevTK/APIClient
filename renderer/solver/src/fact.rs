@@ -750,6 +750,10 @@ impl Named {
                 }
             };
             let is_name = mem.get(spot).is_name();
+            debug_assert!(
+                !is_name || spot::is_told(store, mem, spot::whole_of(mem, spot)),
+                "a name is a source where somebody sends the text, and never in what the page's own code hands over"
+            );
             let what = if is_name { AS_A_NAME } else { "" };
             let held = Rc::new(Held {
                 name: store.name(&format!("{of} {pointer}{what}")),

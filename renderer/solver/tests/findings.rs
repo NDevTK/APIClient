@@ -580,11 +580,16 @@ fn check_address(script: &str, sink: Sink, opened: &str, served: &str) {
         referrer: None,
         is_opener: false,
     });
-    let found: Vec<_> = explorer.findings.iter().collect();
-    let [finding] = &found[..] else {
-        panic!("one finding: {found:?} {:?}\n{script}", explorer.unsought());
+    let all: Vec<_> = explorer.findings.iter().collect();
+    let [finding] = &all[..] else {
+        panic!("one finding: {all:?} {:?}\n{script}", explorer.unsought());
     };
-    assert_eq!((finding.sink, &finding.steps), (sink, &steps), "{script}");
+    // Which of the attacks served its program is no matter.
+    let mut found = finding.steps.clone();
+    if let Some(Step::Serve { body, .. }) = found.first_mut() {
+        *body = body.replace("alert(2)", "alert(1)");
+    }
+    assert_eq!((finding.sink, &found), (sink, &steps), "{script}");
     assert!(explorer.unsought().is_empty(), "{script}");
 }
 
@@ -650,7 +655,7 @@ fn a_member_of_json_in_an_address_runs() {
     let query = "const o = JSON.parse(new URLSearchParams(location.search).get('o') || '{}');";
     let load =
         "const s = document.createElement('script'); s.src = o.url; document.body.append(s);";
-    let shot = "%3Cimg%20src=x:%20onerror=alert(2)%3E";
+    let shot = "%3Cimg%20src=x:%20onerror=alert(1)%3E";
     let theirs = "https://attacker.test/";
     for (script, sink, opened, served) in [
         (
@@ -668,8 +673,23 @@ fn a_member_of_json_in_an_address_runs() {
         (
             format!("{query} {load}"),
             Sink::Script,
-            "?o=%7B%22url%22%3A%22https%3A%2F%2Fattacker%2Etest%2F%22%7D#a".to_owned(),
+            format!("?q&o={{%22url%22:%22{theirs}%22}}#a"),
             theirs,
+        ),
+        // What another parameter has to be stays.
+        (
+            format!(
+                "if (new URLSearchParams(location.search).get('kind') !== 'plugin') throw 0; {query} {load}"
+            ),
+            Sink::Script,
+            format!("?q&kind=plugin&o={{%22url%22:%22{theirs}%22}}#a"),
+            theirs,
+        ),
+        (
+            format!("{hash} for (const k in o) p.innerHTML = k"),
+            Sink::InnerHtml,
+            format!("?q#{{%22{shot}%22:null}}"),
+            "",
         ),
         // One that is in the document before it has its address.
         (
@@ -854,6 +874,10 @@ fn a_message_that_a_page_trusts_runs() {
             &[(r#"{"I":null}"#, PLAIN)],
         ),
         (
+            "for (const k in e.data) if (k) p.innerHTML = k; else p.innerHTML = [k].length",
+            &[(r#"{"I":null}"#, PLAIN)],
+        ),
+        (
             "Object.entries(Object.assign({}, { ...e.data })).forEach(([k]) => p.innerHTML = k)",
             &[(r#"{"I":null}"#, PLAIN)],
         ),
@@ -952,6 +976,8 @@ fn a_group_of_a_match_leads_there() {
             let text = text.replace("%28", "(").replace("%29", ")");
             let number = text.split("alert(").nth(1)?.split(')').next()?;
             let text = text.replace(&format!("alert({number})"), "alert(1)");
+            // Behind the page's own parameters.
+            let text = text.replace("?q=1&", "?");
             Some(text.trim_end_matches("//") == set)
         };
         if !matches!(found, Some((Sink::Eval, [(_, text)])) if is_it(text) == Some(true)) {

@@ -142,8 +142,9 @@ choice! {
         } = 12,
         /// The document that this request of a frame asks for is of this renderer, and has this number once all of its answer came. It runs
         /// in the page of the document that asked, with the paths of that, and is no page of its own: it rests and ends with that one.
-        /// `referrer`: its `document.referrer`, as far as the redirects behind the request left that.
-        FrameIs { request: Request, document: Document, referrer: Str<8192>, } = 13,
+        /// `referrer`: its `document.referrer`, as far as the redirects behind the request left that. `is_apart`: it is that of a window which a script
+        /// opened, and its opener policy keeps it from the documents that the opener is among.
+        FrameIs { request: Request, document: Document, referrer: Str<8192>, is_apart: bool, } = 13,
         /// The document that this request led to in another renderer is loaded, so many milliseconds behind the request's end.
         FrameLoaded { request: Request, took: u32, } = 14,
         /// The next bytes of the `visit::Content` of a document, which is a page of the browser's own, and whether they are the last. It has
@@ -252,6 +253,9 @@ choice! {
             done: u64,
             /// How much of that went into making paths again whose worlds had gone.
             again: u64,
+            /// How much of it went into paths that had come to their end and heard then what the visit heard of other renderers, and how often one did.
+            heard: u64,
+            woken: u64,
         } = 3,
         /// The renderer ends at a check of its own, which it states with its place.
         Crashed {

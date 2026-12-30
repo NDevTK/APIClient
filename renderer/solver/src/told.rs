@@ -78,8 +78,12 @@ impl Explorer<'_> {
         let number = u32::try_from(self.told.all.len()).expect("what is in memory");
         self.told.all.push(input);
         let at = self.pages.interpreter.start + at;
+        let is_window = matches!(self.told.get(number), Input::Windows(_));
         self.network.has_told(Comes::Told(number), at);
-        self.wakes_told(is_visits);
+        // No script hears of a window. Who looks at it does so at a moment of its own.
+        if !is_window {
+            self.wakes_told(is_visits);
+        }
     }
 
     /// Lets the paths go on that wait, of those that hear what the visit did and are such.
@@ -88,7 +92,9 @@ impl Explorer<'_> {
             let way = &path.stand.way;
             !Marks::of(way).forced && is_such(way)
         };
-        for path in self.network.lets_go(hears) {
+        for (is_at_end, mut path) in self.network.lets_go(hears) {
+            path.rank.hears = is_at_end;
+            self.counts.heard[1] += u64::from(is_at_end);
             self.goes_on(path.into());
         }
     }
@@ -150,23 +156,27 @@ impl Explorer<'_> {
             here.is_visits(),
             "a path heard of another renderer what that of the visit had not"
         );
-        let Input::Posted(Posted { read, .. }) = self.told.get(number) else {
-            self.told.fits.push(0);
-            return self.wakes_told(|way| !is_visits(way));
+        let read = match self.told.get(number) {
+            Input::Posted(Posted { read, .. }) => *read,
+            _ => 0,
         };
-        let posted = self.pages.posted_first(&self.world, *read);
+        let posted = self.pages.posted_first(&self.world, read);
         let posted = posted.expect("it had posted what this may answer");
         self.told.fits.push(posted);
-        self.wakes_told(|way| !is_visits(way));
+        if !matches!(self.told.get(number), Input::Windows(_)) {
+            self.wakes_told(|way| !is_visits(way));
+        }
     }
 
-    /// Whether the path, which has nothing left to do, goes on once another renderer says something: it is one that hears it, and there is one.
-    pub(crate) fn hears_later(&self, here: &Here) -> bool {
+    /// Whether the path, which has nothing left to do, goes on once another renderer says something: it is one that hears it, there is one, and a script of it
+    /// listens. That of the visit goes on in any case, since the others hear only what that one had.
+    pub(crate) fn hears_later(&mut self, here: &Here) -> bool {
         self.person.is_none()
             && here.aim.is_none()
             && here.way.called().is_none()
             && here.way.composing.of.is_none()
             && !Marks::of(&here.way).forced
             && self.pages.has_others(&self.world)
+            && (here.is_visits() || self.pages.listens_to_others(&mut self.world))
     }
 }

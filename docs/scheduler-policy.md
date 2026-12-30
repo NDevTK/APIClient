@@ -105,6 +105,17 @@ What it brought (`testing/apps.mjs`, dev builds, one run each, 2026-12-28), bodi
 
 Of NocoDB's 116, 65 are called by no script of the app, and 25 by scripts whose functions no path had made by then. Tried and dropped: going on behind what throws in a function that we call (Airflow 51 usable for 55, no field more on NocoDB), and calls of what a caller gave (NocoDB 4 of 116).
 
+**The calls that asked for nothing yet are one lane**, whatever acts the path has on which a function is called, with the share that the calls on a page without an act have. A function that nobody called is called on the first path that holds what it needs, and which that is is chance: the 270 functions of NocoDB's client are called where that client stands first, on a path without an act or behind one, and a question more or less that some script is asked early turns it. A call is no act of anybody, so the acts of that path say nothing of what the function asks for. With a lane for each count of acts the calls behind one had half a share. Endpoints named at 40M units (`testing/apps.mjs`, builds with asserts, 2026-12-30), where nothing of the four builds has to do with NocoDB's client:
+
+| NocoDB, 40M units | a lane for each count of acts | one lane |
+|---|---|---|
+| the build before, two seeds | 271, 266 | |
+| with a table's look-up that asks for two of the names of built-in prototypes, two seeds | 208 (one) | 267, 267 |
+| the same, asking for all of them | 268 | 267 |
+| the same as the second, with a question whether a script's unknown address is empty | 214 | 267 |
+
+Beside the calls each lane has what it had. The calls behind an act no longer have a share of their own beside the first, so what only calls bring comes a little later where both had work: Open WebUI names 567 for 571 at 40M, five of them of scripts that had not come yet. Directus at 100M, three seeds: 50, 48 and 47 named for 46, 47 and 50, and 94, 93 and 95 fields with a value for 65, 85 and 86.
+
 A call that asked goes on in the lane of what came of calls, beside that of the calls.
 
 **A lane that brings more has more.** The requests by scripts that no path had made are counted for the work of each lane, the last two million units for the most. A lane that brings more for its work than all together has up to four times its share; the four is a placeholder. The lane of the calls begins as one that brings 700 for two million units, which is what Open WebUI's first two million gave. A request that differs in its query alone from one that was made is new the first time and then each time that there are twice as many: a poll with the time in its address is not news each minute.
@@ -173,6 +184,13 @@ By age alone a request that needs two parameters at once was not made within 8M 
 **One that went round eight times goes round twice as often the next time** (`Leap` in `renderer/solver/src/way.rs`), at once, and where a text or a number is sought for one more round it is one for twice as many. At each round the path that leaves there waits as before; of these the first, the second, the fourth and so on have the places of the first ones, and each other stands as many places behind as it is rounds from the start, and is made again as its turn comes. Before, each round had its turn behind all paths that had left the loop, which each did all rounds again: to the 678th round of a loop over the length of an unknown list took 1M units, and to the 4,837th 64M, and one run of Directus stood at such a loop (2026-12-29). Eight is a placeholder, and so are the 64 last questions that are looked at for a loop.
 
 **A text that led astray twice** has its search go on behind all of these.
+
+**The way to a question is the path's own work, and there is no cheaper one.** A text that was found goes back to the first read of its source, and the page does all again from there: of 1,800 to 2,400 texts at 100M a third to a half of their paths come to their question, and all ways together are 74M units on NocoDB and 186M on Directus, 2.9M for one text of NocoDB's `location.hash` (2026-12-30). Tried and dropped, named at 40M on NocoDB and Directus, 266 and 36 as it is:
+
+- one on its way between every two turns of the others: 173 and 24;
+- a lane of their own, on two seeds: Open WebUI 589.5 for 597.5 at 200M, Directus 54 for 51.5, NocoDB 184 with one seed at 40M.
+
+Two more were bounded and not built. **A route of the page's own table sought in one search**, by the question about it alone where an earlier answer, as whether there is a `#`, has no text beside it: a page that is opened at the route has that for nothing, and logged out it brings nothing. NocoDB at five routes names 266 to 270 at 40M for 266, Directus at five 36 to 37 for 36, Open WebUI at two 307 and 576 for 575. It says nothing of the sinks that a route leads to, nor of a route behind a session that is made up. **The new text put where the path stands**, with the examples made of it anew: it saves the ways at the most, about half of the work on Directus and less elsewhere, and twice the work, from 100M to 200M, is worth 1.6 % of the names on Open WebUI, 6 % on Directus and none on Airflow.
 
 **Where memory is short** those go first that have their turn last, as far as that is known (`renderer/solver/src/warm.rs`): of the lane with the most of them, the last place of the arm with the most turns. What goes is the world and all that the driver knows of the path but what makes both again (`gone.rs`): the texts, the answers and the replies that it had, nearly all of which it shares with those that it parted from; and of the other side of a question no more than which question it is of. When its turn comes the page runs again, and is told that. It does so from the last station on its way that stands (`station.rs`), a world that each path leaves behind every 65,536 units, a placeholder. Where one of these went, a path that is made again leaves its world there once more. At the question that a side is of it parts as it did before, and the other sides that the page comes by have their worlds again where one that kept its own stands behind them. In a build with asserts each question has to stand where it stood in the page's code, behind as many units.
 

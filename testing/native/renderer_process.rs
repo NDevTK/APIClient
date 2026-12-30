@@ -224,6 +224,7 @@ fn reply(address: &str, status: u16, body: Vec<u8>) -> Reply {
         body,
         violates: Vec::new(),
         referrer: String::new(),
+        is_apart: false,
         load: Box::new(apiclient_messages::timing::Load::none()),
     }
 }
@@ -1038,6 +1039,8 @@ fn stand_in(mode: &str) -> ! {
             is_awaited: false,
             memory: 0,
             done: 0,
+            heard: 0,
+            woken: 0,
             again: 0,
         })
     };

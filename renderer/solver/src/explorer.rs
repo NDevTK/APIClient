@@ -477,6 +477,8 @@ pub struct Counts {
     pub given: u32,
     /// How many units of the work were those of paths whose worlds had gone, on their way to where they had stood.
     pub again: u64,
+    /// How many were those of paths that heard at their end what the visit heard of other renderers, and how many times one did: see told.rs.
+    pub heard: [u64; 2],
 }
 
 /// What still waits.
@@ -615,6 +617,8 @@ pub struct Explorer<'s> {
     pub(crate) stations: Stations,
     /// The path that has its turn is on its way to where it stood.
     is_way_back: bool,
+    /// It was of a path that heard another renderer at its end.
+    is_hearing: bool,
     pub(crate) network: Network,
     /// The requests that the paths made, whether they left or not, each once. Who reads them takes them out.
     pub records: Vec<Record>,
@@ -780,6 +784,7 @@ impl<'s> Explorer<'s> {
             kept: Kept::default(),
             stations: Stations::default(),
             is_way_back: false,
+            is_hearing: false,
             network,
             records: Vec::new(),
             offers: HashMap::new(),
@@ -982,6 +987,7 @@ impl<'s> Explorer<'s> {
         }
         let spent = std::mem::take(&mut self.begun).spent + self.spent;
         let asked = std::mem::take(&mut self.asked_new);
+        self.counts.heard[0] += u64::from(std::mem::take(&mut self.is_hearing)) * spent;
         if std::mem::take(&mut self.is_way_back) {
             // It is nobody's turn: the one that comes back has that behind it.
             self.counts.again += spent;
@@ -1083,6 +1089,21 @@ impl<'s> Explorer<'s> {
         (self.worked, self.walked)
     }
 
+    /// What each lane of the queue did, the one with the most work first: its kind with the acts and the repeats of its paths, the units of its work,
+    /// the requests that no path had made, and its turns.
+    pub fn lanes(&self) -> Vec<String> {
+        let mut all: Vec<_> = self.queue.did().collect();
+        all.retain(|(_, did)| did[0] > 0);
+        all.sort_by_key(|(_, did)| std::cmp::Reverse(did[0]));
+        let mut says = Vec::new();
+        for ((acts, kind, repeats), [work, asked, turns]) in all {
+            says.push(format!(
+                "{kind:?} {acts}.{repeats}: {work} units, {asked} requests, {turns} turns"
+            ));
+        }
+        says
+    }
+
     fn is_done(&self, aim: Option<&Aim>) -> bool {
         let Some(aim) = aim else {
             return false;
@@ -1130,7 +1151,8 @@ impl<'s> Explorer<'s> {
                 let is_same = |of: &Source| of.held == *held;
                 // The source may have its part already, and then the others are sought.
                 let has_it = seek.plan.is_half() && seek.of.source(source).is_some_and(is_same);
-                if !has_it && !seek.aim.has_tried(source, held) {
+                let may_be = !seek.plan.has_stand_in() || self.holds(source, held);
+                if !has_it && may_be && !seek.aim.has_tried(source, held) {
                     return self.lead(*seek);
                 }
             }
@@ -1218,14 +1240,29 @@ impl<'s> Explorer<'s> {
         arm: Rc<Way>,
         mut aim: Aim,
     ) -> Option<Item> {
-        let Some((plan, held)) = put.and_then(|put| put.plan(&of)) else {
+        let at_once = match &put {
+            Some(Put::Made(fact)) => Plan::in_place(fact, &of.sources),
+            _ => None,
+        };
+        let at_once = at_once.filter(|(source, text)| {
+            let is_new = !aim.has_tried(*source, text);
+            is_new && self.holds(*source, text)
+        });
+        let put = at_once
+            .map(|(source, text)| Put::Source(source, text))
+            .or(put);
+        let Some((plan, plans, held)) = put.and_then(|put| put.plan(&of)) else {
             return self.given(&mut aim);
+        };
+        let otherwise = Otherwise {
+            plans,
+            ..Otherwise::default()
         };
         Some(Item::Seek(Box::new(Seek {
             search: None,
             plan,
             held,
-            otherwise: Otherwise::default(),
+            otherwise,
             of,
             arm,
             aim,
@@ -1695,6 +1732,7 @@ impl<'s> Explorer<'s> {
             self.leaves_station(&mut here);
         }
         self.is_way_back = here.is_made_again();
+        self.is_hearing = here.rank.hears;
         self.pages.interpreter.printed = std::mem::take(&mut here.way.printed);
         #[cfg(debug_assertions)]
         if self.forgets && !self.begun.is_on {
@@ -1713,6 +1751,7 @@ impl<'s> Explorer<'s> {
             let is_as_visits = is_visit || here.is_made_again() && here.way.is_visits_so_far();
             self.pages.notes = is_as_visits;
             self.pages.has_person = is_visit && self.person.is_some();
+            self.pages.has_tabs = self.person.is_none();
             self.pages.frame = is_visit && self.pictures.is_some();
             if is_visit {
                 self.asks_frames();
@@ -2067,6 +2106,7 @@ impl<'s> Explorer<'s> {
         here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
         let is_unsent = self.is_unsent(entry);
         let is_over = is_unsent || entry == TOLD_AT;
+        here.rank.hears = false;
         let stands = if is_over {
             Stands::Over
         } else {
@@ -2767,18 +2807,20 @@ pub(crate) enum Put {
 }
 
 impl Put {
-    /// How that is sought from the path on, and what the source holds until it is found.
-    fn plan(self, from: &Way) -> Option<(Plan, Text)> {
+    /// How that is sought from the path on, how where that finds none, the last first, and what the source holds until it is
+    /// found.
+    fn plan(self, from: &Way) -> Option<(Plan, Vec<Plan>, Text)> {
         match self {
-            Put::Source(source, text) => Some((Plan::ready(source), text)),
+            Put::Source(source, text) => Some((Plan::ready(source), Vec::new(), text)),
             Put::Made(fact) => {
-                let plan = Plan::only(fact, &from.sources)?;
+                let mut plans = Plan::only(fact, &from.sources)?;
+                let plan = plans.pop()?;
                 let held = from.source(plan.source)?.held.clone();
-                Some((plan, held))
+                Some((plan, plans, held))
             }
             Put::Part(source, fact) => {
                 let held = from.source(source)?.held.clone();
-                Some((Plan::alone(source, fact, &from.sources)?, held))
+                Some((Plan::alone(source, fact, &from.sources)?, Vec::new(), held))
             }
         }
     }
@@ -2826,7 +2868,7 @@ fn search(plan: &Plan, held: &Text, arm: &Way, aim: &Aim, work: &mut Work) -> Se
         let [held, payload] = [held, payload].map(|of| of.units().collect::<Vec<u16>>());
         held.windows(payload.len().max(1)).any(|of| of == payload)
     };
-    // Of JSON that holds the payload each sign is spelled as the source has it, so the payload may stand there in no other way.
+    // JSON that is sought as a whole holds the payload, spelled as the source has it.
     match aim.attack.as_ref().filter(|_| !plan.says_all()) {
         Some(attack) if !has(&attack.payload) => search.with_payload(attack.payload.clone()),
         _ => search,
