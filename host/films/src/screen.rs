@@ -2,32 +2,32 @@
 //! the rules of `ToRenderer::Shown` and `ToHost::Drawn`.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use apiclient_messages::List;
 use apiclient_messages::films::{Break, Clock, Does};
 use apiclient_messages::picture::{
-    Area, Frame, Ground, Layer, Number, TILE, TILE_BYTES, Tile, UNSHOWN, Wanted,
+    Area, Frame, Ground, Layer, Number, TILE, TILE_BYTES, TILES, Tile, UNSHOWN, Wanted,
 };
 use apiclient_messages::visit::Size;
 use apiclient_sandbox::region::Region;
 
 use crate::draw::{Back, Look, Pixels};
-use crate::reel::{Held, Name, Reel};
+use crate::reel::Reel;
+use crate::strip::{Held, Name};
 use video::Budget;
 
 /// The shared memory, of which all films of the page have tiles.
 pub struct Wall {
-    pub memory: Region,
+    pub memory: Arc<Region>,
     free: Mutex<BTreeSet<u32>>,
 }
 
 impl Wall {
-    pub fn new(memory: Region) -> Wall {
-        let count = u32::try_from(memory.len() / TILE_BYTES).expect("a few hundred tiles");
+    pub fn new(memory: Arc<Region>) -> Wall {
         Wall {
             memory,
-            free: Mutex::new((0..count).collect()),
+            free: Mutex::new((0..TILES as u32).collect()),
         }
     }
 
@@ -153,11 +153,9 @@ impl Screen {
                     self.clocks += 1;
                 }
             }
-            Does::Head { head, record } => self.reel.has_head(*head, record),
-            Does::Shots { piece, head, shots } => self.reel.has_shots(*piece, *head, shots),
-            Does::Bytes { piece, bytes } => self.reel.has_bytes(*piece, bytes),
-            Does::Line { stretches, is_last } => {
-                self.reel.lays(stretches, *is_last);
+            Does::Head { .. } | Does::Shots { .. } | Does::Bytes { .. } => self.reel.does(does),
+            Does::Line { .. } => {
+                self.reel.does(does);
                 // What is drawn may have another number, or be gone.
                 self.clocks += 1;
             }
@@ -423,11 +421,13 @@ mod tests {
             at,
             end: 10_000_000,
             rate: Number(rate),
+            loud: Number(0.0),
+            is_shifted: false,
         }
     }
 
     fn begun() -> (Screen, Wall) {
-        let wall = Wall::new(Region::new(MEMORY));
+        let wall = Wall::new(Arc::new(Region::new(MEMORY)));
         let mut screen = Screen::new(Some(Box::new(FILM)), budget());
         screen.goes(clock(0, 0, 0.0));
         let (first, next) = screen.next(0.0, &wall);

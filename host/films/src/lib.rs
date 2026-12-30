@@ -5,6 +5,8 @@ mod draw;
 pub mod film_process;
 mod reel;
 mod screen;
+mod sound;
+mod strip;
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -14,7 +16,8 @@ use std::time::Duration;
 
 use apiclient_messages::films::{Break, Clock, Does, Film, FromFilms, ToFilms};
 use apiclient_messages::fonts::Shared;
-use apiclient_messages::picture::{Frame, Ground, Layer, MEMORY, UNSHOWN, Wanted};
+use apiclient_messages::picture::{Frame, Ground, Layer, UNSHOWN, Wanted};
+use apiclient_messages::sounds;
 use apiclient_messages::visit::Size;
 use apiclient_messages::{Bytes, Reader, frame};
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
@@ -192,7 +195,7 @@ impl Films {
         room: u64,
         args: &[&OsStr],
     ) -> Result<Films, Refused> {
-        let memory = Region::new(MEMORY);
+        let memory = Region::new(sounds::MEMORY);
         let (ours, theirs) = channel();
         let room = format!("{}{room}", film_process::ROOM);
         let own = [program.as_os_str(), OsStr::new(film_process::SWITCH)];

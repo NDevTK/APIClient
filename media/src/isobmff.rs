@@ -6,6 +6,7 @@ pub mod tables;
 #[cfg(test)]
 mod tests;
 
+use crate::track::{Codec, Sample, Track};
 use crate::{Facts, Pictures, number};
 
 /// The boxes of a run of bytes: the name of each, and what is in it.
@@ -55,6 +56,24 @@ pub fn outer<'a>(file: &'a [u8], name: &'static [u8; 4]) -> impl Iterator<Item =
         boxes.next().map(|(own, content)| (at as u64, own, content))
     });
     all.filter_map(move |(at, own, content)| (own == name).then_some((at, content)))
+}
+
+/// The first track of a file whose codec is one of these and which is not encrypted, and its samples, in the order in which they are decoded: those of its tables, and then those
+/// of its fragments up to one that is none.
+pub fn samples(file: &[u8], is_one: impl Fn(&Codec) -> bool) -> Option<(Track, Vec<Sample>)> {
+    let movie = outer(file, b"moov").next()?.1;
+    let tracks: Vec<_> = movie::tracks(movie).collect();
+    let is_one = |of: &&movie::Trak<'_>| is_one(&of.track.codec) && !of.track.is_encrypted;
+    let own = tracks.iter().find(is_one)?;
+    let mut samples: Vec<_> = own.samples().into_iter().flatten().collect();
+    for (at, content) in outer(file, b"moof") {
+        let Ok(all) = fragment::samples(content, at, (movie, &tracks)) else {
+            break;
+        };
+        let its = all.into_iter().filter(|(id, _)| *id == own.track.id);
+        samples.extend(its.flat_map(|(_, all)| all));
+    }
+    Some((own.track.clone(), samples))
 }
 
 /// The first box of that way of names.

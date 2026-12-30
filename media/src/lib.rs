@@ -41,6 +41,14 @@ pub fn facts(bytes: &[u8]) -> Option<Facts> {
         .or_else(|| mpeg::facts(bytes))
 }
 
+/// The first sound of a file, and where its samples are in that, or none of a file without any or of a kind of which nobody here plays the sound.
+pub fn sound(bytes: &[u8]) -> Option<(track::Track, Vec<track::Sample>)> {
+    let is_sound = |of: &track::Codec| !of.is_video();
+    isobmff::samples(bytes, is_sound)
+        .or_else(|| riff::samples(bytes))
+        .or_else(|| mpeg::samples(bytes))
+}
+
 /// The number in `count` bytes there, the highest first.
 fn number(bytes: &[u8], at: usize, count: usize) -> Option<u64> {
     let field = bytes.get(at..at.checked_add(count)?)?;
